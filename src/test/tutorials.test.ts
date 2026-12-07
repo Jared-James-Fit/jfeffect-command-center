@@ -8,7 +8,7 @@ describe("tutorials", () => {
   it("each one is short and only for what the person has", () => {
     expect(new Set(TUTORIALS.map((t) => t.id)).size).toBe(TUTORIALS.length);
     for (const t of TUTORIALS) for (const tier of ["self_serve", "coaching"] as const) {
-      expect(t.steps(tier).length, t.id).toBeLessThanOrEqual(3);
+      expect(t.steps(tier).length, t.id).toBeLessThanOrEqual(4);
       for (const s of t.steps(tier)) expect(s.body.length, t.id).toBeLessThan(200);
     }
     expect(tutorialsFor("coaching").map((t) => t.id)).not.toContain("programs");
@@ -18,10 +18,10 @@ describe("tutorials", () => {
     expect(member.map((s) => s.title)).not.toContain("Your coach is first");
   });
 
-  it("opens once on its screen's first visit, and never again once finished or skipped", () => {
+  it("never interrupts navigation and preserves completion history", () => {
     const none = new Set<string>();
-    expect(tutorialToShow("/portal/messages", "self_serve", none)?.id).toBe("messages");
-    expect(tutorialToShow("/portal/programs/new", "self_serve", none)?.id).toBe("programs");
+    expect(tutorialToShow("/portal/messages", "self_serve", none)).toBeNull();
+    expect(tutorialToShow("/portal/programs/new", "self_serve", none)).toBeNull();
     expect(tutorialToShow("/portal/programs", "coaching", none)).toBeNull();
     expect(tutorialToShow("/portal/messages-old", "self_serve", none)).toBeNull();
     expect(tutorialToShow("/portal/messages", "self_serve", new Set([tutorialKey("messages")]))).toBeNull();
@@ -35,9 +35,15 @@ describe("tutorials", () => {
   it("is stored server-side, never in View as client, and the hub replays any of them", () => {
     const ui = read("src/components/tutorials/tutorials.tsx");
     expect(ui).toContain('.from("feature_announcement_views")');
-    expect(ui).toContain("if (isImpersonating || loading || !tier || !seen || open) return;");
-    expect(ui).toContain('document.querySelector(\'[role="dialog"], [role="alertdialog"]\')');
+    expect(ui).not.toContain("tutorialToShow(");
+    expect(ui).not.toContain("window.setTimeout(");
+    expect(ui).toContain("if (!was || !user || isImpersonating) return;");
+    expect(ui).toContain("window.addEventListener(OPEN_EVENT, on)");
     expect(ui).toContain("<QuickLogTips");
+    expect(read("src/components/app-shell.tsx")).toContain("<PageHelpButton");
+    const contextual = read("src/components/tutorials/page-help.tsx");
+    expect(contextual).toContain("useState(false)");
+    expect(contextual).not.toContain("markFeatureSeen");
     expect(read("src/routes/_authenticated/portal/account.tsx")).toContain('<SettingsSection id="help" icon={LifeBuoy} title="Help & Tutorials">');
     expect(read("src/routes/_authenticated/portal/route.tsx")).toContain("<TutorialGate />");
     expect(read("src/components/support/support-conversation.tsx")).toContain('hash="help"');

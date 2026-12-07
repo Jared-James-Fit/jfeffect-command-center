@@ -105,7 +105,7 @@ function PortalAccountContent() {
         <>
           <FormPopupGate />
           <HomeScreenSetupGate />
-          {/* a screen's short tutorial on its first visit, once (server-side), and the hub's replays */}
+          {/* on-demand replays from Account → Help & Tutorials; page help never interrupts navigation */}
           <TutorialGate />
           {/* lb or kg, asked until answered (lb meanwhile). */}
           <WeightUnitPrompt />
