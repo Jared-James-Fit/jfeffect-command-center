@@ -144,10 +144,10 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => InputSchema.parse(input))
   .handler(async ({ data, context:actorContext }): Promise<DirectoryResult> => {
     const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
-    const {context,grant}=await coachPovReadContext(actorContext);
+    const {context,grant}=await coachPovReadContext(actorContext,true);
     // The grant-bound roster includes assigned clients and active handling clients.
     // Confirm a genuinely empty roster before the optional service-classification reads.
-    if (grant) {
+    if (grant && grant.targetRole!=="finance") {
       const { data: roster, error } = await (actorContext.supabase as any).rpc("coach_pov_roster", { _session: grant.id });
       if (error || !Array.isArray(roster)) throw new Error("Couldn't verify the coach roster.");
       if (roster.length === 0) return { rows: [], total: 0, matchingTotal: 0, counts: emptyCounts(), nutritionRows: [], handlingRows: [] };
