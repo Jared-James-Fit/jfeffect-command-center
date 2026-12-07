@@ -1,10 +1,11 @@
-import { opportunityImpact } from "@/lib/workouts/recap-league";
+import { opportunityImpact, recapRival, recapStanding } from "@/lib/workouts/recap-league";
 import type { LeagueRow } from "@/lib/league-boost";
 import { recapHighlightCues, recapIntroCues, recapOutroCues } from "@/lib/recap-story-cues";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
 import {
   finishSlides,
+  WORKOUT_RECAP_SLIDE_MS,
   keepOpening,
   finishStoryGesture,
   workoutStoryCues,
@@ -290,7 +291,7 @@ describe("workout story gesture and soundtrack", () => {
 });
 
 describe("competitive recap evidence", () => {
-  it("puts a confirmed outside-the-gym hook before its payoff and keeps time windows separate", () => {
+  it("reveals verified workout points and the daily total without double counting", () => {
     const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
     const slides = finishSlides({
       summary,
@@ -306,9 +307,46 @@ describe("competitive recap evidence", () => {
         },
       },
     });
-    expect(slides[0].title).toBe("5 more points outside the gym.");
-    expect(slides[1]).toMatchObject({ id: "habits", label: "Other points today", value: "+5" });
-    expect(slides.find((slide) => slide.id === "league")?.value).toBe("+10");
+    expect(slides[0].title).toBe("+10 League points.");
+    expect(slides[1]).toMatchObject({ id: "league", value: "+10", detail: "+15 pts today · includes this workout" });
+    expect(slides.find((slide) => slide.id === "habits")).toMatchObject({ label: "Other points today", value: "+5" });
+  });
+
+  it("leads with actual rank and rival gap even on a PR day; all timed slides use the same clock", () => {
+    const board = [
+      { client_id: "rival", display_name: "Alex", rank: 3, total_points: 92, qualified: true, workouts_completed: 4 },
+      { client_id: "me", display_name: "Ari", is_me: true, rank: 4, total_points: 84, qualified: true, workouts_completed: 4 },
+    ] as LeagueRow[];
+    const standing = recapStanding(board, undefined);
+    const rival = recapRival(board, undefined, undefined);
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const slides = finishSlides({ summary, standing, rival, record: {
+      title: "Bench", value: "100", unit: "kg", detail: "5-rep record",
+      scope: "atpr", kind: "reps", reps: 5, exceptional: true,
+    } });
+    expect(slides[0]).toMatchObject({ title: "8 points to tie.", detail: "#4 · chasing Alex", payoff: "rival" });
+    expect(slides.slice(1, 4).map((slide) => slide.id)).toEqual(["rival", "standing", "record"]);
+    expect(slides.slice(0, -1).every((slide) => slide.duration === WORKOUT_RECAP_SLIDE_MS)).toBe(true);
+    expect(slides.at(-1)?.duration).toBe(0);
+  });
+
+  it("uses the closest qualified athlete when no tight rivalry exists", () => {
+    const board = [
+      { client_id: "rival", display_name: "Alex", rank: 1, total_points: 150, qualified: true, workouts_completed: 4 },
+      { client_id: "me", display_name: "Ari", is_me: true, rank: 2, total_points: 50, qualified: true },
+    ] as LeagueRow[];
+    const rival = recapRival(board, undefined, undefined);
+    expect(rival).toMatchObject({ gap: 100, isFallback: true });
+    const slides = finishSlides({ summary: computeWorkoutSummary(rows, [done("squat", 1)]), rival });
+    expect(slides.find((slide) => slide.id === "rival")?.label).toBe("Closest ranked athlete");
+  });
+
+  it("never includes a current daily total when replaying an older workout", () => {
+    const slides = finishSlides({ summary: computeWorkoutSummary(rows, [done("squat", 1)]),
+      leagueActivity: { month: "2026-12-01", current: false, previousKnown: false, opportunities: null,
+        sources: { workout_completed: { workout: 10, other_today: 25, since_previous: null, this_week: 35 } } } });
+    expect(slides.find((slide) => slide.id === "league")).toMatchObject({ value: "+10" });
+    expect(slides.find((slide) => slide.id === "league")?.detail).toBeUndefined();
   });
 
   it("treats a projected tie as matching the points, with the current leader still first", () => {
