@@ -70,7 +70,8 @@ function CoachDetailPage() {
   const assign = async (clientId: string) => {
     try {
       await assignFn({ data: { clientId, coachId: id } });
-      toast.success("Client assigned");
+      toast.success("Assignment requested. The client moves when the coach accepts.");
+      void qc.invalidateQueries({ queryKey: ["coaching-roster"] });
       qc.invalidateQueries({ queryKey: ["clients-assignable"] });
       qc.invalidateQueries({ queryKey: ["clients"] });
       qc.invalidateQueries({ queryKey: ["coach-access-record"] });
@@ -197,7 +198,8 @@ function CoachDetailPage() {
         </Card>
 
         <Card className="p-5">
-          <h3 className="mb-3 text-sm font-bold">Assign clients</h3>
+          <h3 className="mb-3 text-sm font-bold">Request client assignments</h3>
+          <p className="mb-2 text-xs text-muted-foreground">The receiving coach accepts in Team before the roster changes.</p>
           <div className="relative mb-3">
             <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input placeholder="Search clients…" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -215,7 +217,7 @@ function CoachDetailPage() {
                   </div>
                 </div>
                 <Button size="sm" onClick={() => assign(c.id)}>
-                  <UserPlus className="mr-1 h-3 w-3" />Assign
+                  <UserPlus className="mr-1 h-3 w-3" />Request
                 </Button>
               </li>
             ))}

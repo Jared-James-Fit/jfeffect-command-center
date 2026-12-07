@@ -1,3 +1,4 @@
+import { CoachRosterAddButton, CoachingRosterButton } from "@/components/account/coaching-roster";
 import { createFileRoute, Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { zodValidator, fallback } from "@tanstack/zod-adapter";
 import { z } from "zod";
@@ -331,6 +332,8 @@ function ClientsDirectoryPage() {
             </Button>
           ) : isAdmin && !viewOnly && kind === "members" ? (
             <NewMemberButton />
+          ) : role === "coach" && !viewOnly ? (
+            <><CoachingRosterButton /><CoachRosterAddButton /></>
           ) : null
         }
       />

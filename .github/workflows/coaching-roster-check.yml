@@ -1,0 +1,40 @@
+name: Coaching roster permission checks
+on:
+  pull_request:
+    paths:
+      - 'src/lib/coach-roster*'
+      - 'src/components/account/coaching-roster.tsx'
+      - 'supabase/tests/coaching-roster/**'
+      - 'supabase/migrations/20271213090000_jf_coach_roster_handoffs.sql'
+      - '.github/workflows/coaching-roster-check.yml'
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: roster_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fixture
+      PGDATABASE: roster_test
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/organizations/schema.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20270507090000_organizations_foundation.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20270507091000_team_access_hardening.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/coaching-roster/fixture.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20271213090000_jf_coach_roster_handoffs.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/coaching-roster/scenario.sql
