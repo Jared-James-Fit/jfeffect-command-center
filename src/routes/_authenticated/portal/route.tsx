@@ -45,7 +45,7 @@ function PortalLayout() {
 
 function PortalEntry() {
   const { client, isImpersonating } = useClientImpersonation();
-  const { isSelfServe, loading, noAccount, tier, error, retry, clientId } = useServiceTier();
+  const { isSelfServe, loading, noAccount, tier, error, retry } = useServiceTier();
   if (error || loading || (!tier && !noAccount)) {
     return <AgreementAccessScreen title="Couldn't verify portal access" checking={loading && !error} retry={() => void retry()} />;
   }
@@ -55,7 +55,7 @@ function PortalEntry() {
   }
   return (
     <LegalAcceptanceGate>
-      {isSelfServe ? <MemberAgreementGate><RequiredFormsGate clientId={clientId}><PortalContent /></RequiredFormsGate></MemberAgreementGate> : <RequiredFormsGate clientId={clientId}><PortalContent /></RequiredFormsGate>}
+      {isSelfServe ? <MemberAgreementGate><PortalContent /></MemberAgreementGate> : <PortalContent />}
     </LegalAcceptanceGate>
   );
 }
@@ -64,7 +64,9 @@ function PortalContent() {
   const { user } = useAuth();
   const target = usePortalUserId();
   const { isImpersonating } = useClientImpersonation();
-  return <PortalAccountContent key={JSON.stringify([user?.id, target, isImpersonating])} />;
+  const { clientId } = useServiceTier();
+  const key = JSON.stringify([user?.id, target, isImpersonating]);
+  return <RequiredFormsGate key={key} clientId={clientId}><PortalAccountContent key={key} /></RequiredFormsGate>;
 }
 
 function PortalAccountContent() {

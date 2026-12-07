@@ -346,3 +346,6 @@ describe("acceptance words and rule audiences", () => {
     expect(audienceProblem(["in_person"], ["minor"])).toBeNull();
   });
 });
+
+// Entry policy tests use the same requirement records and run with the requirements CI suite.
+import "./requirements-entry-policy.test";

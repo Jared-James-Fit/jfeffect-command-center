@@ -379,13 +379,13 @@ function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOn
                 {doc.version.summary}
               </p>
             )}
-            <LegalDocumentBody body={doc.version?.body ?? ""} />
             {privacyDocument && !preview && (
               <section ref={dataSection} className="mt-6 space-y-3 border-t border-border pt-5" aria-label="Data permissions">
                 <h3 className="text-base font-semibold">App features &amp; data permissions</h3>
                 {athlete ? <AiConsentPanel compact /> : <AiConsentDetails />}
               </section>
             )}
+            <div className={privacyDocument && !preview ? "mt-6 border-t pt-5" : undefined}><LegalDocumentBody body={doc.version?.body ?? ""} /></div>
           </div>
           <div className="shrink-0 border-t border-border/60 bg-background px-5 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] sm:px-7">
             {canAccept && (

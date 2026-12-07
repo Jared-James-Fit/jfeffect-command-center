@@ -99,6 +99,8 @@ export function useMyAiConsent() {
     userId,
     row: q.data,
     loaded: q.isSuccess,
+    loadFailed: q.isError,
+    retry: () => void q.refetch(),
     state,
     askable,
     /** This person has to say yes before their data can go to an AI service. */
@@ -442,7 +444,7 @@ export function AiConsentHomeCard() {
 /* ---------- Account → Privacy & data ---------- */
 
 export function AiConsentPanel({ compact = false }: { compact?: boolean } = {}) {
-  const { row, loaded, state, set } = useMyAiConsent();
+  const { row, loaded, loadFailed, retry, state, set } = useMyAiConsent();
   const [busy, setBusy] = useState<boolean | null>(null);
   const choose = async (granted: boolean) => {
     if (busy !== null) return;
@@ -467,8 +469,8 @@ export function AiConsentPanel({ compact = false }: { compact?: boolean } = {}) 
   return (
     <div className="space-y-3" id="ai-processing" data-ai-consent-panel={state}>
       {!compact && <div className="text-[15px] font-medium">App features &amp; data permissions</div>}
-      {loaded && <p className="text-sm text-foreground">{status}</p>}
       <AiConsentDetails />
+      {loaded ? <p className="text-sm text-foreground">{status}</p> : loadFailed ? <Button variant="outline" size="sm" onClick={retry}>Couldn’t load your choice · Retry</Button> : <p className="text-xs text-muted-foreground">Checking your saved choice…</p>}
       <div className="flex flex-wrap gap-2">
         {state !== "granted" && (
           <Button variant="outline" className="h-10" disabled={!loaded || busy !== null} onClick={() => void choose(true)} data-ai-consent-allow>

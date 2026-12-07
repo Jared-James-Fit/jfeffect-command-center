@@ -369,6 +369,7 @@ export async function saveRule(c: Caller, input: RuleInput): Promise<Requirement
       const problem = audienceProblem(audiences, excludes);
       if (problem) throw new Error(problem);
       const questions = rule.formId ? await formQuestionIds(db, rule.formId) : new Set<string>();
+      if (rule.source === "native_form" && rule.formId && (input.enforcement ?? rule.enforcement) === "gate") await assertOneTimeEntryForm(db, rule.formId);
       Object.assign(patch, {
         audiences,
         excludes,
@@ -408,6 +409,7 @@ export async function saveRule(c: Caller, input: RuleInput): Promise<Requirement
     const { data: form, error } = await db.from("nf_forms").select("id,archived").eq("id", input.formId).maybeSingle();
     if (error) throw new Error(error.message);
     if (!form || form.archived) throw new Error("That form isn't available.");
+    if (input.enforcement === "gate") await assertOneTimeEntryForm(db, input.formId);
     const { data: other } = await db.from("requirement_rules").select("id").eq("form_id", form.id).limit(1);
     if (other?.length) throw new Error("A requirement already asks for this form: change that one.");
     questions = await formQuestionIds(db, form.id);
@@ -439,6 +441,14 @@ export async function saveRule(c: Caller, input: RuleInput): Promise<Requirement
     .single();
   if (error) throw new Error(error.message);
   return ruleFromRow(row);
+}
+
+/** Only real, one-time native forms can be configured as account entry requirements. */
+async function assertOneTimeEntryForm(db: any, formId: string) {
+  const { data, error } = await db.from("nf_forms").select("kind,recurrence,archived").eq("id", formId).maybeSingle();
+  if (error || !data || data.archived || data.kind !== "native" || data.recurrence !== "none") {
+    throw new Error("Only a one-time native form can be required to enter the app. Use a reminder for recurring forms or external links.");
+  }
 }
 
 /** Only a deliberate gate setting blocks an account; ordinary forms stay reminders. */
