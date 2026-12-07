@@ -1094,12 +1094,12 @@ export function GroupMessageThread({
                             <button
                               key={popping ? `${emoji}:${popN}` : emoji}
                               type="button"
+                              aria-pressed={minePicked}
                               disabled={!canReact}
                               onClick={(e) => { e.stopPropagation(); void onToggleReaction(m.id, emoji); }}
                               className={cn(
-                                "inline-flex items-center gap-0.5 rounded-full border bg-background px-1.5 py-0.5 text-[13px] leading-none shadow-sm transition",
+                                "inline-flex items-center gap-0.5 rounded-full border border-transparent bg-background px-1.5 py-0.5 text-[13px] leading-none shadow-sm transition hover:bg-secondary",
                                 popping ? "animate-like-pop" : "animate-reaction-pop",
-                                minePicked ? "border-primary bg-primary/10" : "border-border hover:bg-secondary",
                               )}
                             >
                               <span>{emoji}</span>
