@@ -1,3 +1,5 @@
+import { AccountProfileSettings } from "@/components/account-profile-settings";
+import { STAFF_IDENTITY_REFRESH_MS } from "@/lib/staff-identity";
 import { AddTeamAccountDialog } from "@/components/account/add-team-account-dialog";
 import { AccountOnboarding } from "@/components/account/account-onboarding";
 import { useNavigate } from "@tanstack/react-router";
@@ -107,7 +109,7 @@ export function StaffPage({ embedded = false, staffDraft, openAddCoach, onAddCoa
   const canManage = role === "admin" && !viewOnly;
   const list = useServerFn(listTeam);
   const qc = useQueryClient();
-  const team = useQuery({ queryKey: TEAM_KEY, queryFn: () => list() });
+  const team = useQuery({ queryKey: TEAM_KEY, queryFn: () => list(), refetchInterval: STAFF_IDENTITY_REFRESH_MS, refetchIntervalInBackground: false, refetchOnWindowFocus: true });
   const [adding, setAdding] = useState<"coach" | "staff" | null>(null);
   const [draftId, setDraftId] = useState(staffDraft);
   useEffect(() => { setDraftId(staffDraft); }, [staffDraft]);
@@ -242,10 +244,11 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const qc = useQueryClient();
   const list = useServerFn(listTeam);
   const read = useServerFn(getTeamAccountDetails);
-  const team = useQuery({ queryKey: TEAM_KEY, queryFn: () => list() });
+  const team = useQuery({ queryKey: TEAM_KEY, queryFn: () => list(), refetchInterval: STAFF_IDENTITY_REFRESH_MS, refetchIntervalInBackground: false, refetchOnWindowFocus: true });
   const details = useQuery({ queryKey: ["team-account-details", userId], queryFn: () => read({ data: { userId } }), retry: false });
   const [chosenTab, setTab] = useState<string | null>(null);
   const { role, viewOnly } = useAuth();
+  const navigate = useNavigate();
   const coaches = useTeamCoaches(role === "admin" && !viewOnly);
   const member = team.data?.members.find(item => item.user_id === userId);
   const coach = role === "admin" && !viewOnly ? coaches.data?.find(item => item.user_id === userId && !item.archived) : undefined;
@@ -262,7 +265,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   // Team agreements and engagement are the admin's to see and set (never the view-only login's); the owner signs nothing to himself.
   const showAgreements = role === "admin" && !viewOnly && !m.owner;
   const tabs: [string, string][] = [["summary", "Summary"], ["account", "Account details"], ["access", "Roles & access"], ...(showAgreements ? [["agreements", "Agreements"] as [string, string]] : [])];
-  const fields = [["Team login", m.email || "Not recorded"], ["Name", m.name || "Not recorded"], ["Phone", d.phone || "Not recorded"], ["Created", fmt(d.createdAt)], ["Last sign-in", fmt(d.lastSignInAt)], ["Email verification", d.emailConfirmed ? "Confirmed" : "Not confirmed"], ["Two-step sign-in", d.twoStepEnrolled == null ? "Check status" : d.twoStepEnrolled ? "Configured" : "Not configured"]];
+  const fields = [["Team login", m.email || "Not recorded"], ["Created", fmt(d.createdAt)], ["Last sign-in", fmt(d.lastSignInAt)], ["Email verification", d.emailConfirmed ? "Confirmed" : "Not confirmed"], ["Two-step sign-in", d.twoStepEnrolled == null ? "Check status" : d.twoStepEnrolled ? "Configured" : "Not configured"]];
   return <>
     <WorkspaceIdentityHeader identity={{ avatarUrl: m.avatar_url, name: m.name || m.email || "Team member", badges: [...m.roles.map(r => ({ label: m.owner && r === "admin" ? "Owner" : staffRoleLabel(r) })), ...(d.testAccount ? [{ label: "Test login" }] : [])], meta: d.testAccount ? [] : [m.email] }} onClose={onClose} />
     <div className={cn(WORKSPACE_CONTAINER_CLASS, "px-3 py-3 md:px-6 md:py-4")}>
@@ -274,6 +277,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
           </nav>
         </div>
         <TabsContent value="summary" className="space-y-4">
+          {role === "admin" && !viewOnly && coach?.status === "Active" && <Card className="flex flex-wrap items-center justify-between gap-2 p-4"><div className="min-w-0"><p className="text-sm font-semibold">Coaching roster</p><p className="text-xs text-muted-foreground">Open their assigned clients using your admin access.</p></div><Button size="sm" variant="outline" onClick={() => { onClose(); void navigate({ to: "/admin/clients", search: { coachId: coach.id } as any }); }}><Eye className="mr-2 h-4 w-4" />View roster</Button></Card>}
           <Card className="space-y-3 p-4">
             <div><h3 className="text-sm font-semibold">Account setup <span className="font-normal text-muted-foreground">{completed}/{steps.length}</span></h3><p className="text-xs text-muted-foreground">Saved staff account requirements.</p></div>
             <ul className="divide-y divide-border">{steps.map(step => <li key={step.label}><button type="button" onClick={() => setTab(step.tab)} className="flex min-h-10 w-full items-center justify-between gap-3 py-2 text-left text-sm"><span className={cn(step.state === "Completed" && "line-through text-muted-foreground")}>{step.label}</span><span className={cn("shrink-0 text-xs",step.state === "Completed" ? "text-emerald-500" : "text-muted-foreground")}>{step.state === "Completed" ? "✓ Completed" : step.state + " ›"}</span></button></li>)}</ul>
@@ -286,7 +290,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
         </TabsContent>
         <TabsContent value="account" className="space-y-4">
           {role === "admin" && !viewOnly && d.testAccount && <AccountOnboarding {...d.testAccount} onChanged={refresh} />}
-          {role === "admin" && !viewOnly && <TeamProfilePhoto kind="member" id={m.user_id} name={m.name || m.email || "Team member"} src={m.avatar_url} onChanged={refresh} />}
+          {role === "admin" && !viewOnly && <AccountProfileSettings title="Profile details" targetUserId={m.user_id} onChanged={refresh} />}
           <Card className="p-4"><h3 className="mb-3 text-sm font-semibold">Staff account information</h3><dl className="grid gap-4 text-sm sm:grid-cols-2">{fields.map(([label,value]) => <div key={label} className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>)}</dl></Card>
           <Card className="space-y-3 p-4"><h3 className="text-sm font-semibold">Linked client account</h3><ClientAccountLine m={m} onChanged={refresh} />{m.client && <Button asChild variant="outline" size="sm"><ClientNameLink clientId={m.client.id}>Open client</ClientNameLink></Button>}</Card>
         </TabsContent>

@@ -1,266 +1,284 @@
-import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { editCoachPovProfileFn } from "@/lib/pov/coach-pov-session.functions";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ActionButton } from "@/components/action-button";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { UserAvatar } from "@/components/user-avatar";
 import { ProfilePictureCapture } from "@/components/profile-picture-capture";
-import { Camera, Trash2, X, Phone as PhoneIcon, AlertTriangle } from "lucide-react";
-import { useAutosave } from "@/hooks/use-autosave";
-import { SavedIndicator } from "@/components/saved-indicator";
-import { editCoachPovProfileFn } from "@/lib/pov/coach-pov-session.functions";
+import { Camera, Trash2, X, Phone as PhoneIcon, AlertTriangle, Check, Loader2 } from "lucide-react";
+import { getStaffIdentity, saveStaffIdentity } from "@/lib/staff-identity.functions";
+import { identityTextPatch, STAFF_IDENTITY_REFRESH_MS, type StaffIdentity, type IdentityText, type StaffIdentityPatch } from "@/lib/staff-identity";
+import { refreshStaffIdentity } from "@/lib/staff-identity-cache";
 
-/**
- * Self-serve profile card for admin and coach accounts.
- * - Lets the signed-in user upload / replace / remove their profile picture.
- * - Lets them update their display name (and the coaches row if they're a coach).
- * - Mirrors the picture into `coaches.profile_picture_url` when the user has a coach row,
- *   so it shows in the rest of the app.
- */
-export function AccountProfileSettings({
-  title = "Your Profile",
-  roleLabel,
-}: {
-  title?: string;
-  roleLabel?: string;
-}) {
-  const { user, coachPov } = useAuth();
-  const canEditProfile=!coachPov || (coachPov.mode==="edit" && Date.parse(coachPov.editUntil??"")>Date.now());
-  const [path, setPath] = useState<string | null>(null);
-  const [fullName, setFullName] = useState("");
-  const [originalName, setOriginalName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [originalPhone, setOriginalPhone] = useState("");
-  const [coachId, setCoachId] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [removing, setRemoving] = useState(false);
+type Props = { title?: string; roleLabel?: string; targetUserId?: string; onChanged?: () => void };
+type Draft = Partial<IdentityText>;
 
-  const refresh = async () => {
-    if (!user) return;
-    const [{ data: profile }, { data: coach }] = await Promise.all([
-      supabase.from("profiles").select("full_name, phone").eq("id", user.id).maybeSingle(),
-      supabase.from("coaches").select("id, profile_picture_url, full_name, phone").eq("user_id", user.id).maybeSingle(),
-    ]);
-    const pic = coach?.profile_picture_url ?? null;
-    const name = coach?.full_name || profile?.full_name || user.email || "";
-    const ph = (coach?.phone ?? (profile as any)?.phone ?? "") as string;
-    setPath(pic);
-    setFullName(name);
-    setOriginalName(name);
-    setPhone(ph);
-    setOriginalPhone(ph);
-    setCoachId(coach?.id ?? null);
-  };
+/** The same editor serves staff and the admin's team profile. It never
+ * changes the signed-in account or its legal credentials. */
+export function AccountProfileSettings(props: Props) {
+  const { coachPov } = useAuth();
+  // The genuine staff editor must never receive an impersonated identity.
+  return coachPov ? <CoachPovProfileSettings key={coachPov.id} title={props.title} roleLabel={props.roleLabel} /> : <StaffAccountProfileSettings {...props} />;
+}
 
+function StaffAccountProfileSettings({ title = "Your Profile", roleLabel, targetUserId, onChanged }: Props) {
+  const { user, preview, role, viewOnly } = useAuth();
+  const target = targetUserId ?? user?.id;
+  const load = useServerFn(getStaffIdentity);
+  const allowed = !!user && !!target && !preview && (!targetUserId || target === user.id || (role === "admin" && !viewOnly));
+  const query = useQuery({
+    queryKey: ["staff-identity", user?.id, target],
+    enabled: allowed,
+    queryFn: () => load({ data: { targetUserId: target! } }),
+    refetchInterval: STAFF_IDENTITY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: 5000,
+  });
+  if (!allowed) return null;
+  if (query.isError && !query.data) return <Card className="space-y-3 p-4"><h3 className="font-semibold">{title}</h3><p className="text-sm text-destructive">{query.error instanceof Error ? query.error.message : "Couldn't load profile."}</p><Button variant="outline" onClick={() => void query.refetch()}>Try again</Button></Card>;
+  if (!query.data) return <Card className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading profile…</Card>;
+  return <StaffProfileEditor key={target} identity={query.data} actorId={user!.id} title={title} roleLabel={roleLabel} onChanged={onChanged} />;
+}
+
+function StaffProfileEditor({ identity, actorId, title, roleLabel, onChanged }: { identity: StaffIdentity; actorId: string; title: string; roleLabel?: string; onChanged?: () => void }) {
+  const qc = useQueryClient();
+  const save = useServerFn(saveStaffIdentity);
+  const [confirmed, setConfirmed] = useState(identity);
+  const [draft, setDraft] = useState<Draft>({});
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [editingPhoto, setEditingPhoto] = useState(false);
+  const [lastSaved, setLastSaved] = useState(false);
+  const inflight = useRef(false);
+  const confirmedRef = useRef(confirmed);
+  const draftRef = useRef(draft);
+  const photoEditorRef = useRef(false);
+
+  // Refresh the saved baseline, without overwriting unsaved input.
   useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
-
-  const persistPicture = async (storagePath: string | null) => {
-    if (!user) return;
-    // Always save to profiles for app-wide use
-    await supabase
-      .from("profiles")
-      .update({ avatar_url: storagePath })
-      .eq("id", user.id);
-    // Mirror to coaches row when the user has one
-    if (coachId) {
-      await supabase
-        .from("coaches")
-        .update({ profile_picture_url: storagePath })
-        .eq("id", coachId);
+    if (inflight.current) return;
+    confirmedRef.current = identity;
+    setConfirmed(identity);
+    if (!identity.needsSync && (draftRef.current.name ?? identity.name).trim() === identity.name.trim() && (draftRef.current.phone ?? identity.phone).trim() === identity.phone.trim()) {
+      draftRef.current = {};
+      setDraft({});
+      setFailure(null);
     }
-    setPath(storagePath);
-  };
+  }, [identity]);
+  const form = useMemo(() => ({ name: draft.name ?? confirmed.name, phone: draft.phone ?? confirmed.phone }), [draft, confirmed.name, confirmed.phone]);
+  const pending = form.name.trim() !== confirmed.name.trim() || form.phone.trim() !== confirmed.phone.trim();
+  let validation: string | null = null;
+  try { identityTextPatch(confirmed, form); } catch (e) { validation = e instanceof Error ? e.message : "Check your profile details."; }
 
-  const onUploaded = async (storagePath: string) => {
-    await persistPicture(storagePath);
-    setEditing(false);
-    toast.success("Profile picture updated");
-  };
+  function change(key: keyof IdentityText, value: string) {
+    const next = { ...draftRef.current, [key]: value };
+    if (!inflight.current && value.trim() === confirmedRef.current[key].trim()) delete next[key];
+    draftRef.current = next;
+    setDraft(next);
+    setFailure(null);
+    setLastSaved(false);
+  }
 
-  const onRemove = async () => {
-    if (!path) return;
-    if (!confirm("Remove your profile picture? Initials will be shown instead.")) return;
-    setRemoving(true);
+  function acceptSaved(saved: StaffIdentity, snapshot?: Draft) {
+    confirmedRef.current = saved;
+    setConfirmed(saved);
+    if (snapshot) {
+      const next = { ...draftRef.current };
+      for (const key of ["name", "phone"] as const) {
+        if (next[key] === snapshot[key]) delete next[key];
+      }
+      draftRef.current = next;
+      setDraft(next);
+    }
+    qc.setQueryData(["staff-identity", actorId, saved.userId], saved);
+    refreshStaffIdentity(qc, saved);
+    onChanged?.();
+    setLastSaved(true);
+  }
+
+  async function persist(manual = false) {
+    if (inflight.current || photoEditorRef.current) return;
+    const base = confirmedRef.current;
+    const snapshot = { ...draftRef.current };
+    const next = { name: snapshot.name ?? base.name, phone: snapshot.phone ?? base.phone };
+    let patch: StaffIdentityPatch;
     try {
-      await persistPicture(null);
-      // Best-effort cleanup of the storage object (RLS allows owner delete).
-      await supabase.storage.from("avatars").remove([path]).catch(() => {});
-      toast.success("Profile picture removed");
-    } catch (e: any) {
-      toast.error(e?.message ?? "Could not remove picture");
-    } finally {
-      setRemoving(false);
+      patch = identityTextPatch(base, next);
+      if (manual && base.needsSync && !Object.keys(patch).length) {
+        patch = { ...(next.name.trim() ? { name: next.name.trim() } : {}), phone: next.phone };
+      }
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "Check your profile details.");
+      return;
     }
+    if (!Object.keys(patch).length) return;
+    inflight.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      const saved = await save({ data: { targetUserId: base.userId, ...patch } });
+      acceptSaved(saved, snapshot);
+      if (manual) toast.success("Profile updated");
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "Profile couldn't be saved. Try again.");
+      setLastSaved(false);
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+  // Never adopt a first dirty edit as the baseline. Serialize requests, so
+  // a slower save cannot overwrite newer typing within this editor.
+  useEffect(() => {
+    if (!pending || validation || busy || failure || editingPhoto) return;
+    const timer = window.setTimeout(() => void persist(), 650);
+    return () => window.clearTimeout(timer);
+    // persist reads the current refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.name, form.phone, pending, validation, busy, failure, editingPhoto]);
+
+  async function persistPicture(path: string | null) {
+    if (inflight.current) throw new Error("Finish saving the current changes first.");
+    inflight.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      const saved = await save({ data: { targetUserId: confirmedRef.current.userId, avatar: path } });
+      acceptSaved(saved);
+      setEditingPhoto(false);
+      photoEditorRef.current = false;
+      toast.success(path ? "Profile picture updated" : "Profile picture removed");
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "Could not save picture.");
+      throw error;
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+  const path = confirmed.avatar;
+  const onRemove = async () => {
+    if (!path || !confirm("Remove this profile picture? Initials will be shown instead.")) return;
+    try { await persistPicture(null); }
+    catch (error) { toast.error(error instanceof Error ? error.message : "Could not remove picture"); }
+  };
+  const openPhoto = () => {
+    photoEditorRef.current = true;
+    setEditingPhoto(true);
+    setFailure(null);
+  };
+  const closePhoto = () => {
+    photoEditorRef.current = false;
+    setEditingPhoto(false);
+    setFailure(null);
   };
 
-  const { state: nameSaveState } = useAutosave({
-    key: user ? `acct-name-${user.id}` : null,
-    value: fullName,
-    enabled: !!user && canEditProfile && fullName.trim().length > 0 && fullName.trim() !== originalName.trim(),
-    onSave: async (next) => {
-      if (!user) return;
-      const trimmed = next.trim();
-      if (!trimmed) return;
-      if(coachPov){
-        if(!canEditProfile)throw Error("Switch on Edit in the coach POV banner first.");
-        await editCoachPovProfileFn({data:{sessionId:coachPov.id,field:"full_name",value:trimmed}});
-        setOriginalName(trimmed);
-        return;
-      }
-      // a failed write must show as failed (and retry), never as saved
-      const { error } = await supabase.from("profiles").update({ full_name: trimmed }).eq("id", user.id);
-      if (error) throw error;
-      if (coachId) {
-        const { error: coachError } = await supabase.from("coaches").update({ full_name: trimmed }).eq("id", coachId);
-        if (coachError) throw coachError;
-      }
-      setOriginalName(trimmed);
+  return <Card className="border-border bg-card p-4 sm:p-6 space-y-5" data-staff-profile-editor>
+    <div><h3 className="text-sm font-semibold">{title}</h3>{roleLabel && <div className="mt-1 text-xs text-primary font-semibold">{roleLabel}</div>}</div>
+    {!editingPhoto ? <div className="flex items-center gap-4">
+      <UserAvatar src={path} name={form.name} size={64} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-base font-bold">{form.name || confirmed.name}</div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={busy} onClick={openPhoto}><Camera className="mr-2 h-3.5 w-3.5" />{path ? "Replace photo" : "Upload photo"}</Button>
+          {path && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onRemove()} className="text-destructive hover:text-destructive"><Trash2 className="mr-2 h-3.5 w-3.5" />Remove</Button>}
+        </div>
+      </div>
+    </div> : <div className="space-y-3 rounded-lg border border-border bg-secondary/30 p-4">
+      <div className="flex items-center justify-between"><div className="text-sm font-semibold">Update profile picture</div><Button size="sm" variant="ghost" disabled={busy} onClick={closePhoto} aria-label="Close photo editor"><X className="h-4 w-4" /></Button></div>
+      <ProfilePictureCapture userId={confirmed.userId} currentUrl={path} onUploaded={persistPicture} allowFileUpload mode="admin" hidePreviewThumbnail />
+    </div>}
+    <form className="space-y-4" onSubmit={e => { e.preventDefault(); void persist(true); }}>
+      <div className="space-y-2">
+        <Label htmlFor={`acct-name-${confirmed.userId}`}>Display name</Label>
+        <Input id={`acct-name-${confirmed.userId}`} value={form.name} maxLength={150} onChange={e => change("name", e.target.value)} onBlur={() => { if (!validation && pending && !failure) void persist(); }} placeholder="Your name" />
+        <p className="text-xs text-muted-foreground">Shown in the team, messages and coaching areas.</p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`acct-phone-${confirmed.userId}`} className="flex items-center gap-1.5"><PhoneIcon className="h-3.5 w-3.5" /> Phone number</Label>
+        <Input id={`acct-phone-${confirmed.userId}`} type="tel" inputMode="tel" maxLength={40} value={form.phone} onChange={e => change("phone", e.target.value)} onBlur={() => { if (!validation && pending && !failure) void persist(); }} placeholder="+1 204 555 0123" />
+        <p className="text-xs text-muted-foreground">{form.phone.trim() ? "Synced with the coaching contact number." : "Add a contact number if clients need to call this coach."}</p>
+      </div>
+      {(failure || validation) && <div role="alert" className="flex gap-2 rounded-md border border-destructive/30 p-2 text-xs text-destructive"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{validation || failure}</span></div>}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+        <div role="status" aria-live="polite" className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          {busy ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving…</> : failure ? "Not saved · retry" : pending ? "Unsaved changes" : confirmed.needsSync ? "Profile records need syncing" : <><Check className="h-3.5 w-3.5 text-emerald-500" /> {lastSaved ? "Saved and synced" : "Up to date"}</>}
+        </div>
+        <Button type="submit" disabled={busy || editingPhoto || !!validation || (!pending && !confirmed.needsSync)} className="shrink-0">{busy ? "Saving…" : failure && pending ? "Retry save" : "Save changes"}</Button>
+      </div>
+    </form>
+  </Card>;
+}
+
+/** Coach POV uses its isolated read transport and reviewed, audited writes only. */
+function CoachPovProfileSettings({title = "Your Profile", roleLabel}: Pick<Props, "title" | "roleLabel">) {
+  const { user, coachPov } = useAuth();
+  const query = useQuery({
+    queryKey: ["coach-pov-profile", coachPov?.id, user?.id],
+    enabled: !!coachPov && !!user,
+    queryFn: async () => {
+      const [p,c] = await Promise.all([
+        supabase.from("profiles").select("full_name, phone, avatar_url").eq("id",user!.id).single(),
+        supabase.from("coaches").select("full_name, phone, profile_picture_url").eq("id",coachPov!.coachId).eq("user_id",user!.id).single(),
+      ]);
+      if(p.error || c.error || !p.data || !c.data) throw new Error(p.error?.message || c.error?.message || "Coach profile unavailable.");
+      return {name:p.data.full_name || c.data.full_name || coachPov!.name,phone:c.data.phone ?? p.data.phone ?? "",avatar:p.data.avatar_url ?? c.data.profile_picture_url ?? null};
     },
   });
-
-  const phoneValid = (v: string) => /^\+?[1-9]\d{7,14}$/.test(v.replace(/[\s\-()]/g, ""));
-  const { state: phoneSaveState } = useAutosave({
-    key: user ? `acct-phone-${user.id}` : null,
-    value: phone,
-    enabled: !!user && canEditProfile && phone.trim() !== originalPhone.trim() && phoneValid(phone.trim()),
-    onSave: async (next) => {
-      if (!user) return;
-      const trimmed = next.trim();
-      if(coachPov){
-        if(!canEditProfile)throw Error("Switch on Edit in the coach POV banner first.");
-        await editCoachPovProfileFn({data:{sessionId:coachPov.id,field:"phone",value:trimmed}});
-        setOriginalPhone(trimmed);
-        return;
+  if(query.isError && !query.data) return <Card className="space-y-3 p-4"><h3 className="font-semibold">{title}</h3><p className="text-sm text-destructive">{query.error.message}</p><Button variant="outline" onClick={()=>void query.refetch()}>Try again</Button></Card>;
+  if(!query.data || !coachPov) return <Card className="p-4 text-sm text-muted-foreground">Loading coach profile…</Card>;
+  return <CoachPovProfileEditor key={coachPov.id} identity={query.data} title={title} roleLabel={roleLabel} />;
+}
+function CoachPovProfileEditor({identity,title,roleLabel}:{identity:IdentityText & {avatar:string|null};title:string;roleLabel?:string}) {
+  const {coachPov} = useAuth();
+  const qc = useQueryClient();
+  const save = useServerFn(editCoachPovProfileFn);
+  const [baseline,setBaseline] = useState<IdentityText>(identity);
+  const [name,setName] = useState(identity.name);
+  const [phone,setPhone] = useState(identity.phone);
+  const [busy,setBusy] = useState(false);
+  const [failure,setFailure] = useState<string|null>(null);
+  const canEditProfile = !!coachPov && coachPov.mode === "edit" && Date.parse(coachPov.editUntil ?? "") > Date.now();
+  const dirtyName = name.trim() !== baseline.name.trim();
+  const dirtyPhone = phone.trim() !== baseline.phone.trim();
+  const valid = (!dirtyName || (name.trim().length > 0 && name.trim().length <= 120)) && (!dirtyPhone || /^\+?[1-9]\d{7,14}$/.test(phone.trim().replace(/[\s\-()]/g,"")));
+  const persist = async () => {
+    if(!coachPov || !canEditProfile || busy || !valid || (!dirtyName && !dirtyPhone)) return;
+    setBusy(true);setFailure(null);
+    try {
+      if(dirtyName) {
+        await save({data:{sessionId:coachPov.id,field:"full_name",value:name.trim()}});
+        setBaseline(previous=>({...previous,name:name.trim()}));
       }
-      const { error } = await supabase.from("profiles").update({ phone: trimmed } as any).eq("id", user.id);
-      if (error) throw error;
-      if (coachId) {
-        const { error: coachError } = await supabase.from("coaches").update({ phone: trimmed } as any).eq("id", coachId);
-        if (coachError) throw coachError;
-      } else {
-        // Create a coach row so call routing works (only if user is a coach/admin viewing this card)
-        try {
-          await supabase.from("coaches").insert({
-            user_id: user.id,
-            email: (user.email ?? "").toLowerCase(),
-            full_name: fullName || user.email || "Coach",
-            phone: trimmed,
-            status: "Active",
-          } as any);
-          const { data } = await supabase.from("coaches").select("id").eq("user_id", user.id).maybeSingle();
-          if (data?.id) setCoachId(data.id);
-        } catch { /* non-coach users — profile phone is enough */ }
+      if(dirtyPhone) {
+        await save({data:{sessionId:coachPov.id,field:"phone",value:phone.trim()}});
+        setBaseline(previous=>({...previous,phone:phone.trim()}));
       }
-      setOriginalPhone(trimmed);
-    },
-  });
-
-  if (!user) return null;
-
-  return (
-    <Card className="border-border bg-card p-6 space-y-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className="text-xs uppercase tracking-widest text-muted-foreground">{title}</h3>
-          {roleLabel && <div className="mt-1 text-xs text-primary font-semibold">{roleLabel}</div>}
-        </div>
-      </div>
-
-      {coachPov && <p className="text-xs text-muted-foreground">Profile name and phone can be edited using the POV banner. Account credentials and photo uploads remain protected.</p>}
-
-      {!editing ? (
-        <div className="flex items-center gap-4">
-          <UserAvatar src={path} name={fullName} size={72} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-base font-bold">{fullName || user.email}</div>
-            <div className="truncate text-xs text-muted-foreground">{user.email}</div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <ActionButton size="sm" variant="outline" disabled={!!coachPov} onClick={() => setEditing(true)}>
-                <Camera className="mr-2 h-3.5 w-3.5" />
-                {path ? "Replace photo" : "Upload photo"}
-              </ActionButton>
-              {path && (
-                <ActionButton size="sm" variant="ghost" disabled={!!coachPov} onClick={onRemove} jobLabel="Removing profile picture" className="text-destructive hover:text-destructive">
-                  <Trash2 className="mr-2 h-3.5 w-3.5" />
-                  Remove
-                </ActionButton>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-3 rounded-lg border border-border bg-secondary/30 p-4">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-semibold">Update profile picture</div>
-            <ActionButton size="sm" variant="ghost" onClick={() => setEditing(false)}>
-              <X className="h-4 w-4" />
-            </ActionButton>
-          </div>
-          <ProfilePictureCapture
-            userId={user.id}
-            currentUrl={path}
-            onUploaded={onUploaded}
-            allowFileUpload
-            mode="admin"
-            hidePreviewThumbnail
-          />
-        </div>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <Label htmlFor="acct-name">Display name</Label>
-          <SavedIndicator state={nameSaveState} />
-        </div>
-        <Input
-          id="acct-name"
-          readOnly={!canEditProfile}
-          value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
-          placeholder="Your name"
-        />
-        <p className="text-[11px] text-muted-foreground">
-          Saves automatically. Shown in messages, feedback, reviews and account areas.
-        </p>
-      </div>
-
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <Label htmlFor="acct-phone" className="flex items-center gap-1.5">
-            <PhoneIcon className="h-3.5 w-3.5" />
-            Phone number <span className="text-destructive">*</span>
-          </Label>
-          <SavedIndicator state={phoneSaveState} />
-        </div>
-        <Input
-          id="acct-phone"
-          readOnly={!canEditProfile}
-          type="tel"
-          inputMode="tel"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          placeholder="+12042907443"
-          aria-invalid={!phone.trim() || !phoneValid(phone.trim())}
-        />
-        {!phone.trim() ? (
-          <div className="flex items-start gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive">
-            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-            <span>Required. Clients tap "Call coach" and this is the number they reach.</span>
-          </div>
-        ) : !phoneValid(phone.trim()) ? (
-          <p className="text-[11px] text-destructive">Use E.164 format, e.g. +12042907443</p>
-        ) : (
-          <p className="text-[11px] text-muted-foreground">
-            Saves automatically. Synced to your coach profile and Call Access.
-          </p>
-        )}
-      </div>
-    </Card>
-  );
+      toast.success("Coach profile updated");
+    } catch(e) {setFailure(e instanceof Error?e.message:"Could not save changes.");}
+    finally {
+      void qc.invalidateQueries({queryKey:["coach-pov-profile",coachPov.id]});
+      void qc.invalidateQueries({queryKey:["app-shell-me"]});
+      setBusy(false);
+    }
+  };
+  return <Card className="space-y-4 p-4 sm:p-6">
+    <div><h3 className="font-semibold">{title}</h3>{roleLabel && <p className="text-xs text-primary">{roleLabel}</p>}</div>
+    <div className="flex items-center gap-3"><UserAvatar src={identity.avatar} name={name} size={64}/><p className="font-semibold">{name}</p></div>
+    <p className="text-xs text-muted-foreground">Turn on Edit in the POV banner to update the name and phone. Photos and account credentials remain protected.</p>
+    <form className="space-y-3" onSubmit={e=>{e.preventDefault();void persist();}}>
+      <div className="space-y-1"><Label htmlFor="coach-pov-name">Display name</Label><Input id="coach-pov-name" readOnly={!canEditProfile} disabled={busy} value={name} maxLength={120} onChange={e=>setName(e.target.value)}/></div>
+      <div className="space-y-1"><Label htmlFor="coach-pov-phone">Phone number</Label><Input id="coach-pov-phone" type="tel" readOnly={!canEditProfile} disabled={busy} value={phone} maxLength={40} onChange={e=>setPhone(e.target.value)}/></div>
+      {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
+      {!valid && <p className="text-xs text-destructive">Enter a valid display name and phone number.</p>}
+      <Button type="submit" disabled={!canEditProfile || busy || !valid || (!dirtyName && !dirtyPhone)}>{busy?"Saving…":"Save changes"}</Button>
+    </form>
+  </Card>;
 }
