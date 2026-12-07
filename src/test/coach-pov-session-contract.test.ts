@@ -32,4 +32,11 @@ describe("coach POV delegation contract", () => {
     const journal = JSON.parse(read("drizzle/migrations/meta/_journal.json"));
     expect(journal.entries.some((row: { tag: string }) => row.tag === "0034_coach_pov_session_grants")).toBe(true);
   });
+  it("fails closed and identifies the exact opening stage instead of hiding all errors", () => {
+    expect(fn).toContain("probe.failure.toUpperCase()");
+    expect(fn).toContain('failure = "IDENTITY"');
+    expect(fn).toContain("identity?.coachUserId !== target.coachUserId");
+    expect(fn).toContain('rpc("coach_pov_end", { _session: parsed.data.id })');
+    expect(fn).toContain("throw openFailure(failure)");
+  });
 });

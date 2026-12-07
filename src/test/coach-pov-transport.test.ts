@@ -34,4 +34,36 @@ describe("coach POV read transport",()=>{
   const result=await scopedCoachRead("Bearer admin",id,{path:"/rest/v1/clients",method:"POST",headers:{},body:"{}"},send);
   expect(result.status).toBe(403);expect(send).not.toHaveBeenCalled();
  });
+ it("works on Workers that reject redirect:error before any network request",async()=>{
+  const send=vi.fn(async (_url:RequestInfo|URL, init?:RequestInit)=>{
+   if(init?.redirect==="error")throw new TypeError("redirect:error is not supported");
+   expect(init?.redirect).toBe("manual");
+   expect(init?.cache).toBe("no-store");
+   expect(new Headers(init?.headers).get("cache-control")).toBe("private, no-store, no-cache");
+   return new Response(JSON.stringify({coachUserId:"fixture-coach",sessionId:id}),{headers:{[COACH_POV_PROOF]:id}});
+  });
+  const result=await scopedCoachRead("Bearer admin",id,{path:"/rest/v1/rpc/coach_pov_read_identity",method:"GET",headers:{}},send as typeof fetch);
+  expect(result.status).toBe(200);
+  expect(JSON.parse(result.body!)).toEqual({coachUserId:"fixture-coach",sessionId:id});
+  expect(send).toHaveBeenCalledTimes(1);
+ });
+ it("never follows a redirect or accepts a response with even a valid proof on a redirect",async()=>{
+  const send=vi.fn(async()=>new Response("private-data",{status:302,headers:{location:"https://example.invalid/",[COACH_POV_PROOF]:id}}));
+  const result=await scopedCoachRead("Bearer admin",id,{path:"/rest/v1/clients",method:"GET",headers:{}},send);
+  expect(result.failure).toBe("redirect");expect(result.upstreamStatus).toBe(302);
+  expect(result.body).not.toContain("private-data");
+  expect(send).toHaveBeenCalledTimes(1);
+ });
+ it("distinguishes safe diagnostics without returning upstream errors or unscoped data",async()=>{
+  const req={path:"/rest/v1/rpc/coach_pov_read_identity",method:"GET" as const,headers:{}};
+  const network=await scopedCoachRead("Bearer admin",id,req,vi.fn(async()=>{throw Error("secret bearer or URL");}));
+  const upstream=await scopedCoachRead("Bearer admin",id,req,vi.fn(async()=>new Response("private-error",{status:401})));
+  const missing=await scopedCoachRead("Bearer admin",id,req,vi.fn(async()=>new Response("private-data",{status:200})));
+  expect(network.failure).toBe("network");
+  expect(upstream.failure).toBe("upstream");expect(upstream.upstreamStatus).toBe(401);
+  expect(missing.failure).toBe("scope_proof");expect(missing.upstreamStatus).toBe(200);
+  for(const result of [network,upstream,missing]){
+   expect(result.status).toBe(403);expect(result.body).not.toMatch(/secret|private-data|private-error/);
+  }
+ });
 });
