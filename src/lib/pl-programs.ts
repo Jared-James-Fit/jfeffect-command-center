@@ -1448,7 +1448,7 @@ export async function createTemplate(input: { name: string; template_type: Templ
   const owner_user_id = au.user.id;
   const { data: roles, error: roleError } = await sb.from("user_roles").select("role").eq("user_id", owner_user_id);
   if (roleError) throw roleError;
-  const owner_role = roles?.some(r => r.role === "admin") ? "admin" : "coach";
+  const owner_role = roles?.some((r: { role: string }) => r.role === "admin") ? "admin" : "coach";
   const { data, error } = await sb
     .from("pl_templates")
     .insert({ ...input, owner_user_id, owner_role, visibility: input.visibility ?? "private" })
@@ -1485,7 +1485,7 @@ export async function duplicateTemplate(id: string) {
     .from("pl_templates")
     .insert({
       ...rest,
-      owner_role: roles?.some(r => r.role === "admin") ? "admin" : "coach",
+      owner_role: roles?.some((r: { role: string }) => r.role === "admin") ? "admin" : "coach",
       visibility: "private",
       name: `${tpl.name} (copy)`,
       archived: false,
