@@ -23,7 +23,7 @@ jobs:
       - run: |
           sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
           bun install --frozen-lockfile --ignore-scripts
-      - run: bun run test src/test/competition-handling-ui.test.tsx src/test/competition-handling.test.ts src/test/competition-meet-files.test.ts
+      - run: bun run test src/test/competition-handling-ui.test.tsx src/test/competition-handling.test.ts src/test/competition-meet-files.test.ts src/test/competition-intelligence.test.ts
       - run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
         if: ${{ !cancelled() }}
       - run: bun run build

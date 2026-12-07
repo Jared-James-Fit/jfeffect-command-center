@@ -1,8 +1,7 @@
 /**
  * Competitions across every athlete, on the coach's dashboard and pinned in
- * Messages (Nov 24 2026): what needs the coach first (approvals, unread
- * assessments, interventions, unacknowledged game plans, a strategy call
- * worth booking, a meet in the next two days), then everyone by phase. Hidden
+ * Messages: actual meet prep submissions and gameplan drafts, current serious
+ * concerns, and the dashboard's meet-day shortcuts. Hidden
  * when nobody's preparing for a meet; read with the coach's own login, so a
  * coach only ever sees their own athletes.
  */
@@ -11,7 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, FileDown } from "lucide-react";
-import { getCompetitionOverviewFn, getCompetitionRosterFn } from "@/lib/competition/competition.functions";
+import { getCompetitionOverviewFn } from "@/lib/competition/competition.functions";
 import { competitionOverview, type OverviewItem } from "@/lib/competition/overview";
 import { countdownWords } from "@/lib/competition/milestones";
 import { useDocumentDownload } from "@/lib/documents/documents-queries";
@@ -22,7 +21,6 @@ import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-ro
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { ActionCount, ActionFilters, CoachingActionList, CoachingActionSheet, useActionViews } from "@/components/messages/coaching-action-inbox";
-import { AssessmentSheet } from "./assessment-sheet";
 
 export function useCompetitionOverview(linkedWork = false, enabled = true) {
   const { user } = useAuth();
@@ -39,6 +37,7 @@ export function useCompetitionOverview(linkedWork = false, enabled = true) {
         today: q.data.today,
         competitions: q.data.competitions as any,
         assessments: q.data.assessments as any,
+        roster: q.data.roster,
       })
     : null;
   return { q, view };
@@ -62,20 +61,15 @@ const href = (i: {
           tab: "competition",
           competition: i.competitionId,
           ...(i.assessmentId ? { assessment: i.assessmentId } : {}),
+          ...(i.kind === "prep" ? { section: "preparation" } : i.kind === "gameplan" ? { section: "gameplan" } : {}),
         },
       };
 
 export function CompetitionsCard() {
-  const { view } = useCompetitionOverview();
-  const read = useServerFn(getCompetitionRosterFn);
+  const { q, view } = useCompetitionOverview();
   const downloadDocument = useDocumentDownload();
   const [downloading, setDownloading] = useState<string | null>(null);
-  const roster = useQuery({
-    queryKey: ["competition-roster"],
-    queryFn: () => read(),
-    enabled: !!view?.byPhase.length,
-    staleTime: 60_000,
-  });
+  const roster = { data: q.data?.roster, isLoading: q.isLoading, isError: q.isError, refetch: q.refetch };
   if (!view || !view.byPhase.length) return null;
   const groups = new Map<string, NonNullable<typeof roster.data>>();
   for (const row of roster.data ?? []) {
@@ -133,7 +127,7 @@ export function CompetitionsCard() {
       })}
       {view.items.length ? (
         <details className="mt-2 border-t border-border pt-2 text-sm">
-          <summary className="cursor-pointer text-muted-foreground">Assessment activity</summary>
+          <summary className="cursor-pointer text-muted-foreground">Meet priorities</summary>
           <ul className="divide-y divide-border">
           {view.items.slice(0, 6).map((i, n) => (
             <li key={`${i.kind}:${i.assessmentId ?? i.competitionId}:${n}`}>
@@ -189,6 +183,7 @@ export function CompetitionsInboxRow({ linkedWork = false, onChat }: {
   const items = view?.actions ?? [];
   const top = items[0];
   const concern = selected?.kind === "intervene" ? selected : null;
+  const workflow = selected?.kind === "prep" || selected?.kind === "gameplan" ? selected : null;
   const matchingConcern = concern && items.find((item) => item.id === concern.id);
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -221,8 +216,18 @@ export function CompetitionsInboxRow({ linkedWork = false, onChat }: {
       />
       <CoachingActionSheet open={open} onOpenChange={changeOpen} title="Competitions" count={items.length}
         filter={filter} onFilter={<ActionFilters options={COMPETITION_FILTERS} value={filter} onChange={setFilter} />}
-        onBack={concern ? () => setSelected(null) : undefined}
-        detail={concern && (
+        onBack={concern || workflow ? () => setSelected(null) : undefined}
+        detail={workflow ? (
+          <section className="space-y-3">
+            <h3 className="font-semibold">{workflow.athlete} · {workflow.meet}</h3>
+            <p className="text-sm text-muted-foreground">{workflow.title}</p>
+            {items.some((item) => item.id === workflow.id) ? linkedWork ? (
+              <p className="text-sm">Open the athlete’s competition in your staff account to make this decision.</p>
+            ) : (
+              <Button size="sm" onClick={() => { changeOpen(false); void navigate(href(workflow) as any); }}>{workflow.action}</Button>
+            ) : <p className="text-sm text-muted-foreground">This decision has already been resolved.</p>}
+          </section>
+        ) : concern && (
           <section className="space-y-3" data-competition-concern>
             <h3 className="font-semibold">{concern.athlete} · {concern.meet}</h3>
             <p className="text-sm text-muted-foreground">{countdownWords(concern.daysOut)}</p>
@@ -243,18 +248,17 @@ export function CompetitionsInboxRow({ linkedWork = false, onChat }: {
               const item = items.find((item) => item.id === id);
               if (!item) return;
               if (!item.assessmentId) markViewed(`${item.id}:${item.title}`);
+              if (!linkedWork && (item.kind === "prep" || item.kind === "gameplan")) {
+                changeOpen(false);
+                void navigate(href(item) as any);
+                return;
+              }
               setSelected(item);
             }}
             empty={filter === "urgent" ? "No urgent competition actions." : undefined}
           />
         )}
       />
-      {open && selected?.assessmentId && (
-        <AssessmentSheet assessmentId={selected.assessmentId} clientId={selected.clientId}
-          linkedWork={linkedWork} onClose={() => setSelected(null)}
-          onFollowUp={selected.kind === "unacknowledged" ? () => messageAthlete(selected.clientId) : undefined}
-        />
-      )}
     </>
   );
 }

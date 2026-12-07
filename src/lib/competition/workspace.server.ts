@@ -303,8 +303,11 @@ export async function loadOverview(sb: Db, excludedLogins: string[] = []) {
     clients.filter((c) => !c.archived && !excludedLogins.includes(c.user_id))
       .map((c) => [c.id, c.full_name || c.preferred_name || c.first_name || "Athlete"]),
   );
+  const { competitionRoster } = await import("./roster.server");
+  const roster = (await competitionRoster(sb)).filter((row) => row && name.has(row.clientId));
   return {
     today,
+    roster,
     competitions: comps.filter((c) => name.has(c.client_id)).map((c) => ({ ...c, athlete: name.get(c.client_id)! })),
     assessments: assessments.filter((a) => name.has(a.client_id)),
   };

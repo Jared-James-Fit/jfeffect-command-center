@@ -314,7 +314,7 @@ export function AssessmentSheet({
                   <p className="text-[15px] font-semibold leading-snug">{a.headline}</p>
                 </section>
                 {n?.concerns?.length ? <ListBlock title="Issues to review" items={n.concerns} tone="warn" /> : null}
-                {engine && plan ? (
+                {engine && plan?.forecast && Object.values(plan.forecast.lifts ?? {}).some(Boolean) ? (
                   <section>
                     <h4 className="mb-1.5 text-[14px] font-semibold">Performance projection</h4>
                     <ForecastTable forecast={plan.forecast} showBasis />
@@ -349,7 +349,7 @@ export function AssessmentSheet({
                     </ul>
                   </section>
                 ) : null}
-                {a.call ? (
+                {a.call?.recommend ? (
                   <section
                     className="rounded-xl border border-border p-3 text-[14px]"
                     data-call-recommendation

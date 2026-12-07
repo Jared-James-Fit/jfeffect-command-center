@@ -1,12 +1,9 @@
 /**
  * Every competition across the coach's athletes, sorted by what needs the
- * coach (pure, tested): assessments waiting (urgent first, then the ones
- * needing approval, then unread), game plans the athlete hasn't acknowledged
- * close to the meet, athletes needing an intervention (a serious concern),
- * recommended strategy calls, meets in the next two days (the command centre),
- * and everyone else by phase. A competition with nothing to do never asks.
+ * coach (pure, tested): real meet-prep decisions and current serious concerns. Generated assessments
+ * remain in the competition's history, not a second approval queue.
  */
-import { daysBetween, phaseFor, PHASE_LABEL, MILESTONE_BY_KIND } from "./milestones";
+import { daysBetween, phaseFor, PHASE_LABEL } from "./milestones";
 
 export type OverviewCompetition = {
   id: string;
@@ -44,7 +41,7 @@ export type OverviewItem = {
   id: string;
   at: string | null;
   action: string;
-  kind: "review" | "approve" | "unacknowledged" | "intervene" | "call" | "meet_day";
+  kind: "review" | "approve" | "unacknowledged" | "intervene" | "call" | "meet_day" | "prep" | "gameplan";
   competitionId: string;
   clientId: string;
   assessmentId: string | null;
@@ -64,35 +61,24 @@ const RANK: Record<OverviewItem["kind"], number> = {
   unacknowledged: 3,
   call: 4,
   meet_day: 5,
+  prep: 1,
+  gameplan: 2,
 };
 
 export function competitionOverview(input: {
   today: string;
   competitions: OverviewCompetition[];
   assessments: OverviewAssessment[];
+  /** The same versioned gameplan and submitted form state used by the meet roster. */
+  roster?: { id: string; clientId: string; form: string; approved?: number; draft?: number }[];
 }) {
   const items: OverviewItem[] = [];
   const upcoming = input.competitions.filter(
-    (c) => c.status === "upcoming" && daysBetween(input.today, c.meet_date) >= -1,
+    (c) => c.status === "upcoming" && daysBetween(input.today, c.meet_end_date ?? c.meet_date) >= 0,
   );
-  const byCompetition = new Map<string, OverviewAssessment[]>();
-  for (const assessment of input.assessments) {
-    if (assessment.superseded_at || assessment.status === "superseded") continue;
-    const group = byCompetition.get(assessment.competition_id) ?? [];
-    group.push(assessment);
-    byCompetition.set(assessment.competition_id, group);
-  }
+  const roster = new Map((input.roster ?? []).map((row) => [row.id, row]));
   for (const c of upcoming) {
     const days = daysBetween(input.today, c.meet_date);
-    const mine = (byCompetition.get(c.id) ?? []).filter((a) => a.client_id === c.client_id);
-    const current = new Map<string, OverviewAssessment>();
-    for (const a of mine) {
-      const prev = current.get(a.kind);
-      if (!prev || a.version > prev.version || (a.version === prev.version && a.created_at > prev.created_at)) current.set(a.kind, a);
-    }
-    const latestPlan = mine.filter((a) => a.status === "released" && ["confirm", "game_plan"].includes(a.kind))
-      .sort((a, b) => (b.released_at ?? b.created_at).localeCompare(a.released_at ?? a.created_at) ||
-        Number(b.kind === "confirm") - Number(a.kind === "confirm"))[0];
     const base = {
       competitionId: c.id,
       clientId: c.client_id,
@@ -100,55 +86,23 @@ export function competitionOverview(input: {
       meet: c.name,
       daysOut: days,
     };
-    const assessmentConcerns = new Set<string>();
-    for (const a of current.values()) {
-      const title =
-        MILESTONE_BY_KIND[a.kind as keyof typeof MILESTONE_BY_KIND]?.title ?? "Assessment";
-      const approval = ["ready", "reviewed"].includes(a.status) && a.needs_approval;
-      if (a.urgency === "urgent" && (approval || a.status === "ready")) {
-        for (const w of a.watch ?? []) {
-          if (w.severity === "serious") assessmentConcerns.add(w.key ?? w.text);
-        }
+    const row = roster.get(c.id);
+    // One real pending decision per meet. A submitted form takes precedence over
+    // its gameplan draft; the versioned workspace owns both decisions.
+    if (row?.clientId === c.client_id) {
+      if (row.form === "Submitted") {
+        items.push({ ...base, kind: "prep", id: `${c.id}:prep`, at: null,
+          action: "Open meet preparation", assessmentId: null,
+          title: "Athlete submitted meet prep", detail: null, urgent: days <= 3, unread: false });
+      } else if (row.draft != null && row.draft > (row.approved ?? 0) && days <= 14) {
+        items.push({ ...base, kind: "gameplan", id: `${c.id}:gameplan:${row.draft}`, at: null,
+          action: "Open gameplan", assessmentId: null,
+          title: "Gameplan draft to review", detail: null, urgent: days <= 3, unread: false });
       }
-      if (approval) {
-        items.push({
-          ...base,
-          kind: "approve",
-          id: a.id, at: a.created_at, action: "Review and approve",
-          assessmentId: a.id,
-          title: `${title} needs your approval`,
-          detail: a.coach_message ?? a.headline,
-          urgent: a.urgency === "urgent",
-          unread: !a.coach_opened_at,
-        });
-      } else if (a.status === "ready") {
-        items.push({
-          ...base,
-          kind: "review",
-          id: a.id, at: a.created_at, action: "Review assessment",
-          assessmentId: a.id,
-          title: `${title} is ready`,
-          detail: a.coach_message ?? a.headline,
-          urgent: a.urgency === "urgent",
-          unread: !a.coach_opened_at,
-        });
-      }
-    }
-    if (latestPlan && !latestPlan.athlete_acknowledged_at && days <= 10) {
-      items.push({
-        ...base,
-        kind: "unacknowledged",
-        id: latestPlan.id, at: latestPlan.released_at ?? latestPlan.created_at, action: "Follow up with athlete",
-        assessmentId: latestPlan.id,
-        title: "Game plan not acknowledged yet",
-        detail: null,
-        urgent: days <= 3,
-        unread: !latestPlan.coach_opened_at,
-      });
     }
     const serious = new Map((c.watch ?? []).filter((w) => w?.severity === "serious" && w.text).map((w) => [w.key ?? w.text, w]));
     for (const [key, concern] of serious) {
-      if (assessmentConcerns.has(key)) continue;
+
       items.push({
         ...base,
         kind: "intervene",

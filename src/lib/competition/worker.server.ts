@@ -9,7 +9,7 @@
  *     never two workers on one, three tries at most) and written: the brief
  *     from the records, Cleo's write-up checked against it, a new version of
  *     the assessment (the previous unreleased one superseded, never deleted),
- *     the coach pushed, and a routine update released by itself only when the
+ *     a requested rewrite gets a receipt, and a routine update released by itself only when the
  *     coach turned that on. A model still thinking hands the request back
  *     (waiting_ai) and the next minute polls it; OpenAI being down never uses
  *     an attempt and never gets a templated stand-in.
@@ -310,12 +310,13 @@ export async function processMilestone(
     if (autoReleases({ kind, urgency: level, needsApproval, policy: competition.release_policy })) {
       await release(sb, row.id, { userId: null, kind: "automated" });
     }
-    const { notifyAppEvent } = await import("@/lib/push/app-events.server");
-    await notifyAppEvent(
-      sb,
-      level === "urgent" ? "competition_assessment_urgent" : "competition_assessment_ready",
-      { clientId: m.client_id, sourceId: row.id },
-    );
+    // Scheduled intelligence is reference material, not an approval notification.
+    // A coach-requested rewrite still has a completion receipt. New serious
+    // concerns are surfaced by the live competition watch instead.
+    if (typeof m.instructions === "string" && m.instructions.trim()) {
+      const { notifyAppEvent } = await import("@/lib/push/app-events.server");
+      await notifyAppEvent(sb, "competition_assessment_ready", { clientId: m.client_id, sourceId: row.id });
+    }
     return { status: "ready", assessmentId: row.id };
   } catch (e: any) {
     const { WaitingForModel } = await import("@/lib/ai/staged-call.server");
