@@ -58,6 +58,11 @@ function StaffProfileEditor({ identity, actorId, title, roleLabel, onChanged }: 
     if (inflight.current) return;
     confirmedRef.current = identity;
     setConfirmed(identity);
+    if (!identity.needsSync && (draftRef.current.name ?? identity.name).trim() === identity.name.trim() && (draftRef.current.phone ?? identity.phone).trim() === identity.phone.trim()) {
+      draftRef.current = {};
+      setDraft({});
+      setFailure(null);
+    }
   }, [identity]);
   const form = useMemo(() => ({ name: draft.name ?? confirmed.name, phone: draft.phone ?? confirmed.phone }), [draft, confirmed.name, confirmed.phone]);
   const pending = form.name.trim() !== confirmed.name.trim() || form.phone.trim() !== confirmed.phone.trim();
@@ -66,6 +71,7 @@ function StaffProfileEditor({ identity, actorId, title, roleLabel, onChanged }: 
 
   function change(key: keyof IdentityText, value: string) {
     const next = { ...draftRef.current, [key]: value };
+    if (!inflight.current && value.trim() === confirmedRef.current[key].trim()) delete next[key];
     draftRef.current = next;
     setDraft(next);
     setFailure(null);
