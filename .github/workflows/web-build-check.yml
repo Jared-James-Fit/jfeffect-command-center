@@ -37,7 +37,7 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
 
       - name: Run coach Add client regression tests
-        run: npm test -- src/test/coach-add-client.test.ts
+        run: npm test -- src/test/coach-add-client.test.ts src/test/coach-program-audience.test.ts src/test/program-library.test.ts
 
       - name: Run separate account sign-in and creation tests
         run: npm test -- src/test/remembered-sign-ins.test.ts src/test/sign-in-form.test.ts src/test/auth-login-resilience.test.ts src/test/coach-creation-workspace.test.ts src/test/private-account-onboarding.test.ts src/test/team-login-test.test.ts

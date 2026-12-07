@@ -63,6 +63,7 @@ describe("admin coach roster view", () => {
     expect(extra).toContain('q.eq("assigned_coach_id", filter.coachId)');
     expect(clients).toContain("Viewing assigned clients as admin. Your account and permissions are unchanged.");
     expect(clients).toContain("Exit roster view");
-    expect(clients.match(/placeholderData: \(prev\) => search\.coachId \? undefined : prev/g)).toHaveLength(2);
+    expect(clients.match(/placeholderData: \(prev, previous\) => !search\.coachId && !coachPov && previous\?\.queryKey\.includes\(user\?\.id\) \? prev : undefined/g)).toHaveLength(2);
+    expect(clients).toContain('queryKey: ["clients-directory", user?.id, coachPov?.id, clientSearch]');
   });
 });
