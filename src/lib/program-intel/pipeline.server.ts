@@ -400,18 +400,29 @@ async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "do
     const lookup = (r: { id: string | null; name: string }) => (r.id ? intel.exercises.get(r.id) : undefined) ?? (r.name ? { name: r.name, equipment: null } : null);
     const blockers = findConflicts(requestedSetup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
     if (blockers.length) throw new Error("Resolve before generating: "+blockers.map(b=>b.title).join("; "));
-    const { historyDraft } = await import("./history-draft");
+    const { historyDraft, HistoryStrategyRequired } = await import("./history-draft");
     const first = intel.firstProgram;
-    const { program, strategy, restrictions, setup } = first
-      ? (await import("./first-internal-draft")).firstInternalDraft(intel, requestedSetup, await libraryCatalog(admin))
-      : historyDraft(intel, requestedSetup, edited);
-    const draftMeta = first ? await exerciseMeta(admin, program.blocks.flatMap(b => b.days.flatMap(d => d.exercises.flatMap(e => e.exercise_id ? [e.exercise_id] : [])))) : intel.exercises;
+    let adapted = false;
+    const build = async () => {
+      if (first) return (await import("./first-internal-draft")).firstInternalDraft(intel, requestedSetup, await libraryCatalog(admin));
+      try {
+        return historyDraft(intel, requestedSetup, edited);
+      } catch (e) {
+        // A valid changed setup needs a new split. Keep the fallback entirely local.
+        // Genuine safety, prescription and data errors still stop rather than being swallowed.
+        if (!(e instanceof HistoryStrategyRequired)) throw e;
+        adapted = true;
+        return (await import("./first-internal-draft")).firstInternalDraft(intel, requestedSetup, await libraryCatalog(admin), { reason:e.message, edited });
+      }
+    };
+    const { program, strategy, restrictions, setup } = await build();
+    const draftMeta = first || adapted ? await exerciseMeta(admin, program.blocks.flatMap(b => b.days.flatMap(d => d.exercises.flatMap(e => e.exercise_id ? [e.exercise_id] : [])))) : intel.exercises;
     const brief = buildBrief(intel, {setup,edited,conflicts:[],redistribution:redistribution(setup,intel.recommendation.baseline)});
     const audit = auditProgram({program,setup,strategy,baseline:intel.recommendation.baseline,equipment:{items:setup.equipment.items,confidence:setup.equipment.confidence,home:intel.equipment.home,cableStations:setup.equipment.cableStations},ctx:intel.ctx,quality:intel.quality,meta:draftMeta,unmatched:[],athleteExerciseIds:new Set((intel.prev?.exercises??[]).flatMap(e=>e.exerciseId?[e.exerciseId]:[])),brief:brief.text});
     // A free-text restriction cannot be validated by the internal rules. Keep the draft hidden
     // and require explicit coach review before assignment through the existing failed-audit gate.
-    if (first || restrictions.length) {
-      const reason = first ? "Review every starting prescription, equipment match, goal and coaching instruction before assignment. This is an internal starter draft, not an AI-reviewed plan." : "Review every retained exercise and prescription against the current restrictions before assignment. No automatic progression was applied.";
+    if (first || adapted || restrictions.length) {
+      const reason = adapted ? "Review the redesigned split, all prescriptions, previous workload, goals and coaching instructions before assignment. The internal builder did not interpret free-text strategy instructions or perform AI review." : first ? "Review every starting prescription, equipment match, goal and coaching instruction before assignment. This is an internal starter draft, not an AI-reviewed plan." : "Review every retained exercise and prescription against the current restrictions before assignment. No automatic progression was applied.";
       const reasons = [reason, ...restrictions];
       audit.overall = "failed";
       const row = audit.scorecard.find(r => r.criterion === "instructions");
@@ -419,8 +430,8 @@ async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "do
       else audit.scorecard.push({criterion:"instructions",label:"Coach instruction compliance",status:"failed",reasons});
       audit.findings.push({criterion:"instructions",status:"failed",text:reason,repairable:false});
     }
-    const stages: StageState[] = [{key:"context",label:first ? "Read setup and build first program" : "Read training history and build continuation",status:"done"},{key:"audit",label:"Program quality audit",status:"done"},{key:"save",label:"Save hidden draft",status:"pending"}];
-    await save(admin,job.id,{data_hash:intel.dataHash,context:{setup,engine:"history",data_hash:intel.dataHash},result:{engine:"history",firstProgram:first,setup,program,strategy,audit,strategySource:"history",restrictionReview:restrictions.length>0,unmatched:[]},stage:"save",progress:{stages,current:"save"}});
+    const stages: StageState[] = [{key:"context",label:first ? "Read setup and build first program" : adapted ? "Read training history and adapt the split" : "Read training history and build continuation",status:"done"},{key:"audit",label:"Program quality audit",status:"done"},{key:"save",label:"Save hidden draft",status:"pending"}];
+    await save(admin,job.id,{data_hash:intel.dataHash,context:{setup,engine:"history",data_hash:intel.dataHash},result:{engine:"history",firstProgram:first,adaptedProgram:adapted,setup,program,strategy,audit,strategySource:"history",restrictionReview:restrictions.length>0,unmatched:[]},stage:"save",progress:{stages,current:"save"}});
     return "next";
   }
   if (stage !== "save" || job.result?.engine !== "history" || !job.result?.program || !job.result?.audit) throw new Error("Invalid continuation stage.");

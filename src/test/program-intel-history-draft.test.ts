@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { exerciseRow } from "@/lib/program-intel/next-program";
-import { historyDraft } from "@/lib/program-intel/history-draft";
+import { historyDraft, HistoryStrategyRequired } from "@/lib/program-intel/history-draft";
+import { firstInternalDraft } from "@/lib/program-intel/first-internal-draft";
+import type { CatalogExercise } from "@/lib/program-intel/next-program";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
 import { buildRecords, ex } from "./program-intel-scenarios";
 
@@ -52,7 +54,32 @@ describe("internal history continuation",()=>{
     expect(restricted.program.blocks[0].days[0].exercises[0].progression).toMatch(/no progression/);
     expect(restricted.program.watch.join(" ")).toMatch(/manual review/);
     expect(()=>historyDraft(intel,{...setup,daysPerWeek:3})).toThrow();
-    expect(()=>historyDraft(intel,{...setup,meetDate:"2026-12-05"})).toThrow(/strategy/);
+    expect(()=>historyDraft(intel,{...setup,meetDate:"2026-12-05"})).toThrow(HistoryStrategyRequired);
+  });
+  it("adapts a valid changed split from the same setup without exporting data or claiming a first program",()=>{
+    const {intel,setup}=fixture();
+    const changed={...setup,daysPerWeek:3,trainingDays:["Monday","Wednesday","Friday"],equipment:{...setup.equipment,items:["dumbbells" as const,"bench" as const],confidence:"confirmed" as const},frequency:[{target:"Chest",perWeek:2},{target:"Back",perWeek:2}],volume:[{target:"Chest",setsPerWeek:4},{target:"Back",setsPerWeek:4}],sessionMinutes:60,maxSessionMinutes:60,cardio:null};
+    const catalog:CatalogExercise[]=[
+      {id:"press",name:"Dumbbell Bench Press",family:null,muscle:"Chest",equipment:"Dumbbell"},
+      {id:"row",name:"Dumbbell Row",family:null,muscle:"Back",equipment:"Dumbbell"},
+      {id:"other-press",name:"Flat Dumbbell Bench Press",family:null,muscle:"Chest",equipment:"Dumbbell"},
+      {id:"squat",name:"Goblet Squat",family:null,muscle:"Quads",equipment:"Dumbbell"},
+      {id:"core",name:"Dead Bug",family:null,muscle:"Core",equipment:"bodyweight"},
+    ];
+    expect(()=>historyDraft(intel,changed,["frequency"])).toThrow(HistoryStrategyRequired);
+    const draft=firstInternalDraft(intel,changed,catalog,{reason:"Changed training frequency",edited:["frequency"]});
+    expect(draft.program.program_name).toBe("Adapted training cycle");
+    expect(draft.program.blocks.every(b=>b.days.length===3&&b.days.every(d=>d.exercises.length>0))).toBe(true);
+    expect(draft.program.blocks[0].days.flatMap(d=>d.exercises).some(e=>e.exercise_id==="press")).toBe(true);
+    expect(draft.strategy.previous_program.outcome).toBe(intel.prevLabel);
+    expect(draft.program.watch.join(" ")).toMatch(/review retained and changed/i);
+    intel.development.progression[0].pain=true;
+    const restricted=firstInternalDraft(intel,changed,catalog,{reason:"Changed training frequency",edited:["frequency"]});
+    expect(restricted.program.blocks.flatMap(b=>b.days.flatMap(d=>d.exercises)).some(e=>e.exercise_id==="press")).toBe(false);
+    expect(restricted.restrictions.join(" ")).toMatch(/pain.*Dumbbell Bench Press/i);
+    expect(restricted.program.blocks.every(b=>b.days.every(d=>d.exercises.every(e=>/hold progression/i.test(e.progression??""))))).toBe(true);
+    expect(()=>historyDraft(intel,{...changed,trainingDays:["Monday"]},["frequency"])).toThrow(/weekdays/);
+    expect(()=>firstInternalDraft(intel,{...changed,required:[{id:"press",name:"Dumbbell Bench Press"}]},catalog,{reason:"Changed training frequency",edited:["frequency"]})).toThrow(/Required exercise/);
   });
   it("retains fresh record restrictions even if the setup clears them",()=>{
     const {intel,setup}=fixture();

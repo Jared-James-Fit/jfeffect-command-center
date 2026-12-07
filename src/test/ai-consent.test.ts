@@ -105,7 +105,7 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     expect(ui).toContain("const buildDisabled = (!recordAccessReady && !useHistory)");
     const pipeline = src("src/lib/program-intel/pipeline.server.ts");
     expect(pipeline).toContain('firstInternalDraft(intel, requestedSetup, await libraryCatalog(admin))');
-    expect(pipeline).toContain('if (first || restrictions.length)');
+    expect(pipeline).toContain('if (first || adapted || restrictions.length)');
     expect(src("src/lib/program-intel/first-internal-draft.ts")).not.toMatch(/\b(?:fetch|callAi|generateText)\s*\(/);
     expect(ui).toContain('useHistory ? { engine: "history" } : {}');
     expect(ui).toContain('disabled={!recordAccessReady || buildDisabled}');

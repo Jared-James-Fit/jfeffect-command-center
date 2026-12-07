@@ -270,6 +270,20 @@ describe("Generate Next Program pipeline (background, service role, one stage pe
     expect(db.tables.exercises).toHaveLength(rec.exercises.length);
   });
 
+  it("adapts a stopped internal continuation into a hidden reviewed draft without calling a model", async () => {
+    const setup: GenerationSetup = { ...recommended, daysPerWeek: 3, trainingDays: [], sessionMinutes: 90, maxSessionMinutes: 90, cardio: null };
+    const db = memoryDb(seed(rec, job({ options: { setup, edited: ["frequency"], engine: "history" }, status: "pending", stage: "context" })));
+    const result = await runToEnd(db);
+    expect(result.error ?? null).toBeNull();
+    expect(result.status).toBe("ready");
+    const saved = db.tables.program_intel_jobs[0];
+    expect(saved.result.adaptedProgram).toBe(true);
+    expect(saved.result.audit.overall).toBe("failed");
+    expect(saved.result.program.blocks.every((b: any) => b.days.length === 3)).toBe(true);
+    expect(db.tables.pl_blocks.filter((b: any) => saved.result.blockIds.includes(b.id)).every((b: any) => b.client_visible === false)).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
   it("review the strategy first: a strategy run stops with the strategy and builds nothing", async () => {
     replies.push(strategyJson(recommended));
     const db = memoryDb(seed(rec, job({ kind: "strategy" })));

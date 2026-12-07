@@ -12,6 +12,9 @@ import { isTimedCardio } from "@/lib/timed-cardio";
 
 const clean = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 const fail = (s: string): never => { throw new Error(s + " Review the setup or use the manual program editor."); };
+/** A valid setup needs a different split; the local builder may construct a reviewed alternative. */
+export class HistoryStrategyRequired extends Error {}
+const needsStrategy = (s: string): never => { throw new HistoryStrategyRequired(s); };
 const unsupportedEdits = ["brain", "frequency", "volume", "intensity", "effort", "progression", "specificity", "replace", "priorities", "newCircumstances"] as const;
 
 /** Fresh records win over removed or outdated restrictions in the submitted setup. */
@@ -22,8 +25,8 @@ export function continuationRestrictions(intel: GeneratorIntel, setup: Generatio
 export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edited: SetupField[] = []): { program: BuiltProgram; strategy: Strategy; restrictions: string[]; setup: GenerationSetup } {
   const rec = intel.prevRec;
   if (!rec || !intel.prev || !intel.prev.coverage.workingSets) return fail("No trained previous program is available for continuation.");
-  if (setup.meetDate || setup.durationMode === "goal" || setup.brain !== intel.classification.auto || edited.some(k => (unsupportedEdits as readonly string[]).includes(k))) return fail("This continuation needs a new programming strategy rather than a repeatable training split.");
   if (setup.trainingDays.length && setup.trainingDays.length !== setup.daysPerWeek) return fail("The selected weekdays do not match training frequency.");
+  if (setup.meetDate || setup.durationMode === "goal" || setup.brain !== intel.classification.auto || edited.some(k => (unsupportedEdits as readonly string[]).includes(k))) return needsStrategy("The selected goals, programming framework or edited targets need an adapted training split.");
   const restrictions = continuationRestrictions(intel, setup);
   const restricted = restrictions.length > 0;
   const calibrating = dataMaturity(intel.history, intel.prev).stage === "calibrating";
@@ -34,7 +37,7 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
     const days = rec.days.filter(d => d.week_id === w.id);
     return days.length === setup.daysPerWeek && days.filter(d => comparisons.get(d.id)?.status === "completed").length >= Math.ceil(days.length / 2);
   });
-  if (!source) return fail("No sufficiently trained week matches the selected training frequency.");
+  if (!source) return needsStrategy("No sufficiently trained week matches the selected training frequency.");
   const sourceDays = rec.days.filter(d=>d.week_id===source.id).sort((a,b)=>a.day_index-b.day_index);
   const signals = new Map(intel.development.progression.filter(p=>p.exerciseId).map(p=>[p.exerciseId!,p]));
   const changed: BuiltProgram["changes"] = [];
@@ -104,7 +107,7 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
     if (!exercises.length) return fail("A training day would have no exercises after exclusions or pain-related removals.");
     return {day:i+1,title:d.title??"Training day "+(i+1),focus:d.focus,exercises};
   });
-  for (const req of setup.required) if (!days.some(d=>d.exercises.some(e=>(req.id && e.exercise_id===req.id)||clean(e.exercise_name)===clean(req.name)))) return fail("Required exercise "+req.name+" is not in the previous split.");
+  for (const req of setup.required) if (!days.some(d=>d.exercises.some(e=>(req.id && e.exercise_id===req.id)||clean(e.exercise_name)===clean(req.name)))) return needsStrategy("Required exercise "+req.name+" is not in the previous split.");
   const plans = setup.blocks.length ? setup.blocks : blockStructure(setup.brain,setup.weeks,null);
   if (plans.reduce((n,b)=>n+b.weeks,0)!==setup.weeks) return fail("Block lengths do not match the requested program duration.");
   const lighter = changed.some(d=>d.change.startsWith("Back off ")) || (intel.ctx.previous?.sessionAdherencePct ?? 100)<75;

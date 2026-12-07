@@ -1,7 +1,7 @@
 /** Internal first-program draft. No model calls or personal-data export. */
 import { builtBlockSchema, strategySchema, type BuiltExercise, type BuiltProgram, type Strategy } from "./generator-schemas";
 import { missingEquipment } from "./equipment";
-import { blockStructure, type GenerationSetup } from "./recommend";
+import { blockStructure, type GenerationSetup, type SetupField } from "./recommend";
 import type { GeneratorIntel } from "./intelligence";
 import type { CatalogExercise } from "./next-program";
 import { continuationRestrictions } from "./history-draft";
@@ -31,10 +31,23 @@ const accessories: Slot[] = [
   {target:"Calves",re:/^(bodyweight calf raise|standing dumbbell calf raise|seated dumbbell calf raise|single leg calf raise)$/,isolation:true},
   {target:"Core",re:core,isolation:true},
 ];
-export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup, catalog: CatalogExercise[]): { program: BuiltProgram; strategy: Strategy; restrictions: string[]; setup: GenerationSetup } {
+export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup, catalog: CatalogExercise[], adaptation?: { reason: string; edited: SetupField[] }): { program: BuiltProgram; strategy: Strategy; restrictions: string[]; setup: GenerationSetup } {
   const restrictions = continuationRestrictions(intel, setup);
+  const prior = new Set((intel.prev?.exercises ?? []).flatMap(e => e.exerciseId ? [e.exerciseId] : []));
+  const pain = adaptation ? intel.development.progression.filter(p => p.pain) : [];
+  const painNames = new Set(pain.map(p => clean(p.exercise)));
+  const painIds = new Set(pain.flatMap(p => p.exerciseId ? [p.exerciseId] : []));
+  for (const p of pain) {
+    const restriction = "Review reported pain associated with " + p.exercise + ".";
+    if (!restrictions.includes(restriction)) restrictions.push(restriction);
+  }
+  const matches = (ref: {id:string|null;name:string}, e: CatalogExercise) =>
+    (!!ref.id && ref.id === e.id) || clean(ref.name) === clean(e.name);
+  const explicitlyReplace = adaptation?.edited.includes("replace") === true;
   const eq = { items: setup.equipment.items, confidence: setup.equipment.confidence === "unknown" ? "stated" as const : setup.equipment.confidence };
-  const excluded = (e: CatalogExercise) => setup.excluded.some(r => r.id === e.id || clean(r.name) === clean(e.name));
+  const excluded = (e: CatalogExercise) => setup.excluded.some(r => matches(r,e))
+    || (adaptation != null && (painIds.has(e.id) || painNames.has(clean(e.name))
+      || (explicitlyReplace && setup.replace.some(r=>matches(r,e)) && !setup.required.some(r=>matches(r,e)))));
   // Only real, explicitly recognized library movements. Unknown equipment permits bodyweight choices only.
   const bodyweight = /^(bodyweight |air squat$|split squat$|push ups?$|incline push ups?$|close grip push ups?$|pike push up$|glute bridge$|single leg glute bridge$|prone [yt] raise$|reverse snow angel$|plank$|front plank$|dead bug$|bird dog$|side plank$|reverse crunch$|crunch$)/;
   const fit = (e: CatalogExercise) => {
@@ -71,13 +84,14 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
   const estimate = (rows: BuiltExercise[])=>estimateDay(rows.map(e=>({name:e.exercise_name,equipment:byId.get(e.exercise_id??"")?.equipment,sets:e.sets,reps:e.reps,restSeconds:e.rest_seconds??null})),{adjustableDumbbells:eq.items.includes("adjustable_dumbbells")}).minutes;
   const make = (e:CatalogExercise, slot:Slot|undefined,sets:number):BuiltExercise => {
     const main=!!slot?.main;
-    return {exercise_id:e.id,exercise_name:e.name,role:main?"Primary":"Accessory",sets,reps:main?"5-8":/plank/.test(clean(e.name))?"20-30 sec":slot?.isolation||slot?.target==="Shoulders"?"10-15":"8-12",rpe:"6",rir:null,percentage:null,percentage_of:null,rest_seconds:main?180:slot?.isolation?75:105,tempo:null,progression:"Add reps within the range; increase load only once all sets meet the target effort and technique.",notes:null,weeks:[],substitutions:[]};
+    return {exercise_id:e.id,exercise_name:e.name,role:main?"Primary":"Accessory",sets,reps:main?"5-8":/plank/.test(clean(e.name))?"20-30 sec":slot?.isolation||slot?.target==="Shoulders"?"10-15":"8-12",rpe:"6",rir:null,percentage:null,percentage_of:null,rest_seconds:main?180:slot?.isolation?75:105,tempo:null,progression:restrictions.length ? "Hold progression until the coach reviews all restrictions and the exercise prescription." : "Add reps within the range; increase load only once all sets meet the target effort and technique.",notes:null,weeks:[],substitutions:[]};
   };
   const choicesFor = (slot:Slot):CatalogExercise[] => {
     const rank=(e:CatalogExercise)=> {
       const n=clean(e.name);
-      if(slot.main) return /competition/.test(n)?100: /^(barbell |back squat|low bar squat|conventional deadlift|sumo deadlift|deadlift|bench press)/.test(n)?80: /dumbbell|goblet/.test(n)?50:30;
-      return (level==="beginner"&&/machine|leg press|leg curl|dumbbell/.test(n)?20:0)+(e.history?5:0)-(/competition/.test(n)?20:0);
+      const familiar = adaptation ? (prior.has(e.id) ? 25 : 0) + (setup.retain.some(r=>matches(r,e)) ? 15 : 0) : 0;
+      if(slot.main) return (/competition/.test(n)?100: /^(barbell |back squat|low bar squat|conventional deadlift|sumo deadlift|deadlift|bench press)/.test(n)?80: /dumbbell|goblet/.test(n)?50:30) + familiar;
+      return familiar+(level==="beginner"&&/machine|leg press|leg curl|dumbbell/.test(n)?20:0)+(e.history?5:0)-(/competition/.test(n)?20:0);
     };
     return candidates.filter(e=>slot.re.test(clean(e.name))).sort((a,b)=>rank(b)-rank(a)||a.name.localeCompare(b.name));
   };
@@ -151,16 +165,25 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
       exercises.push(row);
     }
     exercises.sort((a,b)=>Number(b.role==="Primary")-Number(a.role==="Primary"));
-    return {day:i+1,title:"Training day "+(i+1),focus:"Individualized starting dose; establish reliable working weights",exercises};
+    return {day:i+1,title:"Training day "+(i+1),focus:adaptation ? "Adapted training dose; verify effort and recovery" : "Individualized starting dose; establish reliable working weights",exercises};
   });
-  const name = "First training program";
-  const summary = "Conservative internal starter draft from the approved setup and available library exercises. No training history or external AI was used.";
+  const name = adaptation ? "Adapted training cycle" : "First training program";
+  const summary = adaptation
+    ? "Conservative internal redesign based on the selected setup and previous training. Familiar compatible exercises are preferred; the coach must verify the new dose, notes and goal alignment. No external AI was used."
+    : "Conservative internal starter draft from the approved setup and available library exercises. No training history or external AI was used.";
   const progression = restrictions.length ? "Hold progression until coach review of restrictions." : "Calibrate working weights over the first 2–3 comparable sessions. Increase reps or load only when target effort and technique are repeatable. Review completion, pain and recovery after two trained weeks before changing volume. Reassess before each block. No absolute loads or maxes are assumed.";
   const recovery = "Adjust frequency and volume after reviewing recovery and the first logged sessions.";
-  const watch = [...(missed.length?["Starting targets not fully met: "+missed.join("; ")+". Review priorities or session time."]:[]),"Review every exercise, equipment match, session duration and coaching instruction before assigning.", "Confirm that the draft fits the client's goal and experience. Free-text instructions and injuries have not been interpreted automatically."];
+  const adaptationWatch = adaptation ? [
+    adaptation.reason,
+    "This is a redesigned draft, not a copy of previous prescriptions. Review retained and changed movements, effort, progression, coaching instructions and any specialized loading before assigning.",
+    ...(setup.cardio?.origin === "program_rows" ? ["Previous workout-row cardio was not copied into the new split. Verify and restore the intended cardio dose in the editor before assignment."] : []),
+    ...(setup.meetDate || setup.durationMode === "goal" ? ["Verify the goal timeline and phase-specific prescriptions; the internal engine cannot independently establish a competition-ready strategy."] : []),
+    ...pain.map(p=>"Omitted "+p.exercise+" because of reported pain; review before any reintroduction."),
+  ] : [];
+  const watch = [...adaptationWatch,...(missed.length?["Starting targets not fully met: "+missed.join("; ")+". Review priorities or session time."]:[]),"Review every exercise, equipment match, session duration and coaching instruction before assigning.", "Confirm that the draft fits the client's goal and experience. Free-text instructions and injuries have not been interpreted automatically."];
   let offset=0;
   const blocks=plans.map((b,blockIndex)=>{const start=offset; offset+=b.weeks; return builtBlockSchema.parse({...b,days:days.map(d=>({...d,exercises:d.exercises.map(e=>starterPrescription(e,{brain:setup.brain,level,blockIndex,blockCount:plans.length,offset:start,weeks:b.weeks,restricted:restrictions.length>0,peak:!!setup.meetDate&&/peak|taper|realization/i.test(b.name)}))})),week_phases:[{week:1,phase:blockIndex===0?"Assessment and working weights":"Review previous block before advancing"}],progression_rules:[progression],deload_rule:recovery});});
-  const program: BuiltProgram = {program_name:name,summary,blocks,progression,recovery,changes:[{change:"Establish starting prescriptions",why:"No logged program is available; use conservative repeatable sets and effort.",evidence:[],basis:"fact"}],watch};
-  const strategy = strategySchema.parse({program_name:name,athlete_read:summary,previous_program:{intent:"First program",outcome:"No trained program available"},keep:[],change:[],prioritize:setup.priorities.map(item=>({item,why:"Coach-approved priority; allocate available training time first.",evidence:[]})),reduce:[],progression:{model:progression,expected:"Establish baseline",fatigue:recovery,success_criteria:["Record working loads, reps and effort on the main exercises.","Review session completion, pain, fatigue and recovery before advancing."]},structure:{weeks:setup.weeks,days_per_week:setup.daysPerWeek,session_minutes:setup.sessionMinutes,blocks:blocks.map(b=>({name:b.name,weeks:b.weeks,objective:b.objective,phases:b.week_phases}))},weekly_layout:days.map(d=>({day:d.day,title:d.title,focus:d.focus,primary:d.exercises.slice(0,2).map(e=>e.exercise_name),notes:"Coach review required"})),frequency_targets:setup.frequency.map(f=>({target:f.target,per_week:f.perWeek})),volume_targets:setup.volume.map(v=>({target:v.target,sets_per_week:v.setsPerWeek,vs_previous:"No measured baseline; starting target"})),intensity:restrictions.length?"Conservative effort pending coach review.":"Conservative, experience-specific effort progression.",exercise_plan:{retain:[],replace:[],add:days.flatMap(d=>d.exercises.map(e=>({name:e.exercise_name,why:"Verified library exercise compatible with selected equipment"})))},decisions:[{area:"starting dose",observation:"No prior trained program is available.",change:"Start with conservative effort and review the workload.",evidence:[],benefit:"Build a repeatable baseline.",monitor:"Review first sessions",basis:"hypothesis",confidence:"medium"}],coach_requirements:[],conflicts:[],data_limits:["Internal rules do not interpret free-text notes or restrictions. Coach review is required.",...missed],monitor:watch});
+  const program: BuiltProgram = {program_name:name,summary,blocks,progression,recovery,changes:[{change:adaptation?"Adapt the training split":"Establish starting prescriptions",why:adaptation?adaptation.reason:"No logged program is available; use conservative repeatable sets and effort.",evidence:[],basis:"fact"},...pain.map(p=>({change:"Omit "+p.exercise,why:"Related pain report needs coach review.",evidence:p.evidence??[],basis:"hypothesis" as const}))],watch};
+  const strategy = strategySchema.parse({program_name:name,athlete_read:summary,previous_program:{intent:adaptation?"Adapt the previous program":"First program",outcome:adaptation?intel.prevLabel:"No trained program available"},keep:[],change:[],prioritize:setup.priorities.map(item=>({item,why:"Coach-approved priority; allocate available training time first.",evidence:[]})),reduce:[],progression:{model:progression,expected:"Establish baseline",fatigue:recovery,success_criteria:["Record working loads, reps and effort on the main exercises.","Review session completion, pain, fatigue and recovery before advancing."]},structure:{weeks:setup.weeks,days_per_week:setup.daysPerWeek,session_minutes:setup.sessionMinutes,blocks:blocks.map(b=>({name:b.name,weeks:b.weeks,objective:b.objective,phases:b.week_phases}))},weekly_layout:days.map(d=>({day:d.day,title:d.title,focus:d.focus,primary:d.exercises.slice(0,2).map(e=>e.exercise_name),notes:"Coach review required"})),frequency_targets:setup.frequency.map(f=>({target:f.target,per_week:f.perWeek})),volume_targets:setup.volume.map(v=>({target:v.target,sets_per_week:v.setsPerWeek,vs_previous:adaptation?"New setup target; verify against prior workload":"No measured baseline; starting target"})),intensity:restrictions.length?"Conservative effort pending coach review.":"Conservative, experience-specific effort progression.",exercise_plan:{retain:adaptation?days.flatMap(d=>d.exercises.filter(e=>e.exercise_id&&prior.has(e.exercise_id)).map(e=>({exercise_id:e.exercise_id,name:e.exercise_name,why:"Previously trained compatible exercise"}))):[],replace:[],add:days.flatMap(d=>d.exercises.filter(e=>!adaptation||!e.exercise_id||!prior.has(e.exercise_id)).map(e=>({name:e.exercise_name,why:"Verified library exercise compatible with selected equipment"})))},decisions:[{area:"starting dose",observation:adaptation?adaptation.reason:"No prior trained program is available.",change:adaptation?"Adapt the training split and verify new prescriptions against prior workload.":"Start with conservative effort and review the workload.",evidence:[],benefit:"Build a repeatable baseline.",monitor:"Review first sessions",basis:"hypothesis",confidence:"medium"}],coach_requirements:[],conflicts:[],data_limits:["Internal rules do not interpret free-text notes or restrictions. Coach review is required.",...adaptationWatch,...missed],monitor:watch});
   return {program,strategy,restrictions,setup};
 }
