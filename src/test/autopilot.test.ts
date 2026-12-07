@@ -148,9 +148,9 @@ describe("assessClient", () => {
     expect(a.category).toBe("accelerate");
   });
 
-  it("the reply text says a change is with the coach, never already made", () => {
+  it("the reply text says I will review a change, never already made", () => {
     const t = assessmentForReply(assessClient(input({ wm: food(-150) })));
-    expect(t).toMatch(/coach is looking at it/);
+    expect(t).toMatch(/I'll review it before making any changes/);
   });
 
   it("stepMinutesDelta reads each kind of step", () => {
@@ -305,6 +305,13 @@ describe("reply rules", () => {
     expect(t.startsWith("Squats")).toBe(true);
     expect(t).not.toMatch(/personally wrote/);
     expect(replyProblems("Based on the data, you did fine and that is it for now okay then.", "weekly")).toContain("generic_opener");
+  });
+  it("repairs the screenshot's pending review in first person without changing the facts", () => {
+    const t = "bench was on plan at RPE 6. coach will review nutrition and weigh-in data.";
+    expect(replyProblems(t, "weekly")).toContain("third_person_coach");
+    expect(fitReply(t, "weekly")).toBe("bench was on plan at RPE 6. I'll review nutrition and weigh-in data.");
+    expect(fitReply("Your coach has approved a new plan.", "weekly")).toBe("");
+    expect(fitReply("Tell me what your previous coach recommended.", "weekly")).toBe("Tell me what your previous coach recommended.");
   });
   it("cuts a long reply back at a sentence end", () => {
     const long = Array.from({ length: 20 }, (_, i) => `Sentence number ${i} has six words.`).join(" ");
