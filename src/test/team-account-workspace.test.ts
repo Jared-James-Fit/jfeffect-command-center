@@ -19,3 +19,17 @@ describe("team account workspace", () => {
     expect(staff).toContain("WorkspaceIdentityHeader");
   });
 });
+
+
+describe("team lifecycle in an account preview", () => {
+  it("offers an explicit audited exit instead of a lifecycle write, including resumed operations", () => {
+    const menu = readFileSync("src/components/account/team-lifecycle-menu.tsx", "utf8");
+    expect(menu).toContain("const inAccountView = !!client || !!session;");
+    expect(menu).toContain("endPovFn({ data: { sessionId: session.id, why: \"exit\" } })");
+    expect(menu).toContain("stop();");
+    expect(menu).toContain("if (!requested || busy || protectedAccount || client || getPovSession()) return;");
+    expect(menu).toContain("if (inAccountView) returnToAdmin();");
+    expect(menu).toContain("inAccountView ? returnToAdmin() : void confirm(pendingAction)");
+    expect(menu).toContain("Return to admin");
+  });
+});
