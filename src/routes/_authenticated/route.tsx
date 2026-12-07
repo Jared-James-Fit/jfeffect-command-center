@@ -1,6 +1,8 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import type { User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { actorSupabase as supabase } from "@/integrations/supabase/client";
+import { getCoachPovBoot, isCoachPovGrant, coachPovUser } from "@/lib/pov/coach-pov-browser";
+import { useAuth } from "@/lib/auth";
 import { readStoredSession } from "@/lib/session-hint";
 import { FullPageLoader } from "@/components/full-page-loader";
 import { SignedInAppContext } from "@/components/route-pending";
@@ -66,6 +68,8 @@ function warmUserStillSignedIn(): User | null {
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async ({ location }) => {
+    const coachBoot=getCoachPovBoot();
+    if (isCoachPovGrant(coachBoot)) return {user:coachPovUser(coachBoot)};
     const fast = warmUserStillSignedIn();
     if (fast) return { user: fast };
     // Resilient session read for PWA cold launches on flaky networks.
@@ -160,10 +164,21 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 function AuthenticatedLayout() {
+  const {coachPov}=useAuth();
   return (
     // Two-step sign-in first (the admin and finance logins, and anyone with an authenticator):
     // nothing behind it renders until the session has had its code.
     <StaffMfaGate>
+      {coachPov ? (
+        // The outer AuthProvider verifies the administrator's delegated grant.
+        // The target has no auth session; never run its account lifecycle or writes.
+        <CoachingAgreementProvider>
+          <NavigationProgress />
+          <SignedInAppContext.Provider value><Outlet /></SignedInAppContext.Provider>
+          <ClientProfileOverlayMount />
+          <MemberProfileOverlayMount />
+        </CoachingAgreementProvider>
+      ) : (
       <AccountLifecycleGate>
         <CoachingAgreementProvider>
           <MembershipReminderGate>
@@ -178,6 +193,7 @@ function AuthenticatedLayout() {
           <SetVideoResume />
         </CoachingAgreementProvider>
       </AccountLifecycleGate>
+      )}
     </StaffMfaGate>
   );
 }

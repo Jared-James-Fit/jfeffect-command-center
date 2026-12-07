@@ -142,7 +142,9 @@ const InputSchema = z.object({
 export const listClientsDirectoryFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => InputSchema.parse(input))
-  .handler(async ({ data, context }): Promise<DirectoryResult> => {
+  .handler(async ({ data, context:actorContext }): Promise<DirectoryResult> => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context}=await coachPovReadContext(actorContext);
     const { db, viewOnly } = await readClientFor(context);
     const { handlingOverrideClientIds, loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
     const { readAdditionalMemberRows } = await import("@/lib/clients-directory-members.server");

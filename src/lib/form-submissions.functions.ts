@@ -30,7 +30,9 @@ const unit = (u: string | null | undefined) => (String(u ?? "").toLowerCase().st
 export const listFormSubmissionsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ scope: z.enum(["all", "review"]).optional() }).optional().parse(d ?? undefined))
-  .handler(async ({ data, context }): Promise<FormSubmission[]> => {
+  .handler(async ({ data, context:actorContext }): Promise<FormSubmission[]> => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context}=await coachPovReadContext(actorContext);
     const sb = context.supabase as any;
     if (!(await isStaff(sb, context.userId))) throw new Error("Coach access required");
     const review = data?.scope === "review";

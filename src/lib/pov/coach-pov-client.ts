@@ -1,0 +1,61 @@
+import {createClient} from "@supabase/supabase-js";
+import type {Database} from "@/integrations/supabase/types";
+import {getCoachPovBoot,isCoachPovGrant,coachPovUser} from "./coach-pov-browser";
+import {allowedCoachPovRequest,coachPovReadHeaders,COACH_POV_REFUSAL} from "./coach-pov-transport";
+
+const refuse = () => new Response(JSON.stringify({code:"42501",message:COACH_POV_REFUSAL}),{status:403,headers:{"content-type":"application/json"}});
+const authError=()=>({data:null,error:new Error(COACH_POV_REFUSAL)});
+
+export function createCoachPovClient(base:string,key:string) {
+  // A separate, non-persisted client. No coach or administrator tokens enter
+  // this object. All private data is read through the actor-authenticated bridge.
+  const client=createClient<Database>(base,key,{
+    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"jf-coach-pov-inert"},
+    global:{fetch:async(input,init)=>{
+      const p=getCoachPovBoot();
+      if (!isCoachPovGrant(p) || Date.parse(p.expiresAt)<=Date.now()) return refuse();
+      const request=new Request(input,init);
+      const url=new URL(request.url);
+      const path=url.pathname+url.search;
+      const method=request.method;
+      if(url.origin!==new URL(base).origin || !allowedCoachPovRequest(path,method) ||
+         (method!=="GET" && method!=="HEAD" && method!=="POST")) return refuse();
+      try {
+        const {readCoachPovRestFn}=await import("./coach-pov-session.functions");
+        const result=await readCoachPovRestFn({data:{sessionId:p.id,request:{
+          path,method,headers:coachPovReadHeaders(request.headers),
+          ...(method==="POST"?{body:await request.text()}:{}),
+        }}});
+        return new Response(method==="HEAD"?null:result.body,{status:result.status,headers:result.headers});
+      } catch { return refuse(); }
+    }},
+  });
+
+  // Never open a live socket under the administrator identity, send presence,
+  // mint a token, or change the target's authentication settings.
+  const inertChannel:any={
+    on:()=>inertChannel,subscribe:()=>inertChannel,
+    unsubscribe:async()=>"ok",track:async()=>"error",untrack:async()=>"ok",
+    send:async()=>"error",presenceState:()=>({}),
+  };
+  const auth = new Proxy({}, {get:(_,prop)=>{
+    if(prop==="getUser")return async()=>{
+      const p=getCoachPovBoot();
+      return isCoachPovGrant(p)?{data:{user:coachPovUser(p)},error:null}:{data:{user:null},error:new Error(COACH_POV_REFUSAL)};
+    };
+    if(prop==="getSession")return async()=>({data:{session:null},error:null});
+    if(prop==="onAuthStateChange")return ()=>({data:{subscription:{unsubscribe:()=>{}}}});
+    if(prop==="mfa" || prop==="admin")return new Proxy({},{get:()=>async()=>authError()});
+    return async()=>authError();
+  }});
+  return new Proxy(client,{get(target,prop,receiver){
+    if(prop==="auth")return auth;
+    if(prop==="channel")return ()=>inertChannel;
+    if(prop==="getChannels")return ()=>[];
+    if(prop==="removeChannel")return async()=>"ok";
+    if(prop==="removeAllChannels")return async()=>[];
+    if(prop==="realtime")return {connect:()=>{},disconnect:()=>{},setAuth:async()=>{},getChannels:()=>[],isConnected:()=>false};
+    const value=Reflect.get(target,prop,target);
+    return typeof value==="function"?value.bind(target):value;
+  }});
+}

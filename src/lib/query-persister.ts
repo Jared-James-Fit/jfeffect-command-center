@@ -1,6 +1,7 @@
 import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
 import type { Persister } from "@tanstack/react-query-persist-client";
 import { readStoredSession } from "@/lib/session-hint";
+import { getCoachPovBoot } from "@/lib/pov/coach-pov-browser";
 
 // Bumping the buster invalidates all previously persisted caches across
 // every browser/PWA. Bump when the persisted query shapes change in a
@@ -209,7 +210,7 @@ export function claimPersistedCacheFor(userId: string): boolean {
 }
 
 export function createQueryPersister(): Persister | null {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined" || getCoachPovBoot()) return null;
   // Before anything is restored: only this device's signed-in person's cache.
   const stored = readStoredSession();
   if (stored) claimPersistedCacheFor(stored.userId);

@@ -1,4 +1,5 @@
 import { cachedSessionRole } from "@/lib/auth";
+import { getCoachPovBoot } from "@/lib/pov/coach-pov-browser";
 import { hasStoredClientPov } from "@/lib/client-impersonation";
 import { getViewMode } from "@/lib/view-mode";
 import { resumableWorkoutRoute } from "@/lib/route-persistence";
@@ -44,6 +45,7 @@ export function launchTarget(uid: string, role: LaunchRole, view: "client" | "st
  * staff + client account that chose a view.
  */
 export function cachedLaunchTarget(): string | null {
+  if(getCoachPovBoot()) return "/admin/community";
   const cached = cachedSessionRole();
   if (!cached) return null;
   if (hasStoredClientPov() || getViewMode(cached.uid)) return null;

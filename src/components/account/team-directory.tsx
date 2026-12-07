@@ -6,6 +6,8 @@ import { ChevronDown, Search, Plus, Loader2, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { startCoachPovFn, endCoachPovFn } from "@/lib/pov/coach-pov-session.functions";
+import { enterCoachPov } from "@/lib/pov/coach-pov-browser";
 import { useOpenTeamProfile } from "@/lib/open-client-profile";
 import { listInactiveTeam, type InactiveTeamPerson } from "@/lib/team-lifecycle.functions";
 import { staffRoleLabel } from "@/lib/staff-roles";
@@ -85,6 +87,21 @@ export function TeamDirectory({
   const inviteLegacy = useServerFn(inviteCoach);
   const getLegacyLink = useServerFn(getCoachSetupLink);
   const [working, setWorking] = useState("");
+  const openPov = useServerFn(startCoachPovFn);
+  const closePov = useServerFn(endCoachPovFn);
+  async function viewCoach(id:string) {
+    if (working || !user?.id) return;
+    setWorking(id);
+    let opened:string|undefined;
+    try {
+      const grant=await openPov({data:{coachId:id}});
+      opened=grant.id;
+      enterCoachPov(grant,user.id);
+    } catch(error) {
+      if(opened)void closePov({data:{sessionId:opened}}).catch(()=>{});
+      toast.error(error instanceof Error?error.message:"Could not open coach POV.");
+    } finally {setWorking("");}
+  }
   async function legacySetup(coach: TeamCoach, copy: boolean) {
     if (working) return;
     setWorking(coach.id);
@@ -248,10 +265,10 @@ export function TeamDirectory({
         coach &&
         !setup &&
         (coach.status === "Pending Invite" || (coach.status === "Inactive" && !!coach.user_id));
-      const more = !!(m && coach) || !!legacy;
-      // This opens the existing admin directory with the coach filter. It is
-      // not an authenticated coach session or a whole-workspace impersonation.
+      // Roster inspection and the genuine linked coach account are different actions.
       const canViewRoster = canManage && !!coach && coach.status === "Active" && !pending && !m?.owner && coach.user_id !== user?.id;
+      const canViewCoach = canViewRoster && !!coach?.user_id && !roles.some(r=>r==="admin"||r==="finance"||r==="media_manager");
+      const more = !!(m && coach) || !!legacy || canViewRoster;
       const protectedAccount =
         !canManage ||
         !!m?.owner ||
@@ -296,10 +313,10 @@ export function TeamDirectory({
               >
                 Open profile
               </Button>
-              {canViewRoster && coach && (
+              {canViewCoach && coach && (
                 <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 gap-1.5 px-2.5 sm:px-3"
-                  aria-label={`View ${name}’s assigned client roster`} title="View as coach · Client roster only" onClick={() => viewCoachRoster(coach.id)}>
-                  <Eye className="h-4 w-4" aria-hidden />
+                  disabled={!!working} aria-label={`View as ${name}`} title="Open coach POV" onClick={() => void viewCoach(coach.id)}>
+                  {working===coach.id?<Loader2 className="h-4 w-4 animate-spin" aria-hidden />:<Eye className="h-4 w-4" aria-hidden />}
                   <span className="hidden sm:inline">View as</span><span className="sr-only sm:hidden">View as</span>
                 </Button>
               )}
@@ -312,6 +329,7 @@ export function TeamDirectory({
                 >
                   {more ? (
                     <>
+                      {canViewRoster && coach && <DropdownMenuItem onSelect={() => viewCoachRoster(coach.id)}>View client roster</DropdownMenuItem>}
                       {m && coach && (
                         <DropdownMenuItem onSelect={() => openCoach(coach.id)}>
                           Coaching profile &amp; clients

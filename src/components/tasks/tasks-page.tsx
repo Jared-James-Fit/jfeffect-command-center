@@ -123,7 +123,16 @@ export function TasksPage({
 }: TasksPageProps = {}) {
   const qc = useQueryClient();
   const isMobile = useIsMobile();
-  const { user, preview } = useAuth();
+  const { user, preview, coachPov } = useAuth();
+  const mayEditTaskStatus=()=>!coachPov || (coachPov.mode==="edit" && Date.parse(coachPov.editUntil??"")>Date.now());
+  const taskStatusAllowed=(ids:string[])=>{
+    if(!coachPov)return true;
+    if(!mayEditTaskStatus()){toast.message("Switch on Edit in the coach POV banner first.");return false;}
+    if(ids.some(id=>!tasks.some(t=>t.id===id && t.scope==="admin" && (t.owner_user_id===coachPov.coachUserId || (!t.owner_user_id && taskPeople(t).includes(coachPov.coachUserId)))))){
+      toast.message("Only this coach’s personal and assigned task status can be changed in POV.");return false;
+    }
+    return true;
+  };
   const me = user?.id ?? null;
   /** Viewing as someone else: their private tasks and notes stay private. */
   const privateTo = preview?.name ?? null;
@@ -297,6 +306,7 @@ export function TasksPage({
 
   // ---- single-task actions (optimistic) ----
   const completeOne = async (t: TaskRow, done: boolean) => {
+    if(!taskStatusAllowed([t.id]))return;
     patchLocal((rows) => rows.map((r) => r.id === t.id
       ? { ...r, status: done ? "done" : "open", completed_at: done ? new Date().toISOString() : null }
       : r));
@@ -396,7 +406,7 @@ export function TasksPage({
 
   const bulkComplete = async () => {
     const ids = effectiveSelected;
-    if (!ids.length) return;
+    if (!ids.length || !taskStatusAllowed(ids)) return;
     const set = new Set(ids);
     patchLocal((rows) => rows.map((r) => (set.has(r.id) ? { ...r, status: "done", completed_at: new Date().toISOString() } : r)));
     exitSelect();
@@ -405,7 +415,7 @@ export function TasksPage({
     refresh();
   };
   const bulkReopen = async (ids: string[]) => {
-    if (!ids.length) return;
+    if (!ids.length || !taskStatusAllowed(ids)) return;
     const set = new Set(ids);
     patchLocal((rows) => rows.map((r) => (set.has(r.id) ? { ...r, status: "open", completed_at: null } : r)));
     exitSelect();

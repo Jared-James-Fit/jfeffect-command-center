@@ -94,7 +94,10 @@ export function hubTabCounts(p: CommunityPulse | undefined, reports = 0): Record
  * A view-only login (finance) gets the feed alone.
  */
 export function AdminCommunityHub() {
-  const { viewOnly } = useAuth();
+  const { viewOnly, coachPov } = useAuth();
+  // Finance is a feed-only workspace; Coach POV retains the actual coach's
+  // navigation and management views. The scoped transport refuses mutations.
+  const financeFeedOnly = viewOnly && !coachPov;
   const navigate = useNavigate();
   // old League links (#tab=league) go to the League page
   const routeHash = useRouterState({ select: (s) => s.location.hash });
@@ -116,12 +119,12 @@ export function AdminCommunityHub() {
   const baseCard = useMemo(() => mealCameraCard({ athleteName: null }).data, []);
   const fxOn = useMemo(() => (fx ? fxCard(fx, filterCtx, baseCard) : null), [fx, filterCtx, baseCard]);
   const act = useSeriesAction();
-  const { data: pulse } = useCommunityPulse(!viewOnly);
-  const reports = useOpenReports(!viewOnly).data?.length ?? 0;
+  const { data: pulse } = useCommunityPulse(!financeFeedOnly);
+  const reports = useOpenReports(!financeFeedOnly).data?.length ?? 0;
   const counts = hubTabCounts(pulse, reports);
 
   // the finance login: the feed alone, no tools
-  if (viewOnly) {
+  if (financeFeedOnly) {
     return (
       <div className="mx-auto w-full max-w-[560px] px-3 pb-12 pt-2 sm:px-4">
         <div className="-mx-3 sm:-mx-4">
@@ -136,6 +139,7 @@ export function AdminCommunityHub() {
       <CommunityScreen
         coach={{
           onWrite: () => {
+            if (coachPov) { toast.message("Coach POV is view only."); return; }
             preloadStudio();
             setFx(null);
             setIncoming(null);

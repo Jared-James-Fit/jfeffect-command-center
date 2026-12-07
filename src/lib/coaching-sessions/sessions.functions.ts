@@ -468,7 +468,9 @@ export const meetingForBookingFn = createServerFn({ method: "POST" })
 /** The coach's meetings at a glance: coming up, and finished ones that still need them. */
 export const meetingsBoardFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .handler(async ({ context:actorContext }) => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context}=await coachPovReadContext(actorContext);
     const ops = await import("./sessions.ops.server");
     return ops.meetingsBoard(callerOf(context));
   });
