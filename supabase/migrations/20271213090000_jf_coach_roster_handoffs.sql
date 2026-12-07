@@ -80,7 +80,7 @@ GRANT EXECUTE ON FUNCTION public.jf_roster_client_eligible(public.clients) TO se
 -- Any independent reassignment, archive, or service conversion expires pending
 -- requests even if the old assignment is subsequently restored.
 CREATE OR REPLACE FUNCTION public.tg_jf_roster_invalidate()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 BEGIN
   IF NEW.assigned_coach_id IS DISTINCT FROM OLD.assigned_coach_id
     OR NOT public.jf_roster_client_eligible(NEW) THEN
@@ -89,7 +89,7 @@ BEGIN
       WHERE client_id=NEW.id AND status='pending';
   END IF;
   RETURN NULL;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.tg_jf_roster_invalidate() FROM PUBLIC,anon,authenticated;
 DROP TRIGGER IF EXISTS clients_jf_roster_invalidate ON public.clients;
 CREATE TRIGGER clients_jf_roster_invalidate
