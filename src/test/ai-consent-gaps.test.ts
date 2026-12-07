@@ -159,11 +159,11 @@ describe("Autopilot Re-create asks before the model reads the client's answers",
 describe("in-app reply refresh", () => {
   it("rotates a note-only weekly check-in from a work audit and upcoming meet without external permission", async () => {
     h.allowClient = false;
-    const original = "you mentioned “Had a heavy work week with an Audit, but ready to look at the next meet - March 6th”. what would help most with that going into next week?";
+    const original = "you mentioned “Busy work week with an audit, but looking forward to planning my next meet in April”. what would help most with that going into next week?";
     const row = {
       id: "c1", client_id: "cl1", task_type: "weekly_checkin", status: "completed",
       ai_status: "ready", ai_error: null, reviewed_at: null,
-      answers: { weekly_note: "Had a heavy work week with an Audit, but ready to look at the next meet - March 6th.", training_rating: 3, recovery_flags: ["Training"], recovery_rating: "Normal", week_rating: 1 },
+      answers: { weekly_note: "Busy work week with an audit, but looking forward to planning my next meet in April.", training_rating: 3, recovery_flags: ["Training"], recovery_rating: "Normal", week_rating: 1 },
       ai_analysis: { source: "in_app", suggested_response: original, wins: [], goals: [], red_flags: [] },
     };
     const d = fakeDb({ messenger_checkins: [row] });
