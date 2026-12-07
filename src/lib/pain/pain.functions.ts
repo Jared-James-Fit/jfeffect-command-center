@@ -122,7 +122,9 @@ export type PainWatchItem = {
  */
 export const listPainWatchFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }): Promise<PainWatchItem[]> => {
+  .handler(async ({ context:actorContext }): Promise<PainWatchItem[]> => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context}=await coachPovReadContext(actorContext);
     const { userId } = context;
     const supabase = context.supabase as any;
     const [{ data: isAdmin }, { data: coached }] = await Promise.all([

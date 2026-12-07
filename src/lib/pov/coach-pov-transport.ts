@@ -30,7 +30,9 @@ const reads = new Set([
 // manage the grant itself or explicitly use the scoped transport.
 export const COACH_POV_SERVER_FNS = new Set([
   "checkCoachPovFn", "endCoachPovFn", "getCoachPovRosterFn", "readCoachPovRestFn",
-  "listClientsDirectoryFn",
+  "listClientsDirectoryFn", "listFormSubmissionsFn", "meetingsBoardFn",
+  "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
+  "getGoogleConnectionStatus", "listGoogleEventsRange",
   "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn",
 ]);
 

@@ -38,7 +38,9 @@ export type UnifiedRow = {
 export const listUpcomingUnified = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => Input.parse(d ?? {}))
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context:actorContext }) => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context,grant}=await coachPovReadContext(actorContext);
     const { supabase } = context as any;
     const now = new Date();
     const past = new Date(now.getTime() - 24 * 3600 * 1000).toISOString(); // include last 24h so "today" past items still show
@@ -53,7 +55,8 @@ export const listUpcomingUnified = createServerFn({ method: "POST" })
       .gte("starts_at", past)
       .lte("starts_at", future)
       .order("starts_at", { ascending: true });
-    if (data.coachId) apptQ.eq("host_coach_id", data.coachId);
+    if (grant) apptQ.eq("host_coach_id", grant.coachId);
+    else if (data.coachId) apptQ.eq("host_coach_id", data.coachId);
 
     // 2. PT sessions
     const ptQ = supabase
@@ -66,11 +69,15 @@ export const listUpcomingUnified = createServerFn({ method: "POST" })
 
     // 3. Google events (best-effort)
     let googleEvents: any[] = [];
-    try {
-      const { gcalListEvents } = await import("./google-cal.server");
-      googleEvents = await gcalListEvents(data.coachId ?? null, past, future);
-    } catch {
-      googleEvents = [];
+    // The workspace Google connection includes the owner's primary calendar.
+    // Never return its private event details through a delegated coach view.
+    if (!grant) {
+      try {
+        const { gcalListEvents } = await import("./google-cal.server");
+        googleEvents = await gcalListEvents(data.coachId ?? null, past, future);
+      } catch {
+        googleEvents = [];
+      }
     }
 
     const [appts, pts] = await Promise.all([apptQ, ptQ]);

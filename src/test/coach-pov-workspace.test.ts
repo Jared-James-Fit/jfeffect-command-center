@@ -77,4 +77,12 @@ describe("real coach workspace wiring",()=>{
   expect(profile).toContain("editCoachPovProfileFn");
   expect(tasks).toContain("setCoachPovTaskStatusFn");
  });
+ it("scopes reviewed dashboard and calendar server reads before accessing data",()=>{
+  const paths=["src/lib/clients-directory.functions.ts","src/lib/form-submissions.functions.ts","src/lib/coaching-sessions/sessions.functions.ts","src/lib/competition/competition.functions.ts","src/lib/pain/pain.functions.ts","src/lib/calendar-upcoming.functions.ts","src/lib/google-cal.functions.ts"];
+  for(const p of paths)expect(read(p)).toContain("coachPovReadContext(actorContext)");
+  const calendar=read("src/lib/calendar-upcoming.functions.ts");
+  expect(calendar).toContain('if (grant) apptQ.eq("host_coach_id", grant.coachId)');
+  expect(calendar).toContain("if (!grant) {");
+  expect(read("src/lib/competition/competition.functions.ts")).toContain("if(grant)throw Error");
+ });
 });

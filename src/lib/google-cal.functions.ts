@@ -22,7 +22,9 @@ async function ownCoachId(supabase: any, userId: string): Promise<string | null>
 
 export const getGoogleConnectionStatus = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .handler(async ({ context:actorContext }) => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context}=await coachPovReadContext(actorContext);
     const { supabase, userId } = context as any;
     const { data: coach } = await supabase.from("coaches").select("id, full_name").eq("user_id", userId).maybeSingle();
     const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", userId);
@@ -186,7 +188,9 @@ export const listGoogleEventsRange = createServerFn({ method: "POST" })
     timeMax: z.string(),
     coach_id: z.string().uuid().optional().nullable(),
   }).parse(d))
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context:actorContext }) => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context}=await coachPovReadContext(actorContext);
     const { supabase, userId } = context as any;
     // event details (titles, places, Meet links) are the admin's; anyone else gets none
     if ((await calendarReader(supabase, userId)) !== "admin") return [];

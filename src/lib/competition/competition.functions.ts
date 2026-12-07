@@ -153,9 +153,12 @@ export const getPlanEventsFn = createServerFn({ method: "POST" })
 export const getCompetitionOverviewFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ linkedWork: z.boolean().optional() }).optional().parse(d))
-  .handler(async ({ context, data }) => {
+  .handler(async ({ context:actorContext, data }) => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context,grant}=await coachPovReadContext(actorContext);
     const { loadOverview } = await import("./workspace.server");
     if (data?.linkedWork) {
+      if(grant)throw Error("Switch out of Coach POV to open a separate linked account.");
       const { linkedCoachingWork } = await import("@/lib/coaching-work-access.server");
       const { db, ownerId } = await linkedCoachingWork(context);
       return loadOverview(db, [context.userId, ownerId]);
