@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listCoachingPackages, enrollClientInPackage } from "@/lib/coaching-packages/packages.functions";
@@ -31,6 +32,8 @@ export function AddClientDialog({
   coaches?: { id: string; full_name: string }[];
   contactOnly?: boolean;
 }) {
+  const { role } = useAuth();
+  const coachCreating = role === "coach";
   const openAccount = useOpenPreparedAccount();
   const sendInvitation = useSendAfterCreation();
   const createAccount = useServerFn(prepareAccount);
@@ -45,7 +48,7 @@ export function AddClientDialog({
   const [packageId, setPackageId] = useState("");
   const listPackages = useServerFn(listCoachingPackages);
   const enroll = useServerFn(enrollClientInPackage);
-  const packages = useQuery({ queryKey: ["coaching-packages-admin"], queryFn: () => listPackages(), enabled: open && !contactOnly });
+  const packages = useQuery({ queryKey: ["coaching-packages-admin"], queryFn: () => listPackages(), enabled: open && !contactOnly && !coachCreating });
   const activePackages = (packages.data?.packages ?? []).filter((p) => p.status === "active" && p.kind === "subscription");
   const selectedPackage = activePackages.find((p) => p.id === packageId);
   const [busy, setBusy] = useState(false);
@@ -75,11 +78,11 @@ export function AddClientDialog({
     try {
       const result = await createAccount({ data: {
         kind: "client", id: requestId, name, email, phone, coachingType: contactOnly ? undefined : coachingType,
-        coachId: coachId === "none" ? undefined : coachId,
-        callAccess: coaches ? callAccess : undefined,
+        coachId: coachCreating || coachId === "none" ? undefined : coachId,
+        callAccess: !coachCreating && coaches ? callAccess : undefined,
       } });
       if (result.existing) {
-        if (contactOnly) {
+        if (coachCreating || contactOnly) {
           toast.message("This person already has an account. Opening it for you.");
         } else {
           // A staff profile is not a coaching client. Keep the form open so the
@@ -114,6 +117,7 @@ export function AddClientDialog({
         <DialogHeader>
           <DialogTitle>{contactOnly ? "Add SMS contact" : "Add coaching client"}</DialogTitle>
         </DialogHeader>
+        {coachCreating && <p className="text-xs text-muted-foreground">Added directly to your coaching roster. You can prepare their program before inviting them.</p>}
         <div className="space-y-3">
           <div>
             <Label>Full name</Label>
@@ -138,7 +142,7 @@ export function AddClientDialog({
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-2">
+          {!coachCreating && <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <Label>Service package <span className="font-normal text-muted-foreground">(optional)</span></Label>
               <a href={PACKAGES_PAGE_URL} target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground underline">Compare</a>
@@ -153,9 +157,9 @@ export function AddClientDialog({
             {packages.isError && <p className="text-xs text-muted-foreground">Catalogue unavailable. You can set the package from their profile later.</p>}
             {selectedPackage && <PackageCard pkg={toPublic(selectedPackage)} preview compact />}
             <p className="text-xs text-muted-foreground">Setting a package does not charge the client. Billing is confirmed separately.</p>
-          </div>
+          </div>}
           </>}
-          {coaches && <>
+          {!coachCreating && coaches && <>
             <div>
               <Label>Assigned coach</Label>
               <Select value={coachId} onValueChange={setCoachId}>
