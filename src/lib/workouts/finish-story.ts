@@ -36,6 +36,7 @@ export type FinishSlide = {
   unit?: string;
   comparison?: ComparisonBar[];
   sources?: { label: string; points: number }[];
+  dailyTotal?: string;
   payoff?: FinishSlide["id"];
   duration: number;
   cue?: RecapSfx;
@@ -147,7 +148,7 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
     : standing?.reachedPodium ? { title: `You’re in the top three.`, detail: `#${standing.me.rank} in the Performance League`, payoff: "standing" }
     : rival && rival.gap > 0 ? { title: `${formatLeaguePoints(rival.gap)} points to tie.`, detail: `#${rival.me.rank} · chasing ${rival.rival.display_name}`, payoff: "rival" }
     : rival && rival.gap === 0 ? { title: `Tied on points.`, detail: `#${rival.me.rank} · ${rival.rival.display_name} is right there`, payoff: "rival" }
-    : standing ? { title: standing.me.rank === 1 ? "You’re the one to beat." : `You’re #${standing.me.rank}.`, detail: rival ? `${formatLeaguePoints(-rival.gap)} pts ahead of ${rival.rival.display_name} · see what you earned.` : "Performance League · see what you earned.", payoff: "standing" }
+    : standing ? { title: standing.me.rank === 1 ? "#1. You’re the one to beat." : `You’re #${standing.me.rank}.`, detail: rival ? `${formatLeaguePoints(-rival.gap)} pts ahead of ${rival.rival.display_name} · see what you earned.` : "Performance League · see what you earned.", payoff: "standing" }
     : record?.exceptional ? recordHook(record)
     : strength?.exceptional && strength.value ? { title: `You climbed to ${strength.value}.`, detail: `Hall of Strength · ${strength.title}`, payoff: "strength" }
     : discovery && !recovery ? { title: discovery.title, detail: [discovery.detail.split(" · ")[0], discovery.value].join(" · "), payoff: "trend" }
@@ -256,6 +257,7 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
       unit: "pts",
       sources: workoutAwards,
       detail: dailyLine ?? (!leagueActivity && sources.length ? `Earned from ${sources.join(" · ")}` : undefined),
+      dailyTotal: todayPoints == null ? undefined : `+${formatLeaguePoints(todayPoints)}`,
       duration: record?.exceptional ? 4600 : 3500,
       cue: "chime",
     });
