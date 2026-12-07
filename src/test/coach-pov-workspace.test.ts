@@ -21,15 +21,15 @@ describe("real coach workspace wiring",()=>{
  it("only renders the coach identity after verification and never persists its query cache",()=>{
   const s=read("src/lib/auth.tsx");
   expect(s).toContain("checkCoachPovFn");
-  expect(s).toContain('role:"coach",accountRole:"coach",viewOnly:true');
+  expect(s).toContain('role:finance?"admin":"coach",accountRole:finance?"finance":"coach",viewOnly:true');
   expect(s).toContain("user:coachPovUser(verified),session:null");
   expect(read("src/lib/query-persister.ts")).toContain('typeof window === "undefined" || getCoachPovBoot()');
   expect(read("src/start.ts")).toContain("COACH_POV_SERVER_FNS.has");
  });
  it("retains the real coach nav and exit banner instead of the finance nav",()=>{
   const s=read("src/routes/_authenticated/admin/route.tsx");
-  expect(s).toContain("const financeView = viewOnly && !coachPov");
-  expect(s).toContain('const title = coachPov ? "Coach"');
+  expect(s).toContain('const financeView = viewOnly && (!coachPov || coachPov.targetRole==="finance")');
+  expect(s).toContain('coachPov.targetRole==="finance"?"Finance":"Coach"');
   expect(s).toContain("{coachPov && <CoachPovChrome />}");
   expect(s.indexOf("<CoachPovChrome />")).toBeLessThan(s.indexOf("<AppShell"));
   expect(read("src/components/pov/coach-pov-chrome.tsx")).toContain("Coach POV · View only");
@@ -56,7 +56,7 @@ describe("real coach workspace wiring",()=>{
  });
  it("does not replace a coach's Crew with the finance-only feed",()=>{
   const s=read("src/components/community/admin-community-hub.tsx");
-  expect(s).toContain("const financeFeedOnly = viewOnly && !coachPov;");
+  expect(s).toContain('const financeFeedOnly = viewOnly && (!coachPov || coachPov.targetRole==="finance");');
   expect(s).toContain("if (financeFeedOnly)");
   expect(s).toContain("if (coachPov) { toast.message");
   expect(s).toContain("manage: <CrewManage");
@@ -79,10 +79,29 @@ describe("real coach workspace wiring",()=>{
  });
  it("scopes reviewed dashboard and calendar server reads before accessing data",()=>{
   const paths=["src/lib/clients-directory.functions.ts","src/lib/form-submissions.functions.ts","src/lib/coaching-sessions/sessions.functions.ts","src/lib/competition/competition.functions.ts","src/lib/pain/pain.functions.ts","src/lib/calendar-upcoming.functions.ts","src/lib/google-cal.functions.ts"];
-  for(const p of paths)expect(read(p)).toContain("coachPovReadContext(actorContext)");
+  for(const p of paths)expect(read(p)).toContain("coachPovReadContext(actorContext");
   const calendar=read("src/lib/calendar-upcoming.functions.ts");
   expect(calendar).toContain('if (grant) apptQ.eq("host_coach_id", grant.coachId)');
   expect(calendar).toContain("if (!grant) {");
   expect(read("src/lib/competition/competition.functions.ts")).toContain("if(grant)throw Error");
+ });
+});
+
+describe("real finance workspace POV",()=>{
+ it("has a separate owner-only View as entry for finance, using the verified grant",()=>{
+  const dir=read("src/components/account/team-directory.tsx");
+  expect(dir).toContain('canViewFinance = canManage && owner');
+  expect(dir).toContain('onClick={() => void viewFinance(m.user_id)}');
+  expect(dir).toContain('openFinancePov({data:{userId:uid}})');
+  expect(read("src/lib/pov/coach-pov-session.functions.ts")).toContain('rpc("finance_pov_start",{_target:data.userId})');
+  expect(read("src/components/pov/coach-pov-chrome.tsx")).toContain("Finance POV · View only");
+  expect(read("src/lib/pov/coach-pov-browser.ts")).toContain('grant.targetRole==="finance"?"/admin/finance":"/admin/community"');
+ });
+ it("reads books with target permission and never materializes recurring expenses in POV",()=>{
+  const books=read("src/lib/business-books.functions.ts");
+  expect(books).toContain('coachPovReadContext(actorContext,true)');
+  expect(books).toContain('if (!grant && books.recurring.some');
+  expect(books).toContain('assertBooksAccess(context as any, "finance.read")');
+  expect(read("src/lib/permissions.server.ts")).toContain('Unscoped admin reads are unavailable in POV.');
  });
 });

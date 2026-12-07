@@ -575,6 +575,7 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
   const id=isCoachPovGrant(boot)?boot.id:null;
   const actorId=isCoachPovGrant(boot)?boot.actorId:null;
   const target=isCoachPovGrant(boot)?boot.coachUserId:null;
+  const targetRole=isCoachPovGrant(boot)?boot.targetRole:null;
   const coachId=isCoachPovGrant(boot)?boot.coachId:null;
   const expiresAt=isCoachPovGrant(boot)?boot.expiresAt:null;
   useEffect(()=>{
@@ -586,7 +587,7 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
       try {
         const {checkCoachPovFn}=await import("@/lib/pov/coach-pov-session.functions");
         const grant=await checkCoachPovFn({data:{sessionId:id}});
-        if(grant.id!==id || grant.coachId!==coachId || grant.coachUserId!==target || Date.parse(grant.expiresAt)<=Date.now())throw Error("Invalid coach view");
+        if(grant.id!==id || grant.coachId!==coachId || grant.coachUserId!==target || grant.targetRole!==targetRole || Date.parse(grant.expiresAt)<=Date.now())throw Error("Invalid coach view");
         if(!cancelled && requestVersion===version.current)setVerified(grant);
       }catch{
         if(!cancelled && requestVersion===version.current){setVerified(null);setRefused(true);}
@@ -596,31 +597,32 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
     const interval=window.setInterval(check,15000);
     const expires=window.setTimeout(()=>{setVerified(null);setRefused(true);},Math.max(0,Date.parse(expiresAt??"")-Date.now()));
     return ()=>{cancelled=true;clearInterval(interval);clearTimeout(expires);};
-  },[id,actor.loading,actor.user?.id,actor.accountRole,actorId,target,coachId,expiresAt]);
+  },[id,actor.loading,actor.user?.id,actor.accountRole,actorId,target,targetRole,coachId,expiresAt]);
   if(!boot)return <>{children}</>;
   const denied=refused || !id || (!actor.loading && (actor.user?.id!==actorId || actor.accountRole!=="admin")) || (expiresAt!==null && Date.parse(expiresAt)<=Date.now());
   if(denied || !verified || actor.loading || !pathname.startsWith("/admin"))return (
     <main className="min-h-[100dvh] grid place-items-center bg-background text-foreground p-6">
       <section className="max-w-sm space-y-4 text-center">
-        <h1 className="text-lg font-semibold">{denied?"Coach view ended":!verified||actor.loading?"Opening coach view…":"Coach workspace"}</h1>
-        <p className="text-sm text-muted-foreground">{denied?"Reopen the coach from your team to continue.":!verified||actor.loading?"Verifying the selected account and permissions.":"This page is outside the coaching workspace."}</p>
-        {verified&&!denied&&!pathname.startsWith("/admin")&&<button className="block w-full rounded-xl border px-4 py-3 text-sm font-semibold" onClick={()=>window.location.replace("/admin/community")}>Open coach workspace</button>}
+        <h1 className="text-lg font-semibold">{denied?"Account view ended":!verified||actor.loading?"Opening account view…":"Team workspace"}</h1>
+        <p className="text-sm text-muted-foreground">{denied?"Reopen the account from your team to continue.":!verified||actor.loading?"Verifying the selected account and permissions.":"This page is outside the selected workspace."}</p>
+        {verified&&!denied&&!pathname.startsWith("/admin")&&<button className="block w-full rounded-xl border px-4 py-3 text-sm font-semibold" onClick={()=>window.location.replace(targetRole==="finance"?"/admin/finance":"/admin/community")}>Open workspace</button>}
         <button className="rounded-xl bg-primary text-primary-foreground px-5 py-3 text-sm font-semibold" onClick={()=>void exitCoachPov()}>Return to admin</button>
       </section>
     </main>
   );
   const setCoachPovMode=async(mode:"view"|"edit")=>{
-    if(modeChanging.current)return;
+    if(modeChanging.current||verified.targetRole==="finance")return;
     modeChanging.current=true;
     version.current+=1;
     try {
       const {setCoachPovModeFn}=await import("@/lib/pov/coach-pov-session.functions");
       const next=await setCoachPovModeFn({data:{sessionId:verified.id,mode}});
-      if(next.id!==verified.id || next.coachId!==verified.coachId || next.coachUserId!==verified.coachUserId)throw Error("Coach view unavailable");
+      if(next.id!==verified.id || next.coachId!==verified.coachId || next.coachUserId!==verified.coachUserId || next.targetRole!==verified.targetRole)throw Error("Coach view unavailable");
       setVerified(next);
     } finally {version.current+=1;modeChanging.current=false;}
   };
   // The generic request transport remains view-only in both modes. Only
   // explicitly reviewed edit functions may write with an active grant.
-  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:"coach",accountRole:"coach",viewOnly:true,preview:null,coachPov:verified,setCoachPovMode,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
+  const finance=verified.targetRole==="finance";
+  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:finance?"admin":"coach",accountRole:finance?"finance":"coach",viewOnly:true,preview:null,coachPov:verified,setCoachPovMode:finance?undefined:setCoachPovMode,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
 }

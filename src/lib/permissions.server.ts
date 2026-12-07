@@ -12,7 +12,7 @@
  */
 import { ADMIN_VIEW_HEADER, type Permission } from "@/lib/permissions";
 
-export type PermissionContext = { supabase: any; userId: string; claims?: Record<string, any> | null };
+export type PermissionContext = { supabase: any; userId: string; claims?: Record<string, any> | null; povScoped?: true; povAdminRead?: any };
 
 export async function assertPermission(ctx: PermissionContext, perm: Permission): Promise<void> {
   const { data, error } = await ctx.supabase.rpc("has_permission", { _uid: ctx.userId, _perm: perm });
@@ -53,6 +53,10 @@ async function assertAdminOrPermission(ctx: PermissionContext, perm: Permission)
  */
 export async function assertAdminView(ctx: PermissionContext): Promise<{ db: any; viewOnly: boolean }> {
   if (!(await assertAdminOrPermission(ctx, "admin.view"))) return { db: ctx.supabase, viewOnly: false };
+  if(ctx.povScoped){
+    if(!ctx.povAdminRead)throw Error("Finance POV read unavailable");
+    return {db:ctx.povAdminRead,viewOnly:true};
+  }
   return { db: await adminViewClient(), viewOnly: true };
 }
 
@@ -78,6 +82,10 @@ export async function readClientFor(ctx: PermissionContext): Promise<{ db: any; 
   } catch {
     return own;
   }
+  if(ctx.povScoped){
+    if(!ctx.povAdminRead)throw Error("Finance POV read unavailable");
+    return {db:ctx.povAdminRead,viewOnly:true};
+  }
   return { db: await adminViewClient(), viewOnly: true };
 }
 
@@ -94,7 +102,9 @@ export function rpcRead(db: any, fn: string, args: Record<string, unknown>) {
 export async function adminViewClient(): Promise<any> {
   const { getRequest } = await import("@tanstack/react-start/server");
   const { createClient } = await import("@supabase/supabase-js");
-  const auth = getRequest()?.headers.get("authorization");
+  const request=getRequest();
+  if(request?.headers.has("x-jf-coach-pov"))throw Error("Unscoped admin reads are unavailable in POV.");
+  const auth = request?.headers.get("authorization");
   if (!auth?.startsWith("Bearer ")) throw new Error("Unauthorized: No authorization header provided");
   return createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!, {
     global: { headers: { Authorization: auth, [ADMIN_VIEW_HEADER]: "1" } },

@@ -23,7 +23,7 @@ export function createCoachPovClient(base:string,key:string) {
       try {
         const {readCoachPovRestFn}=await import("./coach-pov-session.functions");
         const result=await readCoachPovRestFn({data:{sessionId:p.id,request:{
-          path,method,headers:coachPovReadHeaders(request.headers),
+          path,method,headers:coachPovReadHeaders(request.headers),adminView:p.targetRole==="finance",
           ...(method==="POST"?{body:await request.text()}:{}),
         }}});
         return new Response(method==="HEAD"?null:result.body,{status:result.status,headers:result.headers});

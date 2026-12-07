@@ -208,8 +208,8 @@ describe("finance login's workspace", () => {
 
   it("lands on the books and gets a money-first phone bar", () => {
     const route = readFileSync("src/routes/_authenticated/admin/route.tsx", "utf8");
-    expect(route).toMatch(/viewOnly\s*\?\s*\[\.\.\.buildFinanceNav\(\), \.\.\.fullNav\]/);
-    expect(route).toContain("const defaultBottom = viewOnly ? FINANCE_BAR : STAFF_BAR;");
+    expect(route).toMatch(/financeView\s*\?\s*\[\.\.\.buildFinanceNav\(\), \.\.\.fullNav\]/);
+    expect(route).toContain("const defaultBottom = financeView ? FINANCE_BAR : STAFF_BAR;");
     expect(readFileSync("src/routes/_authenticated/finance.tsx", "utf8")).toContain('to: "/admin/finance"');
     expect(readFileSync("src/routes/index.tsx", "utf8")).toContain('viewOnly ? "/finance"');
     expect(readFileSync("src/routes/auth.tsx", "utf8")).toContain('viewOnly ? "/finance"');
@@ -264,10 +264,10 @@ describe("the finance phone bar: Home, Money, Crew (raised), Clients, Tasks", ()
   it("the League is the crew's boards and feed, without the coach's queues and tools", () => {
     const hub = read("src/components/community/admin-community-hub.tsx");
     // the feed alone: no bar of its own, no + or Manage (the coach's tools), under the shell's bar
-    expect(hub).toContain("// the finance login: the feed alone, no tools\n  if (viewOnly) {");
+    expect(hub).toContain("// the finance login: the feed alone, no tools\n  if (financeFeedOnly) {");
     expect(hub).toContain("<CommunityScreen hideTabs />");
-    expect(read("src/routes/_authenticated/admin/route.tsx")).toContain("ownTopBarOn={viewOnly ? undefined : CREW_OWN_BAR}");
-    expect(hub).toContain("useCommunityPulse(!viewOnly)");
+    expect(read("src/routes/_authenticated/admin/route.tsx")).toContain("ownTopBarOn={financeView ? undefined : CREW_OWN_BAR}");
+    expect(hub).toContain("useCommunityPulse(!financeFeedOnly)");
     // the League page (the trophy on the Crew button): the boards, without the tools
     expect(read("src/components/community/admin-league-page.tsx")).toContain("<StaffLeagueTab tools={!viewOnly} />");
     expect(read("src/components/community/staff-league-board.tsx")).toContain("{tools && <LeagueTools />}");

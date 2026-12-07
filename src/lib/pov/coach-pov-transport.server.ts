@@ -27,6 +27,8 @@ export async function scopedCoachRead(
   headers.set("authorization",authorization);
   headers.set("apikey",key);
   headers.set(COACH_POV_HEADER,grantId);
+  // Only the verified finance grant may use the finance login's existing read capability.
+  if(request.adminView)headers.set("x-jf-admin-view","1");
   headers.set("accept-profile","public");
   headers.set("cache-control","private, no-store, no-cache");
   headers.set("pragma","no-cache");
@@ -74,7 +76,7 @@ export function scopedResponse(value: ScopedResponse): Response {
 /** A server-only Supabase client for the explicitly reviewed directory handler.
  * It has no target token or session; its REST requests always use the proxy.
  */
-export function coachReadClient(authorization: string, grantId: string) {
+export function coachReadClient(authorization: string, grantId: string, adminView = false) {
   const base = process.env.SUPABASE_URL!;
   return createClient<Database>(base,process.env.SUPABASE_PUBLISHABLE_KEY!,{
     auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
@@ -85,7 +87,7 @@ export function coachReadClient(authorization: string, grantId: string) {
       const method=request.method;
       if (method!=="GET" && method!=="HEAD" && method!=="POST") return scopedResponse(reject());
       return scopedResponse(await scopedCoachRead(authorization,grantId,{
-        path:url.pathname+url.search,method,headers:coachPovReadHeaders(request.headers),
+        path:url.pathname+url.search,method,headers:coachPovReadHeaders(request.headers),adminView,
         ...(method==="POST"?{body:await request.text()}:{}),
       }));
     }},

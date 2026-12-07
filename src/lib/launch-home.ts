@@ -45,7 +45,8 @@ export function launchTarget(uid: string, role: LaunchRole, view: "client" | "st
  * staff + client account that chose a view.
  */
 export function cachedLaunchTarget(): string | null {
-  if(getCoachPovBoot()) return "/admin/community";
+  const pov=getCoachPovBoot();
+  if(pov) return "targetRole" in pov && pov.targetRole==="finance"?"/admin/finance":"/admin/community";
   const cached = cachedSessionRole();
   if (!cached) return null;
   if (hasStoredClientPov() || getViewMode(cached.uid)) return null;

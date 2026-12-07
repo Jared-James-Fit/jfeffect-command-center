@@ -39,3 +39,17 @@ describe("reviewed server reads in coach POV",()=>{
   expect(make).not.toHaveBeenCalled();
  });
 });
+
+describe("finance grants are limited to reviewed reads",()=>{
+ it("rejects finance by default and creates isolated finance clients only on opt-in",async()=>{
+  const {actor,make}=fixture({targetRole:"finance",coachId:coachUserId});
+  await expect(scopeCoachPovRead(actor,session,"Bearer actor",make)).rejects.toThrow("Finance POV");
+  expect(make).not.toHaveBeenCalled();
+  const read=await scopeCoachPovRead(actor,session,"Bearer actor",make,true);
+  expect(read.context.userId).toBe(coachUserId);
+  expect(read.context.povScoped).toBe(true);
+  expect(read.context.povAdminRead).toBeDefined();
+  expect(make).toHaveBeenCalledWith("Bearer actor",session);
+  expect(make).toHaveBeenCalledWith("Bearer actor",session,true);
+ });
+});

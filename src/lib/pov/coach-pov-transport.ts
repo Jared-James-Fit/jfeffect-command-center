@@ -23,7 +23,7 @@ const reads = new Set([
   "community_saved_posts", "community_user_reposts", "community_my_archived",
   "community_suggestions", "community_people_search", "community_follow_back",
   "community_post_activity", "community_reports_open", "community_moderation_settings_get",
-  "crew_people", "chat_blocked_people", "task_team_members",
+  "crew_people", "chat_blocked_people", "task_team_members", "has_permission", "books_labels", "books_open_sales",
 ]);
 
 // Only these handlers run while the browser is in Coach POV. They either
@@ -33,7 +33,7 @@ export const COACH_POV_SERVER_FNS = new Set([
   "listClientsDirectoryFn", "listFormSubmissionsFn", "meetingsBoardFn",
   "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
   "getGoogleConnectionStatus", "listGoogleEventsRange",
-  "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn",
+  "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "getBooksData", "getReceivables",
 ]);
 
 export type CoachPovRestRequest = {
@@ -41,6 +41,7 @@ export type CoachPovRestRequest = {
   method: "GET" | "HEAD" | "POST";
   headers: Record<string,string>;
   body?: string;
+  adminView?: boolean;
 };
 
 export function allowedCoachPovRequest(path: string, method: string): boolean {

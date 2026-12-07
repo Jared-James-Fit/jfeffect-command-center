@@ -23,14 +23,17 @@ const ReceiptPath = z.string().min(3).max(300).regex(/^[\w\-./]+$/).refine((p) =
 
 export const getBooksData = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .handler(async ({ context: actorContext }) => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context,grant}=await coachPovReadContext(actorContext,true);
+    if(grant && grant.targetRole!=="finance")throw Error("Finance workspace unavailable");
     const { supabase } = context as any;
     const { assertBooksAccess, loadBooksData } = await import("@/lib/business-books.server");
     await assertBooksAccess(context as any, "finance.read");
     const books = await loadBooksData(supabase);
     // A repeating bill whose day came before the daily job ran is added now, so
     // the books never show a day behind (idempotent: one per bill per day).
-    if (books.recurring.some((r) => r.active && r.next_on <= books.asOf)) {
+    if (!grant && books.recurring.some((r) => r.active && r.next_on <= books.asOf)) {
       try {
         if ((await addDueBills()) > 0) return loadBooksData(supabase);
       } catch {
@@ -48,8 +51,12 @@ export const getBooksData = createServerFn({ method: "GET" })
  */
 export const getReceivables = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .handler(async ({ context: actorContext }) => {
+    const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
+    const {context,grant}=await coachPovReadContext(actorContext,true);
+    if(grant && grant.targetRole!=="finance")throw Error("Finance workspace unavailable");
     const { assertBooksAccess } = await import("@/lib/business-books.server");
+    // Same finance.read check and bounded, read-only aggregate as a real finance login.
     await assertBooksAccess(context as any, "finance.read");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { loadReceivables } = await import("@/lib/books/receivables.server");
