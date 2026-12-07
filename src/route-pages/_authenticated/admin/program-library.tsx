@@ -51,10 +51,11 @@ import { useClientWeightUnit } from "@/hooks/use-client-weight-unit";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import {
-  LIBRARY_SCOPES, clientsLabel, emptyLibraryCopy, inScope, isMembersProgram, libraryCategorySections, matchesSearch, membershipByTemplate,
-  scopeCounts, toLibraryPrograms, usageByTemplate, visibleScopes,
-  type LibraryProgram, type LibraryScope, type ListingRow, type UsageBlock,
+  clientsLabel, isMembersProgram, libraryCategorySections, matchesSearch, membershipByTemplate,
+  toLibraryPrograms, usageByTemplate,
+  type LibraryProgram, type ListingRow, type UsageBlock,
 } from "@/lib/programs/library-view";
+import { AUDIENCES, audienceCopy, mayEditProgram, mayManageProgram, programAudience, type ProgramAudience, type ProgramVisibility } from "@/lib/programs/audience";
 
 /**
  * Old addresses (/admin/program-library) land on Programming → Programs;
@@ -129,29 +130,30 @@ export function ProgramLibrary({
   openNew?: boolean;
 } = {}) {
   const qc = useQueryClient();
-  const { role } = useAuth();
+  const { role, user, viewOnly, coachPov } = useAuth();
   const isAdmin = role === "admin";
   const [q, setQ] = useState("");
-  const [scope, setScope] = useState<LibraryScope>(initialAudience === "membership" ? "membership" : "all");
+  const [scope, setScope] = useState<ProgramAudience>(initialAudience === "membership" && isAdmin ? "membership" : "personal");
   const [newOpen, setNewOpen] = useState(openNew);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [assignTpl, setAssignTpl] = useState<any | null>(null);
   const [membershipTpl, setMembershipTpl] = useState<MembershipTemplate | null>(null);
 
-  useEffect(() => { if (openNew) setNewOpen(true); }, [openNew]);
-  useEffect(() => { setScope(initialAudience === "membership" ? "membership" : "all"); }, [initialAudience]);
+  useEffect(() => { if (openNew && !viewOnly) setNewOpen(true); }, [openNew, viewOnly]);
+  useEffect(() => { setScope(initialAudience === "membership" && isAdmin ? "membership" : "personal"); }, [initialAudience, isAdmin, user?.id]);
 
-  const { data: templates = [], isLoading } = useQuery({
-    queryKey: ["pl-templates", "library"],
+  const { data: templates = [], isLoading, isError, refetch } = useQuery({
+    queryKey: ["pl-templates", "library", user?.id, coachPov?.id],
+    enabled: !!user?.id,
     queryFn: () => listTemplates({ includeArchived: true } as any),
   });
   const { data: usageRows = [] } = useQuery({
-    queryKey: ["admin-library-usage"],
+    queryKey: ["admin-library-usage", user?.id, coachPov?.id],
     queryFn: loadLibraryUsage,
     staleTime: 60_000,
   });
   const { data: listings = [] } = useQuery({
-    queryKey: ["admin-library-membership"],
+    queryKey: ["admin-library-membership", user?.id],
     queryFn: loadListings,
     enabled: isAdmin,
     staleTime: 30_000,
@@ -171,10 +173,14 @@ export function ProgramLibrary({
     );
   }, [templates, usageRows, listings, isAdmin, byId]);
 
-  const counts = useMemo(() => scopeCounts(programs), [programs]);
-  const chips = visibleScopes(counts, scope, isAdmin);
-  const shown = programs.filter((p) => inScope(p, scope) && matchesSearch(p, q));
-  const empty = emptyLibraryCopy(scope, q.trim().length > 0);
+  const audienceOf = (p: LibraryProgram) => programAudience(byId.get(p.id), user?.id, isAdmin, p.membersOnly);
+  const belongs = (p: LibraryProgram, key: ProgramAudience) => key === "membership"
+    ? isAdmin && !p.archived && (p.membersOnly || p.membership.kind !== "off")
+    : audienceOf(p) === key;
+  const counts = Object.fromEntries(AUDIENCES.map(({ key }) => [key, programs.filter(p => belongs(p, key)).length])) as Record<ProgramAudience, number>;
+  const chips = AUDIENCES.filter(({key}) => key === "membership" ? isAdmin : key === "archived" ? counts.archived > 0 || scope === key : true);
+  const shown = programs.filter((p) => belongs(p, scope) && matchesSearch(p, q));
+  const empty = q.trim() ? { title: "No programs match", body: "Try another word, or clear the search." } : audienceCopy(scope);
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["pl-templates"] });
@@ -205,15 +211,14 @@ export function ProgramLibrary({
               </button>
             )}
           </div>
-          <Button className="h-11 shrink-0 px-3.5" onClick={() => setNewOpen(true)} data-new-program>
+          <Button disabled={viewOnly} className="h-11 shrink-0 px-3.5" onClick={() => setNewOpen(true)} data-new-program>
             <Plus className="mr-1 h-4 w-4" />
             New<span className="max-sm:hidden">&nbsp;program</span>
           </Button>
         </div>
 
         <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5 sm:mx-0 sm:px-0" role="tablist" aria-label="Show">
-          {chips.map((key) => {
-            const label = LIBRARY_SCOPES.find((s) => s.key === key)!.label;
+          {chips.map(({ key, label }) => {
             const on = scope === key;
             return (
               <button
@@ -235,7 +240,12 @@ export function ProgramLibrary({
           })}
         </div>
 
-        {isLoading ? (
+        {isError ? (
+          <div className="rounded-2xl border border-border p-8 text-center">
+            <p className="text-sm font-semibold">Couldn't load programs</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => void refetch()}>Try again</Button>
+          </div>
+        ) : isLoading ? (
           <ul className="space-y-2" aria-hidden>
             {Array.from({ length: 4 }).map((_, i) => (
               <li key={i} className="h-[76px] jf-skeleton rounded-2xl bg-muted" />
@@ -250,7 +260,7 @@ export function ProgramLibrary({
             )}
             <div className="mt-3 text-[15px] font-semibold">{empty.title}</div>
             {empty.body && <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">{empty.body}</p>}
-            {scope === "all" && !q && (
+            {scope === "personal" && !q && !viewOnly && (
               <Button className="mt-4" onClick={() => setNewOpen(true)}>
                 <Plus className="mr-1.5 h-4 w-4" /> New program
               </Button>
@@ -274,7 +284,7 @@ export function ProgramLibrary({
                       tpl={byId.get(p.id)}
                       isAdmin={isAdmin}
                       onPreview={() => setPreviewId(p.id)}
-                      onAssign={() => setAssignTpl(byId.get(p.id))}
+                      onAssign={() => { if (!viewOnly) setAssignTpl(byId.get(p.id)); }}
                       onMembership={() => setMembershipTpl(byId.get(p.id) ?? null)}
                       onChanged={invalidate}
                     />
@@ -286,9 +296,9 @@ export function ProgramLibrary({
         )}
       </div>
 
-      <NewProgramDialog open={newOpen} onOpenChange={setNewOpen} onCreated={invalidate} />
+      <NewProgramDialog open={newOpen && !viewOnly} onOpenChange={setNewOpen} onCreated={() => { setScope("personal"); invalidate(); }} />
       <PreviewDialog templateId={previewId} onClose={() => setPreviewId(null)} onAssign={(tpl) => { setPreviewId(null); setAssignTpl(tpl); }} />
-      <AssignDialog template={assignTpl} onClose={() => setAssignTpl(null)} />
+      <AssignDialog template={viewOnly ? null : assignTpl} onClose={() => setAssignTpl(null)} />
       {isAdmin && (
         <MembershipListingSheet
           template={membershipTpl}
@@ -313,18 +323,23 @@ function LibraryRow({
   onMembership: () => void;
   onChanged: () => void;
 }) {
+  const { user, viewOnly } = useAuth();
+  const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly);
   const showMembership = isAdmin && p.membership.kind !== "off";
   return (
     <li className="rounded-2xl border border-border bg-card" data-library-row={p.id}>
       <div className="flex items-start gap-1 py-3 pl-3.5 pr-1.5 sm:pl-4">
-        <Link
-          to="/admin/program-library/$templateId"
-          params={{ templateId: p.id }}
-          className="min-w-0 flex-1 py-0.5"
-        >
-          <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
-          {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
-        </Link>
+        {editable ? (
+          <Link to="/admin/program-library/$templateId" params={{ templateId: p.id }} className="min-w-0 flex-1 py-0.5">
+            <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
+            {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
+          </Link>
+        ) : (
+          <button type="button" onClick={onPreview} className="min-w-0 flex-1 py-0.5 text-left">
+            <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
+            {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
+          </button>
+        )}
         <RowMenu
           program={p}
           tpl={tpl}
@@ -376,6 +391,11 @@ function RowMenu({
   onMembership: () => void;
   onChanged: () => void;
 }) {
+  const { user, viewOnly } = useAuth();
+  const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly);
+  const manageable = mayManageProgram(tpl, user?.id, isAdmin, viewOnly);
+  const [access, setAccess] = useState<ProgramVisibility | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const unpublish = useServerFn(unpublishLibraryListing);
@@ -399,33 +419,38 @@ function RowMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
           {/* a members' program is started by members, never put on a coaching client */}
-          {!p.archived && !p.membersOnly && (
+          {!viewOnly && !p.archived && !p.membersOnly && (
             <DropdownMenuItem onSelect={onAssign}>
               <UserPlus className="mr-2 h-4 w-4" /> Assign to a client
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem asChild>
+          {editable && <DropdownMenuItem asChild>
             <Link to="/admin/program-library/$templateId" params={{ templateId: p.id }}>
               <Pencil className="mr-2 h-4 w-4" /> Edit program
             </Link>
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
           <DropdownMenuItem onSelect={onPreview}>
             <Eye className="mr-2 h-4 w-4" /> Preview
           </DropdownMenuItem>
-          {isAdmin && !p.archived && (
+          {isAdmin && !viewOnly && !p.archived && (
             <DropdownMenuItem onSelect={onMembership} data-menu-membership>
               <Smartphone className="mr-2 h-4 w-4" />
               {p.membership.kind === "off" ? "Add to membership app" : "Membership app…"}
             </DropdownMenuItem>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setDetailsOpen(true)}>
+          {!viewOnly && <DropdownMenuSeparator />}
+          {editable && <DropdownMenuItem onSelect={() => setDetailsOpen(true)}>
             <Settings2 className="mr-2 h-4 w-4" /> Name and details
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => run(() => duplicateTemplate(p.id), "Copied")}>
-            <Copy className="mr-2 h-4 w-4" /> Make a copy
-          </DropdownMenuItem>
-          {p.archived ? (
+          </DropdownMenuItem>}
+          {!viewOnly && <DropdownMenuItem onSelect={() => run(() => duplicateTemplate(p.id), "Copied to Personal")}>
+            <Copy className="mr-2 h-4 w-4" /> Make a private copy
+          </DropdownMenuItem>}
+          {manageable && !p.archived && !p.membersOnly && <>
+            {tpl?.visibility !== "private" && <DropdownMenuItem onSelect={() => setAccess("private")}>Move to Personal</DropdownMenuItem>}
+            {tpl?.visibility !== "team" && <DropdownMenuItem onSelect={() => setAccess("team")}>Share with team</DropdownMenuItem>}
+            {isAdmin && tpl?.visibility !== "community" && <DropdownMenuItem onSelect={() => setAccess("community")}>Share with community</DropdownMenuItem>}
+          </>}
+          {manageable && (p.archived ? (
             <DropdownMenuItem onSelect={() => run(() => setTemplateArchived(p.id, false), "Restored")}>
               <ArchiveRestore className="mr-2 h-4 w-4" /> Restore
             </DropdownMenuItem>
@@ -435,13 +460,37 @@ function RowMenu({
             >
               <ArchiveIcon className="mr-2 h-4 w-4" /> Archive
             </DropdownMenuItem>
-          )}
-          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setConfirmDelete(true)}>
+          ))}
+          {manageable && <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setConfirmDelete(true)}>
             <Trash2 className="mr-2 h-4 w-4" /> Delete
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
 
+      <AlertDialog open={access !== null} onOpenChange={open => { if (!open && !sharing) setAccess(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{access === "private" ? "Move to Personal?" : access === "team" ? "Share with the team?" : "Share with the community?"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {access === "private" ? "Other coaches will lose access to this library template. Existing client copies stay unchanged." : access === "team" ? "Active coaches can view and edit this shared program. Remove any client names, private notes or other identifying information before sharing." : "Active coaches can preview and use this reusable program for their clients, but cannot edit your original. Remove client names and private information before sharing."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={sharing}>Cancel</AlertDialogCancel>
+            <Button disabled={sharing || !access} onClick={async () => {
+              if (!access) return;
+              setSharing(true);
+              try {
+                await updateTemplate(p.id, { visibility: access });
+                toast.success(access === "private" ? "Moved to Personal" : access === "team" ? "Shared with team" : "Shared with community");
+                setAccess(null);
+                onChanged();
+              } catch (e: any) { toast.error(e?.message ?? "Couldn't update access"); }
+              finally { setSharing(false); }
+            }}>{sharing ? "Saving…" : "Confirm"}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <EditTemplateDetailsDialog templateId={p.id} open={detailsOpen} onOpenChange={setDetailsOpen} onSaved={onChanged} />
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -753,8 +802,9 @@ function EditTemplateDetailsDialog({
 
 // ------- Preview dialog -------
 function PreviewDialog({ templateId, onClose, onAssign }: { templateId: string | null; onClose: () => void; onAssign: (tpl: any) => void }) {
-  const { data: tpl } = useQuery({
-    queryKey: ["pl-template", templateId],
+  const { role, user, viewOnly, coachPov } = useAuth();
+  const { data: tpl, isError } = useQuery({
+    queryKey: ["pl-template", templateId, user?.id, coachPov?.id],
     enabled: !!templateId,
     queryFn: async () => (await (supabase as any).from("pl_templates").select("*").eq("id", templateId).maybeSingle()).data,
   });
@@ -764,7 +814,7 @@ function PreviewDialog({ templateId, onClose, onAssign }: { templateId: string |
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{tpl?.name ?? "Template"}</DialogTitle></DialogHeader>
         {!tpl ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="text-sm text-muted-foreground">{isError ? "Couldn't load this program." : "Loading…"}</p>
         ) : (
           <>
             {tpl.description && String(tpl.description).trim().length > 0 && (
@@ -779,12 +829,12 @@ function PreviewDialog({ templateId, onClose, onAssign }: { templateId: string |
           <Button variant="outline" onClick={onClose}>Close</Button>
           {tpl && (
             <>
-              <Button variant="outline" asChild>
+              {mayEditProgram(tpl, user?.id, role === "admin", viewOnly) && <Button variant="outline" asChild>
                 <Link to="/admin/program-library/$templateId" params={{ templateId: tpl.id }}>
                   <Pencil className="mr-1 h-3 w-3" /> Edit
                 </Link>
-              </Button>
-              {!isMembersProgram(tpl.tags) && (
+              </Button>}
+              {!viewOnly && !isMembersProgram(tpl.tags) && (
                 <Button onClick={() => onAssign(tpl)}><UserPlus className="mr-1 h-3 w-3" /> Assign</Button>
               )}
             </>

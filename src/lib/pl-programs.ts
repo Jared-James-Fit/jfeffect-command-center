@@ -1441,17 +1441,17 @@ export async function listTemplates(opts: {
   return data ?? [];
 }
 
-export async function createTemplate(input: { name: string; template_type: TemplateType; training_style: TrainingStyle; training_focus?: string; goal?: string; description?: string; notes?: string; weeks?: number; days_per_week?: number; est_duration_min?: number; tags?: string[]; payload?: any; visibility?: "team" | "private" }) {
+export async function createTemplate(input: { name: string; template_type: TemplateType; training_style: TrainingStyle; training_focus?: string; goal?: string; description?: string; notes?: string; weeks?: number; days_per_week?: number; est_duration_min?: number; tags?: string[]; payload?: any; visibility?: "team" | "private" | "community" }) {
   // Stamp ownership so the new template lands in the creator's My Library.
   const { data: au } = await sb.auth.getUser();
-  const owner_user_id = au.user?.id ?? null;
-  // Default visibility: 'team' for admin-created (matches legacy org-wide visibility),
-  // 'private' for coach-created (they must explicitly share/submit).
-  // We don't know the caller role here without a round-trip, so default to 'team';
-  // coach-created flows should override via a follow-up update if needed.
+  if (!au.user) throw new Error("Sign in to create a program.");
+  const owner_user_id = au.user.id;
+  const { data: roles, error: roleError } = await sb.from("user_roles").select("role").eq("user_id", owner_user_id);
+  if (roleError) throw roleError;
+  const owner_role = roles?.some((r: { role: string }) => r.role === "admin") ? "admin" : "coach";
   const { data, error } = await sb
     .from("pl_templates")
-    .insert({ ...input, owner_user_id, visibility: input.visibility ?? "team" })
+    .insert({ ...input, owner_user_id, owner_role, visibility: input.visibility ?? "private" })
     .select("*")
     .single();
   if (error) throw error;
@@ -1464,20 +1464,29 @@ export async function getTemplate(id: string) {
   return data;
 }
 
-export async function updateTemplate(id: string, patch: Record<string, any>) {
-  const { error } = await sb.from("pl_templates").update(patch).eq("id", id);
+export async function updateTemplate(id: string, patch: Record<string, any>, expectedUpdatedAt?: string | null) {
+  let query = sb.from("pl_templates").update(patch).eq("id", id);
+  if (expectedUpdatedAt) query = query.eq("updated_at", expectedUpdatedAt);
+  const { data, error } = await query.select("updated_at").maybeSingle();
   if (error) throw error;
+  if (!data) throw new Error(expectedUpdatedAt ? "Another coach saved changes. Reload before saving so their edits are not overwritten." : "You don't have permission to edit this program.");
+  return data.updated_at;
 }
 
 export async function duplicateTemplate(id: string) {
   const tpl = await getTemplate(id);
   if (!tpl) throw new Error("Template not found");
-  const { id: _i, created_at: _c, updated_at: _u, created_by: _b, owner_user_id: _o, payload_revision: _pr, ...rest } = tpl as any;
+  const { id: _i, created_at: _c, updated_at: _u, created_by: _b, owner_user_id: _o, owner_role: _or, visibility: _v, payload_revision: _pr, ...rest } = tpl as any;
   const { data: au } = await sb.auth.getUser();
+  if (!au.user) throw new Error("Sign in to copy a program.");
+  const { data: roles, error: roleError } = await sb.from("user_roles").select("role").eq("user_id", au.user.id);
+  if (roleError) throw roleError;
   const { data, error } = await sb
     .from("pl_templates")
     .insert({
       ...rest,
+      owner_role: roles?.some((r: { role: string }) => r.role === "admin") ? "admin" : "coach",
+      visibility: "private",
       name: `${tpl.name} (copy)`,
       archived: false,
       owner_user_id: au.user?.id ?? null,
