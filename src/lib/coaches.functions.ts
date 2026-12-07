@@ -175,9 +175,14 @@ export const assignClientToCoach = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
+    if (data.coachId) {
+      const { requestHandoff } = await import("./coach-roster.server");
+      const result = await requestHandoff(context, data.clientId, data.coachId);
+      return { ok: true, status: result.status };
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error } = await supabaseAdmin.from("clients")
-      .update({ assigned_coach_id: data.coachId })
+      .update({ assigned_coach_id: null })
       .eq("id", data.clientId);
     if (error) throw new Error(error.message);
 
