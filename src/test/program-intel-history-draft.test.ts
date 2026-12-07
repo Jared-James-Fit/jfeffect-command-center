@@ -77,6 +77,8 @@ describe("internal history continuation",()=>{
     const restricted=firstInternalDraft(intel,changed,catalog,{reason:"Changed training frequency",edited:["frequency"]});
     expect(restricted.program.blocks.flatMap(b=>b.days.flatMap(d=>d.exercises)).some(e=>e.exercise_id==="press")).toBe(false);
     expect(restricted.restrictions.join(" ")).toMatch(/pain.*Dumbbell Bench Press/i);
+    expect(restricted.program.blocks.every(b=>b.days.every(d=>d.exercises.every(e=>/hold progression/i.test(e.progression??""))))).toBe(true);
+    expect(()=>historyDraft(intel,{...changed,trainingDays:["Monday"]},["frequency"])).toThrow(/weekdays/);
     expect(()=>firstInternalDraft(intel,{...changed,required:[{id:"press",name:"Dumbbell Bench Press"}]},catalog,{reason:"Changed training frequency",edited:["frequency"]})).toThrow(/Required exercise/);
   });
   it("retains fresh record restrictions even if the setup clears them",()=>{

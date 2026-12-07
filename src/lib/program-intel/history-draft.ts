@@ -25,8 +25,8 @@ export function continuationRestrictions(intel: GeneratorIntel, setup: Generatio
 export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edited: SetupField[] = []): { program: BuiltProgram; strategy: Strategy; restrictions: string[]; setup: GenerationSetup } {
   const rec = intel.prevRec;
   if (!rec || !intel.prev || !intel.prev.coverage.workingSets) return fail("No trained previous program is available for continuation.");
-  if (setup.meetDate || setup.durationMode === "goal" || setup.brain !== intel.classification.auto || edited.some(k => (unsupportedEdits as readonly string[]).includes(k))) return needsStrategy("The selected goals, programming framework or edited targets need an adapted training split.");
   if (setup.trainingDays.length && setup.trainingDays.length !== setup.daysPerWeek) return fail("The selected weekdays do not match training frequency.");
+  if (setup.meetDate || setup.durationMode === "goal" || setup.brain !== intel.classification.auto || edited.some(k => (unsupportedEdits as readonly string[]).includes(k))) return needsStrategy("The selected goals, programming framework or edited targets need an adapted training split.");
   const restrictions = continuationRestrictions(intel, setup);
   const restricted = restrictions.length > 0;
   const calibrating = dataMaturity(intel.history, intel.prev).stage === "calibrating";

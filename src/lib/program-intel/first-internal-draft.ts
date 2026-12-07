@@ -84,7 +84,7 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
   const estimate = (rows: BuiltExercise[])=>estimateDay(rows.map(e=>({name:e.exercise_name,equipment:byId.get(e.exercise_id??"")?.equipment,sets:e.sets,reps:e.reps,restSeconds:e.rest_seconds??null})),{adjustableDumbbells:eq.items.includes("adjustable_dumbbells")}).minutes;
   const make = (e:CatalogExercise, slot:Slot|undefined,sets:number):BuiltExercise => {
     const main=!!slot?.main;
-    return {exercise_id:e.id,exercise_name:e.name,role:main?"Primary":"Accessory",sets,reps:main?"5-8":/plank/.test(clean(e.name))?"20-30 sec":slot?.isolation||slot?.target==="Shoulders"?"10-15":"8-12",rpe:"6",rir:null,percentage:null,percentage_of:null,rest_seconds:main?180:slot?.isolation?75:105,tempo:null,progression:"Add reps within the range; increase load only once all sets meet the target effort and technique.",notes:null,weeks:[],substitutions:[]};
+    return {exercise_id:e.id,exercise_name:e.name,role:main?"Primary":"Accessory",sets,reps:main?"5-8":/plank/.test(clean(e.name))?"20-30 sec":slot?.isolation||slot?.target==="Shoulders"?"10-15":"8-12",rpe:"6",rir:null,percentage:null,percentage_of:null,rest_seconds:main?180:slot?.isolation?75:105,tempo:null,progression:restrictions.length ? "Hold progression until the coach reviews all restrictions and the exercise prescription." : "Add reps within the range; increase load only once all sets meet the target effort and technique.",notes:null,weeks:[],substitutions:[]};
   };
   const choicesFor = (slot:Slot):CatalogExercise[] => {
     const rank=(e:CatalogExercise)=> {
