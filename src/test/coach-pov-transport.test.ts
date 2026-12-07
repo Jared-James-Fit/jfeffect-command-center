@@ -8,6 +8,8 @@ describe("coach POV read transport",()=>{
  it("allows ordinary reads and exact reviewed RPCs only",()=>{
   expect(allowedCoachPovRequest("/rest/v1/clients?select=id","GET")).toBe(true);
   expect(allowedCoachPovRequest("/rest/v1/rpc/admin_clients_directory","POST")).toBe(true);
+  for (const rpc of ["community_admin_pulse","community_series_overview","community_comments","community_reports_open","crew_people","task_team_members"]) expect(allowedCoachPovRequest("/rest/v1/rpc/"+rpc,"POST")).toBe(true);
+  for (const rpc of ["community_mark_seen","community_create_note","community_moderate","community_moderation_settings_set","crew_invite","task_create"]) expect(allowedCoachPovRequest("/rest/v1/rpc/"+rpc,"POST")).toBe(false);
   for (const [path,method] of [["/rest/v1/clients","PATCH"],["/rest/v1/clients","POST"],["/rest/v1/rpc/mark_read","GET"],["/rest/v1/rpc/admin_pov_start","POST"],["/auth/v1/user","GET"],["/storage/v1/object/private/a","GET"],["/rest/v1/../auth/v1/user","GET"],["//other.example/rest/v1/clients","GET"]]) expect(allowedCoachPovRequest(path,method)).toBe(false);
  });
  it("drops actor/finance/schema override and write preference headers",()=>{

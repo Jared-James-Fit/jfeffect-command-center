@@ -13,6 +13,17 @@ const reads = new Set([
   "community_feed", "community_feed_ranked", "community_follow_state",
   "community_activity", "community_my_settings", "community_my_notifications",
   "community_profile", "has_role", "is_business_owner",
+  // Existing stable, staff/participant-authorized reads from the actual Crew,
+  // Messages and Tasks screens; not new privileges or a write-name heuristic.
+  "community_admin_pulse", "community_series_overview", "community_series_preview",
+  "community_crew_goal", "community_birthdays_upcoming", "community_birthdays_next",
+  "community_members", "community_recent_completions", "community_post_points_status",
+  "community_completion_preview", "community_comments", "community_post_reactors",
+  "community_post", "community_follow_list", "community_saved_albums",
+  "community_saved_posts", "community_user_reposts", "community_my_archived",
+  "community_suggestions", "community_people_search", "community_follow_back",
+  "community_post_activity", "community_reports_open", "community_moderation_settings_get",
+  "crew_people", "chat_blocked_people", "task_team_members",
 ]);
 
 // Only these handlers run while the browser is in Coach POV. They either

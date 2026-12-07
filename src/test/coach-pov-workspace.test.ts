@@ -53,4 +53,11 @@ describe("real coach workspace wiring",()=>{
   expect(coach).not.toContain("amber");
   expect(coach).not.toContain("data-pov-edit-toggle");
  });
+ it("does not replace a coach's Crew with the finance-only feed",()=>{
+  const s=read("src/components/community/admin-community-hub.tsx");
+  expect(s).toContain("const financeFeedOnly = viewOnly && !coachPov;");
+  expect(s).toContain("if (financeFeedOnly)");
+  expect(s).toContain("if (coachPov) { toast.message");
+  expect(s).toContain("manage: <CrewManage");
+ });
 });
