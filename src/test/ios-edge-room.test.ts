@@ -32,8 +32,14 @@ describe("on the iPhone home-screen app every top bar starts below iOS's own blu
     expect(css.indexOf("html[data-pov-banner-on] { --app-safe-top: 0px;")).toBeGreaterThan(css.indexOf("html[data-ios-web-app] {"));
   });
 
-  it("toasts drop below the lowered bar", () => {
-    expect(read("src/routes/__root.tsx")).toContain("calc(env(safe-area-inset-top, 0px) + var(--ios-edge-room, 0px) + 72px)");
+  it("floating confirmations stay clear of the safe area, keyboard and bottom controls", () => {
+    // The shared Toaster now lives at bottom-center, not under the top bar.
+    expect(read("src/routes/__root.tsx")).toContain("<Toaster theme={toastTheme} />");
+    const toaster = read("src/components/ui/sonner.tsx");
+    expect(toaster).toContain('position="bottom-center"');
+    expect(toaster).toContain('offset={{ bottom: "var(--toast-bottom)" }}');
+    expect(toaster).toContain('mobileOffset={{ bottom: "var(--toast-bottom)"');
+    expect(css).toContain("--toast-bottom: calc(12px + max(env(safe-area-inset-bottom, 0px), var(--keyboard-layout-inset, 0px), var(--toast-controls)));");
   });
 });
 
@@ -49,10 +55,10 @@ describe("the home-screen app's status bar is solid: the app starts right under 
 
   it("the status bar is the page's own colour in each theme, black over Crew's feed", async () => {
     const { THEME_COLOR } = await import("@/lib/theme");
-    // oklch(0.975 0.002 280) and oklch(0.16 0.005 280), the two --background tokens
+    // oklch(0.975 0.002 280) and oklch(0.15 0.005 280), the two --background tokens
     expect(THEME_COLOR).toEqual({ light: "#f6f7f8", dark: "#0d0d0f" });
     expect(css).toContain("  --background: oklch(0.975 0.002 280);");
-    expect(css).toContain("  --background: oklch(0.16 0.005 280);");
+    expect(css).toContain("  --background: oklch(0.15 0.005 280);");
     const lib = read("src/lib/feed-paging.ts");
     expect(lib).toContain('const FEED_THEME_COLOR = "#000000";');
     expect(lib).toContain("paintThemeColor(next);");
