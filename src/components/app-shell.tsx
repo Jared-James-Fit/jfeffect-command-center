@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
 import { Button } from "@/components/ui/button";
 import { HeaderAction } from "@/components/ui/header-action";
+import { PageHelpButton } from "@/components/tutorials/page-help";
 import {
   ChevronLeft, ChevronRight, ChevronDown, Search, Settings as SettingsIcon, MoreHorizontal, Menu,
   ChevronsDownUp, ChevronsUpDown, BookOpen, Users, UserCog, IdCard, Pin, PinOff,
@@ -2060,7 +2061,10 @@ export function PageHeader({
     return (
       <div className="border-b border-border/60 bg-background px-4 py-2 md:px-5 xl:px-6 xl:py-3" data-page-header-inline>
         <div className="flex min-h-10 items-center justify-between gap-2">
-          <h1 className="min-w-0 truncate text-lg font-bold leading-tight tracking-tight md:text-xl xl:text-2xl">{title}</h1>
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <h1 className="min-w-0 truncate text-lg font-bold leading-tight tracking-tight md:text-xl xl:text-2xl">{title}</h1>
+            <PageHelpButton />
+          </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {actions}
           </div>
@@ -2091,7 +2095,10 @@ export function PageHeader({
         </div>
       )}
       <div className={cn("col-span-2 min-w-0 md:col-span-1 md:col-start-1", (showBack || actions) ? "row-start-2" : "row-start-1", !showBack && "md:row-start-1")}>
-        <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-lg font-bold leading-tight tracking-tight md:text-xl xl:text-2xl break-words">{title}</h1>
+        <div className="flex min-w-0 items-center gap-1">
+          <h1 className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-lg font-bold leading-tight tracking-tight md:text-xl xl:text-2xl break-words">{title}</h1>
+          <PageHelpButton />
+        </div>
         {subtitle ? <p className="mt-0.5 text-xs text-muted-foreground xl:text-sm break-words">{subtitle}</p> : null}
       </div>
       {/* Mobile: back button and the actions share ONE compact nav row. No
@@ -2239,6 +2246,7 @@ function MobileNavDrawer({
           ) : (
             <>
             {account}
+            <PageHelpButton placement="menu" />
             <MobileRoot
               grouped={grouped}
               activeTo={activeTo}
