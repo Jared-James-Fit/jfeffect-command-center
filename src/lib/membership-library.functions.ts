@@ -549,3 +549,26 @@ export const downloadLibraryPdf = createServerFn({ method: "POST" })
     });
     return { ok: true as const };
   });
+// A shared read-only catalog for active coaches. No private template rows,
+// client usage, publication controls, or member-specific records are returned.
+export const listCoachMembershipLibrary = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context: actor }) => {
+    const { coachPovReadContext } = await import("@/lib/pov/coach-pov-read-context.server");
+    // Validate the grant when in POV; never use the admin's role as a coach identity.
+    const { grant } = await coachPovReadContext(actor);
+    if (!grant) {
+      const { data: active, error } = await actor.supabase.rpc("is_active_coach", { _user_id: actor.userId });
+      if (error || active !== true) throw new Error("Active coach access required");
+    }
+    // This is the same published catalog for every authorized coach, not a
+    // target user's private data. Restrict the privileged read to member-visible fields.
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data, error } = await supabaseAdmin.from("member_plans")
+      .select("id,name,public_title,description,training_style,goal,weeks,days_per_week,est_minutes_per_workout,tags,updated_at,status,membership_status,published_payload")
+      .eq("status", "Published").eq("membership_status", "live")
+      .order("updated_at", { ascending: false });
+    if (error) throw new Error("Couldn't load membership programs");
+    const { coachMembershipTemplate } = await import("@/lib/programs/coach-membership-library");
+    return (data ?? []).map(coachMembershipTemplate).filter((t): t is NonNullable<typeof t> => t !== null);
+  });
