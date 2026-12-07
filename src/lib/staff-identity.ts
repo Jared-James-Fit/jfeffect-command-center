@@ -27,7 +27,7 @@ export function staffIdentity(userId: string, profile: {full_name: string | null
   const name = profile.full_name?.trim() || coach?.full_name?.trim() || fallback;
   const phone = profile.phone ?? coach?.phone ?? "";
   const avatar = profile.avatar_url ?? coach?.profile_picture_url ?? null;
-  const needsSync = !!coach && (profile.full_name !== name || coach.full_name !== name || (profile.phone ?? "") !== phone || (coach.phone ?? "") !== phone || profile.avatar_url !== avatar || coach.profile_picture_url !== avatar);
+  const needsSync = !!coach && (profile.full_name !== name || coach.full_name !== name || (profile.phone ?? "") !== phone || (coach.phone ?? "") !== phone);
   return { userId, name, phone, avatar, coachId: coach?.id ?? null, needsSync };
 }
 
