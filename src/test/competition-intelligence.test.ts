@@ -326,38 +326,40 @@ describe("several athletes competing on the same day, the coach's overview", () 
       created_at: "2026-11-23",
     },
   ];
-  it("puts interventions and approvals first, lists both meets for tomorrow, and the unacknowledged plan", () => {
-    const o = competitionOverview({ today, competitions: comps, assessments });
+  it("ignores generated approval requests and routes real pending decisions", () => {
+    const roster = [
+      { id: "a", clientId: "ca", form: "Submitted", draft: 2 },
+      { id: "b", clientId: "cb", form: "Reviewed", draft: 3, approved: 2 },
+      { id: "c", clientId: "cc", form: "Not sent", draft: 1 },
+    ];
+    const o = competitionOverview({ today, competitions: comps, assessments, roster });
     expect(o.items[0].kind).toBe("intervene");
-    expect(o.items.map((i) => i.kind)).toEqual(
-      expect.arrayContaining(["approve", "review", "unacknowledged", "call", "meet_day"]),
-    );
-    expect(o.items.filter((i) => i.kind === "meet_day")).toHaveLength(2);
-    expect(o.byPhase.map((c) => c.athlete)).toEqual(["Ana", "Ben", "Cal"]);
-    expect(o.unread).toBeGreaterThanOrEqual(2);
-  });
-  it("uses one row per pending assessment and leaves a viewed approval outstanding", () => {
-    const viewed = { ...assessments[2], coach_opened_at: `${today}T12:00:00Z` };
-    const replacement = { ...viewed, id: "x4", version: 2, status: "reviewed" };
-    const initial = competitionOverview({ today, competitions: comps, assessments: [viewed, viewed, replacement] });
-    expect(initial.actions.filter((i) => i.kind === "approve")).toMatchObject([
-      { id: replacement.id, unread: false, action: "Review and approve" },
-    ]);
-    const resolved = competitionOverview({
-      today, competitions: comps, assessments: [viewed, { ...replacement, status: "approved" }],
-    });
-    expect(resolved.actions.some((i) => i.kind === "approve")).toBe(false);
+    expect(o.actions.map(i => i.kind)).toEqual(["intervene", "prep", "gameplan"]);
+    expect(o.items.filter(i => i.kind === "meet_day")).toHaveLength(2);
+    expect(o.byPhase.map(c => c.athlete)).toEqual(["Ana", "Ben", "Cal"]);
+    expect(o.needsYou).toBe(3);
   });
 
-  it("uses the latest released plan and counts each distinct serious concern once", () => {
+  it("removes yesterday's completed meet tasks, but retains an ongoing multi-day event", () => {
+    const comp = { ...comps[0], meet_date: "2026-11-23" };
+    const roster = [{ id: comp.id, clientId: comp.client_id, form: "Submitted", draft: 2 }];
+    expect(competitionOverview({ today, competitions: [comp], assessments, roster }).actions).toEqual([]);
+    expect(competitionOverview({ today, competitions: [{ ...comp, meet_end_date: today }], assessments, roster }).actions).toHaveLength(1);
+  });
+
+  it("clears reviewed forms and approved drafts, keeps distinct live serious concerns once", () => {
     const concern = { key: "class", severity: "serious", text: "Confirm the weight class" };
-    const comp = { ...comps[0], watch: [concern, concern, { ...concern, key: "program", text: "Check programming" }] };
-    const released = assessments[0];
-    const newer = { ...released, id: "latest", kind: "game_plan", released_at: today, athlete_acknowledged_at: today };
-    const urgent = { ...assessments[2], client_id: comp.client_id, competition_id: comp.id, kind: "recon", urgency: "urgent" as const, watch: [concern] };
-    const result = competitionOverview({ today, competitions: [comp], assessments: [released, newer, urgent] });
-    expect(result.actions.map((i) => i.id)).toEqual([`${comp.id}:program`, urgent.id]);
+    const comp = { ...comps[0], watch: [concern, concern, { ...concern, key: "pain", text: "Check pain" }] };
+    const result = competitionOverview({ today, competitions: [comp], assessments,
+      roster: [{ id: comp.id, clientId: comp.client_id, form: "Reviewed", draft: 2, approved: 2 }] });
+    expect(result.actions.map(i => i.id)).toEqual([`${comp.id}:class`, `${comp.id}:pain`]);
     expect(result.needsYou).toBe(2);
+  });
+
+  it("does not create an action for optional missing information or a mismatched client roster", () => {
+    const comp = { ...comps[0], watch: [{ key: "info:federation", severity: "watch", text: "Missing federation" }] };
+    expect(competitionOverview({ today, competitions: [comp], assessments,
+      roster: [{ id: comp.id, clientId: "other", form: "Submitted", draft: 4 }] }).actions).toEqual([]);
   });
 });
 
