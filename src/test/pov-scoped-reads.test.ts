@@ -38,6 +38,6 @@ describe("Authorized client POV read parity", () => {
     expect(read("src/lib/direct-chats.ts")).toContain("return pov.isPov ? { ...q, data: undefined } : q;");
     expect(read("src/lib/crew-chats.ts")).toContain("return pov.isPov ? { ...q, data: undefined } : q;");
     expect(read("src/lib/chat-prefs.ts")).toContain("Chat preferences are read-only in POV");
-    expect(read("src/components/app-shell.tsx")).toContain("if (!isImpersonating) markNavSeen");
+    expect(read("src/components/app-shell.tsx")).toContain("if (!isImpersonating && !coachPov) markNavSeen");
   });
 });
