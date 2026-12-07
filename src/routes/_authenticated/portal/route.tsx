@@ -18,6 +18,7 @@ import { VerifiedHomeScreenTracker } from "@/components/verified-home-screen-tra
 import { HomeScreenSetupGate } from "@/components/home-screen-setup-gate";
 import { FormPopupGate } from "@/components/form-popup-gate";
 import { LegalAcceptanceGate } from "@/components/legal/legal-acceptance-gate";
+import { RequiredFormsGate } from "@/components/requirements/required-forms-gate";
 import { LeagueRecapGate } from "@/components/portal/league-recap";
 import { WeightUnitPrompt } from "@/components/portal/weight-unit-prompt";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
@@ -63,7 +64,9 @@ function PortalContent() {
   const { user } = useAuth();
   const target = usePortalUserId();
   const { isImpersonating } = useClientImpersonation();
-  return <PortalAccountContent key={JSON.stringify([user?.id, target, isImpersonating])} />;
+  const { clientId } = useServiceTier();
+  const key = JSON.stringify([user?.id, target, isImpersonating]);
+  return <RequiredFormsGate key={key} clientId={clientId}><PortalAccountContent key={key} /></RequiredFormsGate>;
 }
 
 function PortalAccountContent() {

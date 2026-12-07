@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "@tanstack/react-router";
+import { isAgreementAccountAccess } from "@/lib/requirements/entry-policy";
 import { useServerFn } from "@tanstack/react-start";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { listMyLegalStatus, previewLegalStatus } from "@/lib/legal.functions";
@@ -16,6 +18,7 @@ import type { ReactNode } from "react";
  * documents are not forced. */
 export function LegalAcceptanceGate({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const { pathname } = useLocation();
   const fn = useServerFn(listMyLegalStatus);
   const preview = useServerFn(previewLegalStatus);
   const { client, isImpersonating } = useClientImpersonation();
@@ -27,7 +30,9 @@ export function LegalAcceptanceGate({ children }: { children: ReactNode }) {
     refetchOnWindowFocus: true,
     retry: 1,
   });
-  if (q.isError || !q.data) return <AgreementAccessScreen checking={!q.isError} retry={() => void q.refetch()} />;
+  // Keep account management and support available even when required terms are outstanding.
+  if (!isImpersonating && isAgreementAccountAccess(pathname)) return <>{children}</>;
+  if (!q.data) return <AgreementAccessScreen checking={!q.isError} retry={() => void q.refetch()} />;
   const blocking = q.data.filter((d) =>
     !d.accepted_at && !d.satisfied_by_prior_version && !d.emergency_disabled && !d.is_optional_consent &&
     d.slug !== MEMBERSHIP_AGREEMENT_SLUG &&
@@ -37,7 +42,7 @@ export function LegalAcceptanceGate({ children }: { children: ReactNode }) {
       d.requirement_blocking === true),
   );
   if (blocking.length) return (
-    <AgreementAccessScreen title="Review your terms" description="Accept the required documents below to continue setting up your account.">
+    <AgreementAccessScreen title="Complete your agreements" description={`${blocking.length} ${blocking.length === 1 ? "required document" : "required documents"} left. Review and accept to continue. Already completed agreements stay on file.`}>
       <ClientLegalSafety bare requiredOnly={blocking.map(d => d.document_id)} />
     </AgreementAccessScreen>
   );

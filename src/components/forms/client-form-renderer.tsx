@@ -603,6 +603,9 @@ function NativeClientForm({ formId, competitionId, clientId, embedded = false, o
     // typed answers still waiting to save go first
     await flushSaves();
     await submitSubmission(submission.id);
+    // Unlock explicitly required forms only after the actual submission is saved.
+    void qc.invalidateQueries({ queryKey: ["my-requirements"] });
+    void qc.invalidateQueries({ queryKey: ["my-account-records"] });
     // A sex answer here is the athlete's answer everywhere: keep the profile in step.
     const sexQ = prefillQs.find((q) => questionPrefill(q) === "sex");
     const nextSex = sexQ ? sexFromAnswer(local[sexQ.id]) : null;

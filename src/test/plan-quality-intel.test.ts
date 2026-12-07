@@ -350,17 +350,17 @@ describe("nutrition plan quality (rework)", () => {
 /* ── wiring ── */
 
 describe("one signature strip on every management tab", () => {
-  it("Training, Nutrition and Cardio share their quality review after the current plan, and Optimize opens their own Cleo", () => {
+  it("Training and Nutrition lead with the quality review, Cardio keeps its current plan summary, and Optimize opens their own Cleo", () => {
     const training = read("src/components/clients/client-training-tab.tsx");
     expect(training).toMatch(/<ProgramQualityStrip clientId=\{clientId\} dock=\{dock\}/);
-    expect(training.indexOf("<ProgramCard clientId")).toBeLessThan(training.indexOf("<ProgramQualityStrip"));
+    expect(training.indexOf("<ProgramQualityStrip")).toBeLessThan(training.indexOf("<ProgramCard clientId"));
     expect(training).toMatch(/dock\.optimize\(\{ domain: "training"/);
     expect(training).toContain('target={{ kind: "client", clientId, focusBlockId: focusId }}');
     expect(training).toMatch(/data-builder-page/);
 
     const page = read("src/route-pages/_authenticated/admin/clients.$id.tsx");
     const nutrition = page.slice(page.indexOf('<TabsContent value="nutrition"'), page.indexOf('<TabsContent value="cardio"'));
-    expect(nutrition.indexOf("<NutritionTargetsPanel")).toBeLessThan(nutrition.indexOf("<NutritionQualityCard"));
+    expect(nutrition.indexOf("<NutritionQualityCard")).toBeLessThan(nutrition.indexOf("<NutritionTargetsPanel"));
     expect(read("src/components/nutrition/NutritionQualityCard.tsx")).toMatch(/<PlanIntelligence[\s\S]*domain="nutrition"/);
     expect(read("src/components/nutrition/nutrition-cleo-dock.tsx")).toMatch(/<DockBrief dock=\{dock\} \/>/);
 
