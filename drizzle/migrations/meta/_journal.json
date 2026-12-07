@@ -274,6 +274,13 @@
       "when": 1796665330000,
       "tag": "0038_coach_program_workspaces",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796668195417,
+      "tag": "0039_coach_program_workspaces_managed_release_marker",
+      "breakpoints": true
     }
   ]
 }
