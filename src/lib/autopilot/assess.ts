@@ -382,8 +382,8 @@ export function assessmentForReply(a: AutopilotAssessment): string {
   ];
   for (const d of Object.values(a.domains)) {
     if (d.change === "hold") lines.push(`- ${d.domain}: no change (${d.summary})`);
-    else if (d.change === "propose") lines.push(`- ${d.domain}: a change is being prepared for the coach to approve (${d.summary}). Say the coach is looking at it, never that it has already changed.`);
-    else lines.push(`- ${d.domain}: the coach will look at it first (${d.summary})`);
+    else if (d.change === "propose") lines.push(`- ${d.domain}: a change is being prepared for the coach to approve (${d.summary}). In the client reply, say "I\u0027ll review it before making any changes", never that it has already changed.`);
+    else lines.push(`- ${d.domain}: pending review (${d.summary}); in the client reply say "I\u0027ll look into it first"`);
   }
   if (a.missing.length) lines.push(`Missing: ${a.missing.join("; ")}`);
   return lines.join("\n");
