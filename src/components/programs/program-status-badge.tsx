@@ -21,7 +21,7 @@ export function ProgramStatusBadge({
   template: any;
   size?: "sm" | "md";
   className?: string;
-  /** only news: nothing when it's ready, "N to fix" when it isn't (the library and the builder) */
+  /** Only show actionable template gaps; never imply the client copy has them. */
   quiet?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -58,17 +58,17 @@ export function ProgramStatusBadge({
           data-program-needs-work={quiet ? issueCount : undefined}
         >
           <AlertTriangle className="h-3 w-3" />
-          {quiet ? `${issueCount} to fix` : `${issueCount} ${issueCount === 1 ? "issue" : "issues"} — incomplete`}
+          {quiet ? `Template · ${issueCount} to review` : `Template · ${issueCount} ${issueCount === 1 ? "gap" : "gaps"}`}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[min(22rem,90vw)] p-0">
         <div className="border-b border-border bg-amber-500/10 px-3 py-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
             <AlertTriangle className="h-3.5 w-3.5" />
-            Missing fields ({issueCount})
+            Template gaps ({issueCount})
           </div>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Fix every item below before this template can be assigned to a client.
+            This checks the saved template, not the client’s assigned copy. Review these rows before assigning it again. Live workout issues are shown separately.
           </p>
         </div>
         <div className="max-h-72 space-y-3 overflow-y-auto p-3">
