@@ -6,7 +6,7 @@ import { ChevronDown, Search, Plus, Loader2, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { startCoachPovFn, endCoachPovFn } from "@/lib/pov/coach-pov-session.functions";
+import { startCoachPovFn, startFinancePovFn, endCoachPovFn } from "@/lib/pov/coach-pov-session.functions";
 import { enterCoachPov } from "@/lib/pov/coach-pov-browser";
 import { useOpenTeamProfile } from "@/lib/open-client-profile";
 import { listInactiveTeam, type InactiveTeamPerson } from "@/lib/team-lifecycle.functions";
@@ -88,6 +88,8 @@ export function TeamDirectory({
   const getLegacyLink = useServerFn(getCoachSetupLink);
   const [working, setWorking] = useState("");
   const openPov = useServerFn(startCoachPovFn);
+  const openFinancePov = useServerFn(startFinancePovFn);
+  const owner = members.some(m=>m.user_id===user?.id && m.owner);
   const closePov = useServerFn(endCoachPovFn);
   async function viewCoach(id:string) {
     if (working || !user?.id) return;
@@ -100,6 +102,19 @@ export function TeamDirectory({
     } catch(error) {
       if(opened)void closePov({data:{sessionId:opened}}).catch(()=>{});
       toast.error(error instanceof Error?error.message:"Could not open coach POV.");
+    } finally {setWorking("");}
+  }
+  async function viewFinance(uid:string) {
+    if (working || !user?.id || !owner) return;
+    setWorking(uid);
+    let opened:string|undefined;
+    try {
+      const grant=await openFinancePov({data:{userId:uid}});
+      opened=grant.id;
+      enterCoachPov(grant,user.id);
+    } catch(error) {
+      if(opened)void closePov({data:{sessionId:opened}}).catch(()=>{});
+      toast.error(error instanceof Error?error.message:"Could not open finance POV.");
     } finally {setWorking("");}
   }
   async function legacySetup(coach: TeamCoach, copy: boolean) {
@@ -268,6 +283,7 @@ export function TeamDirectory({
       // Roster inspection and the genuine linked coach account are different actions.
       const canViewRoster = canManage && !!coach && coach.status === "Active" && !pending && !m?.owner && coach.user_id !== user?.id;
       const canViewCoach = canViewRoster && !!coach?.user_id && !roles.some(r=>r==="admin"||r==="finance"||r==="media_manager");
+      const canViewFinance = canManage && owner && !!m?.user_id && m.user_id!==user?.id && !pending && !m.owner && !testLogin && roles.includes("finance") && roles.every(r=>r==="finance"||r==="client");
       const more = !!(m && coach) || !!legacy || canViewRoster;
       const protectedAccount =
         !canManage ||
@@ -317,6 +333,13 @@ export function TeamDirectory({
                 <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 gap-1.5 px-2.5 sm:px-3"
                   disabled={!!working} aria-label={`View as ${name}`} title="Open coach POV" onClick={() => void viewCoach(coach.id)}>
                   {working===coach.id?<Loader2 className="h-4 w-4 animate-spin" aria-hidden />:<Eye className="h-4 w-4" aria-hidden />}
+                  <span className="hidden sm:inline">View as</span><span className="sr-only sm:hidden">View as</span>
+                </Button>
+              )}
+              {canViewFinance && m && (
+                <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 gap-1.5 px-2.5 sm:px-3"
+                  disabled={!!working} aria-label={`View as ${name}`} title="Open finance POV" onClick={() => void viewFinance(m.user_id)}>
+                  {working===m.user_id?<Loader2 className="h-4 w-4 animate-spin" aria-hidden />:<Eye className="h-4 w-4" aria-hidden />}
                   <span className="hidden sm:inline">View as</span><span className="sr-only sm:hidden">View as</span>
                 </Button>
               )}

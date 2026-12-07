@@ -97,7 +97,7 @@ export function AdminCommunityHub() {
   const { viewOnly, coachPov } = useAuth();
   // Finance is a feed-only workspace; Coach POV retains the actual coach's
   // navigation and management views. The scoped transport refuses mutations.
-  const financeFeedOnly = viewOnly && !coachPov;
+  const financeFeedOnly = viewOnly && (!coachPov || coachPov.targetRole==="finance");
   const navigate = useNavigate();
   // old League links (#tab=league) go to the League page
   const routeHash = useRouterState({ select: (s) => s.location.hash });

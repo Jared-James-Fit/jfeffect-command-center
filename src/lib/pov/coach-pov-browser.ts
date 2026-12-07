@@ -18,8 +18,8 @@ export function getCoachPovBoot(): CoachPovBoot | null {
     let p: any;
     try { p = JSON.parse(raw); } catch { return captured = {invalid:true}; }
     if (p && ["id","coachId","coachUserId","actorId"].every(k=>typeof p[k]==="string" && COACH_POV_UUID.test(p[k]))
-        && p.mode==="view" && typeof p.name==="string" && Number.isFinite(Date.parse(p.expiresAt))) {
-      return captured = p as StoredCoachPov;
+        && p.mode==="view" && (p.targetRole===undefined||p.targetRole==="coach"||p.targetRole==="finance") && typeof p.name==="string" && Number.isFinite(Date.parse(p.expiresAt))) {
+      return captured = {...p,targetRole:p.targetRole??"coach"} as StoredCoachPov;
     }
     return captured = {invalid:true};
   } catch {
@@ -47,7 +47,7 @@ export function enterCoachPov(grant: CoachPovGrant, actorId:string) {
   if (sessionStorage.getItem("jfeffect.teamPreview") || sessionStorage.getItem("jfeffect.clientPov") ||
       localStorage.getItem("jfeffect.clientPov")) throw new Error("Exit the current account view first.");
   sessionStorage.setItem(KEY,JSON.stringify({...grant,actorId}));
-  window.location.replace("/admin/community");
+  window.location.replace(grant.targetRole==="finance"?"/admin/finance":"/admin/community");
 }
 
 export async function exitCoachPov() {

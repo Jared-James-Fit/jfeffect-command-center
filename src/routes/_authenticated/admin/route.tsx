@@ -38,7 +38,7 @@ export const Route = createFileRoute("/_authenticated/admin")({
 
 function AdminLayout() {
   const { role, viewOnly, preview, coachPov, loading } = useAuth();
-  const financeView = viewOnly && !coachPov;
+  const financeView = viewOnly && (!coachPov || coachPov.targetRole==="finance");
   const sharedWindow = useRouterState({ select: (st) => SHARED_WINDOW_PATH.test(st.location.pathname) });
   // Cleo is the admin's, and the finance login's or coaches' only while switched on (Settings → AI & Cleo).
   const cleoOn = useCleoAccess();
@@ -63,7 +63,7 @@ function AdminLayout() {
   const nav = financeView
     ? [...buildFinanceNav(), ...fullNav]
     : isOwner === false ? withoutOwnerOnly(fullNav) : fullNav;
-  const title = coachPov ? "Coach" : preview ? `${preview.name.split(" ")[0]} · Finance` : financeView ? "Finance" : isCoach ? "Coach" : "Admin";
+  const title = coachPov ? (coachPov.targetRole==="finance"?"Finance":"Coach") : preview ? `${preview.name.split(" ")[0]} · Finance` : financeView ? "Finance" : isCoach ? "Coach" : "Admin";
   const barScope = isCoach ? "coach" : "admin";
   const savedLayout = useBarLayout(barScope);
   const customLayout = coachPov ? null : savedLayout;
@@ -107,7 +107,7 @@ function AdminLayout() {
       <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={financeView ? undefined : CREW_OWN_BAR} cleo={!coachPov && cleoOn}>
         <AdminTopBar />
         {!coachPov && <TeamPreviewBanner />}
-        {financeView && !preview && <ViewOnlyStrip />}
+        {financeView && !preview && !coachPov && <ViewOnlyStrip />}
         <Outlet />
         {!viewOnly && !sharedWindow && <TaskPopupGate />}
         {!sharedWindow && <ReturnToDashboardPill />}

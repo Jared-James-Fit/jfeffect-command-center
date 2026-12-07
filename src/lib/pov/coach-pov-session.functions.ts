@@ -12,6 +12,7 @@ const grant = z.object({
   expiresAt: z.string(),
   email: z.string().nullable().optional(),
   mode: z.enum(["view","edit"]),
+  targetRole: z.enum(["coach","finance"]).default("coach"),
   editUntil: z.string().nullable().optional(),
 });
 export type CoachPovGrant = z.infer<typeof grant>;
@@ -35,7 +36,7 @@ export const startCoachPovFn = createServerFn({ method: "POST" })
     const target = await requireCoachPovTarget(context, data.coachId);
     const result = await (context.supabase as any).rpc("coach_pov_start", { _coach: target.coachId });
     const parsed = grant.safeParse(result.data);
-    if (result.error || !parsed.success || parsed.data.mode !== "view" || parsed.data.coachUserId !== target.coachUserId ||
+    if (result.error || !parsed.success || parsed.data.mode !== "view" || parsed.data.targetRole !== "coach" || parsed.data.coachUserId !== target.coachUserId ||
         parsed.data.coachId !== target.coachId) throw unavailable();
     // Do not enter a workspace until the deployed read transport proves its identity.
     const { getRequest } = await import("@tanstack/react-start/server");
@@ -55,7 +56,7 @@ export const startCoachPovFn = createServerFn({ method: "POST" })
       }
       failure = "IDENTITY";
       const identity = JSON.parse(probe.body ?? "null");
-      if (identity?.coachUserId !== target.coachUserId || identity?.sessionId !== parsed.data.id) throw openFailure(failure);
+      if (identity?.coachUserId !== target.coachUserId || identity?.sessionId !== parsed.data.id || (identity?.targetRole ?? "coach") !== "coach") throw openFailure(failure);
     } catch {
       // Keep the failure actionable without leaking token, IDs or upstream data.
       console.warn("[coach-pov] opening identity verification failed", {stage: failure});
@@ -104,7 +105,7 @@ export const readCoachPovRestFn = createServerFn({method:"POST"})
     sessionId:z.string().uuid(),
     request:z.object({
       path:z.string().max(24000),method:z.enum(["GET","HEAD","POST"]),
-      headers:z.record(z.string(),z.string()).default({}),body:z.string().max(100000).optional(),
+      headers:z.record(z.string(),z.string()).default({}),body:z.string().max(100000).optional(),adminView:z.boolean().optional(),
     }),
   }).parse(value))
   .handler(async ({data})=>{
@@ -144,4 +145,33 @@ export const setCoachPovTaskStatusFn = createServerFn({method:"POST"})
     const result=await (context.supabase as any).rpc("coach_pov_task_status",{_session:data.sessionId,_ids:data.ids,_done:data.done});
     if(result.error || typeof result.data!=="number")throw new Error(result.error?.message??"Could not update coach tasks");
     return {changed:result.data};
+  });
+
+/** Owner-only verified grant for the selected finance login, never the old
+ * admin-backed team preview. All finance POV reads use the scope proof. */
+export const startFinancePovFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>z.object({userId:z.string().uuid()}).parse(value))
+  .handler(async({data,context}):Promise<CoachPovGrant>=>{
+    const result=await (context.supabase as any).rpc("finance_pov_start",{_target:data.userId});
+    const parsed=grant.safeParse(result.data);
+    if(result.error||!parsed.success||parsed.data.targetRole!=="finance"||
+       parsed.data.coachUserId!==data.userId||parsed.data.coachId!==data.userId||parsed.data.mode!=="view")
+      throw new Error("Finance POV is unavailable. The business owner must have a verified sign-in and the target must be an active finance login.");
+    const {getRequest}=await import("@tanstack/react-start/server");
+    const {scopedCoachRead}=await import("./coach-pov-transport.server");
+    let stage="IDENTITY";
+    try {
+      const probe=await scopedCoachRead(getRequest()?.headers.get("authorization")??null,parsed.data.id,{
+        path:"/rest/v1/rpc/coach_pov_read_identity",method:"GET",headers:{},adminView:true,
+      });
+      if(probe.failure)stage=probe.failure.toUpperCase()+(probe.upstreamStatus!==undefined?`-${probe.upstreamStatus}`:"");
+      const identity=JSON.parse(probe.body??"null");
+      if(probe.status!==200||identity?.coachUserId!==data.userId||identity?.sessionId!==parsed.data.id||identity?.targetRole!=="finance")
+        throw Error("Finance identity not verified");
+    } catch {
+      try {await (context.supabase as any).rpc("coach_pov_end",{_session:parsed.data.id});} catch {/* grant expires */}
+      throw Error(`Couldn't verify the finance workspace. Please retry. (POV-${stage})`);
+    }
+    return parsed.data;
   });
