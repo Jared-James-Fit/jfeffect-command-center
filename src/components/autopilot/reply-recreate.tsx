@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 
 type Style = Exclude<ReplyStyle, "initial">;
 
-export function ReplyRecreate({ checkinId, current, inAppStarter = false }: { checkinId: string; current: string; inAppStarter?: boolean }) {
+export function ReplyRecreate({ checkinId, current, inAppStarter = false, onSaved }: { checkinId: string; current: string; inAppStarter?: boolean; onSaved?: (body: string) => void }) {
   const qc = useQueryClient();
   const recreate = useServerFn(recreateReplyFn);
   const listVersions = useServerFn(replyVersionsFn);
@@ -55,16 +55,8 @@ export function ReplyRecreate({ checkinId, current, inAppStarter = false }: { ch
       if (!result?.body || result.body.trim() === current.trim()) {
         throw new Error("No new wording came back. Your current draft is kept.");
       }
-      // The saved server response is authoritative. Update staff-only cached cards
-      // immediately, then refresh so the displayed draft and Use reply stay in sync.
-      qc.setQueriesData({ queryKey: ["messenger-checkin", checkinId] }, (prev: any) =>
-        prev?.ai_analysis ? {
-          ...prev,
-          ai_status: "ready",
-          ai_error: null,
-          ai_analysis: { ...prev.ai_analysis, suggested_response: result.body },
-        } : prev,
-      );
+      // Only update the currently authorized staff card, never other cached account views.
+      onSaved?.(result.body);
       setCustom(null);
       await refresh();
     } catch (e: any) {
