@@ -86,6 +86,8 @@ export function useMyAiConsent() {
     async (granted: boolean) => {
       const decided = await saveAiConsent(granted);
       qc.setQueryData(consentKey(userId), { granted, text_version: AI_CONSENT_VERSION, decided_at: decided ?? new Date().toISOString() });
+      void qc.invalidateQueries({ queryKey: ["legal-history"] });
+      void qc.invalidateQueries({ queryKey: ["my-account-records"] });
     },
     [qc, userId],
   );
@@ -439,7 +441,7 @@ export function AiConsentHomeCard() {
 
 /* ---------- Account → Privacy & data ---------- */
 
-export function AiConsentPanel() {
+export function AiConsentPanel({ compact = false }: { compact?: boolean } = {}) {
   const { row, loaded, state, set } = useMyAiConsent();
   const [busy, setBusy] = useState<boolean | null>(null);
   const choose = async (granted: boolean) => {
@@ -464,24 +466,24 @@ export function AiConsentPanel() {
           : "Not answered yet. Nothing is sent until you allow it.";
   return (
     <div className="space-y-3" id="ai-processing" data-ai-consent-panel={state}>
-      <div className="text-[15px] font-medium">AI processing</div>
+      {!compact && <div className="text-[15px] font-medium">App features &amp; data permissions</div>}
       {loaded && <p className="text-sm text-foreground">{status}</p>}
       <AiConsentDetails />
       <div className="flex flex-wrap gap-2">
         {state !== "granted" && (
-          <Button variant="outline" className="h-10" disabled={busy !== null} onClick={() => void choose(true)} data-ai-consent-allow>
+          <Button variant="outline" className="h-10" disabled={!loaded || busy !== null} onClick={() => void choose(true)} data-ai-consent-allow>
             {busy === true && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
             {AI_CONSENT_COPY.allow}
           </Button>
         )}
         {state === "granted" ? (
-          <Button variant="outline" className="h-10" disabled={busy !== null} onClick={() => void choose(false)} data-ai-consent-withdraw>
+          <Button variant="outline" className="h-10" disabled={!loaded || busy !== null} onClick={() => void choose(false)} data-ai-consent-withdraw>
             {busy === false && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
             Withdraw
           </Button>
         ) : (
           state !== "declined" && (
-            <Button variant="outline" className="h-10" disabled={busy !== null} onClick={() => void choose(false)} data-ai-consent-decline>
+            <Button variant="outline" className="h-10" disabled={!loaded || busy !== null} onClick={() => void choose(false)} data-ai-consent-decline>
               {busy === false && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
               {AI_CONSENT_COPY.decline}
             </Button>

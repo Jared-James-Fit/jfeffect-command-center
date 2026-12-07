@@ -18,6 +18,7 @@ import { VerifiedHomeScreenTracker } from "@/components/verified-home-screen-tra
 import { HomeScreenSetupGate } from "@/components/home-screen-setup-gate";
 import { FormPopupGate } from "@/components/form-popup-gate";
 import { LegalAcceptanceGate } from "@/components/legal/legal-acceptance-gate";
+import { RequiredFormsGate } from "@/components/requirements/required-forms-gate";
 import { LeagueRecapGate } from "@/components/portal/league-recap";
 import { WeightUnitPrompt } from "@/components/portal/weight-unit-prompt";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
@@ -44,7 +45,7 @@ function PortalLayout() {
 
 function PortalEntry() {
   const { client, isImpersonating } = useClientImpersonation();
-  const { isSelfServe, loading, noAccount, tier, error, retry } = useServiceTier();
+  const { isSelfServe, loading, noAccount, tier, error, retry, clientId } = useServiceTier();
   if (error || loading || (!tier && !noAccount)) {
     return <AgreementAccessScreen title="Couldn't verify portal access" checking={loading && !error} retry={() => void retry()} />;
   }
@@ -54,7 +55,7 @@ function PortalEntry() {
   }
   return (
     <LegalAcceptanceGate>
-      {isSelfServe ? <MemberAgreementGate><PortalContent /></MemberAgreementGate> : <PortalContent />}
+      {isSelfServe ? <MemberAgreementGate><RequiredFormsGate clientId={clientId}><PortalContent /></RequiredFormsGate></MemberAgreementGate> : <RequiredFormsGate clientId={clientId}><PortalContent /></RequiredFormsGate>}
     </LegalAcceptanceGate>
   );
 }

@@ -441,10 +441,10 @@ export async function saveRule(c: Caller, input: RuleInput): Promise<Requirement
   return ruleFromRow(row);
 }
 
-/** A form is never a hard gate (it's asked with a reminder); a document may be. */
-function enforcementFor(source: string, wanted: string): string {
+/** Only a deliberate gate setting blocks an account; ordinary forms stay reminders. */
+function enforcementFor(_source: string, wanted: string): string {
   const e = (ENFORCEMENTS as readonly string[]).includes(wanted) ? wanted : "remind";
-  return source === "native_form" && e === "gate" ? "remind" : e;
+  return e;
 }
 
 async function formQuestionIds(db: any, formId: string): Promise<Set<string>> {

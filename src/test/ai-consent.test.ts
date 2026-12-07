@@ -137,7 +137,9 @@ describe("AI consent is enforced on the server before data reaches a model", () 
   });
 
   it("can be withdrawn in Account → Privacy & data", () => {
-    expect(src("src/routes/_authenticated/portal/account.tsx")).toContain("<AiConsentPanel />");
+    expect(src("src/components/legal/client-legal-safety.tsx")).toContain("<AiConsentPanel compact />");
+    expect(src("src/routes/_authenticated/portal/account.tsx")).not.toContain("<AiConsentPanel");
+    expect(src("src/components/legal/agreements-sheet.tsx")).not.toContain("<AiConsentPanel");
     expect(src("src/components/ai-consent/ai-consent.tsx")).toContain("data-ai-consent-withdraw");
   });
 });

@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { AiConsentDetails, AiConsentPanel } from "@/components/ai-consent/ai-consent";
 import { AgreementAccountCard } from "@/components/coaching-agreement/agreement-account-card";
 import { useCoachingAgreement } from "@/components/coaching-agreement/agreement-context";
 import { MemberAgreementCard } from "@/components/member/member-agreement";
@@ -50,17 +49,14 @@ function CurrentAgreements({ athlete }: { athlete: boolean }) {
   const coaching = useCoachingAgreement();
   return (
     <>
+      <ClientLegalSafety bare documentsOnly />
       {athlete && <MemberAgreementCard />}
       {coaching.state?.applicable && <section className="space-y-2">
         <h3 className="text-sm font-semibold">Coaching agreement and training risks</h3>
         <AgreementAccountCard bare />
       </section>}
       {!athlete && <TeamAgreementsCard />}
-      <ClientLegalSafety bare documentsOnly />
-      <details className="rounded-xl border px-3">
-        <summary className="cursor-pointer py-3 text-sm font-semibold">{athlete ? "AI data permission" : "AI data disclosure"}</summary>
-        <div className="pb-4">{athlete ? <AiConsentPanel /> : <AiConsentDetails />}</div>
-      </details>
+
     </>
   );
 }

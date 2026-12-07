@@ -291,7 +291,6 @@ function RuleForm({
     if (!titleTouched) setTitle("");
     setAudiences(DEFAULT_AUDIENCE.client);
     setExcludes([]);
-    if (s === "native_form" && enforcement === "gate") setEnforcement("remind");
   };
 
   // Who it's for: "Only people it's assigned to" stands alone.
@@ -317,8 +316,7 @@ function RuleForm({
       (t) => !audiences.includes(t),
     );
   }, [kind, audiences, excludes]);
-  const canGate = effectiveSource === "legal_document";
-  const asks: Enforcement[] = canGate ? ["track", "remind", "gate"] : ["track", "remind"];
+  const asks: Enforcement[] = ["track", "remind", "gate"];
   const askOptions = asks.map((e) => ({ value: e, label: ASK_WORDS[e].label }));
 
   const save = useSingleFlight(async () => {
@@ -347,7 +345,7 @@ function RuleForm({
       payload.audiences = audiences;
       payload.excludes = excludes.filter((x) => !audiences.includes(x));
       payload.stage = stage;
-      payload.enforcement = !canGate && enforcement === "gate" ? "remind" : enforcement;
+      payload.enforcement = enforcement;
       payload.graceDays = enforcement === "gate" ? graceDays : (rule?.graceDays ?? 14);
       payload.options = optionsFor(effectiveSource, base, { carryForward, yearly });
       payload.active = active;
@@ -412,7 +410,7 @@ function RuleForm({
                 {kind === "team"
                   ? "A team document: only the person and you ever see it."
                   : "For clients: their coach sees it on their profile."}
-                {source === "native_form" && " A form is asked with a reminder, never a block."}
+                {source === "native_form" && " Only make one-time native forms required for entry. Assign the form to the right people first; routine check-ins should stay reminders."}
               </p>
             )}
           </Field>

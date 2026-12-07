@@ -28,12 +28,12 @@ export const AI_PROVIDER_NAMES = AI_PROVIDERS.map((p) => p.name).join(" and ");
 
 export const AI_CONSENT_COPY = {
   title: "Allow AI services to process your data?",
-  intro: `Some features send what you enter to outside AI services so they can do their job. Nothing is sent until you allow it.`,
+  intro: `AI helps power JF Effect’s coaching, nutrition, imports and voice tools for a faster, more useful experience. Some of these features require sending relevant information to outside AI services. Nothing is sent to them until you allow it.`,
   shared:
     "What's sent is only what that feature needs: the meal you described, a file you imported, or the training logs, check-ins and notes (including health notes) your coach is working from.",
   abroad: "These providers may process it outside Canada.",
   ifNot: "If you don't allow it, features that need an outside service stay off. You and your coach can still use the records and tools available inside JF Effect.",
-  change: "You can change this any time in Account → Privacy & data.",
+  change: "You can change this any time in Account → Privacy & data → Privacy Policy.",
   allow: "Allow",
   decline: "Don't allow",
   /** The optional, unticked box at account creation (never part of agreeing to them). */

@@ -15,7 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { CheckCircle2, Clock, FileText, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { AiConsentDetails, AiConsentPanel } from "@/components/ai-consent/ai-consent";
 import { LegalDocumentBody } from "./legal-document-body";
 import { useAuth } from "@/lib/auth";
 import { useViewingAsClient } from "@/lib/client-impersonation";
@@ -265,6 +266,8 @@ function StateWord({ state }: { state: DocState }) {
 }
 
 function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOnly?: boolean }) {
+  const { accountRole } = useAuth();
+  const dataSection = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [typedName, setTypedName] = useState("");
@@ -273,6 +276,8 @@ function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOn
   const state = docState(doc, gate);
   const isAccepted = state === "accepted" || state === "prior";
   const preview = useViewingAsClient();
+  const privacyDocument = doc.slug === "privacy-policy";
+  const athlete = accountRole === "client" || accountRole === "member";
   const canAccept = !preview && !readOnly && !isAccepted && state !== "info";
   const method: string = doc.version?.signature_method ?? "checkbox";
   const words = acceptanceWords(doc.title ?? "", method);
@@ -311,13 +316,13 @@ function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOn
 
   return (
     <div
-      className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/20 p-3"
+      className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 p-3"
       data-legal-doc={doc.slug}
     >
-      <div className="flex min-w-0 items-start gap-2">
+      <div className="flex min-w-0 flex-1 items-start gap-2">
         <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium">{doc.title}</div>
+          <div className="break-words text-sm font-medium leading-snug">{doc.title}</div>
           {doc.version?.summary && (
             <div className="line-clamp-2 text-xs text-muted-foreground">{doc.version.summary}</div>
           )}
@@ -347,7 +352,7 @@ function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOn
             className="h-10 shrink-0"
             variant={state === "needed" ? "default" : "outline"}
           >
-            {isAccepted ? "Review" : canAccept ? "Review & accept" : "Read"}
+            {isAccepted ? "Review" : canAccept ? "Review" : "Read"}
           </Button>
         </SheetTrigger>
         <SheetContent
@@ -366,6 +371,7 @@ function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOn
                     ? " · For your information"
                     : ""}
             </p>
+            {privacyDocument && !preview && <button type="button" className="w-fit min-h-9 text-xs font-medium text-muted-foreground underline underline-offset-4" onClick={() => dataSection.current?.scrollIntoView({ block: "start", behavior: "smooth" })}>Data permissions</button>}
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7">
             {doc.version?.summary && (
@@ -374,6 +380,12 @@ function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOn
               </p>
             )}
             <LegalDocumentBody body={doc.version?.body ?? ""} />
+            {privacyDocument && !preview && (
+              <section ref={dataSection} className="mt-6 space-y-3 border-t border-border pt-5" aria-label="Data permissions">
+                <h3 className="text-base font-semibold">App features &amp; data permissions</h3>
+                {athlete ? <AiConsentPanel compact /> : <AiConsentDetails />}
+              </section>
+            )}
           </div>
           <div className="shrink-0 border-t border-border/60 bg-background px-5 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] sm:px-7">
             {canAccept && (
