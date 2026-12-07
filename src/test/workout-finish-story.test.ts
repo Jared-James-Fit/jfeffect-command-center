@@ -290,6 +290,18 @@ describe("workout story gesture and soundtrack", () => {
   });
 });
 
+const leagueFixture = (overrides: Partial<LeagueRow>): LeagueRow => ({
+  client_id: "", display_name: "", avatar_url: null, rank: null, is_me: false,
+  qualified: true, bodyweight_value: null, bodyweight_unit: null, total_points: 0,
+  workout_points: 0, logging_points: 0, bodyweight_points: 0, improvement_points: 0,
+  match_points: 0, workouts_completed: 0, fully_logged: 0, boost_status: "none",
+  needed_workouts: 0, projected_total: null, eligible_workouts: null,
+  completed_eligible: null, adherence_pct: null, open_workouts: null,
+  match_target: null, projected_match: null, month_start: "2026-12-01",
+  final_week_start: "2026-12-25", is_final_week: false, month_closed: false,
+  finalized: false, ...overrides,
+});
+
 describe("competitive recap evidence", () => {
   it("reveals verified workout points and the daily total without double counting", () => {
     const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
@@ -314,9 +326,9 @@ describe("competitive recap evidence", () => {
 
   it("leads with actual rank and rival gap even on a PR day; all timed slides use the same clock", () => {
     const board = [
-      { client_id: "rival", display_name: "Alex", rank: 3, total_points: 92, qualified: true, workouts_completed: 4 },
-      { client_id: "me", display_name: "Ari", is_me: true, rank: 4, total_points: 84, qualified: true, workouts_completed: 4 },
-    ] as LeagueRow[];
+      leagueFixture({ client_id: "rival", display_name: "Alex", rank: 3, total_points: 92, workouts_completed: 4 }),
+      leagueFixture({ client_id: "me", display_name: "Ari", is_me: true, rank: 4, total_points: 84, workouts_completed: 4 }),
+    ];
     const standing = recapStanding(board, undefined);
     const rival = recapRival(board, undefined, undefined);
     const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
@@ -332,9 +344,9 @@ describe("competitive recap evidence", () => {
 
   it("uses the closest qualified athlete when no tight rivalry exists", () => {
     const board = [
-      { client_id: "rival", display_name: "Alex", rank: 1, total_points: 150, qualified: true, workouts_completed: 4 },
-      { client_id: "me", display_name: "Ari", is_me: true, rank: 2, total_points: 50, qualified: true },
-    ] as LeagueRow[];
+      leagueFixture({ client_id: "rival", display_name: "Alex", rank: 1, total_points: 150, workouts_completed: 4 }),
+      leagueFixture({ client_id: "me", display_name: "Ari", is_me: true, rank: 2, total_points: 50 }),
+    ];
     const rival = recapRival(board, undefined, undefined);
     expect(rival).toMatchObject({ gap: 100, isFallback: true });
     const slides = finishSlides({ summary: computeWorkoutSummary(rows, [done("squat", 1)]), rival });
