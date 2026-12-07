@@ -37,8 +37,14 @@ export function WorkoutFinishChapter({ slide, revealAt, paused, still, children,
         <p className={`jf-story-label ${rise}`} style={timed(0)}>{label}</p>
         {rank || points ? <>{hero}{headline}</> : <>{headline}{hero}</>}
         {rival && <div className={rise} style={timed(revealAt)}>{children}</div>}
-        {slide.detail && (
+        {slide.detail && !slide.dailyTotal && (
           <p className={`jf-story-detail ${rise}`} style={timed(opening ? 510 : revealAt + 110)}>{slide.detail}</p>
+        )}
+        {slide.dailyTotal && (
+          <div className={`mt-4 flex items-center justify-between gap-4 rounded-2xl border border-white/15 bg-white/[0.06] px-4 py-3 text-left ${rise}`} style={timed(revealAt + 110)}>
+            <div><p className="text-xs font-bold uppercase tracking-wider text-white/75">Today’s total</p><p className="mt-1 text-xs text-white/60">Includes this workout</p></div>
+            <p className="shrink-0 text-2xl font-black tabular-nums">{slide.dailyTotal} <span className="text-sm font-semibold text-white/65">pts</span></p>
+          </div>
         )}
         {!!slide.comparison?.length && (
           <dl className={`jf-story-comparison ${rise}`} style={timed(revealAt + 120)}>
