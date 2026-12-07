@@ -71,11 +71,30 @@ GRANT EXECUTE ON FUNCTION public._jf_roster_actor(uuid,boolean) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.jf_roster_client_eligible(_c public.clients)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=public AS $$
-  SELECT NOT _c.archived AND _c.service_tier='coaching'
-    AND _c.status NOT IN ('Archived','Deleted','Deactivated','Inactive','Suspended','Cancelled','Lead','Member')
+  SELECT NOT (_c).archived AND (_c).service_tier='coaching'
+    AND (_c).status NOT IN ('Archived','Deleted','Deactivated','Inactive','Suspended','Cancelled','Lead','Member')
 $$;
 REVOKE ALL ON FUNCTION public.jf_roster_client_eligible(public.clients) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.jf_roster_client_eligible(public.clients) TO service_role;
+
+-- Any independent reassignment, archive, or service conversion expires pending
+-- requests even if the old assignment is subsequently restored.
+CREATE OR REPLACE FUNCTION public.tg_jf_roster_invalidate()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $
+BEGIN
+  IF NEW.assigned_coach_id IS DISTINCT FROM OLD.assigned_coach_id
+    OR NOT public.jf_roster_client_eligible(NEW) THEN
+    UPDATE public.coach_roster_handoffs
+      SET status='expired',decided_at=now()
+      WHERE client_id=NEW.id AND status='pending';
+  END IF;
+  RETURN NULL;
+END $;
+REVOKE ALL ON FUNCTION public.tg_jf_roster_invalidate() FROM PUBLIC,anon,authenticated;
+DROP TRIGGER IF EXISTS clients_jf_roster_invalidate ON public.clients;
+CREATE TRIGGER clients_jf_roster_invalidate
+  AFTER UPDATE OF assigned_coach_id,archived,service_tier,status ON public.clients
+  FOR EACH ROW EXECUTE FUNCTION public.tg_jf_roster_invalidate();
 
 CREATE OR REPLACE FUNCTION public._jf_roster_target(_coach uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
@@ -188,7 +207,7 @@ BEGIN
   END IF;
   uid := public._jf_roster_target(_to);
   IF _to IS NOT DISTINCT FROM cl.assigned_coach_id THEN RAISE EXCEPTION 'Already assigned to that coach'; END IF;
-  IF uid=_actor THEN RAISE EXCEPTION 'Choose another coach for a handoff'; END IF;
+  IF uid=_actor AND NOT a.is_admin THEN RAISE EXCEPTION 'Choose another coach for a handoff'; END IF;
   UPDATE public.coach_roster_handoffs h0 SET status='expired',decided_at=now()
     WHERE h0.client_id=_client AND h0.status='pending' AND (
       h0.created_at<=now()-interval '14 days' OR h0.from_coach_id IS DISTINCT FROM cl.assigned_coach_id
@@ -231,6 +250,9 @@ BEGIN
   ELSIF _action='accept' THEN
     IF public._jf_roster_target(h.to_coach_id) IS DISTINCT FROM _actor THEN RAISE EXCEPTION 'Coach access changed'; END IF;
     -- Only update the assignment. History, billing, plans, login, agreements remain untouched.
+    -- Set the decision first so the client-assignment trigger doesn't expire it.
+    -- Both updates are in the same transaction and roll back together.
+    UPDATE public.coach_roster_handoffs SET status='accepted',decided_at=now(),decided_by=_actor WHERE id=h.id;
     UPDATE public.clients SET assigned_coach_id=h.to_coach_id WHERE id=cl.id;
     outcome := 'accepted';
   ELSIF _action='decline' THEN outcome := 'declined';
