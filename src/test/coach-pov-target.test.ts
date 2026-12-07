@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock("@/lib/mfa-guard.server", () => ({ sessionConfirmedLive: confirm }));
 import { FakeDb } from "./helpers/fake-supabase";
 import { requireCoachPovTarget } from "@/lib/pov/coach-pov-target.server";
 
 const actor = "administrator", target = "coach-login", coachId = "coach-record";
 function fixture() {
+  confirm.mockReset().mockResolvedValue(true);
   const db = new FakeDb({
     user_roles: [{ user_id: actor, role: "admin" }, { user_id: target, role: "coach" }],
     coaches: [
@@ -37,11 +40,15 @@ describe("coach POV target authorization", () => {
     await expect(requireCoachPovTarget(ctx, coachId)).rejects.toThrow();
   });
   it("refuses a session without verified MFA even if a role row exists", async () => {
-    const { ctx, rpc } = fixture();
-    (rpc as any).mockImplementation(async (name: string) => ({
-      data: name !== "two_step_session_live", error: null,
-    }));
+    const { ctx } = fixture();
+    confirm.mockResolvedValue(false);
     await expect(requireCoachPovTarget(ctx, coachId)).rejects.toThrow();
+  });
+  it("uses the signed actor MFA and does not require target login verification", async () => {
+    const { ctx } = fixture();
+    confirm.mockResolvedValue(false);
+    await expect(requireCoachPovTarget({ ...ctx, claims: { ...ctx.claims, aal: "aal2" } }, coachId)).resolves.toMatchObject({ coachUserId: target });
+    expect(confirm).not.toHaveBeenCalled();
   });
   it("rejects own, inactive, archived and elevated target accounts", async () => {
     for (const patch of [{ user_id: actor }, { status: "Inactive" }, { archived: true }]) {

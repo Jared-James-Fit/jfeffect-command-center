@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+import { sessionConfirmedLive } from "@/lib/mfa-guard.server";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -38,12 +39,10 @@ export async function requireCoachPovTarget(
   const [actorRole, verifiedRole, verifiedSession] = await Promise.all([
     supabase.from("user_roles").select("role").eq("user_id", userId).eq("role", "admin").maybeSingle(),
     supabase.rpc("has_role", { _user_id: userId, _role: "admin" }),
-    claims.aal === "aal2"
-      ? Promise.resolve({ data: true, error: null })
-      : (supabase as any).rpc("two_step_session_live", { _uid: userId, _session: claims.session_id }),
+    claims.aal === "aal2" ? Promise.resolve(true) : sessionConfirmedLive(userId, claims.session_id),
   ]);
   if (actorRole.error || !actorRole.data || verifiedRole.error || verifiedRole.data !== true ||
-      verifiedSession.error || verifiedSession.data !== true) throw denied();
+      verifiedSession !== true) throw denied();
 
   const coach = await supabase.from("coaches")
     .select("id,user_id,full_name,status,archived")
