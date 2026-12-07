@@ -112,7 +112,7 @@ describe("Clients page: every account in one place", () => {
   });
 
   it("switching tabs doesn't refetch the client list", () => {
-    expect(page).toContain('queryKey: ["clients-directory", clientSearch]');
+    expect(page).toContain('queryKey: ["clients-directory", user?.id, coachPov?.id, clientSearch]');
   });
 
   it("swiping works, without fighting the app's swipe-back on the first tab", () => {
