@@ -102,9 +102,15 @@ function dayLabel(day: any, prefix: string, dayIndex: number): string {
   return base + title;
 }
 
+function inactive(item: any): boolean {
+  return item?.archived === true || !!item?.deleted_at;
+}
+
 function walkWeek(week: any, prefix: string, out: DayIssue[]) {
+  if (inactive(week)) return;
   const days: any[] = Array.isArray(week?.days) ? week.days : [];
   days.forEach((d, di) => {
+    if (inactive(d)) return;
     const missing = validateDay(d);
     if (missing.length > 0) out.push({ location: dayLabel(d, prefix, di), missing });
   });
@@ -131,22 +137,26 @@ export function validateTemplatePayload(tpl: any): DayIssue[] {
   // A multi-block template (full_prep, or a v2 "block" / "program" template with
   // blocks_data / blocks) is checked block by block: walking only the payload's
   // own weeks_data found nothing in those and called every one of them ready.
-  const blockList: any[] | null =
-    Array.isArray(payload.blocks_data) && payload.blocks_data.length ? payload.blocks_data
+  // The builder treats schema v2 blocks as canonical. Its legacy mirrors can
+  // lag or still contain removed work; never audit those instead of v2.
+  const canonicalV2 = payload.schema_version === 2 && Array.isArray(payload.blocks);
+  const blockList: any[] | null = canonicalV2 ? payload.blocks
+    : Array.isArray(payload.blocks_data) && payload.blocks_data.length ? payload.blocks_data
     : Array.isArray(payload.blocks) && payload.blocks.length ? payload.blocks
     : null;
   const walkBlocks = (blocks: any[]) =>
     blocks
-      .filter((b) => !b?.archived && !b?.deleted_at)
+      .filter((b) => !inactive(b))
       .forEach((b, bi) => {
         const label = b?.name || `Block ${bi + 1}`;
-        walkBlock({ ...b, weeks_data: Array.isArray(b?.weeks_data) ? b.weeks_data : b?.weeks }, `Block: ${label} · `, out);
+        const weeks = canonicalV2 ? b?.weeks : Array.isArray(b?.weeks_data) ? b.weeks_data : b?.weeks;
+        walkBlock({ ...b, weeks_data: weeks }, `Block: ${label} · `, out);
       });
   if (type === "full_prep") {
     walkBlocks(blockList ?? []);
   } else if ((type === "block" || type === "program") && blockList) {
     walkBlocks(blockList);
-  } else if (type === "block") {
+  } else if (type === "block" || type === "program") {
     walkBlock(payload, "", out);
   } else if (type === "week") {
     walkWeek(payload, "", out);

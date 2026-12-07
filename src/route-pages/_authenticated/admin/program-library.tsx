@@ -42,6 +42,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ProgramStatusBadge } from "@/components/programs/program-status-badge";
+import { useProgramGaps, PROGRAM_GAPS_KEY } from "@/components/program-gaps/use-program-gaps";
 import { MembershipListingSheet, type MembershipTemplate } from "@/components/programs/membership-listing-sheet";
 import { unpublishLibraryListing } from "@/lib/membership-library.functions";
 import { listClientMaxes, upsertClientMax, type ClientMaxRow } from "@/lib/pl-maxes";
@@ -52,7 +53,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import {
   LIBRARY_SCOPES, clientsLabel, emptyLibraryCopy, inScope, isMembersProgram, libraryCategorySections, matchesSearch, membershipByTemplate,
-  scopeCounts, toLibraryPrograms, usageByTemplate, visibleScopes,
+  scopeCounts, toLibraryPrograms, usageByTemplate, visibleScopes, liveWorkoutGapsByTemplate,
   type LibraryProgram, type LibraryScope, type ListingRow, type UsageBlock,
 } from "@/lib/programs/library-view";
 
@@ -95,6 +96,7 @@ async function loadLibraryUsage(): Promise<UsageBlock[]> {
     if (error) throw error;
     for (const b of (data ?? []) as any[]) {
       out.push({
+        id: b.id,
         source_template_id: b.source_template_id,
         client_id: b.client_id,
         end_date: b.end_date,
@@ -157,6 +159,15 @@ export function ProgramLibrary({
     staleTime: 30_000,
   });
 
+  // Reuse the client Training tab's existing missing-data query. Do not infer
+  // live warnings from the saved template, or attribute a different plan's
+  // gaps to this one.
+  const liveGaps = useProgramGaps({ enabled: usageRows.length > 0 });
+  const gapsByTemplate = useMemo(
+    () => liveWorkoutGapsByTemplate(usageRows, liveGaps.gaps, todayLocalISO()),
+    [usageRows, liveGaps.gaps],
+  );
+
   const byId = useMemo(() => new Map((templates as any[]).map((t) => [t.id as string, t])), [templates]);
   const programs = useMemo(() => {
     const revisions = new Map((templates as any[]).map((t) => [t.id as string, (t.payload_revision ?? null) as number | null]));
@@ -179,6 +190,8 @@ export function ProgramLibrary({
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["pl-templates"] });
     qc.invalidateQueries({ queryKey: ["admin-library-membership"] });
+    qc.invalidateQueries({ queryKey: ["admin-library-usage"] });
+    qc.invalidateQueries({ queryKey: PROGRAM_GAPS_KEY });
   };
 
   return (
@@ -272,6 +285,7 @@ export function ProgramLibrary({
                       key={p.id}
                       program={p}
                       tpl={byId.get(p.id)}
+                      liveGap={liveGaps.isSuccess ? gapsByTemplate.get(p.id) : undefined}
                       isAdmin={isAdmin}
                       onPreview={() => setPreviewId(p.id)}
                       onAssign={() => setAssignTpl(byId.get(p.id))}
@@ -303,10 +317,11 @@ export function ProgramLibrary({
 const CHIP = "inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium";
 
 function LibraryRow({
-  program: p, tpl, isAdmin, onPreview, onAssign, onMembership, onChanged,
+  program: p, tpl, liveGap, isAdmin, onPreview, onAssign, onMembership, onChanged,
 }: {
   program: LibraryProgram;
   tpl: any;
+  liveGap?: { count: number; clientId: string | null };
   isAdmin: boolean;
   onPreview: () => void;
   onAssign: () => void;
@@ -359,6 +374,17 @@ function LibraryRow({
           </button>
         )}
         {p.archived && <span className={cn(CHIP, "bg-secondary text-muted-foreground")}>Archived</span>}
+        {liveGap && !p.archived && (
+          <Link
+            to="/admin/program-gaps"
+            search={liveGap.clientId ? { client: liveGap.clientId } : {}}
+            title="Upcoming assigned workouts with missing prescription data; opens the same checks as the client profile."
+            className={cn(CHIP, "bg-warning/10 text-warning hover:bg-warning/20")}
+            data-library-live-gaps={liveGap.count}
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> Live · {liveGap.count} {liveGap.count === 1 ? "workout" : "workouts"} to review
+          </Link>
+        )}
         {tpl && !p.archived && <ProgramStatusBadge template={tpl} quiet />}
       </div>
     </li>

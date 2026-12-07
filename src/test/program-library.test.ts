@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   clientsLabel, coachingTemplates, emptyLibraryCopy, inScope, isMembersProgram, matchesSearch, membershipByTemplate, programLine,
-  scopeCounts, toLibraryPrograms, usageByTemplate, visibleScopes, type UsageBlock,
+  scopeCounts, toLibraryPrograms, usageByTemplate, visibleScopes, liveWorkoutGapsByTemplate, type UsageBlock,
 } from "@/lib/programs/library-view";
 import { buildInternalNav, buildInternalNavCollapsed } from "@/lib/internal-nav";
+import { validateTemplatePayload } from "@/lib/pl-template-validation";
 
 const read = (f: string) => readFileSync(f, "utf8");
 const TODAY = "2026-11-13";
@@ -41,6 +42,43 @@ describe("who's on a program now", () => {
     expect(clientsLabel([u("Ashley"), u("Dwayne")])).toBe("Ashley and Dwayne");
     expect(clientsLabel([u("A"), u("B"), u("C")])).toBe("A, B and C");
     expect(clientsLabel([u("A"), u("B"), u("C"), u("D"), u("E")])).toBe("A, B and 3 more");
+  });
+});
+
+describe("template and live prescription warnings", () => {
+  const complete = { exercise_name_override: "Squat", sets: 3, reps_text: "5", rpe: "7" };
+  const day = (row: any, extra = {}) => ({ day_index: 1, rows: [row], ...extra });
+  const week = (days: any[], extra = {}) => ({ week_index: 1, days, ...extra });
+  const stale = [{ name: "Old", weeks_data: [week([day({})])] }];
+
+  it("reads canonical v2 blocks instead of stale legacy mirrors", () => {
+    const tpl = { template_type: "full_prep", payload: { schema_version: 2,
+      blocks_data: stale, blocks: [{ name: "Current", weeks: [week([day(complete)])], weeks_data: stale[0].weeks_data }] } };
+    expect(validateTemplatePayload(tpl)).toEqual([]);
+    expect(validateTemplatePayload({ ...tpl, payload: { ...tpl.payload, blocks: [] } })).toEqual([]);
+    const broken = { ...tpl, payload: { ...tpl.payload, blocks: [{ name: "Current", weeks: [week([day({ ...complete, reps_text: "" })])] }] } };
+    expect(validateTemplatePayload(broken)[0]?.missing).toEqual(["Squat: missing reps"]);
+  });
+
+  it("excludes archived/deleted weeks, days and blocks without hiding active gaps", () => {
+    const tpl = { template_type: "block", payload: { schema_version: 2, blocks: [
+      { archived: true, weeks: [week([day({})])] },
+      { weeks: [week([day({})], { archived: true }), week([day({}, { deleted_at: "2026-11-01" }), day(complete)])] },
+    ] } };
+    expect(validateTemplatePayload(tpl)).toEqual([]);
+    expect(validateTemplatePayload({ template_type: "block", payload: { weeks_data: [week([day({})])] } })).toHaveLength(1);
+  });
+
+  it("matches upcoming live workout gaps to exact assigned blocks, not other programs or finished copies", () => {
+    const block = (id: string, templateId: string, extra = {}): UsageBlock => ({
+      id, source_template_id: templateId, client_id: "c1", end_date: "2026-12-01", ...extra,
+    });
+    const blocks = [block("a", "t1"), block("b", "t2"), block("old", "t3", { end_date: "2026-11-01" }), block("archived", "t3", { archived: true })];
+    const workout = (blockId: string, dayId: string) => ({ blockId, dayId });
+    const gaps = [{ clientId: "c1", workouts: [workout("a", "d1"), workout("a", "d1"), workout("b", "d2"), workout("old", "d3"), workout("archived", "d4"), workout("unknown", "d5")] }, { clientId: "other", workouts: [workout("a", "d6")] }];
+    const result = liveWorkoutGapsByTemplate(blocks, gaps, TODAY);
+    expect([...result]).toEqual([["t1", { count: 1, clientId: "c1" }], ["t2", { count: 1, clientId: "c1" }]]);
+    expect(liveWorkoutGapsByTemplate(blocks, [], TODAY).size).toBe(0);
   });
 });
 

@@ -20,6 +20,7 @@ export const LIBRARY_SCOPES: { key: LibraryScope; label: string }[] = [
 ];
 
 export type UsageBlock = {
+  id?: string;
   source_template_id: string | null;
   client_id: string | null;
   end_date: string | null;
@@ -62,6 +63,38 @@ export function usageByTemplate(blocks: UsageBlock[], todayISO: string): Map<str
   }
   for (const list of out.values()) list.sort((a, b) => a.name.localeCompare(b.name));
   return out;
+}
+
+/** Match actual upcoming prescription gaps to the source template via the
+ * assigned block, never by athlete or program name. Counts affected workouts
+ * (as the client profile does), not template rows or unrelated client gaps. */
+export function liveWorkoutGapsByTemplate(
+  blocks: UsageBlock[],
+  gaps: ReadonlyArray<{ clientId: string; workouts: ReadonlyArray<{ dayId: string; blockId: string }> }>,
+  todayISO: string,
+): Map<string, { count: number; clientId: string | null }> {
+  const eligible = new Map<string, UsageBlock>();
+  for (const b of blocks) {
+    if (!b.id || !b.source_template_id || !b.client_id || b.archived || b.client_archived) continue;
+    if (GONE_STATUSES.has(String(b.client_status ?? "").trim().toLowerCase())) continue;
+    if (b.end_date && b.end_date < todayISO) continue;
+    eligible.set(b.id, b);
+  }
+  const found = new Map<string, { days: Set<string>; clients: Set<string> }>();
+  for (const g of gaps) {
+    for (const workout of g.workouts) {
+      const b = eligible.get(workout.blockId);
+      if (!b?.source_template_id || b.client_id !== g.clientId) continue;
+      const entry = found.get(b.source_template_id) ?? { days: new Set<string>(), clients: new Set<string>() };
+      entry.days.add(workout.dayId);
+      entry.clients.add(g.clientId);
+      found.set(b.source_template_id, entry);
+    }
+  }
+  return new Map([...found].map(([id, entry]) => [id, {
+    count: entry.days.size,
+    clientId: entry.clients.size === 1 ? [...entry.clients][0] : null,
+  }]));
 }
 
 function firstName(full: string | null | undefined): string {
