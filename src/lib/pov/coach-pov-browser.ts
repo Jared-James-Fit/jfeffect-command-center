@@ -37,8 +37,8 @@ export function coachPovHeaders(): Record<string,string> {
 }
 
 /** Display identity only. This object is not an Auth user/session/token. */
-export function coachPovUser(p: Pick<CoachPovGrant,"coachUserId"|"name">): User {
-  return {id:p.coachUserId,aud:"authenticated",app_metadata:{},user_metadata:{full_name:p.name},created_at:""};
+export function coachPovUser(p: Pick<CoachPovGrant,"coachUserId"|"name"|"email">): User {
+  return {id:p.coachUserId,aud:"authenticated",app_metadata:{},user_metadata:{full_name:p.name},created_at:"",...(p.email?{email:p.email}:{})};
 }
 
 export function enterCoachPov(grant: CoachPovGrant, actorId:string) {

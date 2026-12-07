@@ -100,3 +100,46 @@ DO $$ BEGIN
  BEGIN PERFORM public.coach_pov_scope_request(); RAISE EXCEPTION 'write transaction accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 ROLLBACK;
+
+-- Explicit edit actions on the target's own profile and assigned tasks.
+\ir ../../drizzle/migrations/0036_coach_pov_reviewed_edits.sql
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.headers','{}',true);
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',true);
+SELECT set_config('fixture.edit_grant',public.coach_pov_start('40000000-0000-0000-0000-000000000001')->>'id',true);
+DO $$
+DECLARE g uuid := current_setting('fixture.edit_grant')::uuid;
+BEGIN
+ IF public.coach_pov_check(g)->>'email'<>'coach-a@example.test' THEN RAISE EXCEPTION 'target email not resolved'; END IF;
+ BEGIN PERFORM public.coach_pov_edit_profile(g,'full_name','Wrong'); RAISE EXCEPTION 'view only edit accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ IF public.coach_pov_set_mode(g,'edit')->>'mode'<>'edit' THEN RAISE EXCEPTION 'edit mode missing'; END IF;
+ BEGIN PERFORM public.coach_pov_edit_profile(g,'email','wrong@example.test'); RAISE EXCEPTION 'credential edit accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ BEGIN PERFORM public.coach_pov_edit_profile(g,'phone','bad'); RAISE EXCEPTION 'invalid phone accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ PERFORM public.coach_pov_edit_profile(g,'full_name','Coach A updated');
+ PERFORM public.coach_pov_edit_profile(g,'phone','+12045550111');
+ BEGIN PERFORM public.coach_pov_task_status(g,ARRAY['60000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000002']::uuid[],true); RAISE EXCEPTION 'other coach private task accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ IF public.coach_pov_task_status(g,ARRAY['60000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000003']::uuid[],true)<>2 THEN RAISE EXCEPTION 'batch not applied atomically'; END IF;
+ BEGIN PERFORM public.coach_pov_task_status(g,ARRAY['60000000-0000-0000-0000-000000000004']::uuid[],true); RAISE EXCEPTION 'other assignment accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM public.coach_pov_set_mode(g,'view');
+ BEGIN PERFORM public.coach_pov_task_status(g,ARRAY['60000000-0000-0000-0000-000000000001']::uuid[],false); RAISE EXCEPTION 'view task write accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM 1 FROM public.coach_pov_events; RAISE EXCEPTION 'audit table exposed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM public.coach_pov_set_mode(g,'edit');
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT full_name FROM public.profiles WHERE id='20000000-0000-0000-0000-000000000001')<>'Coach A updated'
+  OR (SELECT full_name FROM public.coaches WHERE id='40000000-0000-0000-0000-000000000001')<>'Coach A updated'
+  OR (SELECT phone FROM public.profiles WHERE id='20000000-0000-0000-0000-000000000001')<>'+12045550111'
+  OR (SELECT phone FROM public.coaches WHERE id='40000000-0000-0000-0000-000000000001')<>'+12045550111' THEN RAISE EXCEPTION 'profile sync failed'; END IF;
+ IF (SELECT full_name FROM public.profiles WHERE id='20000000-0000-0000-0000-000000000002')<>'Coach B' THEN RAISE EXCEPTION 'other profile changed'; END IF;
+ IF (SELECT count(*) FROM public.tasks WHERE status='done' AND completed_by='40000000-0000-0000-0000-000000000001')<>2 THEN RAISE EXCEPTION 'task identity mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM public.tasks WHERE id IN ('60000000-0000-0000-0000-000000000002','60000000-0000-0000-0000-000000000004') AND status<>'open') THEN RAISE EXCEPTION 'unrelated tasks changed'; END IF;
+ IF (SELECT count(*) FROM public.coach_pov_events WHERE session_id=current_setting('fixture.edit_grant')::uuid AND kind IN ('profile','task_status') AND actor_user_id='10000000-0000-0000-0000-000000000001' AND coach_user_id='20000000-0000-0000-0000-000000000001')<>4 THEN RAISE EXCEPTION 'write audit missing'; END IF;
+END $$;
+UPDATE public.coach_pov_sessions SET edit_until=now()-interval '1 second' WHERE id=current_setting('fixture.edit_grant')::uuid;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ BEGIN PERFORM public.coach_pov_edit_profile(current_setting('fixture.edit_grant')::uuid,'full_name','Expired'); RAISE EXCEPTION 'expired edit accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+ROLLBACK;

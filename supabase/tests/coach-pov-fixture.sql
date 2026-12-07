@@ -4,11 +4,14 @@ CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
 CREATE SCHEMA auth;
-CREATE TABLE auth.users(id uuid PRIMARY KEY,banned_until timestamptz,deleted_at timestamptz);
+CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,banned_until timestamptz,deleted_at timestamptz);
 CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,not_after timestamptz);
 CREATE TABLE public.user_roles(user_id uuid NOT NULL,role text NOT NULL);
 CREATE TABLE public.business_owners(user_id uuid PRIMARY KEY);
-CREATE TABLE public.coaches(id uuid PRIMARY KEY,user_id uuid,full_name text NOT NULL,status text NOT NULL,archived boolean NOT NULL);
+CREATE TABLE public.coaches(id uuid PRIMARY KEY,user_id uuid,full_name text NOT NULL,status text NOT NULL,archived boolean NOT NULL,phone text);
+CREATE TABLE public.profiles(id uuid PRIMARY KEY,full_name text,phone text);
+CREATE TYPE public.task_status AS ENUM ('open','done');
+CREATE TABLE public.tasks(id uuid PRIMARY KEY,status public.task_status NOT NULL DEFAULT 'open',owner_user_id uuid,scope text NOT NULL DEFAULT 'admin',assigned_to uuid,assignees uuid[] NOT NULL DEFAULT '{}',completed_by uuid,completed_at timestamptz);
 CREATE TABLE public.clients(id uuid PRIMARY KEY,full_name text,status text NOT NULL,archived boolean NOT NULL,service_tier text,assigned_coach_id uuid);
 CREATE TABLE public.competition_handling(client_id uuid,handler_user_id uuid,status text,access_starts_on date,access_ends_on date);
 CREATE TABLE public.fixture_mfa(user_id uuid,session_id uuid);
@@ -42,7 +45,7 @@ INSERT INTO public.user_roles VALUES
  ('10000000-0000-0000-0000-000000000001','admin'),('10000000-0000-0000-0000-000000000002','admin'),
  ('20000000-0000-0000-0000-000000000001','coach'),('20000000-0000-0000-0000-000000000002','coach');
 INSERT INTO public.business_owners VALUES ('10000000-0000-0000-0000-000000000001');
-INSERT INTO public.coaches VALUES
+INSERT INTO public.coaches(id,user_id,full_name,status,archived) VALUES
  ('40000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','Coach A','Active',false),
  ('40000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','Coach B','Active',false),
  ('40000000-0000-0000-0000-000000000003',null,'Draft','Active',false);
@@ -62,3 +65,13 @@ CREATE POLICY fixture_coach_clients ON public.clients FOR SELECT TO authenticate
  OR EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id=auth.uid() AND r.role='admin')
 );
 GRANT SELECT ON public.coaches, public.user_roles TO authenticated;
+
+INSERT INTO public.profiles(id,full_name,phone) VALUES
+ ('20000000-0000-0000-0000-000000000001','Coach A','+12045550101'),
+ ('20000000-0000-0000-0000-000000000002','Coach B','+12045550102');
+UPDATE auth.users SET email='coach-a@example.test' WHERE id='20000000-0000-0000-0000-000000000001';
+INSERT INTO public.tasks(id,owner_user_id,assigned_to,assignees) VALUES
+ ('60000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',null,'{}'),
+ ('60000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002',null,'{}'),
+ ('60000000-0000-0000-0000-000000000003',null,'20000000-0000-0000-0000-000000000001',ARRAY['20000000-0000-0000-0000-000000000001'::uuid]),
+ ('60000000-0000-0000-0000-000000000004',null,'20000000-0000-0000-0000-000000000002',ARRAY['20000000-0000-0000-0000-000000000002'::uuid]);

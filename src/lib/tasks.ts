@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { getCoachPovBoot, isCoachPovGrant } from "@/lib/pov/coach-pov-browser";
 
 export type TaskQuadrant = "do" | "schedule" | "delegate" | "eliminate";
 export type TaskStatus = "open" | "done";
@@ -97,6 +98,13 @@ export async function restoreTask(t: TaskRow): Promise<void> {
 }
 
 export async function toggleTaskDone(id: string, done: boolean): Promise<void> {
+  const pov=getCoachPovBoot();
+  if(pov){
+    if(!isCoachPovGrant(pov))throw Error("Coach POV unavailable");
+    const {setCoachPovTaskStatusFn}=await import("@/lib/pov/coach-pov-session.functions");
+    await setCoachPovTaskStatusFn({data:{sessionId:pov.id,ids:[id],done}});
+    return;
+  }
   const me = await getMyCoachId();
   const { error } = await (supabase.from("tasks") as any).update({
     status: done ? "done" : "open",
@@ -114,6 +122,13 @@ export async function deleteTask(id: string): Promise<void> {
 /** Bulk: complete/reopen many tasks in one statement. */
 export async function bulkSetTaskStatus(ids: string[], done: boolean): Promise<void> {
   if (!ids.length) return;
+  const pov=getCoachPovBoot();
+  if(pov){
+    if(!isCoachPovGrant(pov))throw Error("Coach POV unavailable");
+    const {setCoachPovTaskStatusFn}=await import("@/lib/pov/coach-pov-session.functions");
+    await setCoachPovTaskStatusFn({data:{sessionId:pov.id,ids:[...new Set(ids)],done}});
+    return;
+  }
   const me = await getMyCoachId();
   const { error } = await (supabase.from("tasks") as any).update({
     status: done ? "done" : "open",

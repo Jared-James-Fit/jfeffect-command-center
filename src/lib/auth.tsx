@@ -109,6 +109,7 @@ interface AuthState {
   /** The owner viewing as a team member (src/lib/team-preview.ts); changes are off. */
   preview: TeamPreview | null;
   coachPov?: CoachPovGrant | null;
+  setCoachPovMode?: (mode: "view" | "edit") => Promise<void>;
   loading: boolean;
   signOut: () => Promise<void>;
 }
@@ -569,6 +570,8 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
   const pathname=useRouterState({select:s=>s.location.pathname});
   const [verified,setVerified]=useState<CoachPovGrant|null>(null);
   const [refused,setRefused]=useState(false);
+  const version=useRef(0);
+  const modeChanging=useRef(false);
   const id=isCoachPovGrant(boot)?boot.id:null;
   const actorId=isCoachPovGrant(boot)?boot.actorId:null;
   const target=isCoachPovGrant(boot)?boot.coachUserId:null;
@@ -578,13 +581,15 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
     if (!id || actor.loading || actor.user?.id!==actorId || actor.accountRole!=="admin") return;
     let cancelled=false;
     const check=async()=>{
+      if(modeChanging.current)return;
+      const requestVersion=version.current;
       try {
         const {checkCoachPovFn}=await import("@/lib/pov/coach-pov-session.functions");
         const grant=await checkCoachPovFn({data:{sessionId:id}});
-        if(grant.id!==id || grant.coachId!==coachId || grant.coachUserId!==target || grant.mode!=="view" || Date.parse(grant.expiresAt)<=Date.now())throw Error("Invalid coach view");
-        if(!cancelled)setVerified(grant);
+        if(grant.id!==id || grant.coachId!==coachId || grant.coachUserId!==target || Date.parse(grant.expiresAt)<=Date.now())throw Error("Invalid coach view");
+        if(!cancelled && requestVersion===version.current)setVerified(grant);
       }catch{
-        if(!cancelled){setVerified(null);setRefused(true);}
+        if(!cancelled && requestVersion===version.current){setVerified(null);setRefused(true);}
       }
     };
     void check();
@@ -604,5 +609,18 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
       </section>
     </main>
   );
-  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:"coach",accountRole:"coach",viewOnly:true,preview:null,coachPov:verified,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
+  const setCoachPovMode=async(mode:"view"|"edit")=>{
+    if(modeChanging.current)return;
+    modeChanging.current=true;
+    version.current+=1;
+    try {
+      const {setCoachPovModeFn}=await import("@/lib/pov/coach-pov-session.functions");
+      const next=await setCoachPovModeFn({data:{sessionId:verified.id,mode}});
+      if(next.id!==verified.id || next.coachId!==verified.coachId || next.coachUserId!==verified.coachUserId)throw Error("Coach view unavailable");
+      setVerified(next);
+    } finally {version.current+=1;modeChanging.current=false;}
+  };
+  // The generic request transport remains view-only in both modes. Only
+  // explicitly reviewed edit functions may write with an active grant.
+  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:"coach",accountRole:"coach",viewOnly:true,preview:null,coachPov:verified,setCoachPovMode,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
 }

@@ -51,7 +51,8 @@ describe("real coach workspace wiring",()=>{
   expect(shared).toContain('root.removeAttribute("data-pov-banner-on")');
   expect(shared).toContain("data-pov-exit");
   expect(coach).not.toContain("amber");
-  expect(coach).not.toContain("data-pov-edit-toggle");
+  expect(coach).toContain("data-coach-pov-edit-toggle");
+  expect(coach).toContain("Editing profile & tasks");
  });
  it("does not replace a coach's Crew with the finance-only feed",()=>{
   const s=read("src/components/community/admin-community-hub.tsx");
@@ -59,5 +60,21 @@ describe("real coach workspace wiring",()=>{
   expect(s).toContain("if (financeFeedOnly)");
   expect(s).toContain("if (coachPov) { toast.message");
   expect(s).toContain("manage: <CrewManage");
+ });
+ it("uses only reviewed mutation endpoints, never an unrestricted write proxy",()=>{
+  const s=read("src/lib/pov/coach-pov-session.functions.ts");
+  const sql=read("drizzle/migrations/0036_coach_pov_reviewed_edits.sql");
+  const profile=read("src/components/account-profile-settings.tsx");
+  const tasks=read("src/lib/tasks.ts");
+  expect(s).toContain('rpc("coach_pov_set_mode"');
+  expect(s).toContain('rpc("coach_pov_edit_profile"');
+  expect(s).toContain('rpc("coach_pov_task_status"');
+  expect(sql).toContain("public._coach_pov_require_edit(_session)");
+  expect(sql).toContain("actor_user_id,coach_user_id,kind");
+  expect(sql).toContain("UPDATE public.profiles SET full_name=v WHERE id=s.coach_user_id");
+  expect(sql).toContain("t.owner_user_id=s.coach_user_id");
+  expect(profile).toContain("readOnly={!canEditProfile}");
+  expect(profile).toContain("editCoachPovProfileFn");
+  expect(tasks).toContain("setCoachPovTaskStatusFn");
  });
 });

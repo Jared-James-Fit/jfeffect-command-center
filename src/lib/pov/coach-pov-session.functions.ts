@@ -10,7 +10,9 @@ const grant = z.object({
   coachUserId: z.string().uuid(),
   name: z.string(),
   expiresAt: z.string(),
-  mode: z.literal("view"),
+  email: z.string().nullable().optional(),
+  mode: z.enum(["view","edit"]),
+  editUntil: z.string().nullable().optional(),
 });
 export type CoachPovGrant = z.infer<typeof grant>;
 
@@ -32,7 +34,7 @@ export const startCoachPovFn = createServerFn({ method: "POST" })
     const target = await requireCoachPovTarget(context, data.coachId);
     const result = await (context.supabase as any).rpc("coach_pov_start", { _coach: target.coachId });
     const parsed = grant.safeParse(result.data);
-    if (result.error || !parsed.success || parsed.data.coachUserId !== target.coachUserId ||
+    if (result.error || !parsed.success || parsed.data.mode !== "view" || parsed.data.coachUserId !== target.coachUserId ||
         parsed.data.coachId !== target.coachId) throw unavailable();
     // Do not enter a workspace until the deployed read transport proves its identity.
     const { getRequest } = await import("@tanstack/react-start/server");
@@ -94,4 +96,35 @@ export const readCoachPovRestFn = createServerFn({method:"POST"})
     if (req?.headers.get(COACH_POV_HEADER)!==data.sessionId) throw unavailable();
     const {scopedCoachRead}=await import("./coach-pov-transport.server");
     return scopedCoachRead(req.headers.get("authorization"),data.sessionId,data.request);
+  });
+
+/** Dedicated reviewed mutations. The database grant is revalidated and the
+ * actual write and access history commit atomically. Do not proxy arbitrary writes. */
+export const setCoachPovModeFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i:unknown)=>sessionInput.extend({mode:z.enum(["view","edit"])}).parse(i))
+  .handler(async({data,context}):Promise<CoachPovGrant>=>{
+    const result=await (context.supabase as any).rpc("coach_pov_set_mode",{_session:data.sessionId,_mode:data.mode});
+    const parsed=grant.safeParse(result.data);
+    if(result.error || !parsed.success || parsed.data.id!==data.sessionId)throw unavailable();
+    return parsed.data;
+  });
+
+export const editCoachPovProfileFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i:unknown)=>sessionInput.extend({field:z.enum(["full_name","phone"]),value:z.string().trim().min(1).max(120)}).parse(i))
+  .handler(async({data,context}):Promise<CoachPovGrant>=>{
+    const result=await (context.supabase as any).rpc("coach_pov_edit_profile",{_session:data.sessionId,_field:data.field,_value:data.value});
+    const parsed=grant.safeParse(result.data);
+    if(result.error || !parsed.success || parsed.data.id!==data.sessionId)throw new Error(result.error?.message??"Could not update coach profile");
+    return parsed.data;
+  });
+
+export const setCoachPovTaskStatusFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i:unknown)=>sessionInput.extend({ids:z.array(z.string().uuid()).min(1).max(50),done:z.boolean()}).parse(i))
+  .handler(async({data,context})=>{
+    const result=await (context.supabase as any).rpc("coach_pov_task_status",{_session:data.sessionId,_ids:data.ids,_done:data.done});
+    if(result.error || typeof result.data!=="number")throw new Error(result.error?.message??"Could not update coach tasks");
+    return {changed:result.data};
   });

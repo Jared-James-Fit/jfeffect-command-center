@@ -31,6 +31,7 @@ const reads = new Set([
 export const COACH_POV_SERVER_FNS = new Set([
   "checkCoachPovFn", "endCoachPovFn", "getCoachPovRosterFn", "readCoachPovRestFn",
   "listClientsDirectoryFn",
+  "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn",
 ]);
 
 export type CoachPovRestRequest = {
