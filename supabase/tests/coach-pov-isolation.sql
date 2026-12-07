@@ -143,3 +143,74 @@ DO $$ BEGIN
  BEGIN PERFORM public.coach_pov_edit_profile(current_setting('fixture.edit_grant')::uuid,'full_name','Expired'); RAISE EXCEPTION 'expired edit accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 ROLLBACK;
+
+-- Actual finance account grants and ordinary group privacy (disposable fixture).
+\ir coach-pov-finance-fixture.sql
+\ir ../../drizzle/migrations/0040_finance_pov_group_privacy.sql
+
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000002","session_id":"30000000-0000-0000-0000-000000000003","aal":"aal2","role":"authenticated"}',true);
+DO $$ BEGIN
+ BEGIN PERFORM public.finance_pov_start('70000000-0000-0000-0000-000000000001'); RAISE EXCEPTION 'non-owner finance POV accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',true);
+DO $$ BEGIN
+ BEGIN PERFORM public.finance_pov_start('20000000-0000-0000-0000-000000000001'); RAISE EXCEPTION 'non-finance target accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.finance_pov_start('10000000-0000-0000-0000-000000000001'); RAISE EXCEPTION 'owner target accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('fixture.finance_grant',public.finance_pov_start('70000000-0000-0000-0000-000000000001')->>'id',false);
+DO $$ DECLARE g uuid:=current_setting('fixture.finance_grant')::uuid; BEGIN
+ IF public.coach_pov_check(g)->>'targetRole'<>'finance' THEN RAISE EXCEPTION 'finance grant role missing'; END IF;
+ IF public.coach_pov_check(g)->>'coachUserId'<>'70000000-0000-0000-0000-000000000001' THEN RAISE EXCEPTION 'finance target identity wrong'; END IF;
+ BEGIN PERFORM public.coach_pov_set_mode(g,'edit'); RAISE EXCEPTION 'finance edit enabled'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.coach_pov_roster(g); RAISE EXCEPTION 'finance treated as a coach roster'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+COMMIT;
+BEGIN READ ONLY;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',true);
+SELECT set_config('request.headers',jsonb_build_object('x-jf-coach-pov',current_setting('fixture.finance_grant'),'x-jf-admin-view','1')::text,true);
+SELECT public.coach_pov_scope_request();
+DO $$ BEGIN
+ IF auth.uid()<>'70000000-0000-0000-0000-000000000001'::uuid OR public.coach_pov_read_identity()->>'targetRole'<>'finance' THEN RAISE EXCEPTION 'not the finance login'; END IF;
+ IF NOT public.has_permission(auth.uid(),'finance.read') THEN RAISE EXCEPTION 'finance permission lost'; END IF;
+ IF (SELECT count(*) FROM public.chat_groups)<>1 OR NOT EXISTS(SELECT 1 FROM public.chat_groups WHERE name='Finance group') THEN RAISE EXCEPTION 'finance inherited unjoined groups'; END IF;
+END $$;
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',true);
+SELECT set_config('fixture.coach_group_grant',public.coach_pov_start('40000000-0000-0000-0000-000000000001')->>'id',false);
+COMMIT;
+BEGIN READ ONLY;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',true);
+SELECT set_config('request.headers',jsonb_build_object('x-jf-coach-pov',current_setting('fixture.coach_group_grant'),'x-jf-admin-view','1')::text,true);
+DO $$ BEGIN
+ BEGIN PERFORM public.coach_pov_scope_request(); RAISE EXCEPTION 'coach used finance view capability'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('request.headers',jsonb_build_object('x-jf-coach-pov',current_setting('fixture.coach_group_grant'))::text,true);
+SELECT public.coach_pov_scope_request();
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.chat_groups)<>2 OR EXISTS(SELECT 1 FROM public.chat_groups WHERE name='Other group') THEN RAISE EXCEPTION 'coach POV group leakage'; END IF;
+ IF (SELECT count(*) FROM public.group_messages)<>1 THEN RAISE EXCEPTION 'coach POV message leakage'; END IF;
+END $$;
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"20000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000004","aal":"aal2","role":"authenticated"}',true);
+SELECT set_config('request.headers','{}',true);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.chat_groups)<>2 THEN RAISE EXCEPTION 'normal coach groups differ from POV'; END IF;
+ IF public.chat_can_post('80000000-0000-0000-0000-000000000002',auth.uid()) OR public.can_manage_group('80000000-0000-0000-0000-000000000002',auth.uid()) THEN RAISE EXCEPTION 'coach can act on unjoined group'; END IF;
+ IF NOT public.chat_can_post('80000000-0000-0000-0000-000000000001',auth.uid()) OR NOT public.can_manage_group('80000000-0000-0000-0000-000000000001',auth.uid()) THEN RAISE EXCEPTION 'own group access lost'; END IF;
+ IF NOT public.can_manage_group('80000000-0000-0000-0000-000000000004',auth.uid()) THEN RAISE EXCEPTION 'new group creation broken'; END IF;
+END $$;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',true);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.chat_groups)<>4 OR (SELECT count(*) FROM public.group_messages)<>3 THEN RAISE EXCEPTION 'owner oversight lost'; END IF;
+END $$;
+ROLLBACK;

@@ -67,3 +67,16 @@ describe("coach POV read transport",()=>{
   }
  });
 });
+
+it("only sends the finance admin-view request through the verified scope hook when explicitly requested",async()=>{
+ const calls:Headers[]=[];
+ const send=vi.fn(async (_input:RequestInfo|URL,init?:RequestInit)=>{
+  calls.push(new Headers(init?.headers));
+  return new Response("[]",{headers:{[COACH_POV_PROOF]:id}});
+ });
+ await scopedCoachRead("Bearer admin",id,{path:"/rest/v1/clients",method:"GET",headers:{"x-jf-admin-view":"1"}},send as typeof fetch);
+ await scopedCoachRead("Bearer admin",id,{path:"/rest/v1/clients",method:"GET",headers:{},adminView:true},send as typeof fetch);
+ expect(calls[0].get("x-jf-admin-view")).toBeNull();
+ expect(calls[1].get("x-jf-admin-view")).toBe("1");
+ expect(calls[1].get("x-jf-coach-pov")).toBe(id);
+});
