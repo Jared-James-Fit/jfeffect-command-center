@@ -131,7 +131,7 @@ export function AddTeamAccountDialog({
               <option value="coach">{STAFF_ROLE_INFO.coach.label}</option>
             </select>
           </Label>}
-          {personDraft ? <Label className="block">Full name<Input required value={personDraft.name} onChange={event => personDraft.setName(event.target.value)} /></Label> : <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <Label>
               First name
               <Input
@@ -145,7 +145,7 @@ export function AddTeamAccountDialog({
               Last name
               <Input value={lastName} onChange={(event) => setLastName(event.target.value)} />
             </Label>
-          </div>}
+          </div>
           <Label>
             Email (optional)
             <Input
