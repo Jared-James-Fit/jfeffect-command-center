@@ -61,6 +61,7 @@ export function useHeadshotCamera() {
         void qc.invalidateQueries({ queryKey: [MY_HEADSHOT_KEY] });
         void qc.invalidateQueries({ queryKey: ["setup-banner-client"] });
         void qc.invalidateQueries({ queryKey: ["my-client-account"] });
+        void qc.invalidateQueries({ queryKey: ["app-shell-me"] });
         void qc.invalidateQueries({ queryKey: ["my-client"] });
       }}
     />
