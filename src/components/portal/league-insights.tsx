@@ -1,8 +1,8 @@
-import { Target } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, ChevronDown, Target } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatLeaguePoints } from "@/lib/league-points";
 import type { LeagueRow } from "@/lib/league-boost";
-import { POINT_SOURCES, coachFocus, edgesOver, pointsBySource } from "@/lib/league-insights";
+import { POINT_SOURCES, coachFocus, pointsBySource, rivalGamePlan } from "@/lib/league-insights";
 
 type Row = Parameters<typeof pointsBySource>[0];
 
@@ -44,65 +44,115 @@ export function PointsLegend({ rows }: { rows: Row[] }) {
   );
 }
 
-/**
- * Head to head for the month: each source side by side, the bigger side
- * filled. Says in one line where the other athlete's lead comes from.
+/** Rival comparison: the score, one strength, one opportunity and the next
+ * two actions. Raw scoring details stay available without dominating the view.
  */
-export function VsCard({ me, them, themName }: { me: Row & { total_points: number }; them: Row & { total_points: number }; themName: string }) {
+export function VsCard({ me, them, themName, live = false }: { me: LeagueRow; them: LeagueRow; themName: string; live?: boolean }) {
   const a = pointsBySource(me);
   const b = pointsBySource(them);
-  const rows = POINT_SOURCES.filter((s) => a[s.key] > 0 || b[s.key] > 0);
-  const top = Math.max(1, ...rows.map((s) => Math.max(a[s.key], b[s.key])));
-  const theirEdges = edgesOver(them, me).slice(0, 2);
-  const myEdges = edgesOver(me, them).slice(0, 2);
-  const lead = Number(them.total_points) - Number(me.total_points);
-  const first = themName.split(" ")[0];
-  const summary = lead > 0
-    ? `${first} leads by ${formatLeaguePoints(lead)}${theirEdges.length ? `, mostly from ${theirEdges.map((e) => `${e.label.toLowerCase()} (+${formatLeaguePoints(e.diff)})`).join(" and ")}` : ""}.`
-    : lead < 0
-      ? `You lead by ${formatLeaguePoints(-lead)}${myEdges.length ? `, mostly from ${myEdges.map((e) => `${e.label.toLowerCase()} (+${formatLeaguePoints(e.diff)})`).join(" and ")}` : ""}.`
-      : "Dead even.";
-
+  const rows = POINT_SOURCES.filter((source) => a[source.key] > 0 || b[source.key] > 0);
+  const { gap, strength, opportunity, moves, potential, impact, boost } = rivalGamePlan(me, them);
+  const first = themName.trim().split(/\s+/)[0] || "Rival";
+  const gapLabel = gap > 0 ? "behind" : gap < 0 ? "ahead" : "tied on points";
+  const rank = (row: LeagueRow) => row.rank == null ? "" : `#${row.rank} · `;
   return (
-    <div className="overflow-hidden rounded-2xl border bg-card">
-      <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2 px-4 pt-3">
-        <div>
-          <div className="text-[12px] text-muted-foreground">You</div>
-          {/* the leader's number is the strong one; no colour needed */}
-          <div className={cn("text-2xl font-semibold tabular-nums leading-none", lead > 0 && "text-muted-foreground")}>{formatLeaguePoints(me.total_points)}</div>
+    <div className="space-y-3" data-rival-game-plan>
+      <section className="overflow-hidden rounded-2xl border bg-card" aria-label="League matchup">
+        <div className="px-4 pb-4 pt-4 text-center">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Head to head · League points</p>
+          <p className="mt-2 flex flex-wrap items-baseline justify-center gap-x-1.5 text-[clamp(1.5rem,7vw,2.25rem)] font-bold leading-tight tracking-tight tabular-nums">
+            {gap !== 0 && <span>{formatLeaguePoints(Math.abs(gap))}</span>}
+            <span className={cn("text-lg font-semibold tracking-normal", gap < 0 ? "text-success" : "text-foreground")}>{gap === 0 ? "Tied on points" : `pts ${gapLabel}`}</span>
+          </p>
+          <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl bg-muted/50 px-3 py-3">
+            <div className="min-w-0 text-left">
+              <p className="truncate text-xs font-medium text-muted-foreground">{rank(me)}You</p>
+              <p className="mt-1 text-2xl font-bold leading-none tabular-nums">{formatLeaguePoints(me.total_points)}</p>
+            </div>
+            <span className="text-[10px] font-semibold uppercase text-muted-foreground">vs</span>
+            <div className="min-w-0 text-right">
+              <p className="truncate text-xs font-medium text-muted-foreground">{rank(them)}{first}</p>
+              <p className="mt-1 text-2xl font-bold leading-none tabular-nums">{formatLeaguePoints(them.total_points)}</p>
+            </div>
+          </div>
         </div>
-        <div className="pb-0.5 text-xs font-medium text-muted-foreground">vs</div>
-        <div className="text-right">
-          <div className="truncate text-[12px] text-muted-foreground">{first}</div>
-          <div className={cn("text-2xl font-semibold tabular-nums leading-none", lead < 0 && "text-muted-foreground")}>{formatLeaguePoints(them.total_points)}</div>
+        {(strength || opportunity) && <div className="divide-y divide-border/60 border-t">
+          {strength && <div className="flex items-start gap-3 px-4 py-3">
+            <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success" aria-hidden />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground">What you're doing well</p>
+              <p className="mt-0.5 text-sm font-semibold">{strength.title}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{strength.detail}</p>
+            </div>
+          </div>}
+          {opportunity && <div className="flex items-start gap-3 px-4 py-3">
+            <Target className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground">Biggest {live ? "opportunity" : "gap"}</p>
+              <p className="mt-0.5 text-sm font-semibold">{opportunity.title}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{opportunity.detail}</p>
+            </div>
+          </div>}
+        </div>}
+      </section>
+
+      {live && (moves.length > 0 || boost) && (
+        <section className="rounded-2xl border bg-card p-4" aria-label="Your game plan">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold">{gap > 0 ? "Your game plan" : gap === 0 ? "Take the lead" : "Keep your edge"}</h3>
+            {potential > 0 && <span className="shrink-0 text-sm font-bold tabular-nums text-success">Up to +{formatLeaguePoints(potential)} pts</span>}
+          </div>
+          <p className="mt-1 text-xs leading-snug text-muted-foreground">Stick to your plan. Make the next eligible actions count.</p>
+          <ol className="mt-3 divide-y divide-border/60">
+            {moves.map((move, i) => (
+              <li key={move.key} className="flex items-start gap-2.5 py-3 first:pt-1 last:pb-1">
+                <span aria-hidden className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-bold tabular-nums">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-sm font-semibold leading-snug">{move.title}</p>
+                    <span className="shrink-0 text-sm font-bold tabular-nums text-success">+{formatLeaguePoints(move.points)}</span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{move.detail}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {impact && <div className="mt-3 flex items-start gap-2 rounded-xl bg-muted/60 px-3 py-3">
+            <ArrowUpRight className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold tabular-nums">Potential position: {impact}</p>
+              <p className="mt-1 text-xs leading-snug text-muted-foreground">If these actions earn points and {first}'s score stays the same. Ties follow League rules.</p>
+            </div>
+          </div>}
+          {boost && <div className="mt-3 border-t pt-3">
+            <p className="text-sm font-semibold">{boost.title}</p>
+            <p className="mt-1 text-xs leading-snug text-muted-foreground">{boost.detail}</p>
+          </div>}
+        </section>
+      )}
+
+      {rows.length > 0 && <details className="group rounded-2xl border bg-card">
+        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+          Full points breakdown
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <div className="border-t px-4 py-3">
+          <div className="mb-2 grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs text-muted-foreground">
+            <span>Source</span><span className="w-12 text-right">You</span><span className="w-12 truncate text-right">{first}</span>
+          </div>
+          <ul className="divide-y divide-border/60">
+            {rows.map((source) => {
+              const mine = a[source.key];
+              const theirs = b[source.key];
+              return <li key={source.key} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-2.5 text-sm tabular-nums">
+                <span className="flex min-w-0 items-center gap-2"><span className={cn("size-2 shrink-0 rounded-full", source.color)} aria-hidden /><span className="min-w-0">{source.label}</span></span>
+                <span className={cn("w-12 text-right", mine > theirs && "font-bold text-success")}>{formatLeaguePoints(mine)}</span>
+                <span className={cn("w-12 text-right", theirs > mine && "font-semibold")}>{formatLeaguePoints(theirs)}</span>
+              </li>;
+            })}
+          </ul>
         </div>
-      </div>
-      <p className="px-4 pt-2 text-xs font-semibold leading-snug">{summary}</p>
-      <ul className="mt-2 space-y-2 border-t px-4 py-3">
-        {rows.map((s) => {
-          const mine = a[s.key];
-          const theirs = b[s.key];
-          return (
-            <li key={s.key}>
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className={cn("w-10 font-bold tabular-nums", mine > theirs ? "text-foreground" : "text-muted-foreground")}>{formatLeaguePoints(mine)}</span>
-                <span className="inline-flex items-center gap-1 font-semibold text-muted-foreground">
-                  <span className={cn("h-2 w-2 rounded-full", s.color)} />{s.label}
-                </span>
-                <span className={cn("w-10 text-right font-bold tabular-nums", theirs > mine ? "text-foreground" : "text-muted-foreground")}>{formatLeaguePoints(theirs)}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-[2px]">
-                <div className="flex h-1.5 justify-end rounded-full bg-muted">
-                  <span className={cn("h-full rounded-full", s.color, mine < theirs && "opacity-40")} style={{ width: `${(mine / top) * 100}%` }} />
-                </div>
-                <div className="flex h-1.5 rounded-full bg-muted">
-                  <span className={cn("h-full rounded-full", s.color, theirs < mine && "opacity-40")} style={{ width: `${(theirs / top) * 100}%` }} />
-                </div>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      </details>}
     </div>
   );
 }
