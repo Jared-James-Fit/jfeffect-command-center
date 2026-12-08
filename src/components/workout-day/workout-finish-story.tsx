@@ -51,7 +51,7 @@ import { formatLeaguePoints } from "@/lib/league-points";
 import { useLeagueWeekBaseline } from "@/lib/league-week.queries";
 import { useBlockedClientIds, withoutBlocked } from "@/lib/crew-safety";
 import { useRecapLeagueActivity, useRefreshRecapLeague } from "@/lib/workouts/recap-league.queries";
-import { recapStanding, recapRival, recapOpportunities, pointWindow, opportunityImpact, type LeagueBefore, type RecapOpportunity, type RecapPointSource } from "@/lib/workouts/recap-league";
+import { recapAchievement, recapStanding, recapRival, recapOpportunities, pointWindow, opportunityImpact, type LeagueBefore, type RecapOpportunity, type RecapPointSource } from "@/lib/workouts/recap-league";
 import { recapStrength } from "@/lib/workouts/recap-strength";
 import { useStrengthBoard } from "@/components/portal/strength-board";
 import { formatLoad, formatMultiple, type StrengthRow } from "@/lib/strength-board";
@@ -226,15 +226,25 @@ export function WorkoutFinishStory({
     return fresh && activity.isFetchedAfterMount ? activity.data : fresh ? null : { ...activity.data, current: false, opportunities: null };
   }, [activity.data, activity.isError, activity.isPaused, activity.isFetchedAfterMount, fresh]);
   const myRow = currentRows.find((r) => r.is_me);
+  // The recap endpoint is deliberately a nearby slice. Only request the existing
+  // full-board read when it can actually cover the cohort (normal cap: 50).
+  const population = myRow?.ranked_population ?? 0;
+  const compareCategories = live && !!myRow?.qualified && population >= 20 && population <= 50;
+  const categoryBoard = usePerformanceLeague("current", audience, compareCategories, true);
+  const categoryRows = useMemo(() => compareCategories && blocked.isSuccess && categoryBoard.isFetchedAfterMount && !categoryBoard.isError && !categoryBoard.isPaused
+    ? withoutBlocked((categoryBoard.data ?? []).filter(row => row.month_start.slice(0, 7) === month), blocked.data)
+    : [], [compareCategories, blocked.isSuccess, blocked.data, categoryBoard.isFetchedAfterMount, categoryBoard.isError, categoryBoard.isPaused, categoryBoard.data, month]);
+  const achievement = useMemo(() => live ? recapAchievement(currentRows, audience, categoryRows) : null,
+    [live, currentRows, audience, categoryRows]);
   const opportunities = useMemo(() => live && activity.isFetchedAfterMount
     ? recapOpportunities(activityData, myRow).filter((item) => item.key !== "personal-checkin" || isSelfServe)
     : [], [live, activity.isFetchedAfterMount, activityData, myRow, isSelfServe]);
   const candidates = useMemo(() => finishSlides({
     summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery,
-    leagueActivity: activityData, standing, rival, strength: strength?.moment, opportunity: opportunities[0],
+    leagueActivity: activityData, standing, rival, strength: strength?.moment, achievement, opportunity: opportunities[0],
     competitionExpected: live, unranked: !!myRow && (!myRow.qualified || myRow.rank == null),
   }), [summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery,
-    activityData, standing, rival, strength, opportunities, live, myRow]);
+    activityData, standing, rival, strength, achievement, opportunities, live, myRow]);
   const snapshot = useMemo(() => ({ slides: candidates, rows: currentRows, rival, strength, opportunity: opportunities[0] }),
     [candidates, currentRows, rival, strength, opportunities]);
   const [sequence, setSequence] = useState<typeof snapshot | null>(null);
@@ -255,7 +265,8 @@ export function WorkoutFinishStory({
   const rankingSettled = (standings.isFetchedAfterMount || standings.isError || standings.isPaused)
     && (blocked.isSuccess || blocked.isError || blocked.isPaused);
   const activitySettled = !completionId || activity.isFetchedAfterMount || activity.isError || activity.isPaused;
-  const loadingOpening = live && !opening && !openingDeadline && !(rankingSettled && activitySettled);
+  const categoriesSettled = !compareCategories || categoryBoard.isFetchedAfterMount || categoryBoard.isError || categoryBoard.isPaused;
+  const loadingOpening = live && !opening && !openingDeadline && !(rankingSettled && activitySettled && categoriesSettled);
   useEffect(() => {
     if (loadingOpening || opening) return;
     const [slide, ...chapters] = latest.current.slides;
