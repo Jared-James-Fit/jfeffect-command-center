@@ -1557,23 +1557,43 @@ export function useCommunityMembers(enabled: boolean) {
   });
 }
 
-/** Set (File) or clear (null) your own community photo. Old file is deleted. */
+/** Set or clear the shared Crew picture, never the private account headshot. */
 export function useSetCommunityAvatar(userId: string | null) {
   const qc = useQueryClient();
+  const { user, coachPov, preview } = useAuth();
+  const { isImpersonating } = useClientImpersonation();
   return useMutation({
+    scope: { id: "crew-avatar:" + (user?.id ?? "") },
     mutationFn: async (file: File | null) => {
-      if (!userId) throw new Error("Not signed in");
-      const path = file ? await uploadCommunityAvatar(file, userId) : null;
-      const { data, error } = await db.rpc("community_set_avatar", { _path: path });
-      if (error) {
-        if (path) await db.storage.from("avatars").remove(communityAvatarFiles(path)).catch(() => {});
-        throw error;
+      if (!userId || !user?.id || coachPov || preview || isImpersonating) {
+        throw new Error("Open your own account to change your Crew picture.");
       }
-      // the photo it replaced goes, with its full-size copy
-      const previous = (data as { previous?: string | null } | null)?.previous;
-      if (previous && previous !== path) await db.storage.from("avatars").remove(communityAvatarFiles(previous)).catch(() => {});
+      // A linked profile may have the primary account's ID; storage is owned
+      // by the authenticated login, while the server resolves the shared identity.
+      const actor = user.id;
+      const path = file ? await uploadCommunityAvatar(file, actor) : null;
+      const { data, error } = await db.rpc("community_set_avatar", { _path: path });
+      // Do not delete the upload on an ambiguous network error: the server
+      // may have committed the new photo before the response was lost.
+      if (error) throw error;
+      const saved = data as { previous?: string | null; canonical_user_id?: string; avatar_url?: string | null } | null;
+      const previous = saved?.previous;
+      if (previous && previous !== path && previous.startsWith(actor + "/community-")) {
+        await db.storage.from("avatars").remove(communityAvatarFiles(previous)).catch(() => {});
+      }
+      return saved;
     },
-    onSuccess: () => invalidateCommunity(qc),
+    onSuccess: async (saved) => {
+      if (saved?.canonical_user_id && "avatar_url" in saved) {
+        qc.setQueriesData<CommunityProfile | null>({ queryKey: ["community-profile"] }, (old) =>
+          old?.author.user_id === saved.canonical_user_id
+            ? { ...old, author: { ...old.author, avatar_url: saved.avatar_url ?? null } }
+            : old);
+      }
+      invalidateCommunity(qc);
+      await Promise.all(["community-profile", "direct-threads", "group-memberships", "group-messages", "crew-photo-reminder"].map((key) =>
+        qc.invalidateQueries({ queryKey: [key] }, { cancelRefetch: false })));
+    },
   });
 }
 
