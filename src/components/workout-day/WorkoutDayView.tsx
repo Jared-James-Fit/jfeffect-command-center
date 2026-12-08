@@ -2210,7 +2210,7 @@ function WorkoutDay({
     leagueBefore.current = myStanding && standings && leagueToday(new Date(standings.dataUpdatedAt)).slice(0, 7) === month.slice(0, 7)
       ? { audience, month: month.slice(0, 7), rank: myStanding.rank, fetchedAt: standings.dataUpdatedAt, rows: standings.data }
       : null;
-    const hall = qc.getQueryState<StrengthRow[]>(["strength-board", "all", portalUserId ?? null, audience]);
+    const hall = qc.getQueryState<StrengthRow[]>(["strength-board", "gym", portalUserId ?? null, audience]);
     strengthBefore.current = hall?.data && Date.now() - hall.dataUpdatedAt <= 30 * 60_000 ? { audience, rows: hall.data }
       : null;
 

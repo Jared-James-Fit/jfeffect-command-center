@@ -50,11 +50,12 @@ export type TotalSplit = {
   share: Record<SplitLift, number>;
   /** every part a single (always, for a meet) */
   singles: boolean;
+  estimated?: boolean;
   source: "training" | "meet";
 };
 
 /** A total row's split, or null when it isn't a total or the board didn't send its parts. */
-export function splitOf(row: Pick<StrengthRow, "lift" | "source"> & { parts?: TotalParts | null }): TotalSplit | null {
+export function splitOf(row: Pick<StrengthRow, "lift" | "source" | "estimated_total"> & { parts?: TotalParts | null }): TotalSplit | null {
   const p = row.lift === "total" ? row.parts : null;
   if (!p) return null;
   const total = p.squat + p.bench + p.deadlift;
@@ -66,7 +67,8 @@ export function splitOf(row: Pick<StrengthRow, "lift" | "source"> & { parts?: To
     reps,
     total,
     share: { squat: p.squat / total, bench: p.bench / total, deadlift: p.deadlift / total },
-    singles: SPLIT_LIFTS.every((l) => reps[l] <= 1),
+    singles: !row.estimated_total && SPLIT_LIFTS.every((l) => reps[l] <= 1),
+    estimated: row.estimated_total,
     source: row.source,
   };
 }
@@ -179,8 +181,8 @@ export function repsNote(split: TotalSplit): string {
 export type GlRead = { value: number; estimate: boolean };
 
 /** A total's GL points: a meet's official ones, else the IPF formula on the gym total (an estimate). */
-export function glOf(row: Pick<StrengthRow, "lift" | "source" | "kg" | "bw_kg" | "sex"> & { gl_points?: number | null; meet?: StrengthRow["meet"] }): GlRead | null {
-  if (row.lift !== "total") return null;
+export function glOf(row: Pick<StrengthRow, "lift" | "source" | "kg" | "bw_kg" | "sex" | "estimated_total"> & { gl_points?: number | null; meet?: StrengthRow["meet"] }): GlRead | null {
+  if (row.lift !== "total" || row.estimated_total) return null;
   const official = row.gl_points ?? row.meet?.gl_points ?? null;
   if (row.source === "meet") return official != null && official > 0 ? { value: official, estimate: false } : null;
   const v = glPoints(row.kg, row.bw_kg, row.sex === "male" ? "M" : row.sex === "female" ? "F" : null);
@@ -282,7 +284,7 @@ export function lifterFor(rows: StrengthRow[], key: string): CompareLifter | nul
     split,
     lifts: { squat: heaviestLift(rows, key, "squat"), bench: heaviestLift(rows, key, "bench"), deadlift: heaviestLift(rows, key, "deadlift") },
     gl: glOf(total),
-    profile: split ? liftProfile(split, total.sex) : null,
+    profile: split && !total.estimated_total ? liftProfile(split, total.sex) : null,
     bw: total.bw_kg,
   };
 }
@@ -441,10 +443,11 @@ export function compareLifters(a: CompareLifter, b: CompareLifter, unit: WeightU
   // Caveats, said once.
   for (const s of ["a", "b"] as const) {
     const me = s === "a" ? a : b;
-    const r = me.split ? repsNote(me.split) : "";
+    const r = me.split && !me.total.estimated_total ? repsNote(me.split) : "";
     if (r) notes.push(`${you(s) ? "Your" : `${name[s]}'s`} total includes ${r}: done for reps, so ${r.includes(",") ? "those lifts read" : "that lift reads"} light next to singles.`);
   }
-  if (a.sex && b.sex && a.sex !== b.sex) notes.push("A man and a woman: the kilos are what they are, and GL points are the fair comparison (the formula is set per sex).");
+  if (a.total.estimated_total || b.total.estimated_total) notes.push("Gym totals are estimates from separate training sets; individual lift PRs are actual logged weights. Bodyweight ratios are approximate, not competition scores.");
+  else if (a.sex && b.sex && a.sex !== b.sex) notes.push("A man and a woman: the kilos are what they are, and GL points are the fair comparison (the formula is set per sex).");
   if (!a.split || !b.split) notes.push("One of these totals came from an older board without its lifts. Pull down to refresh.");
 
   // The headline: who wins which lifts.

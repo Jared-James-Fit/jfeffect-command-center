@@ -63,12 +63,12 @@ export function useStrengthBoard(audience: RankingsAudience = "community", enabl
   const hideBlocked = useHideBlocked<ReturnType<typeof normalizeAllRow>>();
   return useQuery({
     select: hideBlocked,
-    queryKey: ["strength-board", "all", viewerId, audience],
+    queryKey: ["strength-board", "gym", viewerId, audience],
     enabled,
     refetchOnMount: freshOnOpen ? "always" : true,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const { data, error } = await db.rpc("get_strength_board_all", { ...(viewerId ? { _as_user: viewerId } : {}), _audience: audience });
+      const { data, error } = await db.rpc("get_strength_board_gym", { ...(viewerId ? { _as_user: viewerId } : {}), _audience: audience });
       if (error) throw error;
       return ((data ?? []) as any[]).map(normalizeAllRow);
     },
@@ -238,16 +238,16 @@ export function StrengthBoardCard() {
       >
         <div className="flex items-start justify-between gap-3 bg-gradient-to-br from-amber-400/15 via-transparent to-transparent px-4 pb-3 pt-4">
           <div className="min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground">All-time strength board</div>
+            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground">Gym strength board</div>
             <div className="mt-0.5 text-lg font-bold leading-tight">Hall of Strength</div>
-            <div className="text-[11px] text-muted-foreground">Every JF Effect athlete · gym + meets</div>
+            <div className="text-[11px] text-muted-foreground">Gym PRs · estimated totals</div>
           </div>
           <Trophy className="h-7 w-7 shrink-0 text-amber-400" />
         </div>
         <div className="grid grid-cols-2 border-t">
           <KingTile label="Pound for pound #1" row={p4pKing} loading={isPending}
             value={p4pKing ? <>{formatMultiple(p4pKing.bw_multiple)}<span className="ml-0.5 text-[10px] font-bold text-muted-foreground">BW</span></> : null} />
-          <KingTile label="Heaviest total #1" row={absKing} loading={isPending} className="border-l"
+          <KingTile label="Est. total #1" row={absKing} loading={isPending} className="border-l"
             value={absKing ? formatLoad(absKing.kg, unit) : null} />
         </div>
         {history.athletes > 0 && (
@@ -291,9 +291,9 @@ function boardValue(r: StrengthRow, mode: BoardMode, unit: WeightUnit) {
  * and meets, Meets only is sanctioned meets.
  */
 export function strengthExplainer(mode: BoardMode, lift: BoardLift, source: BoardSource): string {
-  const what = lift === "total" ? "Squat + bench + deadlift" : lift === "squat" ? "Best squat" : lift === "bench" ? "Best bench" : "Best deadlift";
-  const how = mode === "p4p" ? `${lift === "total" ? "Total" : what} ÷ bodyweight` : what;
-  return `${how} · ${source === "all" ? "training and meets" : "sanctioned meets"}`;
+  const what = lift === "total" ? (source === "all" ? "Estimated SBD total" : "Official SBD total") : lift === "squat" ? "Best squat" : lift === "bench" ? "Best bench" : "Best deadlift";
+  const how = mode === "p4p" ? `${what} ÷ bodyweight` : what;
+  return `${how} · ${source === "all" ? "gym only" : "sanctioned meets"}`;
 }
 
 export function defaultDivision(rows: StrengthRow[]): Division {
@@ -320,8 +320,8 @@ export function StrengthBoardSlide({ initialMode = "p4p", initialDivision = null
   const [picked, setDivision] = useState<Division | null>(initialDivision);
   const [showAll, setShowAll] = useState(false);
   const allTime = useStrengthBoard(audience);
-  const division: Division = picked ?? defaultDivision(allTime.data ?? []);
   const meets = useMeetBoard(audience);
+  const division: Division = picked ?? defaultDivision((source === "all" ? allTime.data : meets.data) ?? []);
   const roster = useStrengthRoster(audience);
   // a member reading JF Effect Athletes is looking at a board they can't be on: no "log a lift" nudge, say where they rank
   const { tier } = useServiceTier();
@@ -346,7 +346,7 @@ export function StrengthBoardSlide({ initialMode = "p4p", initialDivision = null
     const a = myTotalKey && myTotalKey !== with_ ? myTotalKey : with_;
     setCompare({ open: true, a, b: a === with_ ? null : with_ });
   };
-  const sourceLabel = source === "all" ? "All-time bests · training and meets" : "Meet results · sanctioned meets";
+  const sourceLabel = source === "all" ? "Gym PRs · completed training" : "Meet PRs · sanctioned meets";
   // the split shows on the Total board: a fingerprint under every lifter
   const splits = lift === "total";
   const hint =
@@ -366,7 +366,7 @@ export function StrengthBoardSlide({ initialMode = "p4p", initialDivision = null
         {/* Same header as the League: what it is and how it's ranked on the left, where you stand on the right */}
         <div className="flex w-full items-start gap-3 px-4 pt-4 text-left">
           <span className="min-w-0 flex-1">
-            <h3 className="text-base font-semibold">{source === "all" ? "All-time bests" : "Meet results"}</h3>
+            <h3 className="text-base font-semibold">{source === "all" ? "Gym PRs" : "Meet PRs"}</h3>
             <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground" data-strength-explainer>
               {strengthExplainer(mode, lift, source)}
               {count > 0 && ` · ${count} athletes`}
@@ -382,7 +382,12 @@ export function StrengthBoardSlide({ initialMode = "p4p", initialDivision = null
         </div>
 
         <div className="mx-3 mt-2 space-y-1">
-          {/* how it's ranked, and (one tap) meets only: one row instead of two */}
+          <div className="grid grid-cols-2 rounded-full bg-muted/50 p-0.5 text-[12px] font-semibold" role="tablist" aria-label="Record source">
+            {([["all", "Gym PRs"], ["meets", "Meet PRs"]] as const).map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={source === k} onClick={() => pick(setSource)(k)} className={cn("min-h-9 rounded-full transition", source === k ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{label}</button>
+            ))}
+          </div>
+          {/* Ranking mode stays independent of record source. */}
           <div className="flex items-center gap-1">
             <div className="grid flex-1 grid-cols-2 rounded-full bg-muted/50 p-0.5 text-[12px] font-semibold" role="tablist" aria-label="Ranked by">
               {([["p4p", "Pound for pound", "P4P"], ["absolute", "Heaviest", "Heaviest"]] as const).map(([k, label, narrow]) => (
@@ -392,15 +397,6 @@ export function StrengthBoardSlide({ initialMode = "p4p", initialDivision = null
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              aria-pressed={source === "meets"}
-              aria-label="Competition: sanctioned meets only"
-              onClick={() => pick(setSource)(source === "meets" ? "all" : "meets")}
-              className={cn("min-h-9 shrink-0 rounded-full border px-3 text-[12px] font-semibold transition", source === "meets" ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground active:bg-muted")}
-            >
-              Meets only
-            </button>
           </div>
           <div className="flex items-center gap-1">
             <div className="flex flex-[2] gap-0.5" role="tablist" aria-label="Division">
@@ -414,7 +410,7 @@ export function StrengthBoardSlide({ initialMode = "p4p", initialDivision = null
             <div className="flex flex-[4] gap-0.5" role="tablist" aria-label="Lift">
               {BOARD_LIFTS.map((l) => (
                 <button key={l.key} type="button" role="tab" aria-selected={lift === l.key} onClick={() => pick(setLift)(l.key)} className={chip(lift === l.key)}>
-                  {l.label}
+                  {l.key === "total" && source === "all" ? "Est. total" : l.label}
                 </button>
               ))}
             </div>
@@ -601,7 +597,7 @@ export function HallOfStrength({ audience = "community", initialSource = "all", 
   const history = meetHistory(meets.data ?? []);
   // the All-time Hall is everyone: whoever isn't on this board is listed under it, with what's missing
   const unranked = source === "all" && roster.data && !active.isPending ? unrankedFor(roster.data, rows, mode, lift, division) : [];
-  const what = lift === "total" ? "squat + bench + deadlift" : LIFT_NAME[lift];
+  const what = lift === "total" ? (source === "all" ? "estimated total" : "official total") : LIFT_NAME[lift];
   const pick = <T,>(set: (v: T) => void) => (v: T) => { set(v); setShowAll(false); };
 
   if (career) return <PowerliftingCareer athleteId={career} />;
@@ -612,7 +608,7 @@ export function HallOfStrength({ audience = "community", initialSource = "all", 
         <SheetTitle className="flex items-center gap-2"><Trophy className="h-5 w-5 shrink-0 text-amber-400" /> Hall of Strength</SheetTitle>
         <SheetDescription>
           {source === "all"
-            ? "Every athlete JF Effect has ever coached, current and former. Your best lift counts, whether you hit it in training or at a meet."
+            ? "Completed gym lifts only. Individual PRs are actual logged sets; the total is the sum of your best estimated 1RMs (1–10 reps), potentially from different workouts."
             : "Official results only: lifts made at sanctioned powerlifting meets, where every lift is judged by referees."}
         </SheetDescription>
       </SheetHeader>
@@ -620,8 +616,8 @@ export function HallOfStrength({ audience = "community", initialSource = "all", 
       {/* All-time or Competition */}
       <div className="grid grid-cols-2 gap-2">
         {([
-          ["all", "All-time", "Gym + meets", Trophy],
-          ["meets", "Competition", "Sanctioned meets only", Landmark],
+          ["all", "Gym PRs", "Training only", Dumbbell],
+          ["meets", "Meet PRs", "Official results", Landmark],
         ] as const).map(([k, label, sub, Icon]) => (
           <button key={k} type="button" onClick={() => pick(setSource)(k)}
             className={cn("flex min-h-14 items-center gap-2 rounded-xl border px-3 text-left transition",
@@ -679,7 +675,7 @@ export function HallOfStrength({ audience = "community", initialSource = "all", 
           <button key={l.key} type="button" onClick={() => pick(setLift)(l.key)}
             className={cn("min-h-10 rounded-xl border text-xs font-bold transition",
               lift === l.key ? "border-primary bg-primary text-primary-foreground" : "bg-card text-muted-foreground")}>
-            {l.label}
+            {l.key === "total" && source === "all" ? "Est. total" : l.label}
           </button>
         ))}
       </div>
@@ -691,7 +687,7 @@ export function HallOfStrength({ audience = "community", initialSource = "all", 
             ? `Ranked by times bodyweight: ${what} ÷ bodyweight.${division === "all" ? " Men and women on one board." : ""}`
             : source === "meets"
               ? `Heaviest ${what} passed by the referees at a meet.`
-              : `Heaviest ${what} from training or a meet. ×3 = done for 3 reps.`}
+              : lift === "total" ? "Sum of best estimated 1RMs from gym sets of 1–10 reps. Not a meet total." : `Heaviest completed gym ${what}. ×3 = done for 3 reps.`}
           {source === "meets" ? " Tap a lifter to see every meet of their career." : ""}
         </p>
         <ToggleGroup type="single" value={unit} onValueChange={(v) => v && setUnit(v as WeightUnit)} className="shrink-0 rounded-lg border bg-card p-0.5">

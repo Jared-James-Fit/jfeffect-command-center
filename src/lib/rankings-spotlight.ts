@@ -53,8 +53,8 @@ const SEX_WORD: Record<Sex, string> = { male: "Men", female: "Women" };
 
 /** Pound for pound and heaviest each say exactly what's ranked, so the two never read as the same list. */
 const MODE_WORDS: Record<BoardMode, { title: string; sub: string }> = {
-  p4p: { title: "Pound for pound", sub: "Total ÷ bodyweight · all-time best" },
-  absolute: { title: "Heaviest total", sub: "Squat + bench + deadlift · all-time best" },
+  p4p: { title: "Pound for pound", sub: "Estimated gym total ÷ bodyweight" },
+  absolute: { title: "Heaviest gym total", sub: "Estimated squat + bench + deadlift" },
 };
 
 function leaguePodium(rows: LeagueRow[]): SpotlightPerson[] {
