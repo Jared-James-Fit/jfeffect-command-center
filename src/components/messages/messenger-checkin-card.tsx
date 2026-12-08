@@ -977,6 +977,25 @@ export function MessengerCheckinSubmissionCard({
         );
       })()}
 
+      {taskType === "weekly_checkin" && (() => {
+        const s = (data as any)?.context_snapshot;
+        if (!s?.checkin_period_start || !s?.checkin_data_through) return null;
+        const planned = Number(s.planned_workouts_this_checkin_period);
+        const completed = Number(s.completed_workouts_this_checkin_period);
+        const verified = s.workout_schedule_source === "canonical" || s.workout_schedule_source === "legacy";
+        if (!verified || !Number.isFinite(completed) || planned <= 0) return null;
+        const allDone = completed === planned;
+        return (
+          <div className="mt-2 flex items-start gap-1.5 text-xs" data-checkin-training-adherence>
+            <CheckCircle2 className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", allDone ? "text-emerald-500" : FORM_MUTED)} />
+            <div>
+              <div className="font-semibold">Training: {completed}/{planned} completed{allDone ? " · All done" : ""}</div>
+              <div className={cn("text-[11px]", FORM_MUTED)}>{s.checkin_period_start} – {s.checkin_data_through}</div>
+            </div>
+          </div>
+        );
+      })()}
+
       {manageRecap && (data as any)?.client_id ? <CheckinFootageLine clientId={(data as any).client_id} /> : null}
 
       {analysis ? (

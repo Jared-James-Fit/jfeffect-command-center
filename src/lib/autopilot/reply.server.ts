@@ -3,8 +3,8 @@
  * version is the recap's own suggested reply (written in the same call as the
  * recap, from the week's autopilot assessment, in the coach's saved voice:
  * My Voice, `voicePromptForClient`; no second voice profile). Re-create
- * writes new wording only, from what's stored: the assessment (or, for an
- * older check-in, the recap), the client's answers and the current wording,
+ * refreshes the original check-in's dated workout and weight records before
+ * writing from the stored assessment, answers and current wording,
  * with an optional style (Make shorter / More like me / More direct / More
  * supportive / Custom). Every version is kept (`autopilot_reply_versions`,
  * append-only: a version's words are never rewritten), the newest becomes the
@@ -87,9 +87,9 @@ export function assessmentFromRow(row: any): AutopilotAssessment {
   };
 }
 
-/** New wording for a check-in's reply; the facts and decision stay as they were. */
+/** Refresh the original week's records and rewrite the reply without applying coaching decisions. */
 export async function recreateReply(sb: Db, x: { checkinId: string; style: ReplyStyle; custom?: string | null; userId: string }): Promise<{ version: ReplyVersion | null; body: string }> {
-  const { data: row, error } = await sb.from("messenger_checkins").select("id, client_id, task_type, answers, ai_analysis, ai_status, ai_error, status, updated_at").eq("id", x.checkinId).maybeSingle();
+  const { data: row, error } = await sb.from("messenger_checkins").select("id, client_id, task_type, answers, ai_analysis, ai_status, ai_error, status, updated_at, occurrence_id, created_at, submitted_at, context_snapshot").eq("id", x.checkinId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!row) throw new Error("Check-in not found.");
   if (row.status !== "completed") throw new Error("This check-in hasn't been submitted.");
@@ -99,6 +99,16 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     ? (await import("@/lib/messenger-checkins.functions")).inAppRecap(row.task_type, row.answers ?? {}).ai_analysis
     : old;
   const current = String(a.suggested_response ?? "").trim();
+  const fresh = row.task_type === "weekly_checkin"
+    ? await (await import("@/lib/messenger-checkins.functions")).refreshCheckinContextSnapshot(sb, row)
+    : null;
+  const training = fresh as any;
+  const hasVerifiedSchedule = training?.workout_schedule_source === "canonical" || training?.workout_schedule_source === "legacy";
+  const allTrainingDone = hasVerifiedSchedule && Number(training.planned_workouts_this_checkin_period) > 0
+    && training.completed_workouts_this_checkin_period === training.planned_workouts_this_checkin_period;
+  // Full adherence is a verified win, not something the model may omit or infer.
+  const trainingWin = allTrainingDone ? "Nice work getting all your training days in!" : "";
+  const withTrainingWin = (draft: string) => trainingWin && draft ? `${trainingWin}\n\n${draft}` : draft;
   const { data: dec } = await sb.from("autopilot_decisions").select("*").eq("checkin_id", x.checkinId).maybeSingle();
   const assessment = dec ? assessmentFromRow(dec) : null;
   const protectedDecision = !!assessment && (assessment.category === "intervene" || assessment.protections.length > 0);
@@ -112,7 +122,8 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     const { casualize } = await import("@/lib/coach-voice");
     const voice = await voicePromptForClient(sb, row.client_id);
     const system = [
-      "You rewrite a strength and nutrition coach's reply to a client's check-in. Wording only: preserve the decision, meaningful facts, safety advice and necessary numbers exactly; omit report-only metrics. Add nothing new.",
+      "You write a fresh strength and nutrition coach's reply to the original check-in. Preserve the coach's approved decision and meaningful safety advice. Use freshly verified dated app records for workout completion and bodyweight; they override older counts or trends in the saved recap, assessment or previous wording. Never use another week's data. Do not infer completed days from ratings or partial logs. If no verified schedule is available, do not claim full adherence. Omit report-only metrics and never invent facts.",
+      trainingWin ? "The app separately adds an opening sentence recognizing that all scheduled training days were completed. Do not repeat or contradict that sentence. Focus on the other important concern, next step and safety advice." : "",
       replyLengthRule(kind),
       styleInstruction(x.style, x.custom),
       "Use the client’s actual wins, concerns and goals when available; avoid generic praise or questions they already answered. Write a genuinely different draft from the current wording without inventing facts.",
@@ -134,11 +145,12 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
       .slice(0, 30)
       .join("\n");
     const prompt = [
-      assessment ? assessmentForReply(assessment) : "",
+      fresh ? `REFRESHED ORIGINAL CHECK-IN RECORDS (authoritative for workout completion and weight, use these dates only):\n${JSON.stringify(fresh)}` : "",
+      assessment ? `STORED COACH DECISION (preserve safety and approved action; older factual counts are not authoritative):\n${assessmentForReply(assessment)}` : "",
       recap.join("\n"),
       "CLIENT ANSWERS:",
       answers,
-      current ? `CURRENT WORDING:\n${current}` : "",
+      current ? `PREVIOUS DRAFT (for avoiding repetition only, not a source of workout counts):\n${current}` : "",
       "Write the new version.",
     ]
       .filter(Boolean)
@@ -153,19 +165,19 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
       }, { sb, scope: { clientId: row.client_id }, openaiOnly: true });
       if (result.usage?.input != null) { input += result.usage.input; hasInput = true; }
       if (result.usage?.output != null) { output += result.usage.output; hasOutput = true; }
-      const body = prepareCheckinReply(casualize(String(result.text ?? "").replace(/^["']|["']$/g, "").trim()), kind);
+      const body = withTrainingWin(prepareCheckinReply(casualize(String(result.text ?? "").replace(/^["']|["']$/g, "").trim()), kind));
       if (!body || body === current) continue;
       return { body, model: result.model, usage: { input: hasInput ? input : null, output: hasOutput ? output : null } };
     }
     throw new AiRouteUnavailable("No usable new wording came back.");
   }, async () => ({
-    body: protectedDecision || (Array.isArray(a.red_flags) && a.red_flags.length > 0) ? "" : internalCheckinReply({
+    body: protectedDecision || (Array.isArray(a.red_flags) && a.red_flags.length > 0) ? "" : withTrainingWin(internalCheckinReply({
       answers: row.answers ?? {},
       current,
       style: x.style,
       custom: x.custom,
       voice: await loadCoachVoice(sb),
-    }),
+    })),
     model: null,
     usage: null,
   }));
@@ -174,8 +186,10 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
   // the first version (if the recap was written before versions were kept) goes on record first
   const prior = await listReplyVersions(sb, x.checkinId);
   if (!prior.length && current) await recordReplyVersion(sb, { clientId: row.client_id, checkinId: x.checkinId, decisionId: dec?.id ?? null, body: current, style: "initial", model: null, usage: null, userId: null });
-  // the card shows the newest wording (the recap's facts are untouched)
+  // Keep the check-in's original answers, decisions, version history and
+  // previously sent messages. Save the fresh facts and draft together.
   let update = sb.from("messenger_checkins").update({
+    ...(fresh ? { context_snapshot: { ...(row.context_snapshot ?? {}), ...fresh } } : {}),
     ai_analysis: { ...a, suggested_response: body, reply_source: model ? null : "in_app" },
     ...(repairRecap ? { ai_status: "ready" } : {}),
     ai_error: null,

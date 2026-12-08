@@ -493,34 +493,36 @@ function normalizeWeight(value: number, unit: string, targetUnit: string): numbe
 async function buildContextSnapshot(
   sb: any,
   clientId: string,
-  opts?: { dueLocalDate?: string | null; clientTz?: string | null },
+  opts?: { dueLocalDate?: string | null; clientTz?: string | null; anchorAt?: string | null },
 ) {
-  const { data: client } = await sb
+  const { data: client, error: clientError } = await sb
     .from("clients")
     .select("id,user_id,full_name,preferred_weight_unit,timezone,committed_training_days,committed_training_frequency")
     .eq("id", clientId)
     .maybeSingle();
+  if (clientError) throw new Error(clientError.message);
   if (!client?.user_id) return { client_name: client?.full_name ?? null };
 
   // Weekly check-ins summarize the scheduled training period ending on the
   // check-in due date. A rolling 7-day completion count can leak a prior
   // Sunday's workout into a Saturday check-in and overstate adherence.
-  const contextDate = localDateInTimeZone(opts?.clientTz || client.timezone || "UTC");
-  const periodEnd = opts?.dueLocalDate || contextDate;
+  const tz = opts?.clientTz || client.timezone || "UTC";
+  const contextDate = localDateInTimeZone(tz);
+  const anchor = opts?.anchorAt ? new Date(opts.anchorAt) : null;
+  const periodEnd = opts?.dueLocalDate || (anchor && Number.isFinite(anchor.getTime()) ? localDateISO(anchor, tz) : contextDate);
   const periodStart = isoWeekMonday(periodEnd);
   const periodThrough = contextDate < periodEnd ? contextDate : periodEnd;
 
-  // Weight context can include a same-day weigh-in submitted after the formal
-  // check-in deadline; workout adherence still stops at the due date above.
-  const bwEnd = contextDate;
+  // Redo is historical, not a rolling window relative to when the coach clicks.
+  const bwEnd = periodThrough;
   const bwStart = isoDateAdd(bwEnd, -13);
   const currentBwStart = isoDateAdd(bwEnd, -6);
   const previousBwEnd = isoDateAdd(bwEnd, -7);
 
   const [
-    { data: bw },
-    { data: completions },
-    { data: canonicalScheduled },
+    { data: bw, error: bwError },
+    { data: completions, error: completionsError },
+    { data: canonicalScheduled, error: scheduleError },
   ] = await Promise.all([
     sb
       .from("progress_bodyweight")
@@ -544,7 +546,25 @@ async function buildContextSnapshot(
       .order("scheduled_date", { ascending: true }),
   ]);
 
-  const completionRows = completions ?? [];
+  for (const error of [bwError, completionsError, scheduleError]) {
+    if (error) throw new Error(error.message);
+  }
+
+  // An old check-in may be corrected much later. Read its actual instance IDs
+  // regardless of when the completion was entered, rather than losing those
+  // records to the bounded timestamp query above.
+  const canonicalIds = (canonicalScheduled ?? []).map((r: any) => r.id);
+  const linked = canonicalIds.length
+    ? await sb.from("pl_day_completions")
+        .select("id,day_id,scheduled_workout_id,completed_at")
+        .eq("client_id", clientId)
+        .in("scheduled_workout_id", canonicalIds)
+        .not("completed_at", "is", null)
+    : { data: [], error: null };
+  if (linked.error) throw new Error(linked.error.message);
+  const completionRows = Array.from(new Map<string, any>(
+    [...(completions ?? []), ...(linked.data ?? [])].map((r: any) => [r.id, r]),
+  ).values());
   const scheduledIds = Array.from(new Set(
     completionRows.map((r: any) => r.scheduled_workout_id).filter(Boolean),
   ));
@@ -552,14 +572,17 @@ async function buildContextSnapshot(
     completionRows.map((r: any) => r.day_id).filter(Boolean),
   ));
 
-  const [{ data: completionSchedules }, { data: completionDays }] = await Promise.all([
+  const [{ data: completionSchedules, error: completionScheduleError }, { data: completionDays, error: completionDayError }] = await Promise.all([
     scheduledIds.length
       ? sb.from("pl_scheduled_workouts").select("id,scheduled_date").in("id", scheduledIds)
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
     dayIds.length
       ? sb.from("pl_days").select("id,scheduled_date").in("id", dayIds)
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
   ]);
+  for (const error of [completionScheduleError, completionDayError]) {
+    if (error) throw new Error(error.message);
+  }
 
   const scheduledDateById = new Map<string, string>(
     (completionSchedules ?? []).map((r: any) => [r.id, r.scheduled_date] as [string, string]),
@@ -570,16 +593,26 @@ async function buildContextSnapshot(
 
   const completedKeys = new Set<string>();
   const completedDates = new Set<string>();
+  const canonicalByDay = new Map<string, any[]>();
+  for (const scheduled of canonicalScheduled ?? []) {
+    const list = canonicalByDay.get(scheduled.source_day_id) ?? [];
+    list.push(scheduled);
+    canonicalByDay.set(scheduled.source_day_id, list);
+  }
   for (const row of completionRows) {
+    if (!row.completed_at) continue;
     const scheduledDate = row.scheduled_workout_id
       ? scheduledDateById.get(row.scheduled_workout_id)
-      : dayDateById.get(row.day_id);
+      : dayDateById.get(row.day_id) || localDateISO(new Date(row.completed_at), tz);
     if (!scheduledDate || scheduledDate < periodStart || scheduledDate > periodThrough) continue;
-    completedKeys.add(
-      row.scheduled_workout_id
-        ? `sw:${row.scheduled_workout_id}`
-        : `day:${row.day_id}`,
-    );
+    // Count one workout only once even if both a canonical completion and an
+    // old unlinked day-completion record refer to it. Never guess between
+    // multiple instances or count a partial/in-progress log as finished.
+    const matching = row.scheduled_workout_id ? [] : (canonicalByDay.get(row.day_id) ?? [])
+      .filter((s: any) => s.scheduled_date === scheduledDate);
+    const key = row.scheduled_workout_id ? `sw:${row.scheduled_workout_id}`
+      : matching.length === 1 ? `sw:${matching[0].id}` : `day:${row.day_id}`;
+    completedKeys.add(key);
     completedDates.add(scheduledDate);
   }
 
@@ -587,38 +620,35 @@ async function buildContextSnapshot(
   let scheduleSource: "canonical" | "legacy" | "committed-frequency" | "none" =
     plannedWorkouts > 0 ? "canonical" : "none";
 
-  // Older programs may not have canonical scheduled-workout instances. Fall
-  // back to their dated program days, traversing only this client's preps.
+  // Include standalone training blocks as well as competition prep blocks.
+  // The client_id is canonical and does not require an active meet prep.
   if (plannedWorkouts === 0) {
-    const { data: preps } = await sb
-      .from("pl_preps")
+    const { data: blocks, error: blocksError } = await sb
+      .from("pl_blocks")
       .select("id")
       .eq("client_id", clientId)
-      .eq("archived", false);
-    const prepIds = (preps ?? []).map((r: any) => r.id);
-
-    if (prepIds.length) {
-      const { data: blocks } = await sb
-        .from("pl_blocks")
-        .select("id")
-        .in("prep_id", prepIds)
-        .eq("archived", false);
-      const blockIds = (blocks ?? []).map((r: any) => r.id);
-
+      .eq("client_visible", true);
+    if (blocksError) throw new Error(blocksError.message);
+    const blockIds = (blocks ?? []).map((r: any) => r.id);
+    {
       if (blockIds.length) {
-        const { data: weeks } = await sb
+        const { data: weeks, error: weeksError } = await sb
           .from("pl_weeks")
           .select("id")
           .in("block_id", blockIds);
+        if (weeksError) throw new Error(weeksError.message);
         const weekIds = (weeks ?? []).map((r: any) => r.id);
 
         if (weekIds.length) {
-          const { data: days } = await sb
+          const { data: days, error: daysError } = await sb
             .from("pl_days")
             .select("id,scheduled_date")
             .in("week_id", weekIds)
+            .eq("archived", false)
+            .is("deleted_at", null)
             .gte("scheduled_date", periodStart)
             .lte("scheduled_date", periodThrough);
+          if (daysError) throw new Error(daysError.message);
           plannedWorkouts = new Set((days ?? []).map((r: any) => r.id)).size;
           if (plannedWorkouts > 0) scheduleSource = "legacy";
         }
@@ -675,6 +705,21 @@ async function buildContextSnapshot(
     bodyweight_7d_average_change: avgChange,
     bodyweight_unit: targetUnit,
   };
+}
+
+/** Read the original check-in's dated records again, without re-running any
+ * assessments, nutrition updates or coaching actions. Server only. */
+export async function refreshCheckinContextSnapshot(sb: any, row: any) {
+  const { data: occurrence, error } = row.occurrence_id
+    ? await sb.from("client_task_occurrences").select("due_local_date,client_tz")
+        .eq("id", row.occurrence_id).eq("client_id", row.client_id).maybeSingle()
+    : { data: null, error: null };
+  if (error) throw new Error(error.message);
+  return buildContextSnapshot(sb, row.client_id, {
+    dueLocalDate: occurrence?.due_local_date ?? null,
+    clientTz: occurrence?.client_tz ?? null,
+    anchorAt: row.created_at ?? row.submitted_at ?? null,
+  });
 }
 
 function answerText(taskType: MessengerCheckinTaskType, answers: Record<string, unknown>): string {
@@ -1171,13 +1216,7 @@ export async function claimCheckinRecap(sb: any, row: any) {
  */
 export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready" | "failed"; failure: RecapFailure | null }> {
   const taskType = row.task_type as MessengerCheckinTaskType;
-  const { data: occurrence } = row.occurrence_id
-    ? await sb.from("client_task_occurrences").select("due_local_date, client_tz").eq("id", row.occurrence_id).maybeSingle()
-    : { data: null };
-  const contextSnapshot = await buildContextSnapshot(sb, row.client_id, {
-    dueLocalDate: occurrence?.due_local_date ?? null,
-    clientTz: occurrence?.client_tz ?? null,
-  });
+  const contextSnapshot = await refreshCheckinContextSnapshot(sb, row);
   // Where they are in the program: the week this check-in covers (middle
   // of its period) and the week coming up.
   const { loadProgramContext } = await import("@/lib/program-context.server");
