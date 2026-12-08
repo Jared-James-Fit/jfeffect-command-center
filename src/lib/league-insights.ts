@@ -209,7 +209,7 @@ export function rivalGamePlan(me: LeagueRow, them: LeagueRow, now = new Date()) 
   if (current) {
     const rules = leagueRulesFor(me.month_start, me.scoring_starts);
     const points = (key: string) => rules.find((rule) => rule.key === key)?.points ?? 0;
-    const planned = me.open_workouts == null || me.open_workouts > 0;
+    const planned = me.open_workouts != null && me.open_workouts > 0;
     const training: RivalMove = {
       key: "training", title: "Complete your next planned workout",
       detail: `Follow your program and log every prescribed set. +${points("workout")} for completion, +${points("logging")} for full logging.`,
@@ -228,11 +228,30 @@ export function rivalGamePlan(me: LeagueRow, them: LeagueRow, now = new Date()) 
     // The clearest path is a scheduled session, then a complementary habit.
     // Never count the logging bonus twice or include uncertain record/boost points.
     if (planned && training.points > 0) moves.push(training);
-    const canShare = me.month_start >= LEAGUE_RECORDS_START && crew.points > 0;
-    const canCheckin = checkin.points > 0 && deficits.some((e) => e.key === "checkin");
-    if (canCheckin && (!canShare || biggest?.key === "checkin")) moves.push(checkin);
-    else if (canShare) moves.push(crew);
-    if (moves.length < 2 && canCheckin && !moves.some((m) => m.key === "checkin")) moves.push(checkin);
+    const habits: Partial<Record<PointSourceKey, RivalMove>> = {
+      community: me.month_start >= LEAGUE_RECORDS_START ? crew : undefined,
+      checkin,
+      water: {
+        key: "water", title: "Log the water you've already had",
+        detail: "If you haven't earned today's water-log points. No extra water needed.",
+        points: points("water"),
+      },
+      bodyweight: {
+        key: "bodyweight", title: "Log your usual weigh-in, if you track it",
+        detail: "Use a measurement already taken as part of your routine, if not logged. No weight change needed.",
+        points: points("bodyweight"),
+      },
+    };
+    const relevantHabits = deficits.map((edge) => habits[edge.key])
+      .filter((move): move is RivalMove => !!move && move.points > 0);
+    // Fill the second slot with the biggest actionable rival deficit, or a
+    // meaningful community action if there is no other eligible candidate.
+    const choices = relevantHabits.length ? relevantHabits
+      : gap >= 0 && habits.community && crew.points > 0 ? [crew] : [];
+    for (const move of choices) {
+      if (moves.length >= 2) break;
+      if (!moves.some((existing) => existing.key === move.key)) moves.push(move);
+    }
     if (me.boost_status === "chasing" && me.needed_workouts > 0 && Number(me.projected_match) > 0) {
       boost = {
         title: `${s(me.needed_workouts, "planned workout")} to qualify for Boost`,
