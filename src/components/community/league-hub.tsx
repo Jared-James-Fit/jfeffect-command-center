@@ -73,7 +73,7 @@ export function AudienceSwitch({ audience, onChange }: { audience: RankingsAudie
  * (all-time bests). The other boards' podiums flip under the board, a tap
  * from opening theirs. Every card opens its full view. A coach sees the
  * crew's board without a "you". Under the board switch, who it's of:
- * JF Effect Athletes (default) or Community.
+ * Everyone (default) or Following.
  */
 export function RankingsHub() {
   // the person whose portal this is (the client in coach "View as")
@@ -173,6 +173,7 @@ export function RankingsHub() {
       <RankingsMusicButton on={music.on} status={music.status} onToggle={music.toggle} />
       </div>
       <AudienceSwitch audience={audience} onChange={changeAudience} />
+      {audience === "following" && <p className="px-1 text-[12px] leading-snug text-muted-foreground">You and the people you follow. Follow more athletes in Crew to grow your leaderboard.</p>}
       {/* last month's recap: up here in recap week (news); the rest of the month it's a row under the Monthly board */}
       {inRecapWindow() && !spectator && <LeagueRecapButton />}
       <div
@@ -200,7 +201,7 @@ export function RankingsHub() {
       ) : isPending && userId ? (
         <Skeleton className="h-64 w-full rounded-2xl" />
       ) : (
-        <div className="rounded-2xl border border-dashed border-border px-5 py-10 text-center text-[13px] text-muted-foreground">The monthly League is for active coaching clients.</div>
+        <div className="rounded-2xl border border-dashed border-border px-5 py-10 text-center text-[13px] text-muted-foreground">Log in with your athlete account to join the monthly League.</div>
       )}
       </div>
       {/* the other boards' podiums, flipping (pause-able), under the board you're on: a tap opens that board */}

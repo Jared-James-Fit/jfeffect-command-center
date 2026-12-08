@@ -87,8 +87,8 @@ export function RankingsSpotlight({ onOpen, under, underView, audience = "commun
         unit,
         monthStart: monthly[0]?.month_start ?? `${leagueToday().slice(0, 7)}-01`,
         previousMonthStart: previous[0]?.month_start ?? previousLeagueMonth(),
-      }).filter((s) => s.key !== shownBelow),
-    [monthly, previous, strength, division, unit, shownBelow],
+      }).filter((s) => s.key !== shownBelow).map((s) => audience === "following" && s.board === "champions" ? { ...s, title: s.title.replace("Champions", "Following"), sub: "Last month · your circle" } : s),
+    [monthly, previous, strength, division, unit, shownBelow, audience],
   );
 
   const n = slides.length;

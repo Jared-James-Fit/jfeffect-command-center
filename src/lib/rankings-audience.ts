@@ -1,24 +1,18 @@
-/**
- * Who a Rankings board is of (Crew → Rankings, both boards; 20270527101500_league_hall_audience.sql):
- * JF Effect Athletes (the coach's active coaching clients, the default) or Community (everyone eligible
- * today: coaching clients and members). Eligibility is automatic from the account, never a list anyone
- * manages. The choice is remembered per person on this phone (like the theme music); the database does
- * the filtering and the ranking among whoever is on the audience.
- */
-export type RankingsAudience = "coaching" | "community";
+/** Shared board scope: Everyone by default, Following for you and approved follows. Legacy coaching remains compatible. */
+export type RankingsAudience = "coaching" | "community" | "following";
 
-export const DEFAULT_AUDIENCE: RankingsAudience = "coaching";
+export const DEFAULT_AUDIENCE: RankingsAudience = "community";
 
 /** The switch's two options, named for who is on them. */
 export const AUDIENCE_OPTIONS: readonly (readonly [RankingsAudience, string])[] = [
-  ["coaching", "JF Effect Athletes"],
-  ["community", "Community"],
+  ["community", "Everyone"],
+  ["following", "Following"],
 ];
 
-export const audienceLabel = (a: RankingsAudience): string => (a === "coaching" ? "JF Effect Athletes" : "Community");
+export const audienceLabel = (a: RankingsAudience): string => (a === "following" ? "Following" : a === "coaching" ? "JF Effect Athletes" : "Everyone");
 
 export function parseAudience(raw: unknown): RankingsAudience | null {
-  return raw === "coaching" || raw === "community" ? raw : null;
+  return raw === "following" ? "following" : raw === "community" || raw === "coaching" ? "community" : null;
 }
 
 /** One key per person, so a phone shared by a coach "viewing as" a client keeps each one's own choice. */
@@ -53,7 +47,7 @@ export const subscribeAudience = (l: () => void) => {
  * clients. A member (or anyone not yet known) reads that board without a "you" and is told where they rank.
  */
 export function onAudience(audience: RankingsAudience, tier: "coaching" | "self_serve" | null): boolean {
-  return audience === "community" || tier === "coaching";
+  return audience !== "coaching" || tier === "coaching";
 }
 
 /**
@@ -61,7 +55,7 @@ export function onAudience(audience: RankingsAudience, tier: "coaching" | "self_
  * remembered choice, else the audience they are actually on (a member has no JF Effect Athletes week, so
  * theirs is Community's).
  */
-export function ownAudience(stored: RankingsAudience | null, tier: "coaching" | "self_serve" | null): RankingsAudience {
-  if (stored) return stored;
-  return tier === "self_serve" ? "community" : DEFAULT_AUDIENCE;
+export function ownAudience(stored: RankingsAudience | null, _tier: "coaching" | "self_serve" | null): RankingsAudience {
+  if (stored) return stored === "coaching" ? DEFAULT_AUDIENCE : stored;
+  return DEFAULT_AUDIENCE;
 }

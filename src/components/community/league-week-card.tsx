@@ -48,6 +48,7 @@ export function LeagueWeekCard({ week, play = true, onRankings, onDismiss, dismi
       <header className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-muted-foreground">
           {monthName(week.month_start)} League · week {week.week_of_month}
+          {week.audience === "following" && <span data-league-week-audience> · Following</span>}
           {week.audience === "coaching" && <span data-league-week-audience> · JF Effect Athletes</span>}
         </span>
         <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{weekRange(week.week_start, week.week_end)}</span>

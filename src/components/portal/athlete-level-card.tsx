@@ -117,7 +117,7 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
               </span>
             </div>
             {/* what it is, in one line: nobody has to open the rules to get it */}
-            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{LEAGUE_ONE_LINER}</p>
+            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{LEAGUE_ONE_LINER}{audience === "following" && " · Following"}</p>
           </div>
           {notOnBoard && (
             <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-xl bg-muted/60 px-3 py-2.5 text-[12px] leading-snug text-muted-foreground" data-league-not-on-board>
@@ -504,7 +504,7 @@ function FinalStandings({ audience, onOpenAthlete }: { audience: RankingsAudienc
   return (
     <div className="space-y-4">
       <SheetHeader className="text-left">
-        <SheetTitle>{name} final standings</SheetTitle>
+        <SheetTitle>{name} final standings{audience === "following" ? " · Following" : ""}</SheetTitle>
         <SheetDescription>Final results, Final Week Boost included. Tap anyone to see their month.</SheetDescription>
       </SheetHeader>
       {isPending ? <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div> : ranked.length === 0 ? (

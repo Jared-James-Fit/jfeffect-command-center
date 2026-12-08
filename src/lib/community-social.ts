@@ -85,7 +85,10 @@ function useFollowAction<V>(
       // counts, lists and what a private profile shows change with it
       qc.invalidateQueries({ queryKey: ["community-profile"] });
       qc.invalidateQueries({ queryKey: ["community-follow-list"] });
-      if (feed) qc.invalidateQueries({ queryKey: ["community-feed"] });
+      if (feed) {
+        qc.invalidateQueries({ queryKey: ["community-feed"] });
+        qc.invalidateQueries({ predicate: ({ queryKey }) => ["athlete-rankings-monthly-view", "strength-board", "league-week-movement", "league-week-spotlight"].includes(String(queryKey[0])) && queryKey.includes("following") });
+      }
     },
   });
 }

@@ -15,14 +15,16 @@ const sql = read("supabase/migrations/20270527101500_league_hall_audience.sql");
 const code = sql.replace(/--.*$/gm, "");
 
 describe("the audience (JF Effect Athletes / Community)", () => {
-  it("defaults to JF Effect Athletes and names both options", () => {
-    expect(DEFAULT_AUDIENCE).toBe("coaching");
-    expect(AUDIENCE_OPTIONS).toEqual([["coaching", "JF Effect Athletes"], ["community", "Community"]]);
-    expect(audienceLabel("community")).toBe("Community");
+  it("defaults to Everyone and names both options", () => {
+    expect(DEFAULT_AUDIENCE).toBe("community");
+    expect(AUDIENCE_OPTIONS).toEqual([["community", "Everyone"], ["following", "Following"]]);
+    expect(audienceLabel("community")).toBe("Everyone");
+    expect(audienceLabel("following")).toBe("Following");
   });
 
   it("reads only the two known values", () => {
-    expect(parseAudience("coaching")).toBe("coaching");
+    expect(parseAudience("coaching")).toBe("community");
+    expect(parseAudience("following")).toBe("following");
     expect(parseAudience("community")).toBe("community");
     expect(parseAudience("everyone")).toBeNull();
     expect(parseAudience(null)).toBeNull();
@@ -38,14 +40,17 @@ describe("the audience (JF Effect Athletes / Community)", () => {
     expect(onAudience("coaching", "self_serve")).toBe(false);
     expect(onAudience("community", "self_serve")).toBe(true);
     expect(onAudience("community", "coaching")).toBe(true);
+    expect(onAudience("following", "coaching")).toBe(true);
+    expect(onAudience("following", "self_serve")).toBe(true);
   });
 
   it("the Monday card speaks of the board you chose, else the one you're on", () => {
     expect(ownAudience("community", "coaching")).toBe("community");
-    expect(ownAudience("coaching", "self_serve")).toBe("coaching");
+    expect(ownAudience("coaching", "self_serve")).toBe("community");
+    expect(ownAudience("following", "self_serve")).toBe("following");
     expect(ownAudience(null, "self_serve")).toBe("community");
-    expect(ownAudience(null, "coaching")).toBe("coaching");
-    expect(ownAudience(null, null)).toBe("coaching");
+    expect(ownAudience(null, "coaching")).toBe("community");
+    expect(ownAudience(null, null)).toBe("community");
   });
 });
 
@@ -163,5 +168,22 @@ describe("Rankings: the switch and the wiring", () => {
   it("the Monday card in the feed is about the board you chose, else the one you're on", () => {
     const screen = read("src/components/community/community-screen.tsx");
     expect(screen).toContain("useLeagueWeek(weekOn, ownAudience(storedAudience, weekTier))");
+  });
+});
+
+
+describe("Following scope", () => {
+  const sql = read("docs/rankings-following-database-reference.md");
+  it("includes self and approved follows and excludes blocked accounts", () => {
+    expect(sql).toContain("c.user_id = _viewer");
+    expect(sql).toContain("public.community_follows f");
+    expect(sql).not.toContain("community_follow_requests");
+    expect(sql).toContain("not public.chat_has_blocked");
+    expect(sql).toContain("revoke all on function public.league_in_audience_for_viewer(uuid,text,uuid) from public, anon, authenticated");
+  });
+  it("ranks the selected population on both boards and in snapshots", () => {
+    for (const arg of ["x.client_id", "substr(u.person, 3)::uuid", "a.client_id", "c.id"]) expect(sql).toContain("public.league_in_audience_for_viewer(" + arg + ", _audience, (select uid from viewer))");
+    expect(sql).toContain("public.league_week_audience_rows_for_viewer(prev, _audience, v)");
+    expect(sql).toContain("public.league_week_audience_rows_for_viewer(w, _audience, v)");
   });
 });
