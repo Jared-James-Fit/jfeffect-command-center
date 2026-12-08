@@ -96,13 +96,14 @@ function deliveryLine(inv: TeamInvite): string {
   return `${where} · ${inviteExpiryLabel(inv.expires_at)}`;
 }
 
-export function StaffPage({ embedded = false, staffDraft, openAddCoach, onAddCoachHandled, openAddPerson, onAddPersonHandled }: {
+export function StaffPage({ embedded = false, staffDraft, openAddCoach, onAddCoachHandled, openAddPerson, onAddPersonHandled, hideDirectoryAdd = false }: {
   embedded?: boolean;
   staffDraft?: string;
   openAddCoach?: boolean;
   onAddCoachHandled?: () => void;
   openAddPerson?: boolean;
   onAddPersonHandled?: () => void;
+  hideDirectoryAdd?: boolean;
 } = {}) {
   const navigate = useNavigate();
   const { role, viewOnly } = useAuth();
@@ -139,7 +140,7 @@ export function StaffPage({ embedded = false, staffDraft, openAddCoach, onAddCoa
     <div className="space-y-3 p-3 sm:p-4 md:p-6">
       {!embedded && <h1 className="text-2xl font-bold">Team</h1>}
       <TeamDirectory members={team.data?.members ?? []} invites={canManage ? team.data?.invites ?? [] : []}
-        onAdd={setAdding} showAdd={!onAddPersonHandled} onAddKindChange={setPreferredAddKind} openDraft={setDraftId} loading={team.isPending} failed={team.isError} retry={() => void team.refetch()} />
+        onAdd={setAdding} showAdd={!hideDirectoryAdd && !onAddPersonHandled} onAddKindChange={setPreferredAddKind} openDraft={setDraftId} loading={team.isPending} failed={team.isError} retry={() => void team.refetch()} />
       <details className="rounded-xl border border-border px-4">
         <summary className="cursor-pointer py-3 text-sm font-medium">What each role can do</summary>
         <RoleGuide />
