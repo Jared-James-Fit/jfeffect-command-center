@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
-import type { CoachSnapshot, CoachingInquiry, CrewPreferences } from "./crew-preferences";
+import { cleanCoachLocations, type CoachSnapshot, type CoachingInquiry, type CrewPreferences } from "./crew-preferences";
 const db = supabase as any;
 async function rpc<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
   const { data, error } = await db.rpc(name, args);
@@ -46,9 +46,9 @@ export function useCoachSnapshot(userId: string, enabled = true) {
 export function useSaveCoachSnapshot() {
   const qc = useQueryClient(); const { id, isImpersonating } = useIdentity();
   return useMutation({
-    mutationFn: (v: Pick<CoachSnapshot, "location" | "specialties" | "services" | "introduction" | "credentials" | "accepting" | "published">) => {
+    mutationFn: (v: Pick<CoachSnapshot, "locations" | "specialties" | "services" | "introduction" | "credentials" | "accepting" | "published">) => {
       if (!id || isImpersonating) throw new Error("Not available in preview");
-      return rpc<void>("crew_save_coach_snapshot", { _location: v.location, _specialties: v.specialties, _services: v.services, _introduction: v.introduction, _credentials: v.credentials, _accepting: v.accepting, _published: v.published });
+      return rpc<void>("crew_save_coach_snapshot", { _locations: cleanCoachLocations(v.locations), _specialties: v.specialties, _services: v.services, _introduction: v.introduction, _credentials: v.credentials, _accepting: v.accepting, _published: v.published });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["crew-coach-snapshot", id] }),
   });
@@ -57,9 +57,9 @@ type InquiryResult = { id: string; group_id: string | null; client_id: string | 
 export function useSendCoachingInquiry() {
   const qc = useQueryClient(); const { id, isImpersonating } = useIdentity();
   return useMutation({
-    mutationFn: ({ coach, service, note }: { coach: string; service: string; note: string }) => {
+    mutationFn: ({ coach, service, note, location }: { coach: string; service: string; note: string; location?: string }) => {
       if (!id || isImpersonating) throw new Error("Not available in preview");
-      return rpc<InquiryResult>("crew_send_coach_inquiry", { _coach: coach, _service: service, _note: note });
+      return rpc<InquiryResult>("crew_send_coach_inquiry", { _coach: coach, _service: service, _note: note, _location: location || null });
     },
     onSuccess: (r) => {
       for (const key of [["direct-threads"], ["group-messages"], ["group-memberships"], ["group-unread"], ["client-nav-badges"], ["admin-nav-badges"], ["crew-coaching-inquiries"], ["messages"], ["messages-linked-direct"]]) void qc.invalidateQueries({ queryKey: key });

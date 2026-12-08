@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS public.crew_content_preferences (
 );
 CREATE TABLE IF NOT EXISTS public.crew_coach_snapshots (
   user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  location text NOT NULL DEFAULT '',
+  locations text[] NOT NULL DEFAULT '{}',
+  CHECK (cardinality(locations)<=10),
   specialties text[] NOT NULL DEFAULT '{}',
   services text[] NOT NULL DEFAULT '{}',
   introduction text NOT NULL DEFAULT '',
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS public.crew_coach_inquiries (
   client_id uuid REFERENCES public.clients(id) ON DELETE CASCADE,
   message_id uuid NOT NULL,
   service text NOT NULL,
+  location text,
   created_at timestamptz NOT NULL DEFAULT now(),
   follow_up_at timestamptz,
   closed_at timestamptz,
@@ -130,26 +132,33 @@ BEGIN
  SELECT * INTO v_row FROM public.crew_coach_snapshots WHERE user_id=v_them;
  v_author:=public.community_author(v_them);
  RETURN jsonb_build_object('user_id',v_them,'name',v_author->>'name','avatar_url',v_author->>'avatar_url','is_me',v_me=v_them,
-  'location',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.location,'') ELSE '' END,
+  'locations',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.locations,'{}') ELSE '{}'::text[] END,
   'specialties',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.specialties,'{}') ELSE '{}'::text[] END,
   'services',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.services,'{}') ELSE '{}'::text[] END,
   'introduction',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.introduction,'') ELSE '' END,
   'credentials',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.credentials,'') ELSE '' END,
   'accepting',coalesce(v_row.published AND v_row.accepting,false),'published',coalesce(v_row.published,false));
 END; $$;
-CREATE OR REPLACE FUNCTION public.crew_save_coach_snapshot(_location text,_specialties text[],_services text[],_introduction text,_credentials text,_accepting boolean,_published boolean)
+CREATE OR REPLACE FUNCTION public.crew_save_coach_snapshot(_locations text[],_specialties text[],_services text[],_introduction text,_credentials text,_accepting boolean,_published boolean)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
-DECLARE uid uuid:=auth.uid(); v_me uuid:=public.community_main_account(uid); v_services text[]:=public.crew_clean_keys(_services,public.crew_service_keys(),8);
+DECLARE uid uuid:=auth.uid(); v_me uuid:=public.community_main_account(uid); v_services text[]:=public.crew_clean_keys(_services,public.crew_service_keys(),8); v_locations text[];
 BEGIN
  IF uid IS NULL OR NOT public.can_view_community() OR public.crew_snapshot_staff(v_me) IS NULL THEN RAISE EXCEPTION 'Not allowed' USING ERRCODE='42501'; END IF;
- IF length(coalesce(_location,''))>80 OR length(coalesce(_introduction,''))>240 OR length(coalesce(_credentials,''))>500 THEN RAISE EXCEPTION 'Keep your Snapshot brief'; END IF;
- INSERT INTO public.crew_coach_snapshots(user_id,location,specialties,services,introduction,credentials,accepting,published)
- VALUES(v_me,btrim(coalesce(_location,'')),public.crew_clean_keys(_specialties,public.crew_topic_keys(),3),v_services,btrim(coalesce(_introduction,'')),btrim(coalesce(_credentials,'')),coalesce(_accepting,false) AND cardinality(v_services)>0 AND coalesce(_published,false),coalesce(_published,false))
- ON CONFLICT(user_id) DO UPDATE SET location=excluded.location,specialties=excluded.specialties,services=excluded.services,introduction=excluded.introduction,credentials=excluded.credentials,accepting=excluded.accepting,published=excluded.published,updated_at=now();
+ IF cardinality(coalesce(_locations,'{}'))>10 OR EXISTS(SELECT 1 FROM unnest(coalesce(_locations,'{}')) AS t(place) WHERE length(place)>80)
+    OR length(coalesce(_introduction,''))>240 OR length(coalesce(_credentials,''))>500 THEN RAISE EXCEPTION 'Keep your Snapshot brief'; END IF;
+ SELECT coalesce(array_agg(place ORDER BY n),'{}') INTO v_locations FROM (
+   SELECT DISTINCT ON (lower(place)) place,n FROM (
+     SELECT btrim(regexp_replace(value,'[[:space:]]+',' ','g')) AS place,n
+     FROM unnest(coalesce(_locations,'{}')) WITH ORDINALITY t(value,n)
+   ) cleaned WHERE place<>'' ORDER BY lower(place),n
+ ) unique_places;
+ INSERT INTO public.crew_coach_snapshots(user_id,locations,specialties,services,introduction,credentials,accepting,published)
+ VALUES(v_me,v_locations,public.crew_clean_keys(_specialties,public.crew_topic_keys(),3),v_services,btrim(coalesce(_introduction,'')),btrim(coalesce(_credentials,'')),coalesce(_accepting,false) AND cardinality(v_services)>0 AND coalesce(_published,false),coalesce(_published,false))
+ ON CONFLICT(user_id) DO UPDATE SET locations=excluded.locations,specialties=excluded.specialties,services=excluded.services,introduction=excluded.introduction,credentials=excluded.credentials,accepting=excluded.accepting,published=excluded.published,updated_at=now();
 END; $$;
 
 -- The message and queue item are created in one transaction. Never assign a client or send to a different coach.
-CREATE OR REPLACE FUNCTION public.crew_send_coach_inquiry(_coach uuid,_service text,_note text) RETURNS jsonb
+CREATE OR REPLACE FUNCTION public.crew_send_coach_inquiry(_coach uuid,_service text,_note text,_location text DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE uid uuid:=auth.uid(); v_me uuid:=public.community_main_account(uid); v_profile uuid:=public.community_main_account(_coach);
  v_staff uuid:=public.crew_snapshot_staff(v_profile); v_snapshot public.crew_coach_snapshots; v_existing public.crew_coach_inquiries;
@@ -162,6 +171,7 @@ BEGIN
  IF NOT FOUND OR NOT v_snapshot.published OR NOT v_snapshot.accepting THEN RAISE EXCEPTION 'This coach is not accepting inquiries'; END IF;
  IF _service IS NULL OR NOT (_service='unsure' OR _service=ANY(v_snapshot.services)) THEN RAISE EXCEPTION 'Choose an offered service'; END IF;
  IF length(coalesce(_note,''))>400 THEN RAISE EXCEPTION 'Keep your note under 400 characters'; END IF;
+ IF _location IS NOT NULL AND (_service NOT IN ('personal','hybrid','handling') OR NOT (_location=ANY(v_snapshot.locations))) THEN RAISE EXCEPTION 'Choose an available location'; END IF;
  SELECT * INTO v_existing FROM public.crew_coach_inquiries i WHERE public.community_main_account(i.applicant_user_id)=v_me AND i.coach_profile_id=v_profile AND i.closed_at IS NULL ORDER BY i.created_at DESC LIMIT 1;
  IF FOUND THEN
    -- Do not reveal a private thread id from a different signed-in account.
@@ -169,7 +179,7 @@ BEGIN
    RETURN jsonb_build_object('id',v_existing.id,'group_id',v_existing.group_id,'client_id',v_existing.client_id,'message_id',v_existing.message_id,'repeated',true);
  END IF;
  v_label:=CASE _service WHEN 'online' THEN 'Online coaching' WHEN 'personal' THEN 'Personal training' WHEN 'hybrid' THEN 'Hybrid coaching' WHEN 'nutrition' THEN 'Nutrition coaching' WHEN 'program' THEN 'Program design' WHEN 'prep' THEN 'Competition preparation' WHEN 'technique' THEN 'Technique consultations' WHEN 'handling' THEN 'Meet-day handling' ELSE 'Not sure yet' END;
- v_body:='Coaching inquiry · '||v_label||CASE WHEN btrim(coalesce(_note,''))<>'' THEN E'\n\n'||btrim(_note) ELSE '' END;
+ v_body:='Coaching inquiry · '||v_label||CASE WHEN _location IS NOT NULL THEN E'\nLocation: '||_location ELSE '' END||CASE WHEN btrim(coalesce(_note,''))<>'' THEN E'\n\n'||btrim(_note) ELSE '' END;
  -- Existing assigned-client coaching chat is canonical if and only if this is the same coach.
  SELECT c.id INTO v_client FROM public.clients c JOIN public.coaches co ON co.id=c.assigned_coach_id
  WHERE c.user_id=uid AND co.user_id=v_staff AND co.archived=false AND co.status='Active'
@@ -184,8 +194,8 @@ BEGIN
   INSERT INTO public.group_messages(group_id,sender_id,sender_role,body,attachments)
   VALUES(v_group.id,uid,'member',v_body,'[]'::jsonb) RETURNING id INTO v_msg;
  END IF;
- INSERT INTO public.crew_coach_inquiries(applicant_user_id,coach_user_id,coach_profile_id,group_id,client_id,message_id,service)
- VALUES(uid,v_staff,v_profile,v_group.id,v_client,v_msg,_service) RETURNING id INTO v_id;
+ INSERT INTO public.crew_coach_inquiries(applicant_user_id,coach_user_id,coach_profile_id,group_id,client_id,message_id,service,location)
+ VALUES(uid,v_staff,v_profile,v_group.id,v_client,v_msg,_service,_location) RETURNING id INTO v_id;
  RETURN jsonb_build_object('id',v_id,'group_id',v_group.id,'client_id',v_client,'message_id',v_msg,'repeated',false);
 END; $$;
 
@@ -196,7 +206,7 @@ DECLARE uid uuid:=auth.uid();
 BEGIN
  IF uid IS NULL OR NOT public.is_coach_or_admin(uid) OR public.crew_snapshot_staff(uid) IS DISTINCT FROM uid THEN RAISE EXCEPTION 'Not allowed' USING ERRCODE='42501'; END IF;
  RETURN coalesce((
- SELECT jsonb_agg(jsonb_build_object('id',i.id,'person',public.community_author(i.applicant_user_id)->>'name','applicant_user_id',i.applicant_user_id,'group_id',i.group_id,'client_id',i.client_id,'service',i.service,'created_at',i.created_at,'pending_at',greatest(i.created_at,l.applicant_at),'follow_up_at',i.follow_up_at,
+ SELECT jsonb_agg(jsonb_build_object('id',i.id,'person',public.community_author(i.applicant_user_id)->>'name','applicant_user_id',i.applicant_user_id,'group_id',i.group_id,'client_id',i.client_id,'service',i.service,'location',i.location,'created_at',i.created_at,'pending_at',greatest(i.created_at,l.applicant_at),'follow_up_at',i.follow_up_at,
  'status',CASE WHEN i.closed_at IS NOT NULL THEN 'closed' WHEN greatest(i.created_at,l.applicant_at)>coalesce(l.coach_at,'-infinity'::timestamptz) THEN 'needs_reply' WHEN i.follow_up_at<=now() THEN 'follow_up' ELSE 'waiting' END) ORDER BY i.created_at DESC)
  FROM (SELECT * FROM public.crew_coach_inquiries WHERE coach_user_id=uid ORDER BY created_at DESC LIMIT 250) i
  LEFT JOIN LATERAL (
@@ -268,8 +278,8 @@ LANGUAGE sql IMMUTABLE SET search_path=public AS $$
 $$;
 
 REVOKE ALL ON FUNCTION public.crew_snapshot_staff(uuid),public.crew_topic_keys(),public.crew_content_keys(),public.crew_service_keys(),public.crew_clean_keys(text[],text[],integer),public.crew_post_topics(text,jsonb,text,text[],text) FROM PUBLIC,anon,authenticated;
-REVOKE ALL ON FUNCTION public.crew_get_preferences(),public.crew_save_preferences(text[],text[],text),public.crew_get_coach_snapshot(uuid),public.crew_save_coach_snapshot(text,text[],text[],text,text,boolean,boolean),public.crew_send_coach_inquiry(uuid,text,text),public.crew_list_coach_inquiries(),public.crew_update_coach_inquiry(uuid,text) FROM PUBLIC,anon;
-GRANT EXECUTE ON FUNCTION public.crew_get_preferences(),public.crew_save_preferences(text[],text[],text),public.crew_get_coach_snapshot(uuid),public.crew_save_coach_snapshot(text,text[],text[],text,text,boolean,boolean),public.crew_send_coach_inquiry(uuid,text,text),public.crew_list_coach_inquiries(),public.crew_update_coach_inquiry(uuid,text) TO authenticated;
+REVOKE ALL ON FUNCTION public.crew_get_preferences(),public.crew_save_preferences(text[],text[],text),public.crew_get_coach_snapshot(uuid),public.crew_save_coach_snapshot(text[],text[],text[],text,text,boolean,boolean),public.crew_send_coach_inquiry(uuid,text,text,text),public.crew_list_coach_inquiries(),public.crew_update_coach_inquiry(uuid,text) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.crew_get_preferences(),public.crew_save_preferences(text[],text[],text),public.crew_get_coach_snapshot(uuid),public.crew_save_coach_snapshot(text[],text[],text[],text,text,boolean,boolean),public.crew_send_coach_inquiry(uuid,text,text,text),public.crew_list_coach_inquiries(),public.crew_update_coach_inquiry(uuid,text) TO authenticated;
 
 -- Reuse the current feed's authorization and pagination; add only a bounded score boost.
 

@@ -185,5 +185,21 @@ export function preferencesDue(p: CrewPreferences | null | undefined, now = Date
   if (p.remind_after && Date.parse(p.remind_after) > now) return false;
   return !p.confirmed_at || now - Date.parse(p.confirmed_at) >= PREFERENCE_REFRESH_DAYS * 86400000;
 }
-export type CoachSnapshot = { user_id: string; name: string; avatar_url: string | null; is_me: boolean; location: string; specialties: string[]; services: string[]; introduction: string; credentials: string; accepting: boolean; published: boolean };
-export type CoachingInquiry = { id: string; person: string; applicant_user_id: string; group_id: string | null; client_id: string | null; service: string; created_at: string; pending_at: string | null; follow_up_at: string | null; status: "needs_reply" | "follow_up" | "waiting" | "closed" };
+export const MAX_COACH_LOCATIONS = 10;
+export const MAX_COACH_LOCATION_LENGTH = 80;
+/** The first location is primary; preserve the coach's chosen order. */
+export function cleanCoachLocations(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return values.flatMap(raw => {
+    const location = raw.trim().replace(/\s+/g, " ");
+    const key = location.toLowerCase();
+    if (!location || seen.has(key) || location.length > MAX_COACH_LOCATION_LENGTH) return [];
+    seen.add(key);
+    return [location];
+  }).slice(0, MAX_COACH_LOCATIONS);
+}
+export function supportsInPersonLocation(service: string) {
+  return ["personal", "hybrid", "handling"].includes(service);
+}
+export type CoachSnapshot = { user_id: string; name: string; avatar_url: string | null; is_me: boolean; locations: string[]; specialties: string[]; services: string[]; introduction: string; credentials: string; accepting: boolean; published: boolean };
+export type CoachingInquiry = { id: string; person: string; applicant_user_id: string; group_id: string | null; client_id: string | null; service: string; location: string | null; created_at: string; pending_at: string | null; follow_up_at: string | null; status: "needs_reply" | "follow_up" | "waiting" | "closed" };
