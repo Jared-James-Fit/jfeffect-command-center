@@ -8,6 +8,7 @@ import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from "@/lib/account-onb
  * the coach's own phone (copy, text, email, share) on his tap.
  */
 import { useState } from "react";
+import type { PersonFormHeader } from "@/components/accounts/person-draft";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -251,12 +252,14 @@ export function HandlingInviteSheet({
   opportunity,
   defaults,
   onCreated,
+  personHeader,
 }: {
   open: boolean;
   onClose: () => void;
   opportunity?: (HandlingOpportunity & { sessionId?: string }) | null;
   defaults?: { clientId?: string | null; competitionId?: string | null; first?: string; last?: string; email?: string; phone?: string; event?: { name: string; meet_date: string } | null } | null;
   onCreated?: (r: { handlingId: string; clientId: string; competitionId: string }) => void;
+  personHeader?: PersonFormHeader;
 }) {
   const create = useServerFn(createHandlingFn);
   const openAccount = useOpenPreparedAccount();
@@ -317,7 +320,7 @@ export function HandlingInviteSheet({
     <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-handling-invite-sheet>
         <SheetHeader className="text-left">
-          <SheetTitle>{made ? "Send their link" : "Handle someone at a meet"}</SheetTitle>
+          <SheetTitle>{made ? "Send their link" : personHeader ? "Add person" : "Handle someone at a meet"}</SheetTitle>
           <SheetDescription>
             {made
               ? "One link: it signs them in or sets up their JF Effect account, then asks only what's left. Nothing goes out until you send it."
@@ -365,6 +368,7 @@ export function HandlingInviteSheet({
               if (ready) run.mutate();
             }}
           >
+            {personHeader?.(run.isPending)}
             {opportunity ? (
               <div className="rounded-2xl bg-muted px-3 py-2 text-[13px]" data-opportunity-source>
                 <p className="font-medium">From your meeting with {opportunity.referrer.name}</p>
