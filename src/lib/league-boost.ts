@@ -5,6 +5,7 @@
  */
 
 import { businessTimeZoneAt } from "@/lib/billing-schedule";
+import { hasLeagueAdherenceRules } from "@/lib/league-points";
 
 export const LEAGUE_TZ = "America/Winnipeg";
 export const BOOST_ONE_LINER = "Hit 90%+ of your workouts → Match the highest Workout Points 🔥";
@@ -54,6 +55,10 @@ export type LeagueRow = {
   checkin_points?: number;
   ranked_population?: number | null;
   scoring_starts?: string | null;
+  adherence_starts?: string | null;
+  cardio_points?: number;
+  crew_engagement_points?: number;
+  eligible_fully_logged?: number | null;
 };
 
 /** Today's date (YYYY-MM-DD) in the league timezone. */
@@ -104,8 +109,14 @@ export type HeroState = {
 };
 
 /** The big final-week card for the signed-in athlete. */
-export function heroState(me: Pick<LeagueRow, "boost_status" | "needed_workouts">): HeroState {
+export function heroState(me: Pick<LeagueRow, "boost_status" | "needed_workouts"> & Partial<Pick<LeagueRow, "month_start" | "adherence_starts" | "eligible_workouts" | "eligible_fully_logged">>): HeroState {
   if (me.boost_status === "ready") {
+    if (hasLeagueAdherenceRules(me.month_start, me.adherence_starts)) {
+      const loggingReady = (me.eligible_workouts ?? 0) > 0 && me.eligible_fully_logged != null &&
+        me.eligible_fully_logged >= adherenceTarget(me.eligible_workouts ?? 0);
+      return { tone: "win", eyebrow: "Final Week Boost", headline: loggingReady ? "Both matches unlocked" : "Workout match unlocked",
+        sub: loggingReady ? "Completion and full-logging points each match their league best." : "Fully log 90% of your prescribed workouts to unlock the second match." };
+    }
     return { tone: "win", eyebrow: "Final Week Boost", headline: "Boost unlocked", sub: "Your workout points match the month's best" };
   }
   if (me.boost_status === "chasing") {

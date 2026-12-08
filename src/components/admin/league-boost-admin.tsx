@@ -83,7 +83,7 @@ export function LeagueBoostAdmin() {
         <div>
           <div className="font-bold">🔥 Final Week Boost — {label}</div>
           <div className="text-xs text-muted-foreground">
-            90%+ of prescribed workouts → workout points matched to the highest legitimate total
+            90%+ of prescribed workouts unlocks the completion match; under the expanded rules, 90%+ fully logged unlocks an independent logging match.
             {ceiling > 0 && <> (currently <b>{formatLeaguePoints(ceiling)}</b>)</>}. Min 6 prescribed, prorated for new clients.
           </div>
         </div>
@@ -120,7 +120,7 @@ export function LeagueBoostAdmin() {
                       <Stat k="Needed for 90%" v={r.boost_qualified ? "0 ✓" : String(r.needed_workouts)} />
                       <Stat k="Workout pts / legit" v={`${r.workout_points} / ${r.legit_workout_points}`} />
                       <Stat k={r.awarded_match != null ? "Awarded match" : "Projected match"} v={`+${formatLeaguePoints(match ?? 0)}`} />
-                      <Stat k="Match target" v={`${r.match_target}${Number(r.coverage) < 1 ? ` (${Math.round(Number(r.coverage) * 100)}% month)` : ""}`} />
+                      <Stat k="Workout match target" v={`${r.match_target}${Number(r.coverage) < 1 ? ` (${Math.round(Number(r.coverage) * 100)}% month)` : ""}`} />
                       <Stat k="Projected total" v={r.projected_total != null ? formatLeaguePoints(r.projected_total) : "—"} />
                       <Stat k="On board" v={r.qualified_for_board ? "Yes" : "No bodyweight"} />
                     </div>

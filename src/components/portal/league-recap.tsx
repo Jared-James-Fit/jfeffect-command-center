@@ -89,7 +89,9 @@ function buildSlides(r: LeagueRecap): Slide[] {
     { label: "Bodyweight", value: me.bodyweight_points, color: "#22c55e" },
     { label: "Water", value: me.water_points ?? 0, color: "#38bdf8" },
     { label: "Check-ins", value: me.checkin_points ?? 0, color: "#a78bfa" },
-    { label: "Crew", value: me.community_points ?? 0, color: "#f472b6" },
+    { label: "Cardio adherence", value: me.cardio_points ?? 0, color: "#14b8a6" },
+    { label: "Crew posts", value: Math.max(0, (me.community_points ?? 0) - (me.crew_engagement_points ?? 0)), color: "#f472b6" },
+    { label: "Crew support", value: me.crew_engagement_points ?? 0, color: "#fb7185" },
     { label: recordsEra ? "Records" : "Beat your best", value: me.improvement_points, color: "#eab308" },
     { label: "Final Week Boost", value: me.match_points, color: "#a855f7" },
   ].filter((b) => b.value > 0);
