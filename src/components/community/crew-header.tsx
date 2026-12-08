@@ -61,7 +61,7 @@ export function useBarHidden(enabled: boolean): boolean {
  * black (styles.css, `.crew-bar[data-overlay]`), so every post runs up under
  * it; always dark, like the feed under it.
  */
-export function CrewBar({ left, center, right, hidden = false, overlay = false, label, allowCenterOverflow = false }: {
+export function CrewBar({ left, center, right, hidden = false, overlay = false, label, allowCenterOverflow = false, discoveryControls }: {
   left?: ReactNode;
   center?: ReactNode;
   right?: ReactNode;
@@ -69,6 +69,8 @@ export function CrewBar({ left, center, right, hidden = false, overlay = false, 
   overlay?: boolean;
   label: string;
   allowCenterOverflow?: boolean;
+  /** Keep the existing one-row bar when adding the direct discovery control. */
+  discoveryControls?: "staff" | "member";
 }) {
   return (
     <>
@@ -82,7 +84,11 @@ export function CrewBar({ left, center, right, hidden = false, overlay = false, 
         style={{ paddingTop: "var(--app-safe-top)" }}
       >
         <div
-          className="relative mx-auto grid w-full max-w-[560px] grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center px-1.5"
+          className={cn(
+            "relative mx-auto grid w-full max-w-[560px] grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center px-1.5",
+            discoveryControls === "staff" && "max-[429px]:[&_[data-crew-bar-button]]:w-9 max-[429px]:[&_[data-activity-open]]:w-9 max-[389px]:[&_[data-crew-bar-button]]:w-8 max-[389px]:[&_[data-activity-open]]:w-8",
+            discoveryControls === "member" && "max-[359px]:[&_[data-crew-bar-button]]:w-9 max-[359px]:[&_[data-activity-open]]:w-9",
+          )}
           style={{ height: CREW_BAR_HEIGHT }}
           data-crew-bar-row
         >
@@ -108,6 +114,8 @@ export function BarButton({ label, onClick, children, className, ...rest }: {
     <button
       type="button"
       aria-label={label}
+      title={label}
+      data-crew-bar-button
       onClick={onClick}
       className={cn("relative grid h-10 w-10 shrink-0 place-items-center rounded-full text-foreground transition-transform active:scale-90", className)}
       {...rest}
@@ -186,7 +194,7 @@ export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = fals
     <div
       role="tablist"
       aria-label="Crew"
-      className={cn("flex items-center", compact ? "gap-3 max-[389px]:gap-2 max-[359px]:gap-1" : "gap-4 max-[389px]:gap-3 max-[359px]:gap-2")}
+      className={cn("flex items-center", compact ? "gap-3 max-[389px]:gap-2 max-[359px]:gap-1" : "gap-4 max-[389px]:gap-3 max-[359px]:gap-1")}
       data-crew-feed-tabs
     >
       {CREW_TABS.map(([k, label]) => {
@@ -205,7 +213,7 @@ export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = fals
             // both bold, so picking one never shifts the other; the one you're off is quieter
             className={cn(
               "relative h-10 px-0.5 font-bold leading-none tracking-[-0.01em] transition-colors active:opacity-70",
-              compact ? "text-[15px] max-[389px]:text-[13.5px] max-[359px]:text-[11px]" : "text-[16px] max-[389px]:text-[15px] max-[359px]:text-[13.5px]",
+              compact ? "text-[15px] max-[389px]:text-[13.5px] max-[359px]:text-[11px]" : "text-[16px] max-[389px]:text-[15px] max-[359px]:text-[12px]",
               on ? "text-foreground" : "text-foreground/55",
             )}
             data-crew-feed-tab={k}

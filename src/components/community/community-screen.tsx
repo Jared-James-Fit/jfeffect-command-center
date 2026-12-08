@@ -64,9 +64,9 @@ import { useServiceTier } from "@/lib/service-tier";
 
 /**
  * Crew opens on the feed, under one slim bar (TikTok's / Instagram's): + to
- * post on the left, Crew · Following · Rankings in the middle (three tabs,
- * the same bar on each), Activity (the heart, with its bubble; Find athletes is
- * its search) and your photo (your profile) on the right. Activity and your
+ * post and Find people on the left, Crew · Following · Rankings in the middle
+ * (three tabs, the same bar on each), Activity (the heart, with its bubble)
+ * and your photo (your profile) on the right. Activity and your
  * profile open as pages with ‹ back, and back lands where you were in the feed.
  */
 type Tab = "feed" | "rankings" | "you" | "members" | "activity" | "manage" | CrewPrivateSection;
@@ -799,6 +799,7 @@ export function CommunityScreen({
       hidden={barHidden}
       overlay={paging}
       allowCenterOverflow={pendingRecap && scope.kind === "feed"}
+      discoveryControls={coach ? "staff" : "member"}
       left={
         <>
           {/* the coach's + : a post to the crew from the coach's composer */}
@@ -820,9 +821,11 @@ export function CommunityScreen({
               )}
             />
           )}
-          {/* Rankings is the third tab in the middle (Find athletes is Activity's search, the people-to-follow
-              row and the caught-up card); the coach's Manage keeps its spot: what's waiting on them, Posts and
-              Insights, a dot while something waits */}
+          {/* Find people: one permanent entry point; suggestions stay in Discover, not another feed row. */}
+          <BarButton label="Find people" onClick={() => openDiscover(scope.kind === "rankings" ? "rankings" : "feed")} data-discover-open>
+            <Search className="h-[23px] w-[23px]" strokeWidth={2} aria-hidden />
+          </BarButton>
+          {/* Rankings keeps its third tab; the coach's Manage keeps its spot. */}
           {coach && (
             <BarButton label={coach.waiting ? "Manage Crew, something's waiting on you" : "Manage Crew"} onClick={openManage} data-crew-manage>
               <ChartNoAxesColumn className="h-[24px] w-[24px]" strokeWidth={2} />
