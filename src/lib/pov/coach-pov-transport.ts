@@ -33,7 +33,7 @@ export const COACH_POV_SERVER_FNS = new Set([
   "listClientsDirectoryFn", "listFormSubmissionsFn", "meetingsBoardFn",
   "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
   "getGoogleConnectionStatus", "listGoogleEventsRange",
-  "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "getBooksData", "getReceivables",
+  "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "prepareCoachPovClientFn", "getBooksData", "getReceivables",
 ]);
 
 export type CoachPovRestRequest = {
