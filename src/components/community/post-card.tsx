@@ -74,6 +74,7 @@ import { FitScale } from "@/components/community/fit-scale";
 import { recapIndex } from "@/lib/workout-recap";
 import { splitAtWeight } from "@/lib/dual-weight";
 import { NameMarks } from "@/components/name-marks";
+import { CoachMark } from "@/components/community/coach-snapshot";
 
 /** "● Training now" — a lock-in whose session is still open (and recent). */
 export function TrainingNowPill({ className }: { className?: string }) {
@@ -292,7 +293,7 @@ export function AuthorLine({
             <button type="button" onClick={onOpen} className="max-w-[60%] shrink-0 truncate font-bold" aria-label={`${author.name}'s profile`}>
               {author.name}
             </button>
-            <NameMarks person={author} userId={author.user_id} />
+            <CoachMark author={author} />
             <span className="shrink-0 text-muted-foreground">and</span>
             {collabs.length === 1 ? (
               <button type="button" onClick={() => onOpenPerson?.(collabs[0])} className="min-w-0 truncate font-bold" aria-label={`${collabs[0].name}'s profile`}>
@@ -314,7 +315,7 @@ export function AuthorLine({
   const nameLine = (
     <div className="flex min-w-0 items-center gap-1.5">
       <span className="truncate text-sm font-bold leading-tight">{author.name}</span>
-      <NameMarks person={author} userId={author.user_id} />
+      <CoachMark author={author} />
     </div>
   );
   if (!onOpen) {
@@ -338,8 +339,8 @@ export function AuthorLine({
         <div className="flex min-w-0 items-center gap-1.5">
           <button type="button" onClick={onOpen} className="flex min-w-0 items-center gap-1.5 rounded-md text-left" tabIndex={-1} aria-hidden>
             <span className="truncate text-sm font-bold leading-tight">{author.name}</span>
-            <NameMarks person={author} userId={author.user_id} />
           </button>
+          <CoachMark author={author} />
           {trailing}
         </div>
         {subLine && (

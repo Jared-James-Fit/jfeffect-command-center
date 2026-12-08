@@ -23,7 +23,7 @@ import { useCommunityFeed, useCommunityProfile, useMyArchived, usePostMediaUrls 
 import { StoryAvatar, StoryHostContext, useStoryRing } from "@/components/community/story-ring";
 import { storyGroupFor, storyRings } from "@/lib/story-ring";
 import { useSeenStories } from "@/lib/story-seen";
-import { NameMarks } from "@/components/name-marks";
+import { CoachMark } from "@/components/community/coach-snapshot";
 
 /**
  * A person's corner of the community: photo, name, a short bio, follower /
@@ -156,7 +156,7 @@ export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <h2 className="font-display truncate text-[28px] uppercase leading-none">{profile.author.name}</h2>
-            <NameMarks person={profile.author} userId={profile.author.user_id} size={16} />
+            <CoachMark author={profile.author} size={16} />
           </div>
           {profile.username && <div className="mt-1 truncate text-[13px] font-semibold text-muted-foreground" data-profile-username>@{profile.username}</div>}
           <div className="mt-1 flex items-center gap-1 text-[12px] font-semibold text-muted-foreground">

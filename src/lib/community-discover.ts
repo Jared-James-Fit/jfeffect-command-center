@@ -3,6 +3,7 @@ import { usePovCrewRead } from "@/lib/pov/pov-crew-read";
 import { supabase } from "@/integrations/supabase/client";
 import type { CommunityAuthor } from "@/lib/community";
 import { share } from "@/platform/share";
+import { CREW_TOPICS } from "@/lib/crew-preferences";
 
 /**
  * Finding athletes in the Crew: search by name or @username, and suggestions
@@ -14,13 +15,7 @@ import { share } from "@/platform/share";
 const db = supabase as any;
 
 /** What people can say they train (up to 3), shown on their profile and used to suggest people. */
-export const DISCIPLINES = [
-  { key: "powerlifting", label: "Powerlifting" },
-  { key: "bodybuilding", label: "Bodybuilding" },
-  { key: "strength", label: "Strength" },
-  { key: "glutes", label: "Glute training" },
-  { key: "fitness", label: "General fitness" },
-] as const;
+export const DISCIPLINES = CREW_TOPICS;
 export type Discipline = (typeof DISCIPLINES)[number]["key"];
 export const MAX_DISCIPLINES = 3;
 /** 3–24 lowercase letters, numbers, dots or underscores; not starting or ending with . or _, no "..". (No lookbehind: older iPhones can't parse it.) */
