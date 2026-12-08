@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { coachFocus, edgesOver, pointsBySource } from "@/lib/league-insights";
+import { coachFocus, edgesOver, pointsBySource, rivalGamePlan } from "@/lib/league-insights";
+import type { LeagueRow } from "@/lib/league-boost";
 
 // Real October rows (league timezone, Thursday Oct 9 at noon).
 const NOW = new Date("2026-10-09T17:00:00Z");
@@ -61,5 +62,61 @@ describe("coachFocus", () => {
   it("says nothing for a closed or past month", () => {
     expect(coachFocus({ ...jared, month_closed: true }, NOW)).toEqual([]);
     expect(coachFocus({ ...jared, month_start: "2026-09-01" }, NOW)).toEqual([]);
+  });
+});
+
+
+describe("rivalGamePlan", () => {
+  const now = new Date("2026-12-08T21:00:00Z");
+  const mine = {
+    ...jared, month_start: "2026-12-01", scoring_starts: "2027-01-01",
+    rank: 4, total_points: 125, workout_points: 30, logging_points: 5, bodyweight_points: 35,
+    improvement_points: 40, community_points: 15, community_posts: 1, workouts_completed: 3, fully_logged: 1, open_workouts: 15,
+  } as LeagueRow;
+  const rival = {
+    ...mine, rank: 1, total_points: 145, workout_points: 40, logging_points: 15,
+    bodyweight_points: 5, improvement_points: 40, community_points: 45,
+    community_posts: 3, workouts_completed: 4, fully_logged: 3,
+  } as LeagueRow;
+
+  it("recognizes actual strengths and chooses a realistic two-step path against the rival", () => {
+    const plan = rivalGamePlan(mine, rival, now);
+    expect(plan.gap).toBe(20);
+    expect(plan.strength).toEqual({ title: "Bodyweight logging", detail: "+30 pts over your rival" });
+    expect(plan.opportunity).toMatchObject({ key: "community", detail: "30 pts behind in this category" });
+    expect(plan.moves.map(({key, points}) => ({key, points}))).toEqual([
+      { key: "training", points: 15 }, { key: "crew", points: 15 },
+    ]);
+    expect(plan.potential).toBe(30);
+    expect(plan.impact).toBe("10 pts ahead");
+    expect(plan.moves[1].detail).toContain("2 per week");
+  });
+
+  it("never double counts full logging or promises additional workouts without a known open plan", () => {
+    for (const open_workouts of [0, null]) {
+      const plan = rivalGamePlan({ ...mine, open_workouts }, rival, now);
+      expect(plan.moves.some((m) => m.key === "training")).toBe(false);
+      expect(plan.potential).toBe(15);
+      expect(plan.impact).toBe("5 pts behind");
+    }
+  });
+
+  it("selects a relevant eligible habit rather than always recommending posting", () => {
+    const modern = { ...mine, scoring_starts: "2026-12-01", water_points: 0 };
+    const other = { ...rival, water_points: 50 };
+    const plan = rivalGamePlan(modern, other, now);
+    expect(plan.opportunity?.key).toBe("water");
+    expect(plan.moves[1]).toMatchObject({ key: "water", points: 5 });
+    expect(plan.moves[1].detail).toContain("No extra water needed");
+  });
+
+  it("labels a tie as a tie, not a ranking win", () => {
+    const plan = rivalGamePlan(mine, { ...rival, total_points: 155 }, now);
+    expect(plan.impact).toBe("Tied on points");
+  });
+
+  it("never provides a current game plan for historical or closed standings", () => {
+    expect(rivalGamePlan({ ...mine, month_closed: true }, rival, now).moves).toEqual([]);
+    expect(rivalGamePlan(mine, rival, new Date("2027-01-04T12:00:00Z")).impact).toBeNull();
   });
 });
