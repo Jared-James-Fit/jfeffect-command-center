@@ -37,13 +37,20 @@ export function WorkoutFinishChapter({ slide, revealAt, paused, still, children,
         <p className={`jf-story-label ${rise}`} style={timed(0)}>{label}</p>
         {opening && slide.competition ? (
           <div className="mx-auto w-full max-w-sm">
-            {slide.competition.rank && (
+            {slide.competition.achievement && (
+              <div className={rise} style={timed(100)}>
+                <h2 className="text-[clamp(1.9rem,8vw,3.25rem)] font-black leading-tight tracking-tight" data-recap-achievement>{slide.title}</h2>
+                <p className="mt-2 text-sm leading-snug text-white/75">{slide.competition.achievement}</p>
+                {slide.competition.rank && <p className="mt-3 text-sm font-semibold tabular-nums text-white/90">Monthly rank · {slide.competition.rank}</p>}
+              </div>
+            )}
+            {!slide.competition.achievement && slide.competition.rank && (
               <div className={rise} style={timed(100)}>
                 <p className="text-[clamp(3.5rem,16vw,6rem)] font-black leading-none tracking-tight tabular-nums">{slide.competition.rank}</p>
                 <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-white/70">Monthly rank</p>
               </div>
             )}
-            <h2 className={`mt-4 text-[clamp(1.35rem,6vw,2rem)] font-black leading-tight tracking-tight ${rise}`} style={timed(210)}>{slide.title}</h2>
+            {!slide.competition.achievement && <h2 className={`mt-4 text-[clamp(1.35rem,6vw,2rem)] font-black leading-tight tracking-tight ${rise}`} style={timed(210)}>{slide.title}</h2>}
             {(slide.competition.workout != null || slide.competition.today != null) && (
               <dl className={`mt-5 grid gap-2 ${slide.competition.workout != null && slide.competition.today != null ? "grid-cols-2" : "grid-cols-1"} ${rise}`} style={timed(330)}>
                 {[
