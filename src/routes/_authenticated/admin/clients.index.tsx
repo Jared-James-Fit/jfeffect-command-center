@@ -29,12 +29,13 @@ import { captureClientDirectoryPlace } from "@/lib/client-directory-place";
 import { Pager } from "@/components/clients/pager";
 import { AddClientDialog } from "@/components/clients/add-client-dialog";
 import { listTeam } from "@/lib/staff-invites.functions";
-import { MembersDirectory, NewMemberButton, realMemberCount, useAccountDirectory } from "@/components/members/members-directory";
+import { MembersDirectory, realMemberCount, useAccountDirectory } from "@/components/members/members-directory";
 import { teamDirectory } from "@/lib/team-directory";
 import { useTeamCoaches } from "@/components/account/team-directory";
 import { StaffPage } from "@/route-pages/_authenticated/admin/staff";
 import { AccountsSwitcher, KINDS, useSwipeBetween, type AccountKind } from "@/components/accounts/accounts-switcher";
 import { AccountAddButton } from "@/components/accounts/directory-controls";
+import { AddPersonDialog } from "@/components/accounts/add-person-dialog";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useClientStars } from "@/lib/client-stars";
 import { arrangeStarred, pageOf, readWholeDirectory, starredModeFromSearch, type StarredMode } from "@/lib/clients-directory-starred";
@@ -136,8 +137,7 @@ function ClientsDirectoryPage() {
   const qc = useQueryClient();
   const listFn = useServerFn(listClientsDirectoryFn);
   const [addOpen, setAddOpen] = useState(false);
-  const [teamAddOpen, setTeamAddOpen] = useState(false);
-  const clearTeamAdd = useCallback(() => setTeamAddOpen(false), []);
+  const canAddAnyPerson = isAdmin && !viewOnly && !coachPov;
   const [nutritionOpen, setNutritionOpen] = useState(true);
   useEffect(() => {
     try { setNutritionOpen(window.localStorage.getItem("jf:nutrition-directory-open") !== "false"); } catch { /* optional */ }
@@ -330,16 +330,8 @@ function ClientsDirectoryPage() {
         // Phones: Add sits on the title's row, not a row of its own above it.
         actionsInline
         actions={
-          canAddClients && kind === "clients" ? (
-            // Not an every-visit action, so a quiet + rather than the screen's red button.
-            <AccountAddButton onClick={() => setAddOpen(true)} aria-label="Add client">
-              <Plus className="h-4 w-4" aria-hidden />
-              <span>Add client</span>
-            </AccountAddButton>
-          ) : isAdmin && !viewOnly && kind === "members" ? (
-            <NewMemberButton />
-          ) : isAdmin && !viewOnly && kind === "team" ? (
-            <AccountAddButton onClick={() => setTeamAddOpen(true)} aria-label="Add person">
+          canAddAnyPerson || (canAddClients && kind === "clients") ? (
+            <AccountAddButton onClick={() => setAddOpen(true)} aria-label="Add person">
               <Plus className="h-4 w-4" aria-hidden />
               <span>Add person</span>
             </AccountAddButton>
@@ -366,7 +358,7 @@ function ClientsDirectoryPage() {
           <RecentlyDeletedRow />
         </div>
       ) : kind === "team" ? (
-        <StaffPage embedded openAddPerson={teamAddOpen} onAddPersonHandled={clearTeamAdd} />
+        <StaffPage embedded hideDirectoryAdd />
       ) : (
       <div className="space-y-3 p-3 sm:p-4 md:p-6">
         {rosterCoach && (
@@ -480,11 +472,15 @@ function ClientsDirectoryPage() {
         </Suspense>
       )}
 
-      <AddClientDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        onCreated={() => qc.invalidateQueries({ queryKey: ["clients-directory"] })}
-      />
+      {canAddAnyPerson ? (
+        addOpen && <AddPersonDialog initialTab={kind} onClose={() => setAddOpen(false)} />
+      ) : (
+        <AddClientDialog
+          open={addOpen}
+          onOpenChange={setAddOpen}
+          onCreated={() => qc.invalidateQueries({ queryKey: ["clients-directory"] })}
+        />
+      )}
 
     </>
   );
