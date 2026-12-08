@@ -33,7 +33,7 @@ type Open = { id: string | null; name: string };
  * latest four. Open one for its grid; Select to sort many at once (add to an
  * album, take out of one, unsave). Only you ever see any of it.
  */
-export function SavedView({ unit, onOpenPost }: { unit: "kg" | "lb"; onOpenPost: (p: CommunityPost) => void }) {
+export function SavedView({ unit, onOpenPost, readOnly = false }: { unit: "kg" | "lb"; onOpenPost: (p: CommunityPost) => void; readOnly?: boolean }) {
   const [open, setOpen] = useState<Open | null>(null);
   const [naming, setNaming] = useState(false);
   const { data, isLoading } = useSavedOverview(true);
@@ -47,7 +47,7 @@ export function SavedView({ unit, onOpenPost }: { unit: "kg" | "lb"; onOpenPost:
 
   if (open) {
     const album = open.id ? data?.albums.find((a) => a.id === open.id) ?? null : null;
-    return <SavedGrid album={album} name={album?.name ?? open.name} unit={unit} onOpenPost={onOpenPost} onBack={() => setOpen(null)} />;
+    return <SavedGrid album={album} name={album?.name ?? open.name} unit={unit} onOpenPost={onOpenPost} onBack={() => setOpen(null)} readOnly={readOnly} />;
   }
   return (
     <div data-saved-view>
@@ -66,14 +66,14 @@ export function SavedView({ unit, onOpenPost }: { unit: "kg" | "lb"; onOpenPost:
           {(data?.albums ?? []).map((a) => (
             <AlbumTile key={a.id} name={a.name} count={a.count} covers={a.covers} urls={urls} onOpen={() => setOpen({ id: a.id, name: a.name })} />
           ))}
-          <button type="button" onClick={() => setNaming(true)} className="text-left" data-new-album-tile>
+          {!readOnly && <button type="button" onClick={() => setNaming(true)} className="text-left" data-new-album-tile>
             <span className="grid aspect-square w-full place-items-center rounded-2xl border-2 border-dashed border-border text-muted-foreground active:bg-muted">
               <span className="flex flex-col items-center gap-1">
                 <Plus className="h-6 w-6" />
                 <span className="text-[12px] font-bold">New album</span>
               </span>
             </span>
-          </button>
+          </button>}
         </div>
       )}
       {!isLoading && (data?.all.count ?? 0) === 0 && (
@@ -109,7 +109,7 @@ function AlbumTile({ name, count, covers, urls, onOpen }: { name: string; count:
  * from All they go into an album or get unsaved; from an album they come out
  * of it (they stay saved).
  */
-function SavedGrid({ album, name, unit, onOpenPost, onBack }: { album: SavedAlbum | null; name: string; unit: "kg" | "lb"; onOpenPost: (p: CommunityPost) => void; onBack: () => void }) {
+function SavedGrid({ album, name, unit, onOpenPost, onBack, readOnly }: { album: SavedAlbum | null; name: string; unit: "kg" | "lb"; onOpenPost: (p: CommunityPost) => void; onBack: () => void; readOnly: boolean }) {
   const q = useSavedPosts(album?.id ?? null);
   const posts = useMemo(() => q.data?.pages.flatMap((p) => p.posts) ?? [], [q.data]);
   const { data: urls } = usePostMediaUrls(posts);
@@ -154,12 +154,12 @@ function SavedGrid({ album, name, unit, onOpenPost, onBack }: { album: SavedAlbu
           <ChevronLeft className="h-6 w-6" />
         </button>
         <h3 className="min-w-0 flex-1 truncate text-[17px] font-bold">{selecting ? (ids.length ? `${ids.length} selected` : "Select posts") : name}</h3>
-        {!selecting && posts.length > 0 && (
+        {!readOnly && !selecting && posts.length > 0 && (
           <button type="button" onClick={() => setSelecting(true)} className="h-9 shrink-0 rounded-full px-3 text-[13px] font-bold text-primary active:bg-muted" data-select-posts>
             Select
           </button>
         )}
-        {!selecting && album && (
+        {!readOnly && !selecting && album && (
           <button type="button" onClick={() => setMenu(true)} className="grid h-10 w-10 shrink-0 place-items-center rounded-full active:bg-muted" aria-label={`Album options for ${album.name}`} data-album-menu>
             <MoreHorizontal className="h-5 w-5" />
           </button>
@@ -188,9 +188,9 @@ function SavedGrid({ album, name, unit, onOpenPost, onBack }: { album: SavedAlbu
           {album ? (
             <>
               <p>Nothing in {album.name} yet.</p>
-              <button type="button" onClick={() => setAdding(true)} className="mt-3 inline-flex h-9 items-center gap-1 rounded-full bg-primary px-4 text-[13px] font-bold text-primary-foreground" data-add-from-saved>
+              {!readOnly && <button type="button" onClick={() => setAdding(true)} className="mt-3 inline-flex h-9 items-center gap-1 rounded-full bg-primary px-4 text-[13px] font-bold text-primary-foreground" data-add-from-saved>
                 <Plus className="h-4 w-4" /> Add from Saved
-              </button>
+              </button>}
             </>
           ) : (
             "Nothing saved yet. Tap the bookmark under a post to keep it here."
@@ -199,7 +199,7 @@ function SavedGrid({ album, name, unit, onOpenPost, onBack }: { album: SavedAlbu
       ) : (
         <PostGrid posts={posts} urls={urls} unit={unit} picked={selecting ? picked : null} onTap={(p) => (selecting ? toggle(p.id) : onOpenPost(p))} pager={q} />
       )}
-      {album && posts.length > 0 && !selecting && (
+      {!readOnly && album && posts.length > 0 && !selecting && (
         <button type="button" onClick={() => setAdding(true)} className="mt-3 inline-flex h-9 items-center gap-1 rounded-full px-1 text-[13px] font-bold text-primary" data-add-from-saved>
           <Plus className="h-4 w-4" /> Add from Saved
         </button>

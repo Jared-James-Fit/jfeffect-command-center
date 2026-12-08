@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 
 type Placement = "title" | "menu";
 
-function GuideSheet({ guide, placement }: { guide: PageGuide; placement: Placement }) {
+function GuideSheet({ guide, placement, menuLabel }: { guide: PageGuide; placement: Placement; menuLabel?: string }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"guide" | "faq">("guide");
   const changeOpen = (next: boolean) => {
@@ -19,9 +19,9 @@ function GuideSheet({ guide, placement }: { guide: PageGuide; placement: Placeme
     <Sheet open={open} onOpenChange={changeOpen}>
       <SheetTrigger asChild>
         {placement === "menu" ? (
-          <button type="button" className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-muted/50" data-page-help-menu>
+          <button type="button" className="flex min-h-[48px] w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-muted/50" data-page-help-menu>
             <CircleHelp className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="min-w-0 flex-1 text-sm font-medium">Help for this page</span>
+            <span className="min-w-0 flex-1 text-sm font-medium">{menuLabel ?? "Help for this page"}</span>
             <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
         ) : (
@@ -78,19 +78,19 @@ function GuideSheet({ guide, placement }: { guide: PageGuide; placement: Placeme
   );
 }
 
-function PortalPageHelp({ path, search, placement }: { path: string; search: string; placement: Placement }) {
+function PortalPageHelp({ path, search, placement, menuLabel }: { path: string; search: string; placement: Placement; menuLabel?: string }) {
   const { tier, loading } = useServiceTier();
   const guide = loading ? null : pageGuideFor(path, search, tier);
-  return guide ? <GuideSheet key={guide.id} guide={guide} placement={placement} /> : null;
+  return guide ? <GuideSheet key={guide.id} guide={guide} placement={placement} menuLabel={menuLabel} /> : null;
 }
 
 /** Passive, on-demand only. Uses the viewed athlete's tier in client POV. */
-export function PageHelpButton({ placement = "title" }: { placement?: Placement }) {
+export function PageHelpButton({ placement = "title", menuLabel }: { placement?: Placement; menuLabel?: string }) {
   const path = useRouterState({ select: state => state.location.pathname });
   const search = useRouterState({ select: state => state.location.searchStr });
   if (path === "/portal" || path.startsWith("/portal/")) {
-    return <PortalPageHelp path={path} search={search} placement={placement} />;
+    return <PortalPageHelp path={path} search={search} placement={placement} menuLabel={menuLabel} />;
   }
   const guide = pageGuideFor(path, search);
-  return guide ? <GuideSheet key={guide.id} guide={guide} placement={placement} /> : null;
+  return guide ? <GuideSheet key={guide.id} guide={guide} placement={placement} menuLabel={menuLabel} /> : null;
 }

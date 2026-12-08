@@ -141,7 +141,7 @@ describe("the app side", () => {
     expect(read("src/lib/legal-signup.server.ts")).toContain('.from("community_rules_acceptances")');
     // always one tap away in Settings, and public
     expect(read("src/routes/_authenticated/portal/account.tsx")).toContain("<CrewGuidelinesRow />");
-    expect(read("src/components/community/profile-edit.tsx")).toContain('<CrewGuidelinesRow variant="list"');
+    expect(read("src/components/community/crew-settings.tsx")).toContain("<CrewGuidelinesSheet open={guidelines}");
     expect(read("src/routes/community-guidelines.tsx")).toContain('createFileRoute("/community-guidelines")');
   });
 

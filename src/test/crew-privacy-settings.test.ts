@@ -3,14 +3,15 @@ import { describe, expect, it } from "vitest";
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
-describe("privacy lives in Edit profile (Instagram's account privacy)", () => {
+describe("privacy lives in Crew settings", () => {
   const edit = read("src/components/community/profile-edit.tsx");
   const privacy = read("src/components/community/privacy-settings.tsx");
+  const settings = read("src/components/community/crew-settings.tsx");
   const profile = read("src/components/community/profile-view.tsx");
 
   it("athletes get the private account switch there; a coach sees that coach accounts are always public", () => {
-    expect(edit).toContain('<Field label="Privacy">');
-    expect(edit).toContain("{isCoach ? <CoachPublicRow /> : <PrivateAccountRow />}");
+    expect(edit).not.toContain('<Field label="Privacy">');
+    expect(settings).toContain("{isCoach ? <CoachPublicRow /> : <PrivateAccountRow />}");
     expect(privacy).toContain("Coach accounts are always public, so everything you post reaches the whole crew.");
     // asks first, like Instagram, and says your coach still sees your posts
     expect(privacy).toContain('"Switch to private account?"');

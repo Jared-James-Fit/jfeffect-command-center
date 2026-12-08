@@ -154,10 +154,10 @@ describe("follow from anywhere", () => {
     expect(profile).toContain("<ProfileFacts disciplines={profile.disciplines} gym={profile.home_gym} />");
     expect(profile).toContain("data-edit-profile");
     expect(profile).toContain("{!viewerIsStaff && !isImpersonating && !profile.author.is_coach && <ProfileMore author={profile.author} />}");
-    const edit = read("src/components/community/profile-edit.tsx");
-    expect(edit).toContain("Suggest my account");
-    expect(edit).toContain("Blocked accounts");
-    expect(edit).toContain("lazyWithRetry");
+    const settings = read("src/components/community/crew-settings.tsx");
+    expect(settings).toContain("Suggest my account");
+    expect(settings).toContain("Blocked accounts");
+    expect(settings).toContain("lazyWithRetry");
   });
 });
 

@@ -5,7 +5,7 @@ import { feedPostMounted } from "@/lib/feed-window";
 import { useOpenedOnce } from "@/hooks/use-opened-once";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { ArrowLeft, ChartNoAxesColumn, Dumbbell, Menu, Search, SquarePlus, Trophy } from "lucide-react";
+import { ArrowLeft, ChartNoAxesColumn, Dumbbell, Settings, Search, SquarePlus, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,7 +32,7 @@ import { ActivityHeart } from "@/components/community/activity-heart";
 import { OPEN_ACTIVITY_EVENT } from "@/lib/crew-activity";
 import { BarBack, BarButton, BarTitle, CrewBar, CrewFeedTabs, useBarHidden, type CrewFeedTab, type CrewTab } from "@/components/community/crew-header";
 import { DualAccountSwitcher } from "@/components/dual-account-switcher";
-import { openAppMore } from "@/lib/shell-events";
+import { CrewPrivatePage, isCrewPrivateSection, type CrewPrivateSection } from "@/components/community/crew-settings";
 import { bubbleFold, ease, FIRST_POST_RADIUS, FIRST_UNDER_MIN, setFeedPaging, storiesProgress, watchFeedViewport } from "@/lib/feed-paging";
 import { rankingsFromHash } from "@/lib/rankings-hash";
 import { useLeagueRecapReminder } from "@/lib/use-league-recap-reminder";
@@ -69,7 +69,7 @@ import { useServiceTier } from "@/lib/service-tier";
  * its search) and your photo (your profile) on the right. Activity and your
  * profile open as pages with ‹ back, and back lands where you were in the feed.
  */
-type Tab = "feed" | "rankings" | "you" | "members" | "activity" | "manage";
+type Tab = "feed" | "rankings" | "you" | "members" | "activity" | "manage" | CrewPrivateSection;
 /** A tab, or someone else's profile opened from one. */
 type PageScope = { kind: Tab } | { kind: "author"; author: CommunityAuthor; from: Tab };
 /**
@@ -79,10 +79,10 @@ type PageScope = { kind: Tab } | { kind: "author"; author: CommunityAuthor; from
  * (hidden), and ‹ back lands on it where it was (`y`).
  */
 type Scope = PageScope | { kind: "post"; open: PostOpen; back: PageScope; y: number; grid?: ProfilePostGrid };
-const TAB_LABEL: Record<Tab, string> = { feed: "Feed", rankings: "Rankings", you: "You", members: "Find athletes", activity: "Activity", manage: "Manage" };
+const TAB_LABEL: Record<Tab, string> = { feed: "Feed", rankings: "Rankings", you: "You", members: "Find athletes", activity: "Activity", manage: "Manage", "crew-settings": "Crew settings", "crew-privacy": "Account privacy", saved: "Saved", archived: "Archive" };
 /** Pages opened from another one, and where their back arrow goes. */
 /** (Find athletes goes back to wherever it was opened from: the feed, Activity, a tab.) */
-const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed" };
+const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed", "crew-settings": "you", "crew-privacy": "crew-settings", saved: "crew-settings", archived: "crew-settings" };
 
 /** `#post=<id>`: the finance login's card feed opens a post's page straight away (everyone else: postOpenFromHash). */
 function postFromHash(): string | null {
@@ -352,7 +352,7 @@ export function CommunityScreen({
     const onRetap = (e: Event) => {
       if ((e as CustomEvent).detail !== window.location.pathname) return;
       // out of someone's profile first, out of yours to the feed; on the feed, back to the top and fresh
-      setScope((sc) => (sc.kind === "author" ? { kind: sc.from } : sc.kind === "you" || sc.kind === "members" || sc.kind === "activity" || sc.kind === "manage" || sc.kind === "post" ? { kind: "feed" } : sc));
+      setScope((sc) => (sc.kind === "author" ? { kind: sc.from } : sc.kind === "you" || sc.kind === "members" || sc.kind === "activity" || sc.kind === "manage" || sc.kind === "post" || isCrewPrivateSection(sc.kind) ? { kind: "feed" } : sc));
       if (scopeRef.current.kind === "feed") showNew.current();
     };
     window.addEventListener("nav-retap", onRetap);
@@ -388,7 +388,7 @@ export function CommunityScreen({
     else if (coachPage && manageTabFromHash(`#${routeHash}`)) setScope({ kind: "manage" });
     else if (youFromHash(`#${routeHash}`)) setScope({ kind: "you" });
     // no hash (Crew's own button) or #feed (after posting): back on the feed
-    else if (!routeHash || routeHash === "feed") setScope((sc) => (sc.kind === "rankings" || sc.kind === "you" || sc.kind === "manage" ? { kind: "feed" } : sc));
+    else if (!routeHash || routeHash === "feed") setScope((sc) => (sc.kind === "rankings" || sc.kind === "you" || sc.kind === "manage" || isCrewPrivateSection(sc.kind) ? { kind: "feed" } : sc));
   }, [routeHash, hideTabs, previewOnly, coachPage]);
   const parent = scope.kind === "members" ? discoverBack : PARENT[scope.kind as Tab];
   // Crew draws its own bar (the shell's steps aside), the clients' and the coach's alike; only the finance login's look at the crew (hideTabs) doesn't.
@@ -587,6 +587,7 @@ export function CommunityScreen({
     // (back to Rankings or your profile from someone's page keeps its hash, or the hash effect would bounce it to the feed)
     if (k === "feed" && /^#(rankings|league|you|tab=)/.test(window.location.hash)) void navigate({ to: ".", hash: "", replace: true, resetScroll: false });
   };
+  const openCrewSettings = () => go({ kind: "crew-settings" });
   const openMe = () => {
     go({ kind: "you" });
     void navigate({ to: ".", hash: "you", replace: true, resetScroll: false });
@@ -875,13 +876,16 @@ export function CommunityScreen({
      
       left={<BarBack label="Back to the feed" onClick={leaveAuthor} />}
       center={<ProfileBarTitle userId={portalUserId} />}
-      // the app's menu (settings, account, everything else), where Instagram keeps it: your profile's ☰
+      // The gear is Crew-only settings; general app navigation stays on the app shell.
       right={
-        <BarButton label="More" onClick={openAppMore} data-crew-more>
-          <Menu className="h-[25px] w-[25px]" strokeWidth={1.9} />
+        <BarButton label="Crew settings" onClick={openCrewSettings} data-crew-more>
+          <Settings className="h-[24px] w-[24px]" strokeWidth={1.9} />
+          {!previewOnly && !!follows?.requests.length && <span className="absolute right-[6px] top-[6px] h-2 w-2 rounded-full bg-primary ring-2 ring-background" aria-label="Pending follow requests" />}
         </BarButton>
       }
     />
+  ) : isCrewPrivateSection(scope.kind) ? (
+    <CrewBar label={TAB_LABEL[scope.kind]} left={<BarBack label={`Back to ${TAB_LABEL[parent ?? "you"]}`} onClick={() => goBack(parent ?? "you")} />} center={<BarTitle>{TAB_LABEL[scope.kind]}</BarTitle>} />
   ) : scope.kind === "author" ? (
     <CrewBar
       label="Profile"
@@ -966,6 +970,8 @@ export function CommunityScreen({
         </Suspense>
       ) : view.kind === "members" ? (
         <DiscoverPage onBack={() => goBack(discoverBack)} onOpen={openAuthor} onOpenMe={() => go({ kind: "you" })} autoFocus={discoverFocus} canInvite={!previewOnly} />
+      ) : isCrewPrivateSection(view.kind) ? (
+        portalUserId ? <CrewPrivatePage key={`${portalUserId}:${view.kind}`} userId={portalUserId} section={view.kind} unit={unit} previewOnly={previewOnly} onNavigate={(section) => go({ kind: section })} onOpenPost={openPost} onOpenPerson={openAuthor} /> : null
       ) : view.kind === "you" && portalUserId ? (
         <ProfileView userId={portalUserId} unit={unit} onOpenPost={openPost} onOpenPerson={openAuthor} />
       ) : view.kind === "author" ? (
