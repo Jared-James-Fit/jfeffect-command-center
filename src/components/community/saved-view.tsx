@@ -20,6 +20,7 @@ import {
   type SavedAlbum,
 } from "@/lib/community-saves";
 import type { CommunityPost } from "@/lib/community";
+import { gridPostIds, type ProfilePostGrid } from "@/lib/profile-post-navigation";
 
 const KEYBOARD_SAFE = { bottom: "var(--keyboard-inset, 0px)" } as const;
 const SHEET = "gap-0 rounded-t-[24px] p-0 pb-[max(env(safe-area-inset-bottom),0.75rem)] sm:mx-auto sm:max-w-[420px]";
@@ -442,7 +443,7 @@ function AddFromSavedSheet({ album, unit, open, onOpenChange }: { album: SavedAl
 }
 
 /** Someone's Reposts tab: what they reposted, newest first, each wearing 🔁. */
-export function RepostsGrid({ userId, isMe, unit, onOpenPost }: { userId: string; isMe: boolean; unit: "kg" | "lb"; onOpenPost: (p: CommunityPost) => void }) {
+export function RepostsGrid({ userId, isMe, unit, onOpenPost }: { userId: string; isMe: boolean; unit: "kg" | "lb"; onOpenPost: (p: CommunityPost, grid?: ProfilePostGrid) => void }) {
   const q = useUserReposts(userId);
   const posts = useMemo(() => q.data?.pages.flatMap((p) => p.posts) ?? [], [q.data]);
   const { data: urls } = usePostMediaUrls(posts);
@@ -456,7 +457,7 @@ export function RepostsGrid({ userId, isMe, unit, onOpenPost }: { userId: string
   }
   return (
     <div data-reposts-grid>
-      <PostGrid posts={posts} urls={urls} unit={unit} onTap={onOpenPost} mark="repost" pager={q} />
+      <PostGrid posts={posts} urls={urls} unit={unit} onTap={(post) => onOpenPost(post, { userId, kind: "reposts", ids: gridPostIds(posts, "reposts") })} mark="repost" pager={q} />
     </div>
   );
 }

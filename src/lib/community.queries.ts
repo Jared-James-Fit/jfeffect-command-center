@@ -81,11 +81,11 @@ export function usePovViewer(): string | null {
   return client.user_id ?? "";
 }
 
-export function useCommunityFeed(authorUserId: string | null = null) {
+export function useCommunityFeed(authorUserId: string | null = null, enabled = true) {
   const pov = usePovCrewRead();
   return useInfiniteQuery({
     queryKey: pov.key(communityKeys.feed(authorUserId)),
-    enabled: pov.ready,
+    enabled: enabled && pov.ready,
     initialPageParam: null as { at: string; id: string } | null,
     staleTime: 30_000,
     refetchOnWindowFocus: false,

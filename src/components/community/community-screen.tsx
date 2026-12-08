@@ -43,6 +43,9 @@ import { rememberCarouselPlace } from "@/lib/carousel-places";
 import { caughtUpAt, inFeed, inFollowingFeed, isAutoPost, postSlides, storiesNeedMore, uniquePosts, type CommunityAuthor, type CommunityPost, type ReactionKey } from "@/lib/community";
 import { SuggestedAthletes } from "@/components/community/suggested-athletes";
 import { useFollowState } from "@/lib/community-social";
+import { useUserReposts } from "@/lib/community-saves";
+import { gridPostIds, nextGridPostId, type ProfilePostGrid, type GridDirection } from "@/lib/profile-post-navigation";
+import { useProfilePostSwipe } from "@/hooks/use-profile-post-swipe";
 import { cn } from "@/lib/utils";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { preloadWhenIdle } from "@/lib/idle";
@@ -75,7 +78,7 @@ type PageScope = { kind: Tab } | { kind: "author"; author: CommunityAuthor; from
  * the coach's Manage. The page it was opened from stays mounted under it
  * (hidden), and ‹ back lands on it where it was (`y`).
  */
-type Scope = PageScope | { kind: "post"; open: PostOpen; back: PageScope; y: number };
+type Scope = PageScope | { kind: "post"; open: PostOpen; back: PageScope; y: number; grid?: ProfilePostGrid };
 const TAB_LABEL: Record<Tab, string> = { feed: "Feed", rankings: "Rankings", you: "You", members: "Find athletes", activity: "Activity", manage: "Manage" };
 /** Pages opened from another one, and where their back arrow goes. */
 /** (Find athletes goes back to wherever it was opened from: the feed, Activity, a tab.) */
@@ -209,6 +212,11 @@ export function CommunityScreen({
   // what's under a post's screen (or on screen, with none): the page ‹ back from the post lands on
   const view: PageScope = scope.kind === "post" ? scope.back : scope;
   const postOpen = scope.kind === "post" ? scope.open : null;
+  const postGrid = scope.kind === "post" ? scope.grid : undefined;
+  // Same authorized queries and exact ordering as the profile's grid, including subsequent pages.
+  const profileFeed = useCommunityFeed(postGrid?.kind === "posts" ? postGrid.userId : null, postGrid?.kind === "posts");
+  const profileReposts = useUserReposts(postGrid?.kind === "reposts" ? postGrid.userId : null, postGrid?.kind === "reposts");
+  const gridPager = postGrid?.kind === "posts" ? profileFeed : postGrid?.kind === "reposts" ? profileReposts : null;
   const tab: Tab = view.kind === "author" ? view.from : view.kind;
   // Find athletes: where its back arrow goes, and whether the search box takes the keyboard straight away
   const [discoverBack, setDiscoverBack] = useState<Tab>("feed");
@@ -462,7 +470,7 @@ export function CommunityScreen({
    * cards has no screens: its post's page.
    */
   const showPost = useCallback(
-    (target: string | PostOpen) => {
+    (target: string | PostOpen, grid?: ProfilePostGrid) => {
       const open = toPostOpen(target);
       if (!open) return;
       if (hideTabs) return setDetailId(open.id);
@@ -473,19 +481,60 @@ export function CommunityScreen({
       setSheet(null);
       setCommentsFor(null);
       setReel(null);
-      setScope((cur) => (cur.kind === "post" ? { ...cur, open } : { kind: "post", open, back: cur, y: window.scrollY }));
+      setScope((cur) => (cur.kind === "post" ? { ...cur, open, grid } : { kind: "post", open, back: cur, y: window.scrollY, grid }));
     },
     [hideTabs],
   );
   showPostRef.current = showPost;
   // a profile's grid: the post on its own screen (the profile under it)
   const openPost = useCallback(
-    (post: CommunityPost) => {
+    (post: CommunityPost, grid?: ProfilePostGrid) => {
       if (post.kind !== "note") markHint(OPEN_HINT);
-      showPost(post.id);
+      showPost(post.id, grid);
     },
     [markHint, showPost],
   );
+  // Move by ID (not by a possibly shifted index), keep the original back page and its scroll position.
+  const gridMoving = useRef(false);
+  const moveGridPost = async (direction: GridDirection) => {
+    const sc = scopeRef.current;
+    if (sc.kind !== "post" || !sc.grid || gridMoving.current || sheet || commentsFor || reel) return;
+    gridMoving.current = true;
+    try {
+      const grid = sc.grid;
+      const idsFrom = (pages: readonly { posts: CommunityPost[] }[] | undefined) => {
+        const live = pages ? gridPostIds(pages.flatMap((page) => page.posts), grid.kind) : [];
+        return live.includes(sc.open.id) ? live : grid.ids;
+      };
+      let ids = idsFrom(gridPager?.data?.pages);
+      let next = nextGridPostId(ids, sc.open.id, direction);
+      let more = !!gridPager?.hasNextPage;
+      let pageCount = gridPager?.data?.pages.length ?? 0;
+      // If the last loaded tile was reached, continue reading the same profile, never the Crew feed.
+      // A page can contain only story/workout-card entries, so keep going until there is a visible tile.
+      while (!next && direction === 1 && gridPager && more && scopeRef.current === sc) {
+        const result = await gridPager.fetchNextPage({ cancelRefetch: false });
+        if (scopeRef.current !== sc) return;
+        if (result.isError) {
+          toast.error("Couldn't load more posts. Swipe again to retry.");
+          return;
+        }
+        ids = idsFrom(result.data?.pages);
+        next = nextGridPostId(ids, sc.open.id, direction);
+        const count = result.data?.pages.length ?? 0;
+        more = !!result.hasNextPage && count > pageCount;
+        pageCount = count;
+      }
+      if (!next || scopeRef.current !== sc) return;
+      setScreenPost(null);
+      setScope((cur) => cur === sc ? { ...cur, open: { id: next }, grid: { ...grid, ids } } : cur);
+    } catch {
+      if (scopeRef.current === sc) toast.error("Couldn't load more posts. Swipe again to retry.");
+    } finally {
+      gridMoving.current = false;
+    }
+  };
+  useProfilePostSwipe(rootRef, !!postGrid && !sheet && !commentsFor && !reel, moveGridPost);
   /** ‹ back from a post's screen: the page it was opened from, where it was. */
   const leavePost = () => {
     const sc = scopeRef.current;

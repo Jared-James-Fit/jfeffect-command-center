@@ -24,6 +24,7 @@ import { StoryAvatar, StoryHostContext, useStoryRing } from "@/components/commun
 import { storyGroupFor, storyRings } from "@/lib/story-ring";
 import { useSeenStories } from "@/lib/story-seen";
 import { NameMarks } from "@/components/name-marks";
+import { gridPostIds, type ProfilePostGrid } from "@/lib/profile-post-navigation";
 
 /**
  * A person's corner of the community: photo, name, a short bio, follower /
@@ -31,7 +32,7 @@ import { NameMarks } from "@/components/name-marks";
  * A private account you don't follow shows only its automatic workout
  * stories, with Request to follow. No reaction totals.
  */
-export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId: string; unit: "kg" | "lb"; onOpenPost: (post: CommunityPost) => void; onOpenPerson?: (a: CommunityAuthor) => void }) {
+export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId: string; unit: "kg" | "lb"; onOpenPost: (post: CommunityPost, grid?: ProfilePostGrid) => void; onOpenPerson?: (a: CommunityAuthor) => void }) {
   const profileQ = useCommunityProfile(userId);
   const { data: profile, isLoading } = profileQ;
   // coaches follow a private account straight away (no request), so it acts public for them
@@ -274,7 +275,7 @@ export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId
             posts={posts}
             urls={urls}
             unit={unit}
-            onTap={onOpenPost}
+            onTap={(post) => onOpenPost(post, { userId, kind: showArchived ? "archived" : "posts", ids: gridPostIds(posts, showArchived ? "archived" : "posts") })}
             showAudience
             // Archived comes all at once; Posts loads as you scroll, and simply ends
             pager={showArchived || blocked ? undefined : feed}
