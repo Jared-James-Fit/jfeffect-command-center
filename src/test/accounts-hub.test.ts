@@ -137,6 +137,27 @@ describe("Clients page: every account in one place", () => {
     }
   });
 
+  it("routes a single Add person selector through existing account creation and billing boundaries", () => {
+    const add = read("src/components/accounts/add-person-dialog.tsx");
+    const client = read("src/components/clients/add-client-dialog.tsx");
+    const member = read("src/components/members/member-creation-form.tsx");
+    expect(add).toContain('initialTab === "members" ? "free" : initialTab === "team" ? "coach" : "custom"');
+    expect(add).toContain("Nutrition only");
+    expect(add).toContain("Free membership");
+    expect(add).toContain('p.status === "active"');
+    expect(add).toContain('offerPackageId={packageId}');
+    expect(add).toContain('<HandlingInviteSheet');
+    expect(add).toContain('<AddTeamAccountDialog');
+    expect(add).toContain('STAFF_ROLE_INFO');
+    expect(add).toContain("Paid access starts only after upgrade");
+    expect(add).toContain('personDraft={draft}');
+    expect(client).toContain('offerPackageId ?? localPackageId');
+    expect(client).toContain('await enroll(');
+    expect(member).toContain('kind: "member"');
+    expect(member).toContain('<DefaultAccessChecklist');
+    expect(member).toContain('Create free account');
+  });
+
   it("swiping works, without fighting the app's swipe-back on the first tab", () => {
     expect(page).toContain('data-no-swipe-back={kind === "clients" ? undefined : ""}');
     expect(read("src/components/accounts/accounts-switcher.tsx")).toContain("inSideScroller(el)");
