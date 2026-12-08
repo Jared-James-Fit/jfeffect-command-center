@@ -475,19 +475,33 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, historic
           </div>
 
           {!isMe && me?.qualified && them?.qualified && (
-            <div className="space-y-2">
-              <VsCard me={me} them={them} themName={p.display_name} />
-              {live && <CoachFocus me={me} title={them.total_points > me.total_points ? "How to close the gap" : "How to stay ahead"} />}
-            </div>
+            <VsCard me={me} them={them} themName={p.display_name} live={live && !historical} />
           )}
           {isMe && them && <MonthBreakdown me={them} />}
 
-          <div className="grid grid-cols-2 gap-2">
+          {isMe ? (
+            <div className="grid grid-cols-2 gap-2">
             <StatTile label={`${month} workouts`} value={monthWorkouts.toLocaleString()} sub={!isMe ? `You: ${me?.workouts_completed ?? 0}` : undefined} />
             {!historical && <StatTile label={`${month} lifted`} value={weightValue(theirWeight?.month_lb)} sub={weightSub(theirWeight?.month_sessions)} />}
             <StatTile label="Lifetime workouts" value={lifetimeWorkouts.toLocaleString()} sub={since ? `Since ${since}` : !isMe ? `You: ${Number(myStats.workouts_completed ?? 0).toLocaleString()}` : undefined} />
             <StatTile label="Lifetime lifted" value={weightValue(theirWeight?.lifetime_lb)} sub={weightSub(theirWeight?.lifetime_sessions)} />
           </div>
+          ) : (
+            <details className="group rounded-2xl border bg-card">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                Athlete stats
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+              </summary>
+              <div className="border-t p-3">
+                <div className="grid grid-cols-2 gap-2">
+            <StatTile label={`${month} workouts`} value={monthWorkouts.toLocaleString()} sub={!isMe ? `You: ${me?.workouts_completed ?? 0}` : undefined} />
+            {!historical && <StatTile label={`${month} lifted`} value={weightValue(theirWeight?.month_lb)} sub={weightSub(theirWeight?.month_sessions)} />}
+            <StatTile label="Lifetime workouts" value={lifetimeWorkouts.toLocaleString()} sub={since ? `Since ${since}` : !isMe ? `You: ${Number(myStats.workouts_completed ?? 0).toLocaleString()}` : undefined} />
+            <StatTile label="Lifetime lifted" value={weightValue(theirWeight?.lifetime_lb)} sub={weightSub(theirWeight?.lifetime_sessions)} />
+          </div>
+              </div>
+            </details>
+          )}
 
           <PublicAchievements badges={publicBadges} name={isMe ? "You" : p.display_name} />
           {!isMe && <p className="text-center text-[11px] text-muted-foreground">You have {plural(myBadgeCount, "milestone")}.</p>}
