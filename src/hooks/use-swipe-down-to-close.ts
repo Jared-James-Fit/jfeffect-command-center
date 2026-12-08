@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { feedback } from "@/lib/feedback";
 import { sheetDragCloses, sheetDragGrows, sheetDragMode, sheetFullRelease } from "@/lib/post-sheet";
 import { claimGesture, heldByOther, onGestureReset, releaseGesture, targetOwns } from "@/lib/gesture-arena";
 
@@ -94,7 +95,7 @@ export function useSwipeDownToClose(el: HTMLElement | null, active: boolean, clo
       el.style.transition = SHEET_SETTLE;
       el.style.transform = "";
       el.style.height = full ? ex.fullCss : ex.halfCss;
-      if (full !== ex.full) ex.onChange(full);
+      if (full !== ex.full) { feedback("swipe"); ex.onChange(full); }
     };
     const measureFull = (css: string) => {
       const was = el.style.height;
@@ -174,12 +175,12 @@ export function useSwipeDownToClose(el: HTMLElement | null, active: boolean, clo
       if (ex?.enabled && ex.full) {
         // from full: back to half, or closed with a real pull
         const where = sheetFullRelease({ dy, ms, height });
-        if (where === "close") closeRef.current();
+        if (where === "close") { feedback("swipe"); closeRef.current(); }
         else setFull(where === "full");
         return;
       }
       // closing slides it out from where the finger left it (the exit animation starts there)
-      if (sheetDragCloses({ dy, ms, height })) closeRef.current();
+      if (sheetDragCloses({ dy, ms, height })) { feedback("swipe"); closeRef.current(); }
       else settle();
     };
     const onCancel = () => {

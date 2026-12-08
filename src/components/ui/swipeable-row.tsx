@@ -77,6 +77,7 @@ export function SwipeableRow({ children, actions, leadingActions = [], className
     const direction = leadingWidth && final > Math.min(56, leadingWidth / 2) ? "leading"
       : trailingWidth && final < -Math.min(56, trailingWidth / 2) ? "trailing" : null;
     if (direction && direction !== open) feedback("press");
+    if (direction !== open) feedback("swipe");
     settle(direction);
   };
 

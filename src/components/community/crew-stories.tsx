@@ -599,11 +599,12 @@ function StoryViewer({
       const v = vx.current;
       const toNext = q < 0 && (q < -0.25 || (v < -0.4 && q < -0.03));
       const toPrev = q > 0 && (q > 0.25 || (v > 0.4 && q > 0.03));
-      if (toNext && nextPerson != null) return turnTo(nextPerson, firstUnseen(groups[nextPerson]), 1);
-      if (toPrev && prevPerson != null) return turnTo(prevPerson, firstUnseen(groups[prevPerson]), -1);
+      if (toNext && nextPerson != null) { feedback("swipe"); return turnTo(nextPerson, firstUnseen(groups[nextPerson]), 1); }
+      if (toPrev && prevPerson != null) { feedback("swipe"); return turnTo(prevPerson, firstUnseen(groups[prevPerson]), -1); }
       setPaused(false);
       // past the last person: the end card (what's next, who saw yours)
       if (toNext) {
+        feedback("swipe");
         setSwipe(null);
         setEnd(storyEnd(groups, posts, watched.current));
         return;
@@ -616,7 +617,7 @@ function StoryViewer({
       dragging.current = false;
       const dy = p ? e.clientY - p.y : 0;
       // far enough, or a quick flick down
-      if (dy > 110 || (velocity.current > 0.45 && dy > 30)) close();
+      if (dy > 110 || (velocity.current > 0.45 && dy > 30)) { feedback("swipe"); close(); }
       else springBack();
       return;
     }
@@ -624,10 +625,11 @@ function StoryViewer({
     setPaused(false);
     if (!p) return;
     const dy = e.clientY - p.y;
-    if (dy > 80 && Math.abs(dy) > Math.abs(e.clientX - p.x)) return close();
+    if (dy > 80 && Math.abs(dy) > Math.abs(e.clientX - p.x)) { feedback("swipe"); return close(); }
     // swipe up: on yours, its Activity (Instagram's viewers); on anyone else's, its comments right here. A swipe never
     // leaves the story for a page (a workout's or a shared post's page is only its own labelled button)
     if (dy < -80 && Math.abs(dy) > Math.abs(e.clientX - p.x)) {
+      feedback("swipe");
       if (post.is_mine) return setAskActivity((n) => n + 1);
       return openComments();
     }

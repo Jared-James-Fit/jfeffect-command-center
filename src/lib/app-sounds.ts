@@ -32,7 +32,7 @@ export type AppSound =
   // Footage sent, a workout finished (the JF Effect signature).
   | "upload" | "workout"
   // Rankings: switching boards, two lifters squaring up, a lifter's card opening.
-  | "whoosh" | "clash" | "clang";
+  | "whoosh" | "clash" | "clang" | "swipe";
 
 /**
  * What matters more wins the moment (higher first): a PR over the set's pop
@@ -40,7 +40,7 @@ export type AppSound =
  * never over anything.
  */
 export const SOUND_PRIORITY: Record<AppSound, number> = {
-  tick: 0, confirm: 0,
+  tick: 0, confirm: 0, swipe: 0,
   sent: 1, message: 1, notify: 1, reply: 1, whoosh: 1, clang: 1,
   set: 2, warning: 2,
   error: 3, clash: 3,
@@ -53,13 +53,13 @@ export const SOUND_PRIORITY: Record<AppSound, number> = {
 /** Same-sound spacing: fast cues may repeat sooner than the 2.5 s default. */
 const MIN_GAP: Partial<Record<AppSound, number>> = {
   tick: 90, confirm: 90, set: 450, exercise: 900, upload: 1200, pr: 1500, error: 900, warning: 900,
-  whoosh: 350, clang: 700, clash: 900,
+  whoosh: 350, clang: 700, clash: 900, swipe: 180,
 };
 /** How long each cue rings (s): what a stronger cue fades out, and the render length. */
 export const SOUND_SECONDS: Record<AppSound, number> = {
   tick: 0.09, confirm: 0.08, set: 0.16, exercise: 0.62, upload: 0.72, pr: 1.0, timer: 0.95, rest: 1.25,
   milestone: 1.25, error: 0.4, warning: 0.32, message: 0.5, sent: 0.18, notify: 0.6, success: 0.7,
-  celebrate: 1.2, reply: 0.9, whoosh: 0.32, clash: 0.6, clang: 0.6, workout: 1.35,
+  celebrate: 1.2, reply: 0.9, whoosh: 0.32, clash: 0.6, clang: 0.6, workout: 1.35, swipe: 0.14,
 };
 /** Two cues within this long are "the same moment": only the one that matters more plays. */
 export const CROWD_MS = 350;
@@ -561,6 +561,11 @@ const PATTERNS: Record<AppSound, (c: BaseAudioContext, out: AudioNode, t: number
     bell(c, o, t + 0.37, 1318.51, 0.55, 0.045);
     bell(c, o, t + 0.44, 1567.98, 0.8, 0.045);
   },
+  // A completed swipe: a tiny, soft breath and rounded landing, never a reward jingle.
+  swipe: (c, o, t) => {
+    sweep(c, o, t, 1800, 650, 0.085, 0.045);
+    tone(c, o, t + 0.025, 660, 0.055, 0.025, "sine", 440);
+  },
   // Monthly League ⇄ Hall of Strength: a soft rising swish, felt as the board slides in.
   whoosh: (c, o, t) => { sweep(c, o, t, 380, 2600, 0.26, 0.07); },
   // Two lifters squaring up: a low hit with an iron ring over it. Short, so it lands and gets out of the way.
@@ -582,7 +587,7 @@ export function scheduleAppSound(c: BaseAudioContext, out: AudioNode, t: number,
 // ── the cache: hot cues rendered once ──────────────────────────────────────
 
 /** The cues a workout plays, rendered first (in idle time) so the first set is as quick as the tenth. */
-export const HOT_SOUNDS: AppSound[] = ["confirm", "set", "exercise", "pr", "rest", "upload", "workout", "warning", "error", "tick", "sent", "timer"];
+export const HOT_SOUNDS: AppSound[] = ["confirm", "set", "exercise", "pr", "rest", "upload", "workout", "warning", "error", "tick", "sent", "timer", "swipe"];
 const rendered = new Map<AppSound, AudioBuffer>();
 let renderedRate = 0;
 const renderQueue: AppSound[] = [];
@@ -702,7 +707,8 @@ export function soundDecision(name: AppSound, now: number, gate: SoundGate): Sou
   const priority = SOUND_PRIORITY[name] ?? 0;
   if (now - (gate.lastBy[name] ?? -Infinity) < (MIN_GAP[name] ?? 2500)) return "drop";
   if (gate.holdUntil != null && now < gate.holdUntil && priority <= (gate.holdPriority ?? 0)) return "drop";
-  const sameMoment = now - gate.lastAny < CROWD_MS;
+  const crowd = name === "swipe" && gate.lastBy.swipe === gate.lastAny ? 180 : CROWD_MS;
+  const sameMoment = now - gate.lastAny < crowd;
   if (sameMoment && priority <= gate.lastAnyPriority) return "drop";
   const decision: SoundDecision = gate.lastAny > -Infinity && priority > gate.lastAnyPriority ? "preempt" : "play";
   gate.lastAny = now;

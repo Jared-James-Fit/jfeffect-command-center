@@ -21,7 +21,7 @@ function canScroll(target: Element, direction: GridDirection) {
 export function useProfilePostSwipe(
   root: RefObject<HTMLDivElement | null>,
   enabled: boolean,
-  move: (direction: GridDirection) => void,
+  move: (direction: GridDirection, source?: "swipe") => void,
 ) {
   const moveRef = useRef(move);
   moveRef.current = move;
@@ -57,7 +57,7 @@ export function useProfilePostSwipe(
       const direction = gridSwipeDirection(touch.clientX - gesture.x, touch.clientY - gesture.y);
       if (direction) {
         if (event.cancelable) event.preventDefault();
-        moveRef.current(direction);
+        moveRef.current(direction, "swipe");
       }
     };
     const cancel = () => { start = null; };

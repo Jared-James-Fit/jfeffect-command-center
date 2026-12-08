@@ -1,3 +1,4 @@
+import { feedback } from "@/lib/feedback";
 import { holdFeedVideos } from "@/components/community/inline-video";
 import {
   Suspense,
@@ -490,6 +491,7 @@ export function WorkoutFinishStory({
       const distance = Math.max(0, event.clientY - start.y);
       const velocity = performance.now() - start.lastT < 100 ? start.velocity : 0;
       if (tap && finishStoryGesture(event.clientX - start.x, distance, performance.now() - start.time, start.canDismiss, velocity) === "dismiss") {
+        feedback("swipe");
         closing.current = true;
         setLeaving(true);
         exit();

@@ -47,6 +47,8 @@ export type FeedbackEvent =
   | "toggle"
   /** a swipe crossing its commit point, a snap, a pull that will refresh */
   | "detent"
+  /** A completed swipe that actually changes a page or reveals/closes a surface. */
+  | "swipe"
   /** a long press opened something (reactions, a menu, recording) */
   | "press"
   | "like"
@@ -102,6 +104,7 @@ export const FEEDBACK: Record<FeedbackEvent, FeedbackSpec> = {
   tap: { haptic: "selection", sound: null },
   toggle: { haptic: "selection", sound: "tick" },
   detent: { haptic: "selection", sound: null },
+  swipe: { haptic: null, sound: "swipe" },
   press: { haptic: "medium", sound: null },
   like: { haptic: "light", sound: null },
   follow: { haptic: "light", sound: null },

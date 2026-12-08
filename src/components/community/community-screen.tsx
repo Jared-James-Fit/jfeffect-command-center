@@ -1,3 +1,4 @@
+import { feedback } from "@/lib/feedback";
 import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { Fragment, Suspense, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CrewPromoScreen, useCrewPromos } from "@/components/community/crew-promo";
@@ -46,6 +47,7 @@ import { useFollowState } from "@/lib/community-social";
 import { useUserReposts } from "@/lib/community-saves";
 import { gridPostIds, nextGridPostId, type ProfilePostGrid, type GridDirection } from "@/lib/profile-post-navigation";
 import { useProfilePostSwipe } from "@/hooks/use-profile-post-swipe";
+import { useSwipeSnapSound } from "@/hooks/use-swipe-snap-sound";
 import { cn } from "@/lib/utils";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { preloadWhenIdle } from "@/lib/idle";
@@ -497,7 +499,7 @@ export function CommunityScreen({
   );
   // Move by ID (not by a possibly shifted index), keep the original back page and its scroll position.
   const gridMoving = useRef(false);
-  const moveGridPost = async (direction: GridDirection) => {
+  const moveGridPost = async (direction: GridDirection, source?: "swipe") => {
     const sc = scopeRef.current;
     if (sc.kind !== "post" || !sc.grid || gridMoving.current || sheet || commentsFor || reel) return;
     gridMoving.current = true;
@@ -527,6 +529,7 @@ export function CommunityScreen({
         pageCount = count;
       }
       if (!next || scopeRef.current !== sc) return;
+      if (source === "swipe") feedback("swipe");
       setScreenPost(null);
       setScope((cur) => cur === sc ? { ...cur, open: { id: next }, grid: { ...grid, ids } } : cur);
     } catch {
@@ -1291,6 +1294,15 @@ function FeedPager({
       </div>
     );
   const firstKey = pages[0]?.post ? pages[0].key : null;
+  useSwipeSnapSound(pager, "y", (el) => {
+    const screens = Array.from(el.querySelectorAll<HTMLElement>(":scope > [data-feed-first], :scope > .feed-page"));
+    let nearest = -1, distance = Infinity;
+    screens.forEach((page, i) => {
+      const top = page.getBoundingClientRect().top - (parseFloat(getComputedStyle(page).scrollMarginTop) || 0);
+      if (Math.abs(top) < distance) { nearest = i; distance = Math.abs(top); }
+    });
+    return nearest;
+  }, true);
   useStoriesSwipe(pager, firstScreen, firstKey);
   useStoriesMotion(pager, firstScreen, fold, firstKey);
   return (

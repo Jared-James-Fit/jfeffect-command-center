@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { feedback } from "@/lib/feedback";
 import { FLICK_PX_PER_MS, NO_SIDE_SWIPE, SWIPE_PAGE_EVENT, flickSpeed, focusAxis } from "@/components/workout-day/workout-story";
 
 /**
@@ -211,7 +212,9 @@ export function SwipeToReveal({
         rootRef.current?.dispatchEvent(ask);
         if (ask.defaultPrevented) { setOffset(0); return; }
       }
-      setOffset((cur) => (releaseOpen(cur, s.v) ? -SWIPE_ACTION_WIDTH : 0));
+      const next = releaseOpen(dragOffset(s.base, s.lastX - s.x), s.v) ? -SWIPE_ACTION_WIDTH : 0;
+      if ((next === 0) !== (s.base === 0)) feedback("swipe");
+      setOffset(next);
     } else if (s.mode === "pending" && offset !== 0) {
       // A plain tap on an open card closes it instead of activating content.
       suppressClickUntil.current = performance.now() + 400;

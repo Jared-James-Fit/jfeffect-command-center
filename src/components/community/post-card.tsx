@@ -1,4 +1,5 @@
 import { ActiveDiagramSlide } from "@/components/community/lesson-diagram-motion";
+import { useSwipeSnapSound } from "@/hooks/use-swipe-snap-sound";
 import { crewWorkoutSoundtrack, useCarouselMusic, type CrewSoundtrack, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { LiveDot } from "@/components/live-indicator";
@@ -1826,6 +1827,7 @@ function PostCarousel({
   const off = leads.length;
   const hasTrail = !!trail || !!pageTrail;
   const count = slides.length + off + (hasTrail ? 1 : 0);
+  useSwipeSnapSound(track, "x", (el) => el.clientWidth ? Math.max(0, Math.min(count - 1, Math.round(el.scrollLeft / el.clientWidth))) : -1);
   const feedHeld = useFeedHeld();
   const sound = useFeedSound();
   const selected = slides[index - off];

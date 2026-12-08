@@ -260,6 +260,7 @@ export function SwipeBack({
         window.setTimeout(() => lift(false), 230);
         return;
       }
+      feedback("swipe");
       leaving = true;
       // glide a little further and fade (no empty screen), then go back
       const el = target.current;
