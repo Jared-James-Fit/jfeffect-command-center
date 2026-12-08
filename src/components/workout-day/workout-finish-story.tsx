@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { OverlayLayerContext } from "@/lib/overlay-layer";
 import {
   ArrowLeft,
   ArrowRight,
@@ -125,7 +126,7 @@ function QuickView({
               <X size={19} />
             </Dialog.Close>
           </div>
-          {children}
+          <OverlayLayerContext.Provider value={110}>{children}</OverlayLayerContext.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -287,6 +288,7 @@ export function WorkoutFinishStory({
   const [held, setHeld] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
   const [weekCheckinId, setWeekCheckinId] = useState<string | null>(null);
+  const [rankingsAudience, setRankingsAudience] = useState(audience);
   const [sheet, setSheet] = useState<"league" | "rankings" | "opportunities" | "strength" | "settings" | RecapOpportunity["key"] | null>(null);
   const [confirmed, setConfirmed] = useState<RecapOpportunity["key"][]>([]);
   const wasShared = useRef(shared ?? 0);
@@ -324,11 +326,11 @@ export function WorkoutFinishStory({
   // the order, so late records can't move the chapter under the athlete.
   const go = useCallback(
     (offset: number) => {
-      if (closing.current || loadingOpening) return;
+      if (closing.current || loadingOpening || sheet) return;
       setSequence((current) => current ?? { ...snapshot, slides });
       setIndex((current) => Math.max(0, Math.min(current + offset, slides.length - 1)));
     },
-    [snapshot, slides, loadingOpening],
+    [snapshot, slides, loadingOpening, sheet],
   );
   const restart = () => {
     if (soundsOn && !prefs.muted) wakeAppAudio();
@@ -414,7 +416,8 @@ export function WorkoutFinishStory({
   }, [shared]);
   const openRankings = () => {
     recordWorkoutRecap("rankings_open");
-    setSheet("rankings");
+    setRankingsAudience(audience);
+    setSheet(offline ? "league" : "rankings");
   };
   const openOpportunity = (opportunity: RecapOpportunity) => {
     if (opportunity.key === "crew") {
@@ -510,7 +513,7 @@ export function WorkoutFinishStory({
   let stageAction: ReactNode;
   switch (slide.id) {
     case "opening":
-      if (slide.competition && league) stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("league")}>View League <ChevronRight size={15} /></button>;
+      if (slide.competition && league) stageAction = <button type="button" className={secondaryButton} onClick={openRankings}>{offline ? "Workout points" : "View League"} <ChevronRight size={15} /></button>;
       break;
     case "standing":
     case "rival":
@@ -527,7 +530,7 @@ export function WorkoutFinishStory({
       break;
     case "league":
     case "habits":
-      if (league) stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("league")}>View League <ChevronRight size={15} /></button>;
+      if (league) stageAction = <button type="button" className={secondaryButton} onClick={openRankings}>{offline ? "Workout points" : "View League"} <ChevronRight size={15} /></button>;
       break;
     case "finish":
       if (ownCheckinId && !opportunities.some((item) => item.key === "coach-checkin")) {
@@ -535,7 +538,7 @@ export function WorkoutFinishStory({
           setWeekCheckinId(ownCheckinId);
           setSheet("coach-checkin");
         }}>Your Week <ChevronRight size={15} /></button>;
-      } else if (league) stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("league")}>View League <ChevronRight size={15} /></button>;
+      } else if (league) stageAction = <button type="button" className={secondaryButton} onClick={openRankings}>{offline ? "Workout points" : "View League"} <ChevronRight size={15} /></button>;
       break;
     case "plan":
       if (onAskCleo) stageAction = <button type="button" className={secondaryButton} onClick={onAskCleo}>Ask Cleo</button>;
@@ -579,6 +582,7 @@ export function WorkoutFinishStory({
             }
           }}
         >
+          <OverlayLayerContext.Provider value={96}>
           <Dialog.Title className="sr-only">Workout recap</Dialog.Title>
           <header className="mx-auto w-full max-w-xl touch-none px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6">
             <div className="flex gap-1.5" aria-label={`Slide ${index + 1} of ${slides.length}`}>
@@ -730,8 +734,13 @@ export function WorkoutFinishStory({
             </div>
           </footer>
 
-          {sheet === "league" && (
-            <QuickView title="Performance League" onClose={() => setSheet(null)}>
+          {(sheet === "league" || sheet === "rankings") && (
+            <QuickView title={sheet === "rankings" ? "Rankings" : "Workout points"} onClose={() => setSheet(null)}>
+              <details className="mb-3 rounded-xl border border-white/10 bg-white/[0.04] px-3" open={sheet === "league" ? true : undefined}>
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold">
+                  <span>Workout points{points && points.league.total > 0 ? ` · +${formatLeaguePoints(points.league.total)} pts` : ""}</span>
+                  <ChevronRight size={16} aria-hidden />
+                </summary>
               {(activityData?.current ? [
                 ["This workout", "workout"], ["Other points today", "other_today"],
                 ...(activityData.previousKnown ? [["Since the previous workout", "since_previous"] as const] : []),
@@ -749,14 +758,12 @@ export function WorkoutFinishStory({
               )}
               {activityData?.current && <p className="border-b border-white/10 py-3 text-sm font-semibold">Total today · +{formatLeaguePoints([...pointWindow(activityData, "workout"), ...pointWindow(activityData, "other_today")].reduce((sum, entry) => sum + entry.points, 0))} pts</p>}
               {myRow && <p className="py-3 text-sm font-semibold">This month · {formatLeaguePoints(myRow.total_points)} pts</p>}
-              {league && !offline && <button type="button" className={secondaryButton} onClick={openRankings}>Current Rankings</button>}
-            </QuickView>
-          )}
-          {sheet === "rankings" && (
-            <QuickView title="Rankings" onClose={() => setSheet(null)}>
-              <Suspense fallback={<p role="status">Loading Rankings…</p>}>
-                <FullRankings audience={audience} clientId={clientId ?? null} />
-              </Suspense>
+              </details>
+              {sheet === "rankings" && (
+                <Suspense fallback={<p role="status" className="py-8 text-center text-sm">Loading rankings…</p>}>
+                  <FullRankings audience={rankingsAudience} clientId={clientId ?? null} onShowCommunity={() => setRankingsAudience("community")} />
+                </Suspense>
+              )}
             </QuickView>
           )}
           {sheet === "strength" && selected.strength && (
@@ -831,6 +838,7 @@ export function WorkoutFinishStory({
               </label>
             </QuickView>
           )}
+          </OverlayLayerContext.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
