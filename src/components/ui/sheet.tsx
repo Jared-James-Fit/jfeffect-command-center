@@ -9,6 +9,7 @@ import { OverlayHeader, withOverlayNavigation, type OverlayHeaderProps } from "@
 import { useSwipeDownToClose } from "@/hooks/use-swipe-down-to-close";
 import { focusOverlayOnOpen, keepOpenForToasts } from "@/lib/overlay-focus";
 import { cn } from "@/lib/utils";
+import { OverlayLayerContext, useOverlayLayer } from "@/lib/overlay-layer";
 
 const Sheet = SheetPrimitive.Root;
 
@@ -76,7 +77,8 @@ interface SheetContentProps
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, overlayClassName, children, hideCloseButton, safeTopClose, swipeToClose, onOpenAutoFocus, onPointerDownOutside, ...props }, ref) => {
+>(({ side = "right", className, overlayClassName, children, hideCloseButton, safeTopClose, swipeToClose, onOpenAutoFocus, onPointerDownOutside, style, ...props }, ref) => {
+  const layer = useOverlayLayer();
   // swipe down to close: the sheet's own element, closed through Radix (a Close it holds) so onOpenChange runs as for ✕
   const [node, setNode] = React.useState<HTMLDivElement | null>(null);
   const dragClose = React.useRef<HTMLButtonElement | null>(null);
@@ -95,18 +97,21 @@ const SheetContent = React.forwardRef<
     : "env(safe-area-inset-top)";
   return (
     <SheetPortal>
-      <SheetOverlay className={overlayClassName} />
+      <SheetOverlay className={overlayClassName} style={layer === undefined ? undefined : { zIndex: layer - 1 }} />
       <SheetPrimitive.Content
         ref={setRefs}
-        className={cn(sheetVariants({ side }), className)}
+        className={cn(sheetVariants({ side }), layer !== undefined && "dark", className)}
+        style={layer === undefined ? style : { ...style, zIndex: layer }}
         onOpenAutoFocus={(e) => focusOverlayOnOpen(e, onOpenAutoFocus)}
         onPointerDownOutside={(e) => keepOpenForToasts(e, onPointerDownOutside)}
         {...props}
       >
+        <OverlayLayerContext.Provider value={layer}>
         {withOverlayNavigation(children, SheetHeader, !hideCloseButton && (
           <SheetClose asChild><HeaderAction action="close" /></SheetClose>
         ), navigationInset)}
         {swipes && <SheetPrimitive.Close ref={dragClose} hidden tabIndex={-1} aria-hidden />}
+        </OverlayLayerContext.Provider>
       </SheetPrimitive.Content>
     </SheetPortal>
   );
