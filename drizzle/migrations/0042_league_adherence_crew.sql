@@ -158,13 +158,13 @@ WITH bounds AS (
   AND _now>=public.local_to_instant((s.week_start+7)::timestamp,public.league_tz())-interval '1 microsecond'
  GROUP BY s.week_start,s.client_id,s.target_id,s.expected
 ), cardio AS (
- SELECT c.client_id,public.local_to_instant((c.week_start+7)::timestamp,public.league_tz())-interval '1 microsecond' at,
+ SELECT c.client_id,public.local_to_instant((c.week_start+7)::timestamp,public.league_tz())-interval '1 microsecond' AS awarded_at,
   'cardio_adherence'::text kind,15 points,c.week_start::text source_key
  FROM cardio_counts c GROUP BY c.client_id,c.week_start
  HAVING sum(c.expected)>0 AND sum(c.done)*10>=sum(c.expected)*9
 )
 SELECT c.client_id,c.at,c.kind,c.points,c.source_key FROM crew c
-UNION ALL SELECT c.client_id,c.at,c.kind,c.points,c.source_key FROM cardio c
+UNION ALL SELECT c.client_id,c.awarded_at,c.kind,c.points,c.source_key FROM cardio c
 $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION public.league_adherence_live_steps(date,timestamptz,uuid) FROM PUBLIC,anon,authenticated;
