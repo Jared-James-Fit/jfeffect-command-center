@@ -194,7 +194,10 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
     const memberScope = coachingType === "all" && (service !== "all" || extraIds?.size)
       ? await readAdditionalMemberRows(context, db, viewOnly, data, new Set(existing.keys()), service !== "all", extraIds)
       : { rows: [], clients: [] };
-    const rows = [...existing.values(), ...memberScope.rows];
+    const originalRows = [...existing.values(), ...memberScope.rows];
+    const { fillStaffAvatars } = await import("@/lib/staff-avatar-fallback.server");
+    const identities = await fillStaffAvatars(db, originalRows.map(r => ({ client_id: r.id, avatar_url: r.profile_picture_url })));
+    const rows = originalRows.map((r, i) => ({ ...r, profile_picture_url: identities[i]?.avatar_url ?? r.profile_picture_url }));
     const classified = await loadServiceOrganizations(db, rows.map((r) => r.id), [...existing.values()], memberScope.clients);
     const needle = data.search.trim().toLowerCase();
     const mainIds = new Set(main.map((r) => r.id));
