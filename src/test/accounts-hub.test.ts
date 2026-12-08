@@ -108,7 +108,7 @@ describe("Clients page: every account in one place", () => {
     expect(page).toContain('const kind: AccountKind = isAdmin ? search.kind ?? "clients" : "clients";');
     expect(page).toContain("<AccountsSwitcher");
     expect(page).toContain("<MembersDirectory onQuickView={openPeek}");
-    expect(page).toContain("<StaffPage embedded openAddPerson={teamAddOpen} onAddPersonHandled={clearTeamAdd} />");
+    expect(page).toContain("<StaffPage embedded hideDirectoryAdd />");
   });
 
   it("switching tabs doesn't refetch the client list", () => {
@@ -124,10 +124,10 @@ describe("Clients page: every account in one place", () => {
     const team = read("src/components/account/team-directory.tsx");
     const staff = read("src/route-pages/_authenticated/admin/staff.tsx");
     expect(controls).toContain('variant="outline" size="sm" className="h-10 w-32');
-    expect(page).toContain('isAdmin && !viewOnly && kind === "team"');
-    expect(page).toContain('setTeamAddOpen(true)');
-    expect(staff).toContain('setAdding(preferredAddKind)');
-    expect(staff).toContain('showAdd={!onAddPersonHandled}');
+    expect(page).toContain('canAddAnyPerson = isAdmin && !viewOnly && !coachPov');
+    expect(page).toContain('<AddPersonDialog initialTab={kind}');
+    expect(page).toContain('aria-label="Add person"');
+    expect(staff).toContain('showAdd={!hideDirectoryAdd && !onAddPersonHandled}');
     expect(team).toContain('canManage && showAdd');
     expect(members).toContain('<AccountAddButton asChild>');
     expect(members).toContain('to="/admin/members/new"');
