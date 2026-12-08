@@ -132,7 +132,10 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const { prefs } = useChatPrefs(!!viewerId, { live: true });
   const setPrefs = useSetChatPrefs();
   const hasLinkedInboxes = useLinkedMessageInboxes(user?.id, canEdit);
-  const canOpenLinkedWork = hasLinkedInboxes && (viewerId ?? user?.id) === OWNER_PERSONAL_LOGIN;
+  const canReadLinkedDirect = hasLinkedInboxes && !viewOnly && viewerId === user?.id;
+  const canOpenLinkedWork = canReadLinkedDirect && ((viewerId ?? user?.id) === OWNER_PERSONAL_LOGIN ||
+    accountRole === "client" || accountRole === "member");
+  const ownerWork = canOpenLinkedWork && user?.id === OWNER_PERSONAL_LOGIN;
   const [coachingOpen, setCoachingOpen] = useState(false);
   const [inbox, setInbox] = usePortalTabPosition<MessageInbox>("messages.inbox", () => "Personal");
   const [menu, setMenu] = useState<ChatMenuTarget | null>(null);
@@ -167,15 +170,15 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const changeDirect = useServerFn(changeLinkedDirect);
   const linkedDirectQ = useQuery({
     queryKey: ["messages-linked-direct", user?.id],
-    enabled: canOpenLinkedWork,
+    enabled: canReadLinkedDirect,
     queryFn: () => readLinkedDirect(),
     refetchInterval: 15_000,
   });
   const directs = useMemo(() => {
     const own = !isImpersonating && Array.isArray(directsQ.data) ? directsQ.data : [];
-    const linked = canOpenLinkedWork && !linkedDirectQ.isError ? linkedDirectQ.data ?? [] : [];
+    const linked = canReadLinkedDirect && !linkedDirectQ.isError ? linkedDirectQ.data ?? [] : [];
     return [...own, ...linked.filter((candidate) => !own.some((thread) => thread.group_id === candidate.group_id))];
-  }, [isImpersonating, directsQ.data, canOpenLinkedWork, linkedDirectQ.data, linkedDirectQ.isError]);
+  }, [isImpersonating, directsQ.data, canReadLinkedDirect, linkedDirectQ.data, linkedDirectQ.isError]);
   const requests = directs.filter((t) => t.incoming);
   const directChats = directs.filter((t) => !t.incoming);
   const me = viewerId ?? user?.id ?? null;
@@ -661,7 +664,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             />
           )}
           {showPinned && !selectMode && pinRows}
-          {canOpenLinkedWork && inbox === "Work" && !selectMode && !filtering && (
+          {ownerWork && inbox === "Work" && !selectMode && !filtering && (
             <section aria-label="Coaching workspace" className="mx-3 my-2 overflow-hidden rounded-lg border border-border">
               <button type="button" aria-expanded={coachingOpen}
                 className="flex min-h-9 w-full items-center justify-between px-3 text-left text-sm font-semibold focus-visible:outline focus-visible:outline-primary"
