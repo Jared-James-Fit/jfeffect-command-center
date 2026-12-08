@@ -78,15 +78,21 @@ describe("the landing page sells the free app first and online coaching as its o
   });
 
   it("keeps the app on screen all the way down: a screen in every part of the page", () => {
-    for (const shot of ["shotHome", "shotFocus", "shotWeek", "shotLog", "shotInsights", "shotFood", "shotBuild", "shotImport", "shotChat", "shotPlan"]) {
+    for (const shot of ["shotHome", "shotFocus", "shotWeek", "shotLog", "shotInsights", "shotBuild", "shotChat", "shotPlan"]) {
       expect(page, shot).toMatch(new RegExp(`src(=\\{|: )${shot}\\b`));
     }
     // no screen twice on the page
-    for (const shot of ["shotHome", "shotFocus", "shotWeek", "shotLog", "shotInsights", "shotFood"]) {
+    for (const shot of ["shotHome", "shotFocus", "shotWeek", "shotLog", "shotInsights"]) {
       const imported = page.match(new RegExp(`import ${shot} from`, "g"))?.length ?? 0;
       expect(imported, shot).toBe(1);
     }
     expect(page.match(/src=\{shotLog\}|src: shotLog/g)?.length).toBe(1);
+    expect(page).toContain('preview: "nutrition"');
+    expect(page).toContain('preview: "league"');
+    expect(page).toContain("<MacroTargetsChart");
+    expect(page).toContain("Example data");
+    expect(page).not.toContain("app-food.webp");
+    expect(read("src/components/sales/coaching-hero.tsx")).toContain("aspect-[390/555]");
   });
 
   it("never sells the whole thing as free, and never prices coaching in a table", () => {
