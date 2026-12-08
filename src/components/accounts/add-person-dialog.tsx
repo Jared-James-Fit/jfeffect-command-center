@@ -9,6 +9,7 @@ import { MemberCreationForm } from "@/components/members/member-creation-form";
 import { HandlingInviteSheet } from "@/components/competition/prep/handling-sheets";
 import { listCoachingPackages } from "@/lib/coaching-packages/packages.functions";
 import { STAFF_ROLE_INFO } from "@/lib/staff-roles";
+import { packageResponsibilities } from "@/lib/entitlements/entitlements";
 import { usePersonDraft } from "./person-draft";
 import type { AccountKind } from "./accounts-switcher";
 import type { AccountType } from "@/lib/membership";
@@ -46,6 +47,7 @@ export function AddPersonDialog({ initialTab, onClose }: { initialTab: AccountKi
   const free = active.find(p => p.kind === "free");
   const [offer, setOffer] = useState(initialTab === "members" ? "free" : initialTab === "team" ? "coach" : "custom");
   const draft = usePersonDraft();
+  const [memberBusy, setMemberBusy] = useState(false);
   const pkg = active.find(p => offer === "package:" + p.id);
   const team = offer === "coach" || offer === "finance";
   const membership = offer === "free" || offer === "app_member" || offer === "program_only" || pkg?.kind === "membership" || pkg?.kind === "one_time";
@@ -57,16 +59,16 @@ export function AddPersonDialog({ initialTab, onClose }: { initialTab: AccountKi
       void qc.invalidateQueries({ queryKey });
     }
   };
-  const closeOnChange = (open: boolean) => { if (!open) onClose(); };
+  const closeOnChange = (open: boolean) => { if (!open && !memberBusy) onClose(); };
   const header = (busy: boolean) => <div className="space-y-2">
     <Label htmlFor="add-person-offer">Account type / offer</Label>
     <select id="add-person-offer" value={offer} onChange={e => setOffer(e.target.value)} disabled={busy}
       className="block h-11 w-full rounded-lg border border-input bg-background px-3 text-sm">
       <optgroup label="Coaching">
-        {customOffers.map(([value,label]) => <option key={value} value={value}>{label}</option>)}
         {nutrition ? <option value={"package:" + nutrition.id}>Nutrition only</option> : <option value="nutrition-unavailable" disabled>Nutrition only — {catalogue.isPending ? "loading" : "unavailable"}</option>}
         {subscriptions.filter(p => !isNutrition(p)).map(p => <option key={p.id} value={"package:" + p.id}>{p.name}</option>)}
         <option value="handling">Competition handling</option>
+        {customOffers.map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </optgroup>
       <optgroup label="Membership">
         <option value="free">Free membership</option>
@@ -86,20 +88,20 @@ export function AddPersonDialog({ initialTab, onClose }: { initialTab: AccountKi
     {catalogue.isError && <p className="text-xs text-muted-foreground">Offers unavailable. <button type="button" className="underline" onClick={() => void catalogue.refetch()}>Retry</button>. Existing account types are still available.</p>}
     {team ? <AccessSummary includes={STAFF_ROLE_INFO[offer === "coach" ? "coach" : "finance"].can} excludes={STAFF_ROLE_INFO[offer === "coach" ? "coach" : "finance"].cannot} />
       : offer === "handling" ? <AccessSummary includes={["Meet-specific game plan and handling setup", "Competition-related communication"]} note="Uses the existing handling workflow, not a full coaching subscription." />
-      : !membership ? <AccessSummary includes={pkg?.features ?? []} note={pkg ? "Listed package inclusions. Assigning the package does not charge the client; billing is separate." : "Custom coaching: the coach configures services and access from the client's profile. No fixed package or charge is assigned."} />
+      : !membership ? <AccessSummary includes={pkg ? (pkg.features.length ? pkg.features : packageResponsibilities(pkg.slug, pkg.included_calls)) : ["Coaching account and direct coach support", "Services configured in account management"]} note={pkg ? "Listed package inclusions. Assigning the package does not charge the client; billing is separate." : "Custom coaching: the coach configures services and access from the client's profile. No fixed package or charge is assigned."} />
       : null}
   </div>;
 
-  if (team) return <AddTeamAccountDialog kind={offer === "coach" ? "coach" : "staff"} open onOpenChange={closeOnChange} onCreated={refresh} personHeader={header} personDraft={draft} />;
+  if (team) return <AddTeamAccountDialog key={offer} kind={offer === "coach" ? "coach" : "staff"} open onOpenChange={closeOnChange} onCreated={refresh} personHeader={header} personDraft={draft} />;
   if (offer === "handling") return <HandlingInviteSheet open onClose={onClose} onCreated={refresh} personHeader={header}
-    defaults={{ first: draft.firstName, last: draft.lastName, email: draft.email, phone: draft.phone }} />;
+    personDraft={draft} />;
   if (membership) {
     const futureOffer = pkg?.kind === "membership" || pkg?.kind === "one_time" ? pkg : undefined;
     const listed = futureOffer ?? (offer === "free" ? free : undefined);
     return <Dialog open onOpenChange={closeOnChange}>
       <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
         <DialogHeader><DialogTitle>Add person</DialogTitle></DialogHeader>
-        <MemberCreationForm key={accountType} personHeader={header} personDraft={draft} selectedAccountType={accountType}
+        <MemberCreationForm key={offer} personHeader={header} personDraft={draft} selectedAccountType={accountType} onBusyChange={setMemberBusy}
           onCancel={onClose} onCreated={() => { refresh(); onClose(); }}
           offerNote={futureOffer ? <p className="text-xs text-muted-foreground">{futureOffer.kind === "membership" ? "Creates a free membership. Paid access starts only after upgrade in Manage plan." : "Creates a free membership. Book or sell the one-time service separately; it is not assigned or charged here."}</p> : undefined}
           accessNote={listed ? <div className="space-y-1 text-xs"><p className="font-medium">{futureOffer ? "Selected offer (not granted at creation)" : "Free membership — listed inclusions"}</p><ul className="list-disc space-y-1 pl-4">{listed.features.map((f,i) => <li key={i}>{f}</li>)}</ul></div> : undefined}
@@ -107,6 +109,6 @@ export function AddPersonDialog({ initialTab, onClose }: { initialTab: AccountKi
       </DialogContent>
     </Dialog>;
   }
-  return <AddClientDialog open onOpenChange={closeOnChange} onCreated={refresh} personDraft={draft} personHeader={header}
+  return <AddClientDialog key={offer} open onOpenChange={closeOnChange} onCreated={refresh} personDraft={draft} personHeader={header}
     offerPackageId={packageId} offerCoachingType={coachingType} />;
 }
