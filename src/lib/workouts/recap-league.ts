@@ -12,7 +12,7 @@ export type LeagueBefore = {
   rows?: WeekBaseline[];
 };
 
-export type RecapPointSource = "workout_completed" | "workout_fully_logged" | "record" | "bodyweight" | "water_logged" | "weekly_checkin" | "community_post";
+export type RecapPointSource = "workout_completed" | "workout_fully_logged" | "record" | "bodyweight" | "water_logged" | "weekly_checkin" | "community_post" | "cardio_adherence" | "crew_like" | "crew_comment";
 export const RECAP_POINT_LABELS: Record<RecapPointSource, string> = {
   workout_completed: "Workout",
   workout_fully_logged: "Full logging",
@@ -20,7 +20,10 @@ export const RECAP_POINT_LABELS: Record<RecapPointSource, string> = {
   bodyweight: "Bodyweight",
   water_logged: "Water log",
   weekly_checkin: "Weekly check-in",
-  community_post: "Crew",
+  community_post: "Crew posts",
+  cardio_adherence: "Cardio adherence",
+  crew_like: "Crew reactions",
+  crew_comment: "Crew comments",
 };
 type Periods = { workout: number | null; other_today: number | null; since_previous: number | null; this_week: number | null };
 export type RecapLeagueActivity = {

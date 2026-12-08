@@ -15,10 +15,21 @@ export const LEAGUE_RULES = [
   { key: "community", label: "Post a workout to the Community", points: 15, note: "1 a day, 2 a week" },
 ] as const;
 
-export function leagueRulesFor(month: string | null | undefined, starts: string | null | undefined) {
-  return starts && month && month >= starts ? LEAGUE_RULES : LEAGUE_RULES
+export const LEAGUE_ADHERENCE_RULES = [
+  { key: "cardio", label: "90%+ of prescribed cardio", points: 15, note: "once per scoring week" },
+  { key: "crew_like", label: "React to a Crew member's post", points: 1, note: "3 per day, 15 per week" },
+  { key: "crew_comment", label: "Support a Crew member with a comment", points: 3, note: "1 per day, 5 per week" },
+] as const;
+
+export function hasLeagueAdherenceRules(month?: string | null, starts?: string | null) {
+  return !!(month && starts && month >= starts);
+}
+
+export function leagueRulesFor(month: string | null | undefined, starts: string | null | undefined, adherenceStarts?: string | null) {
+  const base = starts && month && month >= starts ? LEAGUE_RULES : LEAGUE_RULES
     .filter(({ key }) => key !== "water" && key !== "checkin")
     .map((rule) => rule.key === "bodyweight" ? { ...rule, points: 5 } : rule);
+  return hasLeagueAdherenceRules(month, adherenceStarts) ? [...base, ...LEAGUE_ADHERENCE_RULES] : base;
 }
 
 /** Community posting points (DB: league_month_scores community CTE + community_post_xp_sync). */

@@ -7,7 +7,7 @@
 import { LEAGUE_RECORD_CAP, LEAGUE_RECORDS_START, formatLeaguePoints } from "@/lib/league-points";
 import { leagueToday, type LeagueRow } from "@/lib/league-boost";
 
-export type PointSourceKey = "workouts" | "logging" | "bodyweight" | "water" | "checkin" | "records" | "community" | "boost";
+export type PointSourceKey = "workouts" | "logging" | "bodyweight" | "water" | "checkin" | "cardio" | "records" | "community" | "boost";
 
 /**
  * Fixed order = fixed color (categorical slots 1–6, validated light + dark).
@@ -19,13 +19,14 @@ export const POINT_SOURCES: { key: PointSourceKey; label: string; color: string 
   { key: "bodyweight", label: "Bodyweight", color: "bg-[#1baf7a] dark:bg-[#199e70]" },
   { key: "water", label: "Water log", color: "bg-[#389db8] dark:bg-[#36a7ba]" },
   { key: "checkin", label: "Weekly check-in", color: "bg-[#8260cc] dark:bg-[#997be6]" },
+  { key: "cardio", label: "Cardio adherence", color: "bg-[#0d9488] dark:bg-[#2dd4bf]" },
   { key: "records", label: "Records", color: "bg-[#eda100] dark:bg-[#c98500]" },
   { key: "community", label: "Community", color: "bg-[#e87ba4] dark:bg-[#d55181]" },
   { key: "boost", label: "Boost", color: "bg-[#008300] dark:bg-[#008300]" },
 ];
 
 type Row = Pick<LeagueRow, "workout_points" | "logging_points" | "bodyweight_points" | "improvement_points" | "match_points"> &
-  Partial<Pick<LeagueRow, "community_points" | "water_points" | "checkin_points">>;
+  Partial<Pick<LeagueRow, "community_points" | "water_points" | "checkin_points" | "cardio_points">>;
 
 export function pointsBySource(r: Row): Record<PointSourceKey, number> {
   const n = (v: unknown) => Math.max(0, Number(v ?? 0) || 0);
@@ -35,6 +36,7 @@ export function pointsBySource(r: Row): Record<PointSourceKey, number> {
     bodyweight: n(r.bodyweight_points),
     water: n(r.water_points),
     checkin: n(r.checkin_points),
+    cardio: n(r.cardio_points),
     records: n(r.improvement_points),
     community: n(r.community_points),
     boost: n(r.match_points),
@@ -90,7 +92,7 @@ export function coachFocus(me: MeRow, now = new Date(), max = 2): CoachTip[] {
     tips.push({
       key: "boost",
       title: `Finish ${s(me.needed_workouts, "more workout")} to unlock the boost`,
-      detail: `Hitting 90% of your plan unlocks the Workout Points Match: ${pts(gain)} pts in one shot.`,
+      detail: `Hitting 90% of your plan unlocks the workout match: ${pts(gain)} projected pts.`,
       upTo: gain,
       score: gain * 2,
     });

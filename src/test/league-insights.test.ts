@@ -15,7 +15,7 @@ const nicole = { ...base, total_points: 155, workout_points: 50, logging_points:
 describe("pointsBySource", () => {
   it("maps the league columns and ignores junk", () => {
     expect(pointsBySource({ ...jared, community_points: undefined })).toEqual({
-      workouts: 60, logging: 20, bodyweight: 20, water: 0, checkin: 0, records: 25, community: 0, boost: 0,
+      workouts: 60, logging: 20, bodyweight: 20, water: 0, checkin: 0, cardio: 0, records: 25, community: 0, boost: 0,
     });
     expect(pointsBySource({ workout_points: -5, logging_points: "x" as any, bodyweight_points: 0, improvement_points: 0, match_points: 0 }).workouts).toBe(0);
   });

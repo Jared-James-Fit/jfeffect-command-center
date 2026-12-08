@@ -1,6 +1,6 @@
 import { TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatLeaguePoints, LEAGUE_RECORDS_START } from "@/lib/league-points";
+import { formatLeaguePoints, hasLeagueAdherenceRules, LEAGUE_RECORDS_START } from "@/lib/league-points";
 import {
   BOOST_ONE_LINER,
   adherenceTarget,
@@ -41,6 +41,12 @@ export function BoostHero({ me, rows }: { me: LeagueRow; rows: LeagueRow[] }) {
       <div className={cn("mt-0.5 text-base font-semibold leading-tight", state.tone === "win" && "text-emerald-600 dark:text-emerald-400")}>{state.headline}</div>
       {state.sub && <div className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{state.sub}</div>}
       {showProgress && <AdherenceProgress done={done} eligible={eligible} />}
+      {showProgress && hasLeagueAdherenceRules(me.month_start, me.adherence_starts) && me.eligible_fully_logged != null && (
+        <div className="mt-3">
+          <div className="flex justify-between gap-2 text-[12px] text-muted-foreground"><span>Fully logged</span><span className="tabular-nums">{me.eligible_fully_logged} / {eligible}</span></div>
+          <AdherenceProgress done={me.eligible_fully_logged} eligible={eligible} />
+        </div>
+      )}
 
       {state.tone !== "neutral" && (unlock > 0 || movesTo != null) && (
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -102,12 +108,14 @@ export function MonthBreakdown({ me }: { me: LeagueRow }) {
     ["Bodyweight logs", me.bodyweight_points],
     ...(me.water_points ? [["Water logs", me.water_points] as [string, number]] : []),
     ...(me.checkin_points ? [["Weekly check-ins", me.checkin_points] as [string, number]] : []),
+    ...(me.cardio_points ? [["Cardio adherence", me.cardio_points] as [string, number]] : []),
     me.month_start < LEAGUE_RECORDS_START
       ? ["Beat your best", me.improvement_points]
       : [recordLabel(me), me.improvement_points],
     ...(me.month_start >= LEAGUE_RECORDS_START
-      ? [[`Community posts · ${me.community_posts ?? 0}`, me.community_points ?? 0] as [string, number]]
+      ? [[`Crew workout posts · ${me.community_posts ?? 0}`, Math.max(0, (me.community_points ?? 0) - (me.crew_engagement_points ?? 0))] as [string, number]]
       : []),
+    ...(me.crew_engagement_points ? [["Crew support", me.crew_engagement_points] as [string, number]] : []),
   ];
   return (
     <ul className="mt-2 space-y-1 text-xs">

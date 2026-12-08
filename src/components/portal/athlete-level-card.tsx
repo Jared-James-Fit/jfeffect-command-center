@@ -10,7 +10,7 @@ import { AvatarPhoto } from "@/components/user-avatar";
 import { cn } from "@/lib/utils";
 import { useBadgeCatalog, useMyAchievements, usePublicAchievements, type AchievementMetrics } from "@/lib/athlete-achievements";
 import { AchievementCelebrations, MyAchievementsRow, PublicAchievements } from "@/components/portal/achievements-card";
-import { leagueRulesFor, LEAGUE_RECORDS_NOTE, formatLeaguePoints } from "@/lib/league-points";
+import { leagueRulesFor, hasLeagueAdherenceRules, LEAGUE_RECORDS_NOTE, formatLeaguePoints } from "@/lib/league-points";
 import { formatWeightLifted } from "@/lib/weight-lifted";
 import { useWeightUnit } from "@/lib/use-weight-unit";
 import { isFinalWeek, leagueToday } from "@/lib/league-boost";
@@ -189,7 +189,7 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
           )}
           {clientId && <MyAchievementsRow catalog={catalog} earned={earned} metrics={stats} variant="row" />}
           {clientId && <LeagueWeeklyCheckin enabled={!!me?.scoring_starts && monthStart >= me.scoring_starts} />}
-          <HowPointsWork month={monthStart} starts={me?.scoring_starts ?? rows[0]?.scoring_starts} />
+          <HowPointsWork month={monthStart} starts={me?.scoring_starts ?? rows[0]?.scoring_starts} adherenceStarts={me?.adherence_starts ?? rows[0]?.adherence_starts} />
         </section>
       </div>
 
@@ -276,17 +276,22 @@ function BoostProgressLine({ me }: { me: Row | null }) {
   const p = me?.qualified ? boostProgress(me) : null;
   if (!p) return null;
   const ready = me?.boost_status === "ready";
+  const expanded = hasLeagueAdherenceRules(me?.month_start, me?.adherence_starts);
+  const logged = me?.eligible_fully_logged;
   return (
     <div data-boost-line className="border-t border-border/60 px-3 py-2.5">
       <div className="flex items-baseline justify-between gap-2 text-[12px]">
         <span className="truncate font-medium">Final Week Boost</span>
         <span className={cn("shrink-0 tabular-nums", ready ? "font-medium text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
-          {ready ? "Unlocked" : `${p.done} / ${p.target} workouts`}
+          {ready ? (expanded ? "Workout match unlocked" : "Unlocked") : `${p.done} / ${p.target} workouts`}
         </span>
       </div>
       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-background">
         <div className={cn("h-full rounded-full", ready ? "bg-emerald-500" : "bg-foreground/70")} style={{ width: `${p.pct}%` }} />
       </div>
+      {expanded && logged != null && <div className="mt-2 flex items-baseline justify-between gap-2 text-[11px] text-muted-foreground">
+        <span>Full-logging match</span><span className="tabular-nums">{logged >= p.target ? "Unlocked" : `${logged} / ${p.target} fully logged`}</span>
+      </div>}
     </div>
   );
 }
@@ -319,7 +324,8 @@ function BoardRow({ row: r, finalWeek, move, onOpen }: { row: Row; finalWeek: bo
 }
 
 /** The rules, folded: open when you want them. */
-function HowPointsWork({ month, starts }: { month?: string; starts?: string | null }) {
+function HowPointsWork({ month, starts, adherenceStarts }: { month?: string; starts?: string | null; adherenceStarts?: string | null }) {
+  const expandedRules = hasLeagueAdherenceRules(month, adherenceStarts);
   return (
     <details className="group px-4 py-1">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-[14px] font-medium [&::-webkit-details-marker]:hidden">
@@ -327,7 +333,7 @@ function HowPointsWork({ month, starts }: { month?: string; starts?: string | nu
         <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" />
       </summary>
       <ul className="space-y-1.5 pb-1">
-        {leagueRulesFor(month, starts).map((rule) => (
+        {leagueRulesFor(month, starts, adherenceStarts).map((rule) => (
           <li key={rule.key} className="flex items-baseline justify-between gap-3 text-[13px]">
             <span>{rule.label}{"note" in rule && rule.note ? <span className="text-muted-foreground"> · {rule.note}</span> : null}</span>
             <span className="shrink-0 font-semibold tabular-nums">+{rule.points}</span>
@@ -339,7 +345,8 @@ function HowPointsWork({ month, starts }: { month?: string; starts?: string | nu
         <span className="font-semibold">Ties</span> · {TIEBREAK_NOTE}
       </div>
       <p className="mt-2 text-[12px] leading-snug text-muted-foreground">
-        Final Week Boost: finish 90%+ of your prescribed workouts and your workout points are matched to the month's highest.
+        {expandedRules ? "Final Week Boost: complete 90%+ of your prescribed workouts to match completion points. Fully log 90%+ to independently match full-logging points. Each matches its own legitimate league best." : "Final Week Boost: finish 90%+ of your prescribed workouts and your workout points are matched to the month's highest."}
+        {expandedRules && <span className="block mt-1.5">Cardio is scored weekly against your assigned plan; no prescribed cardio, no bonus. Crew points reward support on other members' recent public posts, not popularity.</span>}
       </p>
       <p className="mt-1.5 pb-3 text-[12px] leading-snug text-muted-foreground">
         {LEAGUE_RECORDS_NOTE} Resets on the 1st; log your bodyweight once to join.

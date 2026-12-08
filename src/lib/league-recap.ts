@@ -28,6 +28,8 @@ export type LeagueRecap = {
     water_points?: number;
     checkin_points?: number;
     community_points?: number;
+    cardio_points?: number;
+    crew_engagement_points?: number;
     improvement_points: number;
     match_points: number;
     workouts_completed: number;

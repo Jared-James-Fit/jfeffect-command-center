@@ -34,6 +34,10 @@ export function normalizeLeagueRow(r: any): PerformanceLeagueRow {
     checkin_points: n(r.checkin_points),
     ranked_population: nOrNull(r.ranked_population),
     scoring_starts: r.scoring_starts ?? null,
+    adherence_starts: r.adherence_starts ?? null,
+    cardio_points: n(r.cardio_points),
+    crew_engagement_points: n(r.crew_engagement_points),
+    eligible_fully_logged: nOrNull(r.eligible_fully_logged),
     community_posts: n(r.community_posts),
     workouts_completed: n(r.workouts_completed),
     fully_logged: n(r.fully_logged),
@@ -76,7 +80,9 @@ export function usePerformanceLeague(view: "current" | "previous" = "current", a
         _audience: audience,
         ...(viewerId ? { _as_user: viewerId } : {}),
       };
-      const first = await db.rpc("get_performance_league_v2", { ...args, _recap: recap });
+      const latest = await db.rpc("get_performance_league_v3", { ...args, _recap: recap });
+      const first = latest.error?.code === "PGRST202" || latest.error?.code === "42883"
+        ? await db.rpc("get_performance_league_v2", { ...args, _recap: recap }) : latest;
       const { data, error } = first.error?.code === "PGRST202" || first.error?.code === "42883"
         ? await db.rpc("get_performance_league", args)
         : first;
