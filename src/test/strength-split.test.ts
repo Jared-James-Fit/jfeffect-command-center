@@ -139,6 +139,9 @@ describe("GL points", () => {
     const meet = person("a:9", "Ida S", "female", 145, 88, 168, { meet: true, bw: 63, gl: 87.7 })[3];
     expect(glOf(meet)).toEqual({ value: 87.7, estimate: false });
     const gym = person("c:10", "Jo T", "male", 270, 180, 293, { bw: 93 })[3];
+    expect(glOf({ ...gym, estimated_total: true })).toBeNull();
+    expect(splitOf({ ...gym, estimated_total: true })?.estimated).toBe(true);
+    expect(splitOf({ ...gym, estimated_total: true })?.singles).toBe(false);
     expect(glOf(gym)?.estimate).toBe(true);
     expect(glOf(gym)?.value).toBeCloseTo(glPoints(743, 93, "M")!, 6);
     expect(glOf(person("c:11", "Kai U", null, 134, 84, 166, { bw: 84 })[3])).toBeNull();

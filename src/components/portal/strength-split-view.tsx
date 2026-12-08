@@ -6,7 +6,7 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTi
 import { UserAvatar } from "@/components/user-avatar";
 import { VerifiedBadge } from "@/components/verified-badge";
 import type { WeightUnit } from "@/lib/weight-lifted";
-import { formatLoad, formatMultiple, type Sex, type StrengthRow } from "@/lib/strength-board";
+import { formatLoad, formatMultiple, type Sex, type StrengthRow, type GymLiftDetail } from "@/lib/strength-board";
 import {
   LEAN_POINTS,
   SPLIT_LIFTS,
@@ -113,7 +113,7 @@ function SplitTable({ split, sex, unit }: { split: TotalSplit; sex: Sex | null; 
               </td>
               <td className="py-1.5 text-right">
                 {formatLoad(split.kg[l], unit)}
-                {split.reps[l] > 1 && <span className="text-muted-foreground"> ×{split.reps[l]}</span>}
+                {!split.estimated && split.reps[l] > 1 && <span className="text-muted-foreground"> ×{split.reps[l]}</span>}
               </td>
               <td className="py-1.5 text-right font-semibold">{pct(split.share[l])}</td>
               {t && (
@@ -167,7 +167,10 @@ export function LifterSplitSheet({ rows, personKey, sourceLabel, unit, onClose, 
   const row = total ?? anyRow;
   const split = total ? splitOf(total) : null;
   const sex = row?.sex ?? null;
-  const profile = split ? liftProfile(split, sex) : null;
+  const gym = row?.source === "training";
+  const referenceSex = gym ? null : sex;
+  const profile = split && !gym ? liftProfile(split, sex) : null;
+  const rawPRs = row && gym ? SPLIT_LIFTS.flatMap((l) => rows.find((r) => r.key === row.key && r.lift === l && r.all_rank != null)?.gym_details ?? []) : [];
   const open = !!personKey && !!row;
   useEffect(() => { if (open) feedback("reveal"); }, [open, personKey]);
 
@@ -186,7 +189,7 @@ export function LifterSplitSheet({ rows, personKey, sourceLabel, unit, onClose, 
                     {row.is_coach && <VerifiedBadge />}
                   </SheetTitle>
                   <SheetDescription className="text-[12px]">
-                    {sourceLabel}{total?.all_rank ? ` · #${total.all_rank} heaviest total` : ""}{row.is_alumni ? " · Alumni" : ""}
+                    {sourceLabel}{total?.all_rank ? ` · #${total.all_rank} ${gym ? "estimated" : "official"} total` : ""}{row.is_alumni ? " · Alumni" : ""}
                   </SheetDescription>
                 </div>
                 <SheetClose className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground active:bg-muted" aria-label="Close">
@@ -203,22 +206,24 @@ export function LifterSplitSheet({ rows, personKey, sourceLabel, unit, onClose, 
                 <>
                   <div className="flex items-end justify-between gap-3">
                     <div>
-                      <div className="text-[12px] text-muted-foreground">Total</div>
+                      <div className="text-[12px] text-muted-foreground">{gym ? "Estimated total" : "Official total"}</div>
                       <div className="text-[28px] font-semibold leading-none tabular-nums">{formatLoad(total.kg, unit)}</div>
                     </div>
                     <div className="flex flex-wrap justify-end gap-1.5 text-[12px] tabular-nums">
                       {formatMultiple(total.bw_multiple) && <span className="rounded-full bg-muted px-2 py-1 font-medium">{formatMultiple(total.bw_multiple)} BW</span>}
-                      <GlChip row={total} />
+                      {!gym && <GlChip row={total} />}
                       {total.source === "meet" && <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 font-medium"><Landmark className="h-3 w-3" /> Meet</span>}
                     </div>
                   </div>
 
                   {split ? (
-                    <Section title="Where the total comes from">
-                      <SplitBar split={split} sex={sex} size="full" className="my-1" />
-                      {sex && <div className="text-[11px] text-muted-foreground">Ticks: a typical {sexWord(sex)}'s split (raw meet results).</div>}
-                      <SplitTable split={split} sex={sex} unit={unit} />
-                      {!split.singles && (
+                    <Section title={gym ? "Estimated lift breakdown" : "Where the total comes from"}>
+                      <SplitBar split={split} sex={referenceSex} size="full" className="my-1" />
+                      {referenceSex && <div className="text-[11px] text-muted-foreground">Ticks: a typical {sexWord(referenceSex)}'s split (raw meet results).</div>}
+                      <SplitTable split={split} sex={referenceSex} unit={unit} />
+                      {gym && <p className="text-[12px] text-muted-foreground">Sum of best estimated 1RMs from separate sets of 1–10 reps. Not a competition total. BW uses the latest contributing set.</p>}
+                      {gym && <GymRecordDetails details={total.gym_details ?? []} unit={unit} estimates />}
+                      {!gym && !split.singles && (
                         <p className="text-[12px] text-muted-foreground">
                           Includes {repsNote(split)}: done for reps, so {repsNote(split).includes(",") ? "those lifts read" : "that lift reads"} light next to singles. A heavy single sharpens the split.
                         </p>
@@ -246,16 +251,16 @@ export function LifterSplitSheet({ rows, personKey, sourceLabel, unit, onClose, 
                       </div>
                     </Section>
                   )}
-                  {split && !sex && (
+                  {split && !gym && !sex && (
                     <p className="text-[12px] text-muted-foreground">
                       {row.is_me ? "Pick Men or Women in your profile to see your split next to a typical lifter's." : "No division on file, so there's no typical split to read it against."}
                     </p>
                   )}
 
                   {split && (
-                    <Section title="Ratios">
+                    <Section title={gym ? "Estimated ratios" : "Ratios"}>
                       <ul className="divide-y divide-border/60 rounded-xl border">
-                        {liftRatios(split, sex).map((r) => (
+                        {liftRatios(split, referenceSex).map((r) => (
                           <li key={r.key} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
                             <span>{r.label}</span>
                             <span className="tabular-nums">
@@ -268,10 +273,11 @@ export function LifterSplitSheet({ rows, personKey, sourceLabel, unit, onClose, 
                     </Section>
                   )}
 
-                  {split && <HallLines hall={hall} personKey={total.key} sex={sex} />}
+                  {split && !gym && <HallLines hall={hall} personKey={total.key} sex={sex} />}
                 </>
               )}
 
+              {gym && rawPRs.length > 0 && <Section title="Heaviest logged sets"><GymRecordDetails details={rawPRs} unit={unit} /></Section>}
               <div className="grid gap-2 pt-1">
                 {total && (
                   <button type="button" onClick={() => onCompare(row.key)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-foreground text-[14px] font-semibold text-background active:opacity-90" data-lifter-compare>
@@ -284,13 +290,29 @@ export function LifterSplitSheet({ rows, personKey, sourceLabel, unit, onClose, 
                   </button>
                 )}
               </div>
-              <HowItsRead />
+              {!gym && <HowItsRead />}
             </div>
           </>
         )}
       </SheetContent>
     </Sheet>
   );
+}
+
+function GymRecordDetails({ details, unit, estimates = false }: { details: GymLiftDetail[]; unit: WeightUnit; estimates?: boolean }) {
+  return <div className="divide-y divide-border/60 rounded-xl border">
+    {details.map((d) => (
+      <details key={d.lift} className="px-3 py-2">
+        <summary className="cursor-pointer text-[13px] font-medium">
+          {SPLIT_NAME[d.lift]} · {formatLoad(Number(d.load_kg), unit)} ×{d.reps}
+        </summary>
+        <div className="mt-1 space-y-1 text-[12px] text-muted-foreground">
+          <p>{d.exercise} · {d.day}</p>
+          <p>Source: completed workout log{estimates ? ` · Est. 1RM ${formatLoad(Number(d.estimated_kg), unit)}` : ""}</p>
+        </div>
+      </details>
+    ))}
+  </div>;
 }
 
 function GlChip({ row }: { row: StrengthRow }) {
@@ -522,7 +544,7 @@ function ComparisonBody({ cmp, unit }: { cmp: Comparison; unit: WeightUnit }) {
                 <span className="truncate font-medium">{s.name}{s.profile ? <span className="font-normal text-muted-foreground"> · {s.profile.title}</span> : null}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">{SPLIT_LIFTS.map((l) => pct(s.split!.share[l], 1)).join(" / ")}</span>
               </div>
-              <SplitBar split={s.split!} sex={s.sex} size="full" />
+              <SplitBar split={s.split!} sex={s.total.estimated_total ? null : s.sex} size="full" />
             </div>
           ))}
           <SplitLegend className="pt-1" />

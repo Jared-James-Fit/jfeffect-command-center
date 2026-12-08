@@ -144,7 +144,7 @@ describe("Rankings: the switch and the wiring", () => {
     expect(perf).toContain("_audience: audience");
     expect(week).toContain('queryKey: ["league-week-spotlight", viewerId, audience]');
     expect(week).toContain('queryKey: ["league-week-movement", viewerId, audience]');
-    expect(strength).toContain('queryKey: ["strength-board", "all", viewerId, audience]');
+    expect(strength).toContain('queryKey: ["strength-board", "gym", viewerId, audience]');
     expect(strength).toContain('queryKey: ["strength-board", "meets", viewerId, audience]');
     expect(strength).toContain('queryKey: ["strength-board", "roster", viewerId, audience]');
     expect(level).toContain("useLeagueWeekBaseline(audience)");

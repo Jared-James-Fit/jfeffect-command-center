@@ -15,6 +15,8 @@ export type Sex = "male" | "female";
 /** Absolute boards: everyone, or one sex. Pound for pound is always everyone. */
 export type Division = "all" | Sex;
 
+export type GymLiftDetail = { lift: "squat" | "bench" | "deadlift"; exercise: string; day: string; load_kg: number; reps: number; estimated_kg: number };
+
 export type StrengthRow = {
   /** Stable per-athlete key: the client, or the meet athlete when not linked to one. */
   key: string;
@@ -48,6 +50,9 @@ export type StrengthRow = {
    * from that day (singles). Null on single-lift rows, and from an older board.
    */
   parts?: TotalParts | null;
+  /** Gym total formed from estimated singles, never a meet result. */
+  estimated_total?: boolean;
+  gym_details?: GymLiftDetail[];
   /** A meet total's official GL points (the meet record's), on either board. */
   gl_points?: number | null;
   // Meet rows only.
@@ -124,6 +129,8 @@ export function normalizeRow(r: any): StrengthRow {
     is_alumni: !!r.is_alumni,
     source: r.source === "meet" ? "meet" : "training",
     parts: partsOf(r),
+    estimated_total: r.source === "training" && r.lift === "total" && Array.isArray(r.gym_details),
+    gym_details: Array.isArray(r.gym_details) ? r.gym_details : undefined,
     gl_points: num(r.gl_points),
   };
 }
