@@ -18,7 +18,8 @@ type Draft = Pick<CoachSnapshot,"location"|"specialties"|"services"|"introductio
 const empty: Draft = { location:"",specialties:[],services:[],introduction:"",credentials:"",accepting:false,published:false };
 export function CoachMark({ author, size = 14 }: { author: CommunityAuthor; size?: number }) {
   const [open,setOpen] = useState(false);
-  if (!author.is_coach) return <NameMarks person={author} userId={author.user_id} size={size} />;
+  const { isImpersonating } = useClientImpersonation();
+  if (!author.is_coach || isImpersonating) return <NameMarks person={author} userId={author.user_id} size={size} />;
   return <><button type="button" aria-label={`About coach ${author.name}`} onClick={e=>{e.stopPropagation();setOpen(true);}} className="inline-flex shrink-0 items-center gap-1 rounded-md text-inherit focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"><NameMarks person={author} userId={author.user_id} size={size} /><span className="text-[10px] font-medium opacity-75">Coach</span></button>{open && <CoachSnapshotSheet userId={author.user_id} open={open} onOpenChange={setOpen} />}</>;
 }
 export function CoachSnapshotEditRow({ userId, bio, specialties }: { userId:string;bio?:string|null;specialties?:string[] }) {
