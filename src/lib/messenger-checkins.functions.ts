@@ -616,7 +616,8 @@ async function buildContextSnapshot(
     completedDates.add(scheduledDate);
   }
 
-  let plannedWorkouts = (canonicalScheduled ?? []).length;
+  let plannedKeys = new Set<string>((canonicalScheduled ?? []).map((r: any) => `sw:${r.id}`));
+  let plannedWorkouts = plannedKeys.size;
   let scheduleSource: "canonical" | "legacy" | "committed-frequency" | "none" =
     plannedWorkouts > 0 ? "canonical" : "none";
 
@@ -630,8 +631,7 @@ async function buildContextSnapshot(
       .eq("client_visible", true);
     if (blocksError) throw new Error(blocksError.message);
     const blockIds = (blocks ?? []).map((r: any) => r.id);
-    {
-      if (blockIds.length) {
+    if (blockIds.length) {
         const { data: weeks, error: weeksError } = await sb
           .from("pl_weeks")
           .select("id")
@@ -649,11 +649,28 @@ async function buildContextSnapshot(
             .gte("scheduled_date", periodStart)
             .lte("scheduled_date", periodThrough);
           if (daysError) throw new Error(daysError.message);
-          plannedWorkouts = new Set((days ?? []).map((r: any) => r.id)).size;
-          if (plannedWorkouts > 0) scheduleSource = "legacy";
+          plannedKeys = new Set<string>((days ?? []).map((r: any) => `day:${r.id}`));
+          plannedWorkouts = plannedKeys.size;
+          if (plannedWorkouts > 0) {
+            scheduleSource = "legacy";
+            // A coach can correct an old workout after its check-in was sent.
+            // Re-read the exact historical prescriptions without a log-date cutoff.
+            const legacy = await sb.from("pl_day_completions")
+              .select("id,day_id,completed_at,scheduled_workout_id")
+              .eq("client_id", clientId)
+              .in("day_id", (days ?? []).map((r: any) => r.id))
+              .is("scheduled_workout_id", null)
+              .not("completed_at", "is", null);
+            if (legacy.error) throw new Error(legacy.error.message);
+            const dates = new Map<string, string>((days ?? []).map((d: any) => [d.id, d.scheduled_date]));
+            for (const done of legacy.data ?? []) {
+              if (!done.completed_at || !dates.has(done.day_id)) continue;
+              completedKeys.add(`day:${done.day_id}`);
+              completedDates.add(dates.get(done.day_id)!);
+            }
+          }
         }
       }
-    }
   }
 
   // Last-resort context only. We never use this to overwrite a real schedule.
@@ -661,6 +678,13 @@ async function buildContextSnapshot(
     plannedWorkouts = Number(client.committed_training_frequency);
     scheduleSource = "committed-frequency";
   }
+
+  // Adherence is the intersection of the planned and completed identities,
+  // not two unrelated counts that happen to match. Extras never cover a miss.
+  const verifiedSchedule = scheduleSource === "canonical" || scheduleSource === "legacy";
+  const completedPlanned = verifiedSchedule
+    ? [...plannedKeys].filter((key) => completedKeys.has(key)).length
+    : completedKeys.size;
 
   const weights = (bw ?? []).map((r: any) => ({
     date: r.logged_date,
@@ -692,9 +716,10 @@ async function buildContextSnapshot(
     checkin_period_end: periodEnd,
     checkin_data_through: periodThrough,
     planned_workouts_this_checkin_period: plannedWorkouts || null,
-    completed_workouts_this_checkin_period: completedKeys.size,
+    completed_workouts_this_checkin_period: completedPlanned,
+    additional_completed_workouts_this_checkin_period: verifiedSchedule ? completedKeys.size - completedPlanned : null,
     workout_adherence_this_checkin_period:
-      plannedWorkouts > 0 ? `${completedKeys.size}/${plannedWorkouts}` : null,
+      plannedWorkouts > 0 ? `${completedPlanned}/${plannedWorkouts}` : null,
     completed_workout_dates_this_checkin_period: Array.from(completedDates).sort(),
     workout_schedule_source: scheduleSource,
     committed_training_days: client.committed_training_days ?? null,

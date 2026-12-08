@@ -61,6 +61,11 @@ function fakeDb(tables: Record<string, Row[]>) {
       limit: () => b,
       eq: (k: string, v: unknown) => (filters.push((r) => r[k] === v), b),
       neq: (k: string, v: unknown) => (filters.push((r) => r[k] !== v), b),
+      gte: (k: string, v: any) => (filters.push((r) => r[k] != null && r[k] >= v), b),
+      lte: (k: string, v: any) => (filters.push((r) => r[k] != null && r[k] <= v), b),
+      in: (k: string, v: unknown[]) => (filters.push((r) => v.includes(r[k])), b),
+      is: (k: string, v: unknown) => (filters.push((r) => (r[k] ?? null) === v), b),
+      not: (k: string, operator: string, v: unknown) => (filters.push((r) => operator === "is" ? (r[k] ?? null) !== v : r[k] !== v), b),
       update: (p: Row) => ((op = "update"), (patch = p), b),
       upsert: async (row: Row) => { log.push({ table, op: "upsert", row }); return { error: null }; },
       insert: (r: Row) => {
@@ -153,6 +158,63 @@ describe("Autopilot Re-create asks before the model reads the client's answers",
     expect(out.body).toContain("Monday");
     expect(h.asked).toBe(1);
     expect(out.version).toMatchObject({ model: "m" });
+  });
+});
+
+describe("weekly check-in redo uses the original scheduled week", () => {
+  function historicalDb(missed = false) {
+    const dates = ["2024-02-05", "2024-02-06", "2024-02-08"];
+    return fakeDb({
+      messenger_checkins: [{
+        id: "c1", client_id: "cl1", task_type: "weekly_checkin", status: "completed",
+        created_at: "2024-02-09T12:00:00Z", submitted_at: "2024-02-11T12:00:00Z", occurrence_id: "occ1",
+        ai_status: "ready", answers: { help: "Meal prep on Sunday" },
+        ai_analysis: { suggested_response: "Only one workout logged." },
+        context_snapshot: { completed_workouts_this_checkin_period: 1 },
+      }],
+      clients: [{ id: "cl1", user_id: "u1", timezone: "America/Winnipeg" }],
+      client_task_occurrences: [{ id: "occ1", client_id: "cl1", due_local_date: "2024-02-11", client_tz: "America/Winnipeg" }],
+      pl_scheduled_workouts: [
+        ...dates.map((date, i) => ({ id: `sw${i}`, client_id: "cl1", source_day_id: `d${i}`, scheduled_date: date })),
+        { id: "next", client_id: "cl1", source_day_id: "next-day", scheduled_date: "2024-02-12" },
+      ],
+      pl_days: [
+        ...dates.map((date, i) => ({ id: `d${i}`, scheduled_date: date })),
+        { id: "extra-day", scheduled_date: "2024-02-07" },
+      ],
+      pl_day_completions: [
+        ...dates.map((date, i) => ({ id: `c${i}`, client_id: "cl1", day_id: `d${i}`, scheduled_workout_id: `sw${i}`, completed_at: missed && i === 2 ? null : i === 2 ? "2024-03-02T12:00:00Z" : `${date}T19:00:00Z` })),
+        { id: "dup", client_id: "cl1", day_id: "d0", scheduled_workout_id: null, completed_at: "2024-02-05T21:00:00Z" },
+        { id: "extra", client_id: "cl1", day_id: "extra-day", scheduled_workout_id: null, completed_at: "2024-02-07T21:00:00Z" },
+        { id: "future", client_id: "cl1", day_id: "next-day", scheduled_workout_id: "next", completed_at: "2024-02-12T19:00:00Z" },
+      ],
+      progress_bodyweight: [
+        { user_id: "u1", logged_date: "2024-02-09", weight_value: 70, weight_unit: "kg" },
+        { user_id: "u1", logged_date: "2024-02-12", weight_value: 90, weight_unit: "kg" },
+      ],
+    });
+  }
+
+  it("refreshes corrected and late-linked completions, dedupes, excludes the next week and saves the new draft", async () => {
+    const d = historicalDb();
+    const out = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    expect(out.body).toContain("all your training days");
+    expect(d.tables.messenger_checkins[0].ai_analysis.suggested_response).toBe(out.body);
+    expect(d.tables.messenger_checkins[0].context_snapshot).toMatchObject({
+      checkin_period_start: "2024-02-05", checkin_period_end: "2024-02-11",
+      planned_workouts_this_checkin_period: 3, completed_workouts_this_checkin_period: 3,
+      additional_completed_workouts_this_checkin_period: 1, bodyweight_latest: { value: 70 },
+    });
+  });
+
+  it("does not let an extra workout or an unfinished session cover a missed planned day", async () => {
+    const d = historicalDb(true);
+    const out = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    expect(out.body).not.toContain("all your training days");
+    expect(d.tables.messenger_checkins[0].context_snapshot).toMatchObject({
+      planned_workouts_this_checkin_period: 3, completed_workouts_this_checkin_period: 2,
+      additional_completed_workouts_this_checkin_period: 1,
+    });
   });
 });
 
