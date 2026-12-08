@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import type { NavItem } from "@/components/app-shell";
 import { toast } from "sonner";
+import { saveOwnTeamProfilePhoto, refreshOwnTeamPhoto } from "@/lib/team-profile-photo";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 
 const AgreementsSheet = lazyWithRetry(() => import("@/components/legal/agreements-sheet").then((m) => ({ default: m.AgreementsSheet })));
@@ -47,7 +48,7 @@ export function SettingsMenu({
   trigger: ReactNode;
   align?: "start" | "center" | "end";
 }) {
-  const { user, role, preview } = useAuth();
+  const { user, role, preview, coachPov } = useAuth();
   const { isImpersonating, client } = useClientImpersonation();
   const { data: targetAccount } = useQuery({
     queryKey: ["pov-crew", client?.pov?.id, client?.user_id, client?.id, "menu-email"],
@@ -65,7 +66,7 @@ export function SettingsMenu({
   const athlete = viewerRole === "client" || viewerRole === "member";
   const changePhoto = () => {
     if (athlete) void navigate({ to: "/portal/account", hash: "account-headshot" });
-    else setPicOpen(true);
+    else if (!coachPov && !preview && !isImpersonating) setPicOpen(true);
   };
   const [picOpen, setPicOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
@@ -98,27 +99,12 @@ export function SettingsMenu({
   });
 
   const handleUploaded = async (path: string) => {
-    if (isImpersonating || !user?.id) return;
-    try {
-      // Only a team login gets here (an athlete's photo is their account headshot, taken in
-      // Account with the live camera): the login's profile and its coach record. A client row's
-      // headshot columns are the server's alone (guard_clients_headshot).
-      const { data: co } = await supabase.from("coaches").select("id").eq("user_id", user.id).maybeSingle();
-      await Promise.all([
-        Promise.resolve(supabase.from("profiles").update({ avatar_url: path } as any).eq("id", user.id)),
-        co?.id
-          ? Promise.resolve(supabase.from("coaches").update({
-              profile_picture_url: path,
-            } as any).eq("id", co.id))
-          : Promise.resolve(),
-      ]);
-      await qc.invalidateQueries({ queryKey: ["app-shell-me"] });
-      await qc.invalidateQueries({ queryKey: ["my-client-account"] });
-      setPicOpen(false);
-      toast.success("Profile picture updated");
-    } catch (e: any) {
-      toast.error(e?.message ?? "Could not save picture");
+    if (isImpersonating || coachPov || preview || athlete || !user?.id) {
+      throw new Error("Open your own team account to change your photo.");
     }
+    await saveOwnTeamProfilePhoto(user.id, path);
+    refreshOwnTeamPhoto(qc, user.id, path);
+    setPicOpen(false);
   };
 
   return (
@@ -216,7 +202,7 @@ export function SettingsMenu({
               Take a new picture or upload one from your device.
             </DialogDescription>
           </DialogHeader>
-          {!isImpersonating && user?.id ? (
+          {!isImpersonating && !coachPov && !preview && !athlete && user?.id ? (
             <ProfilePictureCapture
               mode="admin"
               allowFileUpload
