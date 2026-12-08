@@ -16,12 +16,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DefaultAccessChecklist } from "@/components/admin/jf-default-access-checklist";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/membership";
 
-export function MemberCreationForm({ personHeader, personDraft, selectedAccountType, onCancel, onCreated, accessNote, offerNote }: {
+export function MemberCreationForm({ personHeader, personDraft, selectedAccountType, onCancel, onCreated, onBusyChange, accessNote, offerNote }: {
   personHeader?: PersonFormHeader;
   personDraft?: PersonDraft;
   selectedAccountType?: AccountType;
   onCancel?: () => void;
   onCreated?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   accessNote?: ReactNode;
   offerNote?: ReactNode;
 } = {}) {
@@ -55,6 +56,7 @@ export function MemberCreationForm({ personHeader, personDraft, selectedAccountT
     const contactError = sendNow && invitationContactError("member", email, phone);
     if (contactError) return toast.error(contactError);
     setBusy(true);
+    onBusyChange?.(true);
     try {
       const result = await create({ data: {
         kind: "member", id: requestId, name, email, phone, accountType,
@@ -66,16 +68,13 @@ export function MemberCreationForm({ personHeader, personDraft, selectedAccountT
       onCreated?.();
       void openAccount(result);
     } catch (e: any) { toast.error(e?.message ?? "Couldn't create"); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onBusyChange?.(false); }
   };
 
   return (
       <form onSubmit={onSubmit} className="space-y-3">
           {personHeader?.(busy)}
           {offerNote}
-          <div><Label>Email (optional)</Label><Input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-          <div><Label>Mobile (optional)</Label><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
-          <div><Label>Full name</Label><Input value={name} onChange={(e) => setName(e.target.value)} required /></div>
           {!personHeader && <div>
             <Label>Account type</Label>
             <select className="mt-1 block h-9 w-full rounded-md border bg-background px-3 text-sm" value={accountType} onChange={(e) => setAccountType(e.target.value as any)}>
@@ -95,8 +94,9 @@ export function MemberCreationForm({ personHeader, personDraft, selectedAccountT
                 onToggleOverride={toggleOverride}
               />
 
-          <div>
-            <Label>Extra access (optional)</Label>
+          <details className="rounded-md border border-border p-2">
+            <summary className="cursor-pointer text-sm font-medium">Advanced · Extra access</summary>
+            <div className="mt-2">
             <div className="text-xs text-muted-foreground mb-2">
               Anything you check here is granted in addition to the defaults above.
             </div>
@@ -108,9 +108,13 @@ export function MemberCreationForm({ personHeader, personDraft, selectedAccountT
                 </label>
               ))}
             </div>
-          </div>
             </div>
           </details>
+            </div>
+          </details>
+          <div><Label>Full name</Label><Input value={name} onChange={(e) => setName(e.target.value)} required /></div>
+          <div><Label>Mobile (optional)</Label><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+          <div><Label>Email (optional)</Label><Input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
           <SendInvitationToggle checked={sendNow} onChange={setSendNow} />
           <div className="flex gap-2">
             <Button type="submit" disabled={busy}>{busy ? "Creating…" : personHeader && accountType === "jf_member" ? (sendNow ? "Create free account & invite" : "Create free account") : sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL}</Button>
