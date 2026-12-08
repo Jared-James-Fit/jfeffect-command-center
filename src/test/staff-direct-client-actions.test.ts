@@ -33,3 +33,25 @@ describe("staff client actions in personal DMs", () => {
     expect(group).toContain("attachments: [att]");
   });
 });
+
+
+describe("coach inbox parity", () => {
+  it("shows the same Work and Personal switch for staff, including Coach POV, without granting admin composition", () => {
+    const inbox = read("src/route-pages/_authenticated/admin/messages.tsx");
+    expect(inbox).toContain('const canCompose = accountRole === "admin" && !viewOnly && !clientPov.isImpersonating;');
+    expect(inbox).toContain('const showInboxTabs = (accountRole === "admin" || accountRole === "coach") && !clientPov.isImpersonating;');
+    expect(inbox).toContain("{showInboxTabs && <MessageInboxTabs");
+    expect(inbox).toContain("!showInboxTabs || inbox === value");
+    expect(inbox).toContain("showInboxTabs && canEditInbox ? conversationInbox");
+    expect(inbox).toContain('accountRole === "coach" ? "Work" : "Personal"');
+  });
+  it("does not load personal DM history or expose private counts to Coach POV", () => {
+    const inbox = read("src/route-pages/_authenticated/admin/messages.tsx");
+    expect(inbox).toContain("const privatePreview = !!coachPov;");
+    expect(inbox).toContain("useDirectThreads(canEditInbox && !privatePreview)");
+    expect(inbox).toContain("useLinkedMessageInboxes(user?.id, canEditInbox && !privatePreview)");
+    expect(inbox).toContain("if (privatePreview) return [];");
+    expect(inbox).toContain("Personal: privatePreview ? 0 : personalCount");
+    expect(inbox).toContain("Personal conversations are private in Coach POV.");
+  });
+});
