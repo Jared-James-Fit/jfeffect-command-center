@@ -36,6 +36,12 @@ export function coachPovHeaders(): Record<string,string> {
   return boot ? {[COACH_POV_HEADER]:isCoachPovGrant(boot)?boot.id:"invalid"} : {};
 }
 
+/** UI capability only; the server revalidates the grant and edit expiry on every write. */
+export function canEditCoachPov(grant: CoachPovGrant | null | undefined, now = Date.now()): boolean {
+  return !!grant && grant.targetRole === "coach" && grant.mode === "edit"
+    && Date.parse(grant.expiresAt) > now && Date.parse(grant.editUntil ?? "") > now;
+}
+
 /** Display identity only. This object is not an Auth user/session/token. */
 export function coachPovUser(p: Pick<CoachPovGrant,"coachUserId"|"name"|"email">): User {
   return {id:p.coachUserId,aud:"authenticated",app_metadata:{},user_metadata:{full_name:p.name},created_at:"",...(p.email?{email:p.email}:{})};

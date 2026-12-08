@@ -147,6 +147,34 @@ export const setCoachPovTaskStatusFn = createServerFn({method:"POST"})
     return {changed:result.data};
   });
 
+/** Create a prepared coaching client in the selected coach's roster.
+ * The RPC owns assignment, live-grant authorization and the audit transaction.
+ * Deliberately separate from general admin account preparation and invitations. */
+export const prepareCoachPovClientFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>sessionInput.extend({
+    id:z.string().uuid(),
+    name:z.string().trim().min(1).max(200),
+    email:z.string().trim().max(254).optional(),
+    phone:z.string().trim().max(50).optional(),
+    coachingType:z.string().trim().min(1).max(80),
+  }).parse(value))
+  .handler(async({data,context})=>{
+    const {getRequest}=await import("@tanstack/react-start/server");
+    if(getRequest()?.headers.get(COACH_POV_HEADER)!==data.sessionId)throw unavailable();
+    const {contactValues}=await import("@/lib/account-onboarding.server");
+    const result=await (context.supabase as any).rpc("coach_pov_prepare_client",{
+      _session:data.sessionId,
+      _fields:{id:data.id,name:data.name,coachingType:data.coachingType,...contactValues(data)},
+    });
+    if(result.error)throw new Error(result.error.code==="42501"
+      ? "Client could not be added. Verify Edit mode is active and the account belongs to this coach."
+      : "Client could not be added. Review the details and try again.");
+    const parsed=z.object({kind:z.literal("client"),id:z.string().uuid(),existing:z.boolean()}).safeParse(result.data);
+    if(!parsed.success)throw unavailable();
+    return parsed.data;
+  });
+
 /** Owner-only verified grant for the selected finance login, never the old
  * admin-backed team preview. All finance POV reads use the scope proof. */
 export const startFinancePovFn = createServerFn({method:"POST"})

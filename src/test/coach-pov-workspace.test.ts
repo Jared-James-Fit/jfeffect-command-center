@@ -52,7 +52,7 @@ describe("real coach workspace wiring",()=>{
   expect(shared).toContain("data-pov-exit");
   expect(coach).not.toContain("amber");
   expect(coach).toContain("data-coach-pov-edit-toggle");
-  expect(coach).toContain("Editing profile & tasks");
+  expect(coach).toContain("Editing profile, tasks & clients");
  });
  it("does not replace a coach's Crew with the finance-only feed",()=>{
   const s=read("src/components/community/admin-community-hub.tsx");

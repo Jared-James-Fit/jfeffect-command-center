@@ -214,3 +214,55 @@ DO $$ BEGIN
  IF (SELECT count(*) FROM public.chat_groups)<>4 OR (SELECT count(*) FROM public.group_messages)<>3 THEN RAISE EXCEPTION 'owner oversight lost'; END IF;
 END $$;
 ROLLBACK;
+
+
+-- Test the actual new edit RPC against the real session/grant and ledger.
+-- The disposable fixture substitutes only canonical prepare_account because its
+-- complete production onboarding schema is not installed in this minimal DB.
+ALTER TABLE public.clients ADD COLUMN prepared_member_id uuid;
+CREATE FUNCTION public.prepare_account(_kind text,_fields jsonb,_actor uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+DECLARE v_id uuid:=(_fields->>'id')::uuid;
+BEGIN
+ IF _kind<>'client' OR _actor IS DISTINCT FROM auth.uid() OR
+    _fields->>'callAccess'<>'false' OR _fields ? 'handling' THEN
+   RAISE EXCEPTION 'Unexpected delegated preparation fields';
+ END IF;
+ IF EXISTS(SELECT 1 FROM public.clients WHERE id=v_id) THEN
+   RETURN jsonb_build_object('kind','client','id',v_id,'existing',true);
+ END IF;
+ INSERT INTO public.clients(id,full_name,status,archived,service_tier,assigned_coach_id)
+ VALUES(v_id,_fields->>'name','Active',false,'coaching',(_fields->>'coachId')::uuid);
+ RETURN jsonb_build_object('kind','client','id',v_id,'existing',false);
+END $$;
+REVOKE ALL ON FUNCTION public.prepare_account(text,jsonb,uuid) FROM PUBLIC,anon,authenticated;
+\ir ../../drizzle/migrations/0042_coach_pov_add_client.sql
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.headers','{}',true);
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',true);
+SELECT set_config('fixture.client_grant',public.coach_pov_start('40000000-0000-0000-0000-000000000001')->>'id',true);
+DO $$
+DECLARE g uuid:=current_setting('fixture.client_grant')::uuid;
+ f jsonb:='{"id":"50000000-0000-0000-0000-000000000009","name":"New athlete","coachingType":"Online Coaching","coachId":"40000000-0000-0000-0000-000000000002","callAccess":true,"handling":true}';
+BEGIN
+ BEGIN PERFORM public.coach_pov_prepare_client(g,f); RAISE EXCEPTION 'view mode created client'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM public.coach_pov_set_mode(g,'edit');
+ IF public.coach_pov_prepare_client(g,f)->>'existing'<>'false' THEN RAISE EXCEPTION 'new client not created'; END IF;
+ IF public.coach_pov_prepare_client(g,f)->>'existing'<>'true' THEN RAISE EXCEPTION 'retry not idempotent'; END IF;
+ BEGIN PERFORM public.coach_pov_prepare_client(g,f||'{"id":"50000000-0000-0000-0000-000000000002"}'); RAISE EXCEPTION 'other roster duplicate exposed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM public.coach_pov_set_mode(g,'view');
+ BEGIN PERFORM public.coach_pov_prepare_client(g,f); RAISE EXCEPTION 'view mode retry allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM public.coach_pov_set_mode(g,'edit');
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT assigned_coach_id FROM public.clients WHERE id='50000000-0000-0000-0000-000000000009') IS DISTINCT FROM '40000000-0000-0000-0000-000000000001'::uuid THEN RAISE EXCEPTION 'wrong coach assignment'; END IF;
+ IF (SELECT count(*) FROM public.coach_pov_events WHERE session_id=current_setting('fixture.client_grant')::uuid AND kind='client_create' AND actor_user_id='10000000-0000-0000-0000-000000000001' AND coach_user_id='20000000-0000-0000-0000-000000000001' AND target_id='50000000-0000-0000-0000-000000000009')<>1 THEN RAISE EXCEPTION 'client audit missing or duplicated'; END IF;
+END $$;
+UPDATE public.coach_pov_sessions SET edit_until=now()-interval '1 second' WHERE id=current_setting('fixture.client_grant')::uuid;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ BEGIN PERFORM public.coach_pov_prepare_client(current_setting('fixture.client_grant')::uuid,'{"id":"50000000-0000-0000-0000-000000000010","name":"Expired edit","coachingType":"Online Coaching"}'); RAISE EXCEPTION 'expired edit accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+ROLLBACK;

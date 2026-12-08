@@ -1,4 +1,6 @@
 import { useAuth } from "@/lib/auth";
+import { canEditCoachPov } from "@/lib/pov/coach-pov-browser";
+import { prepareCoachPovClientFn } from "@/lib/pov/coach-pov-session.functions";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listCoachingPackages, enrollClientInPackage } from "@/lib/coaching-packages/packages.functions";
@@ -32,8 +34,10 @@ export function AddClientDialog({
   coaches?: { id: string; full_name: string }[];
   contactOnly?: boolean;
 }) {
-  const { role } = useAuth();
+  const { role, coachPov } = useAuth();
   const coachCreating = role === "coach";
+  const inCoachPov = !!coachPov;
+  const povCreate = useServerFn(prepareCoachPovClientFn);
   const openAccount = useOpenPreparedAccount();
   const sendInvitation = useSendAfterCreation();
   const createAccount = useServerFn(prepareAccount);
@@ -76,6 +80,13 @@ export function AddClientDialog({
     if (contactError) return toast.error(contactError);
     setBusy(true);
     try {
+      if (coachPov) {
+        if (!canEditCoachPov(coachPov)) throw new Error("Switch on Edit in the account banner first.");
+        const result = await povCreate({data:{sessionId:coachPov.id,id:requestId,name,email,phone,coachingType}});
+        toast.success(result.existing ? "Client is already in this roster." : "Client added to this coach’s roster.");
+        finish();
+        return;
+      }
       const result = await createAccount({ data: {
         kind: "client", id: requestId, name, email, phone, coachingType: contactOnly ? undefined : coachingType,
         coachId: coachCreating || coachId === "none" ? undefined : coachId,
@@ -117,7 +128,7 @@ export function AddClientDialog({
         <DialogHeader>
           <DialogTitle>{contactOnly ? "Add SMS contact" : "Add coaching client"}</DialogTitle>
         </DialogHeader>
-        {coachCreating && <p className="text-xs text-muted-foreground">Added directly to your coaching roster. You can prepare their program before inviting them.</p>}
+        {coachCreating && <p className="text-xs text-muted-foreground">{inCoachPov ? `Added directly to ${coachPov?.name ?? "this coach"}’s roster. Invitations can be sent from the admin account management screen.` : "Added directly to your coaching roster. You can prepare their program before inviting them."}</p>}
         <div className="space-y-3">
           <div>
             <Label>Full name</Label>
@@ -172,7 +183,7 @@ export function AddClientDialog({
             </div>
             <Label className="flex items-center gap-2"><Switch checked={callAccess} onCheckedChange={setCallAccess} />Enable call access</Label>
           </>}
-          <SendInvitationToggle checked={sendNow} onChange={setSendNow} />
+          {!inCoachPov && <SendInvitationToggle checked={sendNow} onChange={setSendNow} />}
           {match && !contactOnly && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
             <p className="font-medium">{teamMatch ? "A team account uses these contact details" : match.kind === "member" ? "A membership already exists" : "A client profile already exists"}</p>
             <p className="text-xs text-muted-foreground">{teamMatch
@@ -186,7 +197,7 @@ export function AddClientDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => { setSendNow(false); resetConflict(); onOpenChange(false); }} disabled={busy}>Cancel</Button>
-          <Button onClick={submit} disabled={busy || !!match}>{busy ? "Creating…" : contactOnly ? (sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL) : sendNow ? "Create coaching & invite" : "Create coaching account"}</Button>
+          <Button onClick={submit} disabled={busy || !!match || (inCoachPov && !canEditCoachPov(coachPov))}>{busy ? "Creating…" : inCoachPov ? "Add client" : contactOnly ? (sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL) : sendNow ? "Create coaching & invite" : "Create coaching account"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

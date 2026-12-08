@@ -13,6 +13,7 @@ import { ChevronRight, ChevronDown, Copy, Plus, Star, Users, Utensils } from "lu
 import { PackageShareButton } from "@/components/sales/package-share-dialog";
 import { PACKAGES_PAGE_URL } from "@/lib/coaching-packages/packages";
 import { useAuth } from "@/lib/auth";
+import { canEditCoachPov } from "@/lib/pov/coach-pov-browser";
 import { listClientsDirectoryFn } from "@/lib/clients-directory.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { filtersFromSearch, matchFromSearch, type DirectoryFilterKey } from "@/lib/clients-directory-filters";
@@ -89,6 +90,7 @@ function ClientsDirectoryPage() {
   const navigate = useNavigate({ from: "/admin/clients/" });
   const { role, viewOnly, user, coachPov } = useAuth();
   const isAdmin = role === "admin";
+  const canAddClients = (isAdmin || role === "coach") && (!viewOnly || canEditCoachPov(coachPov));
   // Admins switch between every kind of account here; coaches see their clients.
   const kind: AccountKind = isAdmin ? search.kind ?? "clients" : "clients";
   // The directory's own key: the account kind and the starred view aren't its filters.
@@ -328,7 +330,7 @@ function ClientsDirectoryPage() {
         // Phones: Add sits on the title's row, not a row of its own above it.
         actionsInline
         actions={
-          (isAdmin || role === "coach") && !viewOnly && kind === "clients" ? (
+          canAddClients && kind === "clients" ? (
             // Not an every-visit action, so a quiet + rather than the screen's red button.
             <AccountAddButton onClick={() => setAddOpen(true)} aria-label="Add client">
               <Plus className="h-4 w-4" aria-hidden />
@@ -451,7 +453,7 @@ function ClientsDirectoryPage() {
             lifecycle={lifecycle}
             // Back to the default view, but stay on the same tab (Active / Archived / Deactivated).
             onClear={clearFilters}
-            onAdd={(isAdmin || role === "coach") && !viewOnly && lifecycle === "active" ? () => setAddOpen(true) : undefined}
+            onAdd={canAddClients && lifecycle === "active" ? () => setAddOpen(true) : undefined}
             coachPov={!!coachPov}
           />
         ) : (
@@ -555,8 +557,8 @@ function EmptyState({
       </div>
       {hasFilters ? (
         <Button variant="outline" size="sm" onClick={onClear}>Clear filters</Button>
-      ) : onAdd ? <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add client</Button> : coachPov && lifecycle === "active" ? <Button size="sm" disabled><Plus className="mr-1.5 h-4 w-4" />Add client</Button> : null}
-      {coachPov && !hasFilters && lifecycle === "active" && <p className="text-xs text-muted-foreground">Add clients from the coach’s own account or the admin roster.</p>}
+      ) : onAdd ? <Button variant="outline" size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add client</Button> : null}
+      {coachPov && !hasFilters && lifecycle === "active" && !onAdd && <p className="text-xs text-muted-foreground">Switch on Edit above to add a client to this coach’s roster.</p>}
     </Card>
   );
 }
