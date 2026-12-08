@@ -209,8 +209,9 @@ export function ProfilePictureCapture({
           onRetry: () => setProgress(35),
         }
       );
-      setProgress(100);
+      setProgress(85);
       await onUploaded(path);
+      setProgress(100);
       onMeta?.({ source: source ?? (isClient ? "camera" : "upload"), takenAt: new Date().toISOString() });
       toast.success("Profile picture updated");
       setPreview(null);
