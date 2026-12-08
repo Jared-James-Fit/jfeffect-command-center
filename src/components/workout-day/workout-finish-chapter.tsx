@@ -35,9 +35,39 @@ export function WorkoutFinishChapter({ slide, revealAt, paused, still, children,
     >
       <div aria-live="polite" aria-atomic="true">
         <p className={`jf-story-label ${rise}`} style={timed(0)}>{label}</p>
-        {rank || points ? <>{hero}{headline}</> : <>{headline}{hero}</>}
+        {opening && slide.competition ? (
+          <div className="mx-auto w-full max-w-sm">
+            {slide.competition.rank && (
+              <div className={rise} style={timed(100)}>
+                <p className="text-[clamp(3.5rem,16vw,6rem)] font-black leading-none tracking-tight tabular-nums">{slide.competition.rank}</p>
+                <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-white/70">Monthly rank</p>
+              </div>
+            )}
+            <h2 className={`mt-4 text-[clamp(1.35rem,6vw,2rem)] font-black leading-tight tracking-tight ${rise}`} style={timed(210)}>{slide.title}</h2>
+            {(slide.competition.workout != null || slide.competition.today != null) && (
+              <dl className={`mt-5 grid gap-2 ${slide.competition.workout != null && slide.competition.today != null ? "grid-cols-2" : "grid-cols-1"} ${rise}`} style={timed(330)}>
+                {[
+                  { label: "This workout", value: slide.competition.workout },
+                  { label: "Today’s total", value: slide.competition.today },
+                ].filter((metric) => metric.value != null).map((metric) => (
+                  <div key={metric.label} className="rounded-xl border border-white/15 bg-white/[0.06] p-3 text-left">
+                    <dt className="text-xs font-semibold text-white/70">{metric.label}</dt>
+                    <dd className="mt-1 text-[clamp(1.25rem,6vw,2rem)] font-black tabular-nums">{metric.value} <span className="text-xs font-semibold text-white/70">pts</span></dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {slide.competition.rival && (
+              <div className={`mt-3 flex items-center justify-between gap-3 border-t border-white/15 pt-3 text-left ${rise}`} style={timed(480)}>
+                <div className="min-w-0"><p className="text-xs text-white/70">{slide.competition.rival.label}</p><p className="truncate text-sm font-bold">{slide.competition.rival.name}</p></div>
+                <p className="shrink-0 text-sm font-bold tabular-nums">{slide.competition.rival.gap}</p>
+              </div>
+            )}
+            {slide.competition.status && <p className={`mt-3 text-sm text-white/70 ${rise}`} style={timed(480)}>{slide.competition.status}</p>}
+          </div>
+        ) : rank || points ? <>{hero}{headline}</> : <>{headline}{hero}</>}
         {rival && <div className={rise} style={timed(revealAt)}>{children}</div>}
-        {slide.detail && !slide.dailyTotal && (
+        {slide.detail && !slide.dailyTotal && !slide.competition && (
           <p className={`jf-story-detail ${rise}`} style={timed(opening ? 510 : revealAt + 110)}>{slide.detail}</p>
         )}
         {slide.dailyTotal && (

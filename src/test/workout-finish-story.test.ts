@@ -97,11 +97,11 @@ describe("workout story selection", () => {
     });
     expect(slides.map((slide) => slide.id)).toEqual([
       "opening",
+      "league",
       "record",
       "plan",
       "volume",
       "cardio",
-      "league",
       "finish",
     ]);
     expect(slides.filter((slide) => slide.cue === "fanfare")).toHaveLength(1);
@@ -319,7 +319,7 @@ describe("competitive recap evidence", () => {
         },
       },
     });
-    expect(slides[0].title).toBe("+10 League points.");
+    expect(slides[0]).toMatchObject({ title: "+10 League points.", competition: { workout: "+10", today: "+15" } });
     expect(slides[1]).toMatchObject({ id: "league", value: "+10", detail: "+15 pts today · includes this workout" });
     expect(slides.find((slide) => slide.id === "habits")).toMatchObject({ label: "Other points today", value: "+5" });
   });
@@ -336,7 +336,7 @@ describe("competitive recap evidence", () => {
       title: "Bench", value: "100", unit: "kg", detail: "5-rep record",
       scope: "atpr", kind: "reps", reps: 5, exceptional: true,
     } });
-    expect(slides[0]).toMatchObject({ title: "8 points to tie.", detail: "#4 · chasing Alex", payoff: "rival" });
+    expect(slides[0]).toMatchObject({ title: "8 points to tie.", detail: "#4 · chasing Alex", payoff: "rival", competition: { rank: "#4", rival: { name: "Alex", gap: "8 points behind" } } });
     expect(slides.slice(1, 4).map((slide) => slide.id)).toEqual(["rival", "standing", "record"]);
     expect(slides.slice(0, -1).every((slide) => slide.duration === WORKOUT_RECAP_SLIDE_MS)).toBe(true);
     expect(slides.at(-1)?.duration).toBe(0);
@@ -359,6 +359,40 @@ describe("competitive recap evidence", () => {
         sources: { workout_completed: { workout: 10, other_today: 25, since_previous: null, this_week: 35 } } } });
     expect(slides.find((slide) => slide.id === "league")).toMatchObject({ value: "+10" });
     expect(slides.find((slide) => slide.id === "league")?.detail).toBeUndefined();
+    expect(slides[0].competition).toMatchObject({ workout: "+10" });
+    expect(slides[0].competition?.today).toBeUndefined();
+  });
+
+  it("puts rank, opponent and both point windows on slide one, ahead of an all-time PR", () => {
+    const board = [
+      leagueFixture({ client_id: "rival", display_name: "Alex", rank: 3, total_points: 92, workouts_completed: 4 }),
+      leagueFixture({ client_id: "me", display_name: "Ari", is_me: true, rank: 4, total_points: 84 }),
+    ];
+    const slides = finishSlides({
+      summary: computeWorkoutSummary(rows, [done("squat", 1)]),
+      competitionExpected: true,
+      standing: recapStanding(board, undefined),
+      rival: recapRival(board, undefined, undefined),
+      leagueActivity: { month: "2026-12-01", current: true, previousKnown: false, opportunities: null,
+        sources: { workout_completed: { workout: 10, other_today: 5, since_previous: null, this_week: 15 } } },
+      record: { title: "Bench", value: "100", unit: "kg", detail: "5-rep record", scope: "atpr", kind: "reps", exceptional: true },
+    });
+    expect(slides[0].competition).toMatchObject({ rank: "#4", workout: "+10", today: "+15", rival: { name: "Alex", gap: "8 points behind" } });
+    expect(slides.findIndex(s => s.id === "league")).toBeLessThan(slides.findIndex(s => s.id === "record"));
+  });
+
+  it("never invents a rank or daily points when live League reads are missing", () => {
+    const slides = finishSlides({
+      summary: computeWorkoutSummary(rows, [done("squat", 1)]),
+      competitionExpected: true,
+      record: { title: "Bench", value: "100", unit: "kg", detail: "5-rep record", scope: "atpr", kind: "reps", exceptional: true },
+    });
+    expect(slides[0]).toMatchObject({ label: "Performance League", title: "Your League recap", competition: { status: "Live rank unavailable" } });
+    expect(slides[0].competition?.rank).toBeUndefined();
+    expect(slides[0].competition?.today).toBeUndefined();
+    expect(slides[1].id).toBe("record");
+    const unranked = finishSlides({ summary: computeWorkoutSummary(rows, [done("squat", 1)]), competitionExpected: true, unranked: true });
+    expect(unranked[0].competition?.status).toBe("Not ranked yet");
   });
 
   it("treats a projected tie as matching the points, with the current leader still first", () => {
