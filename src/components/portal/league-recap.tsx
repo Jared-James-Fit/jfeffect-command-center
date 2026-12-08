@@ -25,6 +25,7 @@ import { VerifiedBadge } from "@/components/verified-badge";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
 import { cn } from "@/lib/utils";
+import { useOverlayLayer } from "@/lib/overlay-layer";
 import { leagueToday } from "@/lib/league-boost";
 import {
   fetchLeagueRecap, hasSeenFeature, inRecapWindow, markFeatureSeen, monthName, nextMonthName, ordinal,
@@ -395,6 +396,7 @@ function slideCues(key: string, r: LeagueRecap): RecapCue[] {
 // ------------------------------------------------------------------ story
 
 export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap; open: boolean; onClose: () => void }) {
+  const layer = useOverlayLayer(96)!;
   const slides = useMemo(() => buildSlides(recap), [recap]);
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -534,11 +536,12 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
           className="fixed inset-0 z-[95] bg-black"
-          style={{ opacity: 1 - dragProgress * 0.85, transition: dragging ? "none" : "opacity 190ms ease" }}
+          style={{ zIndex: layer - 1, opacity: 1 - dragProgress * 0.85, transition: dragging ? "none" : "opacity 190ms ease" }}
         />
         <DialogPrimitive.Content
           className="fixed inset-0 z-[96] flex select-none flex-col overflow-hidden text-white outline-none md:inset-y-4 md:left-1/2 md:w-[420px] md:-translate-x-1/2 md:rounded-[2rem]"
           style={{
+            zIndex: layer,
             background: slide.bg,
             transform: dragY > 0 ? `translateY(${dragY}px) scale(${1 - dragProgress * 0.08})` : undefined,
             borderRadius: dragY > 0 ? Math.min(28, dragY / 4) : undefined,
