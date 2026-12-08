@@ -40,7 +40,7 @@ export function LinkedWorkThread({ chat, onBack, focusMessageId }: { chat: Linke
         </Button>
         <div className="truncate font-semibold">{chat.name}</div>
       </header>
-      <MessageThread clientId={chat.client_id} role="admin" peerName={chat.name} fullBleed linkedWork focusMessageId={focusMessageId} />
+      <MessageThread clientId={chat.client_id} role="admin" peerName={chat.name} fullBleed linkedWork linkedStaffId={chat.staff_id} focusMessageId={focusMessageId} />
     </div>
   );
 }
