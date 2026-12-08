@@ -42,6 +42,7 @@ import { Await, Link } from "@tanstack/react-router";
 import { ChevronDown, Dumbbell, Gauge, History, Quote, Users } from "lucide-react";
 import { SalesPageShell } from "@/components/sales/sales-page-shell";
 import { PhoneShot } from "@/components/sales/coaching-hero";
+import { MacroTargetsChart } from "@/components/nutrition/MacroTargetsChart";
 import { StickyMobileCta } from "@/components/sales/sticky-mobile-cta";
 import { Reveal } from "@/components/sales/reveal";
 import { TRANSFORMATION_PHOTOS } from "@/components/sales/transformations-strip";
@@ -77,9 +78,7 @@ import shotHome from "@/assets/landing/app-home.webp";
 import shotFocus from "@/assets/landing/app-focus.webp";
 import shotWeek from "@/assets/landing/app-week.webp";
 import shotInsights from "@/assets/landing/app-insights.webp";
-import shotFood from "@/assets/landing/app-food.webp";
 import shotBuild from "@/assets/landing/app-build.webp";
-import shotImport from "@/assets/landing/app-import.webp";
 import shotChat from "@/assets/coaching/app-coach-chat.webp";
 import shotPlan from "@/assets/coaching/app-nutrition.webp";
 import jaredAsset from "@/assets/athletes/jared-napf-2026.jpg.asset.json";
@@ -136,7 +135,10 @@ export function proofTiles(programs: number | null | undefined): Array<[string, 
 type ProgramsIn = Promise<number | null> | number | null | undefined;
 
 /** The app, one capability at a time, each on its own screen: the first four in the app's own order. */
-const CHAPTERS: Array<{ eyebrow: string; title: string; body: string; src: string; alt: string }> = [
+type AppChapter = { eyebrow: string; title: string; body: string } & (
+  { src: string; alt: string; preview?: never } | { preview: "nutrition" | "league"; src?: never; alt?: never }
+);
+const CHAPTERS: AppChapter[] = [
   {
     eyebrow: "Programs",
     title: "Your program, on your days.",
@@ -147,7 +149,7 @@ const CHAPTERS: Array<{ eyebrow: string; title: string; body: string; src: strin
   {
     eyebrow: "Logging",
     title: "Log a set in seconds.",
-    body: "Reps and RPE come filled in. Type the weight and it's logged.",
+    body: "Log one set at a time, with your previous session and prescribed targets right there.",
     src: shotLog,
     alt: "The workout logger: Romanian deadlift, 3 × 8 at RPE 7, last time 230 lb × 8, the first set logged at 235 lb and the next two with their reps and RPE already filled in",
   },
@@ -162,26 +164,24 @@ const CHAPTERS: Array<{ eyebrow: string; title: string; body: string; src: strin
     eyebrow: "Nutrition",
     title: "Eat for your goal.",
     body: "Set your calorie and macro targets. Log your meals and see how much you have left today.",
-    src: shotFood,
-    alt: "The Nutrition screen: a 1,980 calorie meal plan with protein, carbs and fat, and breakfast's foods and amounts",
+    preview: "nutrition",
   },
 ];
 
 /** Your own program: built in the app, or brought in from a file. Both are in the free app today. */
-const OWN: Array<{ eyebrow: string; title: string; body: string; src: string; alt: string }> = [
+const OWN: AppChapter[] = [
   {
     eyebrow: "Your own",
     title: "Build your own",
-    body: "Weeks, days, sets, RPE and load. Change one week or every week.",
+    body: "Build or import your own program. Make it fit your training days.",
     src: shotBuild,
     alt: "The program builder on a phone: week 5 of a 12 week program, the Strength block's lower day with a back squat top set and its back-offs at 85%, and the weeks along the bottom grouped by block",
   },
   {
-    eyebrow: "Your own",
-    title: "Upload one you already have",
-    body: "A spreadsheet, Word doc, PDF or photos. You check every line before it saves.",
-    src: shotImport,
-    alt: "An imported spreadsheet ready to save: 8 weeks, 4 days a week, 12 exercises, nothing that needs review, and shorthand like SSB Squat matched to the library",
+    eyebrow: "Crew & League",
+    title: "Make every session count.",
+    body: "See your workout recap, compete in the monthly League and stay connected with the Crew.",
+    preview: "league",
   },
 ];
 
@@ -396,11 +396,50 @@ function HeroDevices() {
   );
 }
 
-/** One screen of the app: its label, its line and the phone. Six of these sit in one swipe. */
-function AppShot({ c }: { c: { eyebrow: string; title: string; body: string; src: string; alt: string } }) {
+/** Isolated, read-only product detail: no account, network request or real client data.
+ * Nutrition uses the same targets component as the member app. The League card
+ * is an explicitly labelled example of the recap, not a live ranking. */
+function FeaturePeek({ kind }: { kind: "nutrition" | "league" }) {
+  return (
+    <div className="relative mx-auto aspect-[390/555] w-full max-w-[230px] overflow-hidden rounded-[2rem] bg-[#0d0d0f] p-[6px] shadow-[0_28px_56px_-28px_rgba(0,0,0,0.5)] ring-1 ring-black/15 dark:ring-white/15">
+      <div className="relative h-full overflow-hidden rounded-[1.65rem] bg-background text-foreground">
+        <div aria-hidden className="absolute left-1/2 top-[3%] h-[6%] w-[31%] -translate-x-1/2 rounded-full bg-black" />
+        <div className="px-3 pb-8 pt-[25%]">
+          <div className="mb-2 flex items-center justify-between gap-1 text-[9px] font-medium text-muted-foreground"><span>JF Effect</span><span>Example data</span></div>
+          {kind === "nutrition" ? (
+            <>
+              <div className="mb-2 text-sm font-semibold tracking-tight">Nutrition</div>
+              <div className="space-y-2 rounded-xl border border-border bg-card p-2.5">
+                <div className="text-[11px] font-semibold">Daily targets</div>
+                <MacroTargetsChart calories={2000} protein={150} carbs={215} fats={60} compact className="[&_dl]:gap-1 [&_dl>div]:pl-1 [&_dt]:text-[9px] [&_dd]:text-[11px] [&_span.text-3xl]:text-xl" />
+                <div className="border-t border-border pt-2 text-[11px] font-semibold">Food log <span className="float-right text-primary">+</span></div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mb-2 text-sm font-semibold tracking-tight">Workout recap</div>
+              <div className="rounded-xl border border-border bg-card p-3">
+                <div className="text-[10px] font-semibold text-muted-foreground">Performance League</div>
+                <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-primary">#8</div>
+                <div className="text-[10px] text-muted-foreground">Monthly rank · Example</div>
+                <div className="mt-3 border-t border-border pt-2 text-[11px] font-semibold">Your next move</div>
+                <div className="mt-1 text-[10px] text-muted-foreground">Stay consistent with your training.</div>
+              </div>
+              <div className="mt-2 rounded-xl border border-border bg-card p-2.5 text-[11px] font-semibold">The Crew <span className="float-right text-primary">→</span></div>
+            </>
+          )}
+        </div>
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[16%] bg-gradient-to-t from-background to-transparent" />
+      </div>
+    </div>
+  );
+}
+
+/** One detail from the app, not an exhaustive product tour. */
+function AppShot({ c }: { c: AppChapter }) {
   return (
     <div className="w-[58vw] max-w-[230px] shrink-0 snap-start md:w-auto md:max-w-none" data-landing-chapter>
-      <PhoneShot src={c.src} alt={c.alt} className="max-w-[230px]" sizes="(min-width: 1024px) 165px, (min-width: 768px) 200px, 58vw" />
+      {c.preview ? <FeaturePeek kind={c.preview} /> : <PhoneShot src={c.src} alt={c.alt} className="max-w-[230px]" sizes="(min-width: 1024px) 165px, (min-width: 768px) 200px, 58vw" />}
       <p className="mt-4 text-[12px] font-semibold text-muted-foreground">{c.eyebrow}</p>
       <h3 className="mt-0.5 text-[16px] font-semibold leading-snug tracking-[-0.01em]">{c.title}</h3>
       <p className="mt-1 text-[14px] leading-snug text-muted-foreground">{c.body}</p>
@@ -623,7 +662,7 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
           <Heading eyebrow="The JF Effect app" title="Your training, nutrition and progress. One app." />
           <div
             role="region"
-            aria-label="The app, screen by screen"
+            aria-label="A glimpse inside the app"
             tabIndex={0}
             className="-mx-5 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-5 px-5 pb-3 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-x-8 md:gap-y-10 md:overflow-visible md:px-0 md:pb-0 lg:grid-cols-6 lg:gap-x-5 [&::-webkit-scrollbar]:hidden"
             data-landing-own
