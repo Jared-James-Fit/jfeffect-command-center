@@ -36,9 +36,9 @@ export function useSaveCrewPreferences() {
   });
 }
 export function useCoachSnapshot(userId: string, enabled = true) {
-  const { id } = useIdentity();
+  const { id, isImpersonating } = useIdentity();
   return useQuery({
-    queryKey: ["crew-coach-snapshot", id, userId], enabled: enabled && !!id && !!userId,
+    queryKey: ["crew-coach-snapshot", id, userId], enabled: enabled && !!id && !!userId && !isImpersonating,
     queryFn: () => rpc<CoachSnapshot | null>("crew_get_coach_snapshot", { _user_id: userId }),
     staleTime: 30000,
   });
