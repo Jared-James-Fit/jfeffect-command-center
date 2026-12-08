@@ -79,7 +79,7 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
   const stats = statsFromEvents(events);
   const { data: catalog = [] } = useBadgeCatalog();
   const { data: earned = [] } = useMyAchievements(clientId ?? "");
-  const { data: rows = [], isPending } = usePerformanceLeague("current", audience);
+  const { data: rows = [], isPending, isError, isFetching, refetch } = usePerformanceLeague("current", audience);
   const { data: previousRows = [], isPending: previousPending, isError: previousError } = usePerformanceLeague("previous", audience);
   // ▲ / ▼ since Monday, and last week's card (one tap away under the board)
   const { data: baseline } = useLeagueWeekBaseline(audience);
@@ -89,14 +89,15 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
   // a member reading JF Effect Athletes: they aren't on this board, so there is no "you", and the note says where they are
   const notOnBoard = !!clientId && !onAudience(audience, tier) && tier === "self_serve";
   const [weekOpen, setWeekOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   // The sheet holds only an athlete's details or last month's final standings.
   const [sheet, setSheet] = useState<null | { kind: "athlete"; id: string; fromPrevious?: boolean } | { kind: "previous" }>(() => (openPrevious ? { kind: "previous" } : null));
 
   const me = (clientId ? rows.find((r) => r.client_id === clientId) : null) ?? rows.find((r) => r.is_me) ?? null;
   const ranked = rankedRows(rows);
   // The scoreboard is the Top 10 (and you, if you're below it): never the whole roster.
-  const shown = ranked.filter((r) => Number(r.rank) <= SHOWN);
-  const meBelow = me?.qualified && me.rank != null && me.rank > SHOWN ? me : null;
+  const shown = showAll ? ranked : ranked.filter((r) => Number(r.rank) <= SHOWN);
+  const meBelow = !showAll && me?.qualified && me.rank != null && me.rank > SHOWN ? me : null;
   const finalWeek = me?.is_final_week ?? isFinalWeek();
   const monthStart = rows[0]?.month_start ?? `${leagueToday().slice(0, 7)}-01`;
   const prevName = monthName(previousLeagueMonth());
@@ -131,7 +132,12 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
             </div>
           )}
 
-          {isPending ? (
+          {isError && !rows.length ? (
+            <div role="alert" className="space-y-2 px-4 py-5 text-center text-sm text-muted-foreground">
+              <p>Rankings couldn’t load.</p>
+              <button type="button" disabled={isFetching} onClick={() => void refetch()} className="min-h-11 rounded-lg border border-border px-4 font-semibold text-foreground">{isFetching ? "Retrying…" : "Try again"}</button>
+            </div>
+          ) : isPending ? (
             <div className="space-y-2 px-3 py-3">
               <div className="h-[60px] jf-skeleton rounded-xl bg-muted/50" />
               {[0, 1, 2, 3].map((i) => <div key={i} className="h-10 jf-skeleton rounded-lg bg-muted/40" />)}
@@ -161,6 +167,7 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
                   ))}
                 </ol>
               )}
+              {ranked.length > SHOWN && <button type="button" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)} className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-border/60 text-sm font-semibold text-muted-foreground active:bg-muted">{showAll ? "Show top 10" : "View all rankings"} <ChevronDown className={cn("size-4", showAll && "rotate-180")} /></button>}
             </>
           )}
         </section>
@@ -295,7 +302,7 @@ function BoardRow({ row: r, finalWeek, move, onOpen }: { row: Row; finalWeek: bo
   const place = Number(r.rank);
   const mark = moveMark(move);
   return (
-    <button type="button" onClick={onOpen} className={cn("flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left active:bg-muted", r.is_me && "bg-muted/60")}>
+    <button type="button" onClick={onOpen} aria-label={`View ${r.is_me ? "your" : r.display_name + "’s"} league profile`} className={cn("flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left active:bg-muted focus-visible:outline-2 focus-visible:outline-inset", r.is_me && "bg-muted/60")}>
       <span className="w-5 shrink-0 text-center text-[13px] font-medium tabular-nums text-muted-foreground">{MEDALS[place - 1] ?? place}</span>
       <RankAvatar row={r} size="h-8 w-8" />
       <span className="min-w-0 flex-1">
@@ -425,7 +432,7 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, historic
   historical?: boolean;
   onBack: () => void;
 }) {
-  const { data: p, isPending } = useQuery({
+  const { data: p, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ["athlete-public-profile", clientId],
     staleTime: 5 * 60_000,
     queryFn: async () => {
@@ -450,10 +457,12 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, historic
 
   return (
     <div className="space-y-4">
+      <SheetTitle className="sr-only">Athlete league profile</SheetTitle>
+      <SheetDescription className="sr-only">League standing, workout statistics and public milestones.</SheetDescription>
       <button type="button" onClick={onBack} className="flex min-h-10 items-center gap-1 text-xs font-semibold text-muted-foreground">
         <ArrowLeft className="h-3.5 w-3.5" /> Rankings
       </button>
-      {isPending ? <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div> : !p ? (
+      {isError && !p ? <div role="alert" className="space-y-2 py-8 text-center text-sm text-muted-foreground"><p>Profile couldn’t load.</p><button type="button" disabled={isFetching} onClick={() => void refetch()} className="min-h-11 rounded-lg border px-4 font-semibold text-foreground">{isFetching ? "Retrying…" : "Try again"}</button></div> : isPending ? <div role="status" className="py-8 text-center text-sm text-muted-foreground">Loading…</div> : !p ? (
         <div className="py-8 text-center text-sm text-muted-foreground">Athlete not available.</div>
       ) : (
         <>
