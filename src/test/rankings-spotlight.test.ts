@@ -99,23 +99,16 @@ describe("Rankings spotlight: every board's podium, one at a time", () => {
     expect(c).toContain("data-no-swipe-back");
   });
 
-  it("sits under the board you're on (the switch and you come first, Nov 19 2026); a podium opens its board on that view (Women · Heaviest total → Women, Heaviest; Champions → last month's standings)", () => {
+  it("shows only a static previous-month podium on Monthly", () => {
     const hub = read("src/components/community/league-hub.tsx");
-    expect(hub.indexOf("<RankingsSpotlight")).toBeGreaterThan(hub.indexOf("<LeagueRecapButton />"));
-    expect(hub.indexOf("<RankingsSpotlight")).toBeGreaterThan(hub.indexOf('role="tablist" aria-label="Leaderboard"'));
-    expect(hub.indexOf("<RankingsSpotlight")).toBeGreaterThan(hub.indexOf("<AthleteLevelCard clientId={client.id}"));
-    expect(hub).toContain('setOpened((o) => ({ n: o.n + 1, view: slide.view ?? null, previous: slide.board === "champions" }));');
-    expect(hub).toContain("<StrengthBoardSlide initialMode={opened.view?.mode} initialDivision={opened.view?.division} audience={audience} />");
-    expect(hub).toContain("<AthleteLevelCard clientId={client.id} openPrevious={opened.previous} audience={audience} onShowCommunity={() => changeAudience(\"community\")} />");
-    const board = read("src/components/portal/strength-board.tsx");
-    expect(board).toContain("const [mode, setMode] = useState<BoardMode>(initialMode);");
-    expect(board).toContain("const [picked, setDivision] = useState<Division | null>(initialDivision);");
-    // never repeats the board open under it: it shows the other podiums
-    expect(hub).toContain("<RankingsSpotlight onOpen={openFromSpotlight} under={board} underView={opened.view} audience={audience} />");
-    const c = read("src/components/community/rankings-spotlight.tsx");
-    expect(c).toContain(".filter((s) => s.key !== shownBelow)");
-    expect(c).toContain('strengthSlideKey({ mode: "p4p", division })');
-    // a normal tab switch or swipe never reopens what a podium asked for
-    expect(hub).toContain("setOpened((o) => ({ ...o, view: null, previous: false }));");
+    const card = read("src/components/portal/athlete-level-card.tsx");
+    expect(hub).not.toContain("<RankingsSpotlight");
+    expect(hub).toContain("<StrengthBoardSlide audience={audience} />");
+    expect(card.indexOf("<PreviousMonthWinners")).toBeGreaterThan(card.indexOf('aria-label="Standings"'));
+    expect(card).toContain('usePerformanceLeague("previous", audience)');
+    expect(card).toContain("rankedRows(rows).slice(0, 3)");
+    expect(card).toContain('onOpen={() => setSheet({ kind: "previous" })}');
+    expect(card).toContain('audience === "following" ?');
+    expect(card).toContain("sheet.fromPrevious ? previousRows : rows");
   });
 });

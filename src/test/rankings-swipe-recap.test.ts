@@ -49,7 +49,7 @@ describe("Monthly board: you first, one board, the rest folded", () => {
   });
   it("last month's final standings and the rules sit under the board, the rules folded", () => {
     expect(card).toContain("final standings");
-    expect(card.indexOf("final standings <ChevronRight")).toBeGreaterThan(card.indexOf('aria-label="Standings"'));
+    expect(card.indexOf("<PreviousMonthWinners")).toBeGreaterThan(card.indexOf('aria-label="Standings"'));
     expect(card).toContain('<details className="group px-4 py-1">');
     expect(card).toContain("{TIEBREAK_NOTE}");
     // the tie rule is its own line in the rules, not buried in the fine print

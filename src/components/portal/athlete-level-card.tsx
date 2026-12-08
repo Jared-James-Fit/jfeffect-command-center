@@ -80,6 +80,7 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
   const { data: catalog = [] } = useBadgeCatalog();
   const { data: earned = [] } = useMyAchievements(clientId ?? "");
   const { data: rows = [], isPending } = usePerformanceLeague("current", audience);
+  const { data: previousRows = [], isPending: previousPending, isError: previousError } = usePerformanceLeague("previous", audience);
   // ▲ / ▼ since Monday, and last week's card (one tap away under the board)
   const { data: baseline } = useLeagueWeekBaseline(audience);
   const moves = boardMoves(rows, baseline);
@@ -167,6 +168,8 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
         {/* last month's recap: above the tabs in recap week, here the rest of the month */}
         {!inRecapWindow() && <LeagueRecapButton />}
 
+        <PreviousMonthWinners rows={previousRows} pending={previousPending} failed={previousError} month={prevName} audience={audience} onOpen={() => setSheet({ kind: "previous" })} />
+
         {/* everything else, one tap away */}
         <section className="divide-y divide-border/60 overflow-hidden rounded-2xl border bg-card">
           {/* last week's card (Crew shows it once on Monday): here all week */}
@@ -184,13 +187,6 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
               </span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setSheet({ kind: "previous" })}
-            className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-[14px] font-medium active:bg-muted"
-          >
-            {prevName} final standings <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-          </button>
           {clientId && <MyAchievementsRow catalog={catalog} earned={earned} metrics={stats} variant="row" />}
           {clientId && <LeagueWeeklyCheckin enabled={!!me?.scoring_starts && monthStart >= me.scoring_starts} />}
           <HowPointsWork month={monthStart} starts={me?.scoring_starts ?? rows[0]?.scoring_starts} />
@@ -205,9 +201,10 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
               clientId={sheet.id}
               myStats={stats}
               myBadgeCount={earned.length}
-              me={me}
-              them={rows.find((r) => r.client_id === sheet.id) ?? null}
-              live={!me?.month_closed}
+              me={sheet.fromPrevious ? previousRows.find((r) => r.is_me || r.client_id === clientId) ?? null : me}
+              them={(sheet.fromPrevious ? previousRows : rows).find((r) => r.client_id === sheet.id) ?? null}
+              live={!sheet.fromPrevious && !me?.month_closed}
+              historical={!!sheet.fromPrevious}
               onBack={() => setSheet(sheet.fromPrevious ? { kind: "previous" } : null)}
             />
           ) : sheet?.kind === "previous" ? (
@@ -417,7 +414,7 @@ function StatTile({ label, value, sub }: { label: string; value: string; sub?: s
  * One athlete, tapped on the board: this month head to head with you (and
  * what would close the gap), their month and lifetime numbers, their badges.
  */
-function CompareView({ clientId, myStats, myBadgeCount, me, them, live, onBack }: {
+function CompareView({ clientId, myStats, myBadgeCount, me, them, live, historical = false, onBack }: {
   clientId: string;
   myStats: BadgeStats;
   myBadgeCount: number;
@@ -425,6 +422,7 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, onBack }
   them: Row | null;
   /** The month is still running, so coaching tips make sense. */
   live: boolean;
+  historical?: boolean;
   onBack: () => void;
 }) {
   const { data: p, isPending } = useQuery({
@@ -442,13 +440,13 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, onBack }
   const { unit } = useWeightUnit();
   const { data: theirWeight, isPending: weightPending } = useWeightLifted(clientId);
   const { data: publicBadges = [] } = usePublicAchievements(clientId);
-  const month = format(new Date(), "MMMM");
+  const month = historical ? monthName(previousLeagueMonth()) : format(new Date(), "MMMM");
   const lifetimeWorkouts = Number(p?.workouts_completed ?? 0);
-  const monthWorkouts = Number(p?.month_workouts_completed ?? them?.workouts_completed ?? 0);
+  const monthWorkouts = Number(historical ? them?.workouts_completed ?? 0 : p?.month_workouts_completed ?? them?.workouts_completed ?? 0);
   const since = p?.first_workout_at ? format(new Date(p.first_workout_at), "MMM yyyy") : null;
   const weightValue = (lb?: number) => (theirWeight ? formatWeightLifted(lb ?? 0, unit) : weightPending ? "…" : "—");
   const weightSub = (n?: number) => (theirWeight ? plural(n ?? 0, "session") : undefined);
-  const rankLine = them?.qualified && them.rank != null ? `#${them.rank} · ${formatLeaguePoints(them.total_points)} pts this month` : null;
+  const rankLine = them?.qualified && them.rank != null ? `#${them.rank} · ${formatLeaguePoints(them.total_points)} pts${historical ? ` in ${month}` : " this month"}` : null;
 
   return (
     <div className="space-y-4">
@@ -477,7 +475,7 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, onBack }
 
           <div className="grid grid-cols-2 gap-2">
             <StatTile label={`${month} workouts`} value={monthWorkouts.toLocaleString()} sub={!isMe ? `You: ${me?.workouts_completed ?? 0}` : undefined} />
-            <StatTile label={`${month} lifted`} value={weightValue(theirWeight?.month_lb)} sub={weightSub(theirWeight?.month_sessions)} />
+            {!historical && <StatTile label={`${month} lifted`} value={weightValue(theirWeight?.month_lb)} sub={weightSub(theirWeight?.month_sessions)} />}
             <StatTile label="Lifetime workouts" value={lifetimeWorkouts.toLocaleString()} sub={since ? `Since ${since}` : !isMe ? `You: ${Number(myStats.workouts_completed ?? 0).toLocaleString()}` : undefined} />
             <StatTile label="Lifetime lifted" value={weightValue(theirWeight?.lifetime_lb)} sub={weightSub(theirWeight?.lifetime_sessions)} />
           </div>
@@ -487,6 +485,40 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, onBack }
         </>
       )}
     </div>
+  );
+}
+
+/** A quiet, static recap: no timer, repeated boards, or duplicate standings link. */
+function PreviousMonthWinners({ rows, pending, failed, month, audience, onOpen }: {
+  rows: Row[]; pending: boolean; failed: boolean; month: string; audience: RankingsAudience; onOpen: () => void;
+}) {
+  const winners = rankedRows(rows).slice(0, 3);
+  const final = winners.length > 0 && winners.every((r) => r.finalized);
+  const title = audience === "following" ? `${month} · Following` : final ? `${month} winners` : `${month} standings`;
+  return (
+    <button type="button" onClick={onOpen} aria-label={`View ${month} final standings`} data-previous-month-winners
+      className="block w-full overflow-hidden rounded-2xl border bg-card p-3.5 text-left active:bg-muted/40">
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-[14px] font-semibold">{title}</span>
+        <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-muted-foreground">Full standings <ChevronRight className="h-3.5 w-3.5" /></span>
+      </span>
+      {pending ? <span className="mt-2 block h-10 jf-skeleton rounded-lg bg-muted/40" /> : failed ? (
+        <span className="mt-2 block text-xs text-muted-foreground">Results couldn't load. Tap to open standings.</span>
+      ) : winners.length === 0 ? (
+        <span className="mt-2 block text-xs text-muted-foreground">No ranked athletes last month.</span>
+      ) : (
+        <span className="mt-2 block space-y-1">
+          {winners.map((r) => (
+            <span key={r.client_id} className="flex min-h-8 items-center gap-2">
+              <span className="w-5 shrink-0 text-center text-[13px]" aria-label={`Rank ${r.rank}`}>{MEDALS[Number(r.rank) - 1] ?? r.rank}</span>
+              <RankAvatar row={r} size="h-6 w-6" />
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{r.display_name}</span>
+              <span className="shrink-0 text-[13px] font-semibold tabular-nums">{formatLeaguePoints(r.total_points)} <span className="text-[11px] font-normal text-muted-foreground">pts</span></span>
+            </span>
+          ))}
+        </span>
+      )}
+    </button>
   );
 }
 

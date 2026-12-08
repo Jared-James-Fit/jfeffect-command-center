@@ -63,7 +63,7 @@ describe("Rankings", () => {
     expect(hub).toContain('["monthly", "Monthly League"],\n  ["strength", "Hall of Strength"],');
     expect(hub).toContain("{BOARD_TABS.map(([k, label]) => (");
     expect(hub).toContain('board === "strength" ? (');
-    expect(hub).toContain("<StrengthBoardSlide initialMode={opened.view?.mode} initialDivision={opened.view?.division} audience={audience} />");
+    expect(hub).toContain("<StrengthBoardSlide audience={audience} />");
     expect(hub).toContain("<AthleteLevelCard clientId={client.id}");
   });
   it("one Live mark, beside the days left on the month's board (not in the tabs); scoring rules folded under the board", () => {
@@ -110,7 +110,7 @@ describe("Rankings", () => {
     expect(card).not.toContain("LevelsView");
     // Milestones: a row under the board (one tap away), not inside it
     expect(card).toContain('<MyAchievementsRow catalog={catalog} earned={earned} metrics={stats} variant="row" />');
-    expect(card.indexOf("<MyAchievementsRow")).toBeGreaterThan(card.indexOf("final standings <ChevronRight"));
+    expect(card.indexOf("<MyAchievementsRow")).toBeGreaterThan(card.indexOf("<PreviousMonthWinners"));
     expect(card.indexOf("<MyAchievementsRow")).toBeLessThan(card.indexOf("<HowPointsWork />"));
     expect(read("src/components/records/workout-points-card.tsx")).not.toContain("TrendingUp");
   });

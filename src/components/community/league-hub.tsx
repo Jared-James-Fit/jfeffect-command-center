@@ -10,8 +10,6 @@ import { StrengthBoardSlide } from "@/components/portal/strength-board";
 import { LeagueRecapButton } from "@/components/portal/league-recap";
 import { inRecapWindow } from "@/lib/league-recap";
 import { useLeagueRecapReminder } from "@/lib/use-league-recap-reminder";
-import { RankingsSpotlight } from "@/components/community/rankings-spotlight";
-import type { SpotlightSlide, StrengthView } from "@/lib/rankings-spotlight";
 import { feedback } from "@/lib/feedback";
 import { rankingsFromHash, type RankingsBoard } from "@/lib/rankings-hash";
 import { RankingsMusicButton, useRankingsMusic } from "@/components/community/rankings-music";
@@ -40,9 +38,7 @@ export const BOARD_TABS: readonly (readonly [RankingsBoard, string])[] = [
 ];
 
 /**
- * Who a board is of, a compact second switch under the board switch: JF Effect Athletes (the
- * coach's active coaching clients, the default) or Community (everyone eligible). Remembered per
- * person (`useRankingsAudience`); the database ranks among whoever is on it.
+ * Everyone or Following, remembered per person. The database ranks within the chosen scope.
  */
 export function AudienceSwitch({ audience, onChange }: { audience: RankingsAudience; onChange: (a: RankingsAudience) => void }) {
   return (
@@ -70,8 +66,7 @@ export function AudienceSwitch({ audience, onChange }: { audience: RankingsAudie
  * Crew → Rankings (the third tab in Crew's bar): one board at a time, picked
  * with the switch at the top. Monthly League (points this month, you first,
  * then the Top 10 with how far each moved since Monday) and Hall of Strength
- * (all-time bests). The other boards' podiums flip under the board, a tap
- * from opening theirs. Every card opens its full view. A coach sees the
+ * (all-time bests). The previous month's winners are shown only on Monthly. A coach sees the
  * crew's board without a "you". Under the board switch, who it's of:
  * Everyone (default) or Following.
  */
@@ -97,12 +92,8 @@ export function RankingsHub() {
     if (next === audience) return;
     feedback("toggle");
     setAudience(next);
-    setOpened((o) => ({ ...o, view: null, previous: false }));
   };
   const [board, setBoardState] = useState<RankingsBoard>(() => rankingsFromHash() ?? "monthly");
-  // a podium tapped in the spotlight: which view of the board to open on (a new `n` remounts it there)
-  const [opened, setOpened] = useState<{ n: number; view: StrengthView | null; previous: boolean }>({ n: 0, view: null, previous: false });
-  const tabsRef = useRef<HTMLDivElement | null>(null);
   // which way the new board slides in (from a swipe or a tab tap)
   const [enterFrom, setEnterFrom] = useState<"left" | "right" | null>(null);
   // Rankings' theme: on by default (a mute is kept on this phone), one track for
@@ -114,8 +105,6 @@ export function RankingsHub() {
     feedback("board");
     setEnterFrom(next === "strength" ? "right" : "left");
     setBoardState(next);
-    // a tab or a swipe opens a board as usual (not on whatever a podium tap asked for)
-    setOpened((o) => ({ ...o, view: null, previous: false }));
   };
 
   // Swipe sideways on the board to switch Monthly ⇄ Strength (the tabs follow).
@@ -141,20 +130,10 @@ export function RankingsHub() {
     if (next) setBoard(next);
   };
 
-  const openFromSpotlight = (slide: SpotlightSlide) => {
-    const next: RankingsBoard = slide.board === "strength" ? "strength" : "monthly";
-    setEnterFrom(next === board ? null : next === "strength" ? "right" : "left");
-    setBoardState(next);
-    // Women · Heaviest total opens the board on Women, Heaviest; Champions on last month's standings
-    setOpened((o) => ({ n: o.n + 1, view: slide.view ?? null, previous: slide.board === "champions" }));
-    // the board sits right under the spotlight: bring it up
-    requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  };
-
   return (
     <div data-league-hub className="space-y-3">
       {/* which board: the first thing on the page, so the two never blur together; its theme music beside it */}
-      <div ref={tabsRef} className="flex scroll-mt-[calc(var(--app-safe-top)+3.75rem)] items-center gap-2">
+      <div className="flex items-center gap-2">
       <div className="grid min-w-0 flex-1 grid-cols-2 rounded-full bg-muted/60 p-1 text-[14px] font-semibold" role="tablist" aria-label="Leaderboard">
         {BOARD_TABS.map(([k, label]) => (
           <button
@@ -173,12 +152,11 @@ export function RankingsHub() {
       <RankingsMusicButton on={music.on} status={music.status} onToggle={music.toggle} />
       </div>
       <AudienceSwitch audience={audience} onChange={changeAudience} />
-      {audience === "following" && <p className="px-1 text-[12px] leading-snug text-muted-foreground">You and the people you follow. Follow more athletes in Crew to grow your leaderboard.</p>}
       {/* last month's recap: up here in recap week (news); the rest of the month it's a row under the Monthly board */}
       {inRecapWindow() && !spectator && <LeagueRecapButton />}
       <div
         ref={boardRef}
-        key={`${board}:${opened.n}:${audience}`}
+        key={`${board}:${audience}`}
         data-rankings-board={board}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
@@ -192,20 +170,18 @@ export function RankingsHub() {
       >
       {board === "strength" ? (
         <section data-standing="strength" className="overflow-hidden rounded-2xl border bg-card">
-          <StrengthBoardSlide initialMode={opened.view?.mode} initialDivision={opened.view?.division} audience={audience} />
+          <StrengthBoardSlide audience={audience} />
         </section>
       ) : client?.id ? (
-        <AthleteLevelCard clientId={client.id} openPrevious={opened.previous} audience={audience} onShowCommunity={() => changeAudience("community")} />
+        <AthleteLevelCard clientId={client.id} audience={audience} onShowCommunity={() => changeAudience("community")} />
       ) : spectator ? (
-        <AthleteLevelCard clientId={null} openPrevious={opened.previous} audience={audience} />
+        <AthleteLevelCard clientId={null} audience={audience} />
       ) : isPending && userId ? (
         <Skeleton className="h-64 w-full rounded-2xl" />
       ) : (
         <div className="rounded-2xl border border-dashed border-border px-5 py-10 text-center text-[13px] text-muted-foreground">Log in with your athlete account to join the monthly League.</div>
       )}
       </div>
-      {/* the other boards' podiums, flipping (pause-able), under the board you're on: a tap opens that board */}
-      <RankingsSpotlight onOpen={openFromSpotlight} under={board} underView={opened.view} audience={audience} />
     </div>
   );
 }
