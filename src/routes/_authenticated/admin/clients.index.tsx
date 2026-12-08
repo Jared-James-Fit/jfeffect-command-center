@@ -33,6 +33,7 @@ import { teamDirectory } from "@/lib/team-directory";
 import { useTeamCoaches } from "@/components/account/team-directory";
 import { StaffPage } from "@/route-pages/_authenticated/admin/staff";
 import { AccountsSwitcher, KINDS, useSwipeBetween, type AccountKind } from "@/components/accounts/accounts-switcher";
+import { AccountAddButton } from "@/components/accounts/directory-controls";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useClientStars } from "@/lib/client-stars";
 import { arrangeStarred, pageOf, readWholeDirectory, starredModeFromSearch, type StarredMode } from "@/lib/clients-directory-starred";
@@ -133,6 +134,8 @@ function ClientsDirectoryPage() {
   const qc = useQueryClient();
   const listFn = useServerFn(listClientsDirectoryFn);
   const [addOpen, setAddOpen] = useState(false);
+  const [teamAddOpen, setTeamAddOpen] = useState(false);
+  const clearTeamAdd = useCallback(() => setTeamAddOpen(false), []);
   const [nutritionOpen, setNutritionOpen] = useState(true);
   useEffect(() => {
     try { setNutritionOpen(window.localStorage.getItem("jf:nutrition-directory-open") !== "false"); } catch { /* optional */ }
@@ -327,12 +330,17 @@ function ClientsDirectoryPage() {
         actions={
           (isAdmin || role === "coach") && !viewOnly && kind === "clients" ? (
             // Not an every-visit action, so a quiet + rather than the screen's red button.
-            <Button variant="outline" size="sm" className="h-10 gap-1.5 px-3" onClick={() => setAddOpen(true)} aria-label="Add client">
-              <Plus className="h-4 w-4" />
+            <AccountAddButton onClick={() => setAddOpen(true)} aria-label="Add client">
+              <Plus className="h-4 w-4" aria-hidden />
               <span>Add client</span>
-            </Button>
+            </AccountAddButton>
           ) : isAdmin && !viewOnly && kind === "members" ? (
             <NewMemberButton />
+          ) : isAdmin && !viewOnly && kind === "team" ? (
+            <AccountAddButton onClick={() => setTeamAddOpen(true)} aria-label="Add person">
+              <Plus className="h-4 w-4" aria-hidden />
+              <span>Add person</span>
+            </AccountAddButton>
           ) : null
         }
       />
@@ -356,7 +364,7 @@ function ClientsDirectoryPage() {
           <RecentlyDeletedRow />
         </div>
       ) : kind === "team" ? (
-        <StaffPage embedded />
+        <StaffPage embedded openAddPerson={teamAddOpen} onAddPersonHandled={clearTeamAdd} />
       ) : (
       <div className="space-y-3 p-3 sm:p-4 md:p-6">
         {rosterCoach && (
