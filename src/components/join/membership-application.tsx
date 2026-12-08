@@ -1,7 +1,7 @@
 /**
  * /join: the free membership application (membership-apply.ts). One question
  * per screen: three taps (goal, experience, coaching), their name, how Jared
- * should reach them, then only the contact details that way needs. No
+ * should reach them, then their contact details and optional backup number. No
  * account, no password. Next always answers: when something won't do, it
  * says what to fix. Answers stay on this phone, so a dropped Instagram
  * browser picks up where they were.
@@ -43,6 +43,7 @@ import {
   contactNeeds,
   firstMemberProblem,
   firstNameFrom,
+  instagramProfileUrl,
   memberStepProblem,
   type MemberAnswers,
   type MemberStepKey,
@@ -251,6 +252,7 @@ export function MembershipApplication() {
   const pct = Math.round(((step + 1) / total) * 100);
   const q = QUESTION[key];
   const needs = contactNeeds(answers.contact_method);
+  const profileUrl = instagramProfileUrl(answers.instagram);
   const fieldCls = "h-14 rounded-2xl bg-background px-4 text-[18px] md:text-[18px]";
 
   const choice = (
@@ -403,12 +405,8 @@ export function MembershipApplication() {
                   />
                   <ContactField
                     id="join-instagram"
-                    label="Instagram"
-                    note={
-                      needs.instagram === "required"
-                        ? "So I can DM you."
-                        : "Optional, but it helps me know who you are."
-                    }
+                    label={needs.instagram === "required" ? "Instagram" : "Instagram (optional)"}
+                    note="Paste your profile link or @username."
                     inputRef={igRef}
                     placeholder="@username"
                     value={answers.instagram}
@@ -416,21 +414,24 @@ export function MembershipApplication() {
                     onChange={(v) => set("instagram", v)}
                     className={fieldCls}
                   />
-                  {needs.phone === "required" && (
-                    <ContactField
-                      id="join-phone"
-                      label="Phone"
-                      note="So I can text you. Any format works."
-                      inputRef={phoneRef}
-                      type="tel"
-                      autoComplete="tel"
-                      placeholder="(204) 555-0123"
-                      value={answers.phone}
-                      invalid={error?.field === "phone"}
-                      onChange={(v) => set("phone", v)}
-                      className={fieldCls}
-                    />
+                  {profileUrl && (
+                    <a href={profileUrl} target="_blank" rel="noopener noreferrer" className="-mt-2 block text-[13px] font-medium text-muted-foreground underline underline-offset-4">
+                      Check your Instagram profile
+                    </a>
                   )}
+                  <ContactField
+                    id="join-phone"
+                    label={needs.phone === "required" ? "Phone" : "Phone (optional)"}
+                    note={needs.phone === "required" ? "So I can text you." : "Backup if I can't reach you."}
+                    inputRef={phoneRef}
+                    type="tel"
+                    autoComplete="tel"
+                    placeholder="(204) 555-0123"
+                    value={answers.phone}
+                    invalid={error?.field === "phone"}
+                    onChange={(v) => set("phone", v)}
+                    className={fieldCls}
+                  />
                 </div>
               )}
             </div>
@@ -472,7 +473,7 @@ export function MembershipApplication() {
             )}
             {last && (
               <p className="mt-3 text-center text-[12px] leading-relaxed text-muted-foreground">
-                {consentText(answers.contact_method)} No spam, ever. See the{" "}
+                {consentText(answers.contact_method, Boolean(answers.phone.trim()))} No spam, ever. See the{" "}
                 <Link to="/privacy" className="underline underline-offset-2">
                   Privacy Policy
                 </Link>

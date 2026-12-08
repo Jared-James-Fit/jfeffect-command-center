@@ -257,7 +257,7 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
       coaching_interest: clean.coaching_interest,
       contact_method: clean.contact_method,
       contact_consent_at: now,
-      consent_text: `${CONSENT_VERSION}: ${consentText(clean.contact_method)}`,
+      consent_text: `${CONSENT_VERSION}: ${consentText(clean.contact_method, Boolean(clean.phone))}`,
       source_page: data.source_page,
       referrer: data.referrer,
       utm_source: data.utm_source,

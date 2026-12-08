@@ -9,6 +9,7 @@ import {
   awaitingActivation,
   approvedMessage,
   cleanMemberAnswers,
+  consentText,
   contactNeeds,
   firstMemberProblem,
   firstMove,
@@ -68,10 +69,10 @@ describe("the application's questions", () => {
     ).not.toBeNull();
   });
 
-  it("only asks for the contact details the chosen way needs", () => {
-    expect(contactNeeds("instagram")).toEqual({ instagram: "required", phone: "hidden" });
+  it("keeps the preferred contact method and offers a backup number", () => {
+    expect(contactNeeds("instagram")).toEqual({ instagram: "required", phone: "optional" });
     expect(contactNeeds("text")).toEqual({ instagram: "optional", phone: "required" });
-    expect(contactNeeds("email")).toEqual({ instagram: "optional", phone: "hidden" });
+    expect(contactNeeds("email")).toEqual({ instagram: "optional", phone: "optional" });
     expect(memberStepProblem("contact", { ...full, instagram: "" })?.field).toBe("instagram");
     expect(
       memberStepProblem("contact", { ...full, contact_method: "email", instagram: "" }),
@@ -83,6 +84,10 @@ describe("the application's questions", () => {
       memberStepProblem("contact", { ...full, contact_method: "text", phone: "(204) 555-0123" }),
     ).toBeNull();
     expect(memberStepProblem("contact", { ...full, email: "devin@" })?.field).toBe("email");
+    expect(memberStepProblem("contact", { ...full, phone: "204" })?.field).toBe("phone");
+    expect(memberStepProblem("contact", { ...full, phone: "abc2045550123" })?.field).toBe("phone");
+    expect(memberStepProblem("contact", { ...full, phone: "+1 (204) 555-0123" })).toBeNull();
+    expect(memberStepProblem("contact", { ...full, instagram: "https://instagram.com/reel/abc" })?.field).toBe("instagram");
     // an Instagram they didn't have to give still has to read as a handle
     expect(
       memberStepProblem("contact", { ...full, contact_method: "email", instagram: "not a handle!" })
@@ -90,12 +95,16 @@ describe("the application's questions", () => {
     ).toBe("instagram");
   });
 
-  it("stores the answers cleaned: email lower-case, the handle from a pasted link, no phone unless texting", () => {
+  it("stores the cleaned handle and any supplied backup phone", () => {
     const c = cleanMemberAnswers({ ...full, phone: "204 555 0123" });
     expect(c.full_name).toBe("Devin Buth");
     expect(c.email).toBe("devin@example.ca");
     expect(c.instagram).toBe("@doubledbuth");
-    expect(c.phone).toBeNull();
+    expect(c.phone).toBe("204 555 0123");
+    expect(cleanMemberAnswers(full).phone).toBeNull();
+    expect(cleanMemberAnswers({ ...full, contact_method: "email", phone: "+1 204 555 0123" }).phone).toBe("+1 204 555 0123");
+    expect(consentText("instagram", true)).toContain("also OK with a text");
+    expect(consentText("instagram")).not.toContain("also OK");
     expect(c.coaching_interest).toBeNull();
   });
 
@@ -255,6 +264,8 @@ describe("the coach's list", () => {
   it("opens their Instagram profile from the handle", () => {
     expect(instagramProfileUrl("@doubledbuth")).toBe("https://instagram.com/doubledbuth");
     expect(instagramProfileUrl(null)).toBeNull();
+    expect(instagramProfileUrl("https://instagram.com/p/abc")).toBeNull();
+    expect(instagramProfileUrl("https://www.instagram.com/doubledbuth/?igsh=abc")).toBe("https://instagram.com/doubledbuth");
   });
 
   it("writes his messages with their name and goal, never a dash", () => {
