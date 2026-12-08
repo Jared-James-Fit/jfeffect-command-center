@@ -30,8 +30,8 @@ export function contactInboxKey(userId: string) {
 }
 
 export function useLinkedMessageInboxes(userId: string | undefined, enabled: boolean) {
-  // Only these logins need the capability lookup. The server verifies the link.
-  const eligible = userId === OWNER_STAFF || userId === OWNER_PERSONAL;
+  // Never infer a link by name, email or role. The authenticated RPC checks it.
+  const eligible = !!userId;
   const query = useQuery({
     queryKey: ["linked-messaging-preferences", userId],
     enabled: enabled && eligible,
@@ -41,7 +41,7 @@ export function useLinkedMessageInboxes(userId: string | undefined, enabled: boo
       return !error && !!data;
     },
   });
-  return enabled && eligible && query.data === true;
+  return enabled && eligible && !query.isError && query.data === true;
 }
 
 export async function moveConversation(
