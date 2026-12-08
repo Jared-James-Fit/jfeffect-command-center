@@ -1,0 +1,36 @@
+name: Linked messaging database isolation
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0042_reusable_linked_messaging.sql'
+      - 'supabase/tests/linked-messaging-isolation.sql'
+      - '.github/workflows/linked-messaging-isolation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: linked_messaging_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run migration against synthetic linked accounts
+        env:
+          PGPASSWORD: fixture-only
+        run: psql -h 127.0.0.1 -U postgres -d linked_messaging_fixture -v ON_ERROR_STOP=1 -f supabase/tests/linked-messaging-isolation.sql
