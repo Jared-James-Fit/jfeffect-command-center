@@ -2,6 +2,7 @@ import { useAuth } from "@/lib/auth";
 import { canEditCoachPov } from "@/lib/pov/coach-pov-browser";
 import { prepareCoachPovClientFn } from "@/lib/pov/coach-pov-session.functions";
 import { useState } from "react";
+import type { PersonDraft, PersonFormHeader } from "@/components/accounts/person-draft";
 import { useQuery } from "@tanstack/react-query";
 import { listCoachingPackages, enrollClientInPackage } from "@/lib/coaching-packages/packages.functions";
 import { PackageCard } from "@/components/sales/coaching-packages";
@@ -27,12 +28,17 @@ export function AddClientDialog({
   onCreated,
   coaches,
   contactOnly = false,
+  personDraft, personHeader, offerPackageId, offerCoachingType,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onCreated?: () => void;
   coaches?: { id: string; full_name: string }[];
   contactOnly?: boolean;
+  personDraft?: PersonDraft;
+  personHeader?: PersonFormHeader;
+  offerPackageId?: string;
+  offerCoachingType?: string;
 }) {
   const { role, coachPov } = useAuth();
   const coachCreating = role === "coach";
@@ -41,15 +47,20 @@ export function AddClientDialog({
   const openAccount = useOpenPreparedAccount();
   const sendInvitation = useSendAfterCreation();
   const createAccount = useServerFn(prepareAccount);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [coachingType, setCoachingType] = useState("Online Coaching");
+  const [localName, setLocalName] = useState("");
+  const [localPhone, setLocalPhone] = useState("");
+  const [localEmail, setLocalEmail] = useState("");
+  const { name, setName, phone, setPhone, email, setEmail } = personDraft ?? {
+    name: localName, setName: setLocalName, phone: localPhone, setPhone: setLocalPhone, email: localEmail, setEmail: setLocalEmail,
+  };
+  const [customCoachingType, setCoachingType] = useState("Online Coaching");
+  const coachingType = offerCoachingType ?? customCoachingType;
   const [sendNow, setSendNow] = useState(false);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [coachId, setCoachId] = useState("none");
   const [callAccess, setCallAccess] = useState(true);
-  const [packageId, setPackageId] = useState("");
+  const [localPackageId, setPackageId] = useState("");
+  const packageId = offerPackageId ?? localPackageId;
   const listPackages = useServerFn(listCoachingPackages);
   const enroll = useServerFn(enrollClientInPackage);
   const packages = useQuery({ queryKey: ["coaching-packages-admin"], queryFn: () => listPackages(), enabled: open && !contactOnly && !coachCreating });
@@ -126,10 +137,11 @@ export function AddClientDialog({
     <Dialog open={open} onOpenChange={(next) => { if (!busy) { if (!next) { setSendNow(false); resetConflict(); } onOpenChange(next); } }}>
       <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{contactOnly ? "Add SMS contact" : "Add coaching client"}</DialogTitle>
+          <DialogTitle>{personHeader ? "Add person" : contactOnly ? "Add SMS contact" : "Add coaching client"}</DialogTitle>
         </DialogHeader>
         {coachCreating && <p className="text-xs text-muted-foreground">{inCoachPov ? `Added directly to ${coachPov?.name ?? "this coach"}’s roster. Invitations can be sent from the admin account management screen.` : "Added directly to your coaching roster. You can prepare their program before inviting them."}</p>}
         <div className="space-y-3">
+          {personHeader?.(busy || !!match)}
           <div>
             <Label>Full name</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Doe" autoFocus />
@@ -144,7 +156,7 @@ export function AddClientDialog({
             {separateLogin && <p className="mt-1 text-xs text-muted-foreground">Use a different email from their work login. Leave mobile blank if it is already used on another account. Their staff access stays unchanged.</p>}
           </div>
           {!contactOnly && <>
-          <div>
+          {offerCoachingType === undefined && <div>
             <Label>Coaching type</Label>
             <Select value={coachingType} onValueChange={setCoachingType}>
               <SelectTrigger><SelectValue /></SelectTrigger>
@@ -152,8 +164,8 @@ export function AddClientDialog({
                 {TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
               </SelectContent>
             </Select>
-          </div>
-          {!coachCreating && <div className="space-y-2">
+          </div>}
+          {!personHeader && !coachCreating && <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <Label>Service package <span className="font-normal text-muted-foreground">(optional)</span></Label>
               <a href={PACKAGES_PAGE_URL} target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground underline">Compare</a>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { PersonDraft, PersonFormHeader } from "@/components/accounts/person-draft";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -28,23 +29,31 @@ export function AddTeamAccountDialog({
   onOpenChange,
   onCreated,
   openStaff,
+  personDraft, personHeader,
 }: {
   kind: "coach" | "staff";
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
   openStaff?: (id: string) => void;
+  personDraft?: PersonDraft;
+  personHeader?: PersonFormHeader;
 }) {
-  const [kind, setKind] = useState(initialKind);
+  const [localKind, setKind] = useState(initialKind);
+  const kind = personHeader ? initialKind : localKind;
   const create = useServerFn(prepareAccount);
   const startTest = useServerFn(startTeamLoginTest);
   const openAccount = useOpenPreparedAccount(openStaff);
   const sendInvitation = useSendAfterCreation();
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
+  const [localFirst, setLocalFirst] = useState("");
+  const [localLast, setLocalLast] = useState("");
+  const [localEmail, setLocalEmail] = useState("");
+  const [localPhone, setLocalPhone] = useState("");
+  const { firstName, setFirstName, lastName, setLastName, email, setEmail, phone, setPhone } = personDraft ?? {
+    firstName: localFirst, setFirstName: setLocalFirst, lastName: localLast, setLastName: setLocalLast,
+    email: localEmail, setEmail: setLocalEmail, phone: localPhone, setPhone: setLocalPhone,
+  };
   const [access, setAccess] = useState<"later" | "test" | "invite">("later");
   const [password, setPassword] = useState("");
   const sendNow = access === "invite";
@@ -87,8 +96,8 @@ export function AddTeamAccountDialog({
         }
       } else await sendInvitation({ kind, id: result.id }, sendNow);
       close();
-      setFirstName("");
-      setLastName("");
+      if (personDraft) personDraft.setName("");
+      else { setFirstName(""); setLastName(""); }
       setEmail("");
       setPhone("");
       setRequestId(crypto.randomUUID());
@@ -113,14 +122,15 @@ export function AddTeamAccountDialog({
           <DialogTitle>Add person</DialogTitle>
         </DialogHeader>
         <form className="space-y-3" onSubmit={submit}>
-          <Label>
+          {personHeader?.(busy)}
+          {!personHeader && <Label>
             Team role
             <select value={kind} disabled={busy} onChange={event => setKind(event.target.value as "coach" | "staff")}
               className="mt-1.5 block h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
               <option value="staff">{STAFF_ROLE_INFO.finance.label}</option>
               <option value="coach">{STAFF_ROLE_INFO.coach.label}</option>
             </select>
-          </Label>
+          </Label>}
           <div className="grid grid-cols-2 gap-3">
             <Label>
               First name
