@@ -37,6 +37,13 @@ export type FinishSlide = {
   comparison?: ComparisonBar[];
   sources?: { label: string; points: number }[];
   dailyTotal?: string;
+  competition?: {
+    rank?: string;
+    workout?: string;
+    today?: string;
+    rival?: { name: string; gap: string; label: string };
+    status?: string;
+  };
   payoff?: FinishSlide["id"];
   duration: number;
   cue?: RecapSfx;
@@ -63,6 +70,9 @@ export type FinishStoryInput = {
   opportunity?: RecapOpportunity | null;
   strength?: StoryMoment | null;
   recovery?: boolean;
+  /** A fresh League-eligible finish should open competitively even if live reads fail. */
+  competitionExpected?: boolean;
+  unranked?: boolean;
 };
 
 const RECORD_SCOPE = { atpr: "All-time PR", program_pr: "Program PR", block_pr: "Block PR" } as const;
@@ -125,6 +135,18 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
     ? (workoutPoints ?? 0) + todayAwards.reduce((sum, award) => sum + award.points, 0)
     : null;
   const dailyLine = todayPoints == null ? undefined : `+${formatLeaguePoints(todayPoints)} pts today · includes this workout`;
+  const competitionExpected = !offline && input.competitionExpected;
+  const rank = standing?.me.rank ?? rival?.me.rank;
+  const competitive = !!(competitionExpected || standing || rival || workoutPoints != null || todayPoints != null);
+  const competition: FinishSlide["competition"] = competitive ? {
+    rank: rank == null ? undefined : `#${rank}`,
+    workout: workoutPoints == null ? undefined : `+${formatLeaguePoints(workoutPoints)}`,
+    today: todayPoints == null ? undefined : `+${formatLeaguePoints(todayPoints)}`,
+    rival: rival ? { name: rival.rival.display_name, gap: rival.rankWord, label: rival.isFallback ? "Closest ranked athlete" : "Biggest opp" } : undefined,
+    status: competitionExpected && rank == null
+      ? (input.unranked ? "Not ranked yet" : "Live rank unavailable")
+      : undefined,
+  } : undefined;
   const comparable = !recovery && !volumeRecord ? trend : null;
   const setCount = count(logged, "working set");
   const reps = summary.totalReps > 0 ? count(summary.totalReps, "rep") : undefined;
@@ -149,6 +171,8 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
     : rival && rival.gap > 0 ? { title: `${formatLeaguePoints(rival.gap)} points to tie.`, detail: `#${rival.me.rank} · chasing ${rival.rival.display_name}`, payoff: "rival" }
     : rival && rival.gap === 0 ? { title: `Tied on points.`, detail: `#${rival.me.rank} · ${rival.rival.display_name} is right there`, payoff: "rival" }
     : standing ? { title: standing.me.rank === 1 ? "#1. You’re the one to beat." : `You’re #${standing.me.rank}.`, detail: rival ? `${formatLeaguePoints(-rival.gap)} pts ahead of ${rival.rival.display_name} · see what you earned.` : "Performance League · see what you earned.", payoff: "standing" }
+    : workoutPoints != null ? { title: `+${formatLeaguePoints(workoutPoints)} League points.`, detail: dailyLine ?? "See what this session earned.", payoff: "league" }
+    : competitionExpected ? null
     : record?.exceptional ? recordHook(record)
     : strength?.exceptional && strength.value ? { title: `You climbed to ${strength.value}.`, detail: `Hall of Strength · ${strength.title}`, payoff: "strength" }
     : discovery && !recovery ? { title: discovery.title, detail: [discovery.detail.split(" · ")[0], discovery.value].join(" · "), payoff: "trend" }
@@ -158,16 +182,16 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
     : lightPlan ? { title: "You held back as planned.", detail: title?.trim(), payoff: "plan" }
     : effort && !recovery ? { title: effortTitle, detail: effort.name, payoff: "plan" }
     : cardioMinutes && !routineWork ? { title: distance ? `You covered ${distance}.` : `${cardioMinutes} minutes of conditioning.`, payoff: "cardio" }
-    : workoutPoints != null && workoutPoints > 0 ? { title: `+${formatLeaguePoints(workoutPoints)} League points.`, detail: dailyLine ?? "See what this session earned.", payoff: "league" }
     : habitPoints > 0 ? { title: `${formatLeaguePoints(habitPoints)} more points outside the gym.`, payoff: "habits" }
     : routineWork ? { title: logged === 1 ? "What went into that set?" : `What did ${logged} sets add up to?`, payoff: "volume" }
     : null;
 
   slides.push({
     id: "opening",
-    label: name ? `${name}’s workout recap` : "Workout recap",
-    title: hook?.title ?? (logged ? `You logged ${setCount}.` : title?.trim() || "Your training log"),
+    label: competitive ? "Performance League" : name ? `${name}’s workout recap` : "Workout recap",
+    title: hook?.title ?? (competitive ? "Your League recap" : logged ? `You logged ${setCount}.` : title?.trim() || "Your training log"),
     detail: hook?.detail || title?.trim() || [exercises, time].filter(Boolean).join(" · ") || undefined,
+    competition,
     payoff: hook?.payoff,
     duration: hook ? 3400 : 2600,
     cue: record?.exceptional ? "rise" : undefined,
@@ -242,7 +266,7 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
       cue: record.exceptional ? "fanfare" : "chime",
     });
   }
-  if (!offline && workoutPoints != null && (workoutPoints > 0 || todayPoints != null)) {
+  if (!offline && workoutPoints != null) {
     const { completed, fully_logged, records } = points?.league ?? {};
     const sources = [
       (completed ?? 0) > 0 && "workout",
@@ -301,13 +325,12 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
   // Competition chapters are the next payoff, not an easter egg buried behind
   // routine statistics. Keep at most three distinct training highlights on a
   // competitive recap; the full workout and League breakdown remain one tap away.
-  if (standing || rival) {
-    const order: FinishSlide["id"][] = ["standing", "rival", "league", "record", "strength", "trend", "plan", "volume", "cardio", "habits", "opportunity"];
+  if (competitive) {
+    const order: FinishSlide["id"][] = ["standing", "rival", "league", "opportunity", "record", "strength", "trend", "plan", "volume", "cardio", "habits"];
     const chapters = order.flatMap((id) => slides.filter((slide) => slide.id === id));
-    const core = chapters.filter((slide) => ["standing", "rival", "league"].includes(slide.id));
-    const highlights = chapters.filter((slide) => !["standing", "rival", "league", "opportunity"].includes(slide.id))
-      .filter((slide) => slide.id !== "habits" || todayPoints == null).slice(0, 3);
-    slides.splice(1, slides.length - 1, ...core, ...highlights, ...chapters.filter((slide) => slide.id === "opportunity"));
+    const core = chapters.filter((slide) => ["standing", "rival", "league", "opportunity"].includes(slide.id));
+    const highlights = chapters.filter((slide) => !["standing", "rival", "league", "opportunity"].includes(slide.id));
+    slides.splice(1, slides.length - 1, ...core, ...(standing || rival ? highlights.filter((slide) => slide.id !== "habits" || todayPoints == null).slice(0, 3) : highlights));
   }
   const payoff = hook && slides.findIndex((step) => step.id === hook.payoff);
   if (typeof payoff === "number" && payoff > 1) {
