@@ -303,7 +303,7 @@ export function MessagesInbox({
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeSearch, setComposeSearch] = useState("");
-  const { role, accountRole, user, viewOnly } = useAuth();
+  const { role, accountRole, user, viewOnly, coachPov } = useAuth();
   const { data: badgeCounts } = useAdminNavBadgeCounts();
   const appAlerts = badgeCounts?.supportAlerts ?? 0;
   const cleoOn = useCleoAccess();
@@ -335,8 +335,11 @@ export function MessagesInbox({
   const setPrefs = useSetChatPrefs();
   const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null);
   const canCompose = accountRole === "admin" && !viewOnly && !clientPov.isImpersonating;
+  // Inbox organization is not a permission to compose as the administrator.
+  const showInboxTabs = (accountRole === "admin" || accountRole === "coach") && !clientPov.isImpersonating;
+  const privatePreview = !!coachPov;
   const senderLabel = canCompose && user?.email ? `Sending as ${user.email}` : undefined;
-  const inboxKey = canCompose && user?.id ? `messages-inbox:${user.id}` : null;
+  const inboxKey = showInboxTabs && user?.id ? `messages-inbox:${privatePreview ? "preview:" : ""}${user.id}` : null;
   const [inboxChoice, setInboxChoice] = useState<{ key: string; inbox: Inbox }>();
   const savedInbox = useMemo(() => restoreInbox(inboxKey), [inboxKey]);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -348,8 +351,8 @@ export function MessagesInbox({
   const unlinked = (accountsQ.data?.rows ?? []).filter((r) => !r.client_id && r.user_id !== user?.id && canMessageAccount(r));
   const recipient = canCompose && recipientId ? unlinked.find((r) => r.user_id === recipientId) : undefined;
   // Staff see only direct chats they personally participate in, not other members’ private conversations.
-  const personalQ = useDirectThreads((role === "admin" || role === "coach") && !clientPov.isImpersonating);
-  const linkedEnabled = useLinkedMessageInboxes(user?.id, canCompose);
+  const personalQ = useDirectThreads(canEditInbox && !privatePreview);
+  const linkedEnabled = useLinkedMessageInboxes(user?.id, canEditInbox && !privatePreview);
   const listLinked = useServerFn(listLinkedDirect);
   const updateLinkedDirect = useServerFn(changeLinkedDirect);
   const linkedQ = useQuery({
@@ -359,13 +362,14 @@ export function MessagesInbox({
     refetchInterval: 15_000,
   });
   const personalThreads = useMemo(() => {
+    if (privatePreview) return [];
     const own = personalQ.data ?? [];
     const linked = linkedEnabled && !linkedQ.isError ? linkedQ.data ?? [] : [];
     return [...own, ...linked.filter((candidate) => !own.some((thread) => thread.group_id === candidate.group_id))].map((t) => {
     const c = clients.find((row) => row.user_id === t.other?.user_id);
     return c?.full_name ? { ...t, other: { ...t.other, name: c.full_name } } : t;
     });
-  }, [personalQ.data, clients, linkedEnabled, linkedQ.isError, linkedQ.data]);
+  }, [personalQ.data, clients, linkedEnabled, linkedQ.isError, linkedQ.data, privatePreview]);
   const directsByLogin = useMemo(() => {
     const byLogin = new Map<string, DirectThread>();
     for (const thread of personalThreads) {
@@ -879,7 +883,7 @@ export function MessagesInbox({
   const clientInbox = useCallback((client: (typeof clients)[number]) =>
     conversationInbox(prefs, client.user_id ? contactInboxKey(client.user_id) : coachThreadKey(client.id), "Work"), [prefs]);
   const supportInbox = useCallback((id: string) => conversationInbox(prefs, `support:${id}`, "Personal"), [prefs]);
-  const groupInbox = useCallback((id: string) => conversationInbox(prefs, id, "Personal"), [prefs]);
+  const groupInbox = useCallback((id: string) => conversationInbox(prefs, id, accountRole === "coach" ? "Work" : "Personal"), [prefs, accountRole]);
   const directInbox = useCallback((t: DirectThread) =>
     conversationInbox(prefs, contactInboxKey(t.other.user_id), coachByLogin.has(t.other.user_id) ? "Work" : "Personal"),
     [prefs, coachByLogin]);
@@ -896,7 +900,7 @@ export function MessagesInbox({
     : selected ? clientInbox(selected) : queueLink ? "Work" : null;
   const inbox = selectedInbox ?? (inboxChoice?.key === inboxKey ? inboxChoice?.inbox : undefined)
     ?? (view === "groups" ? "Personal" : savedInbox);
-  const inVisibleInbox = useCallback((value: Inbox) => !canCompose || inbox === value, [canCompose, inbox]);
+  const inVisibleInbox = useCallback((value: Inbox) => !showInboxTabs || inbox === value, [showInboxTabs, inbox]);
   const showWork = inVisibleInbox("Work");
   const showPersonal = inVisibleInbox("Personal");
   const standaloneDirects = useMemo(() => personalThreads.filter((t) => !coachByLogin.has(t.other.user_id) && visibleDirect(t)),
@@ -943,9 +947,9 @@ export function MessagesInbox({
   const workUnread = unreadIn("Work");
   const personalCount = unreadIn("Personal");
   const newChats = (showWork ? workUnread : 0) + (showPersonal ? personalCount : 0);
-  const inboxCoachRows = canCompose ? allRows.filter((row) => inVisibleInbox(clientInbox(row.client))) : allRows;
-  const inboxSupportChats = canCompose ? supportChats.filter((row) => inVisibleInbox(supportInbox(row.threadId))) : supportChats;
-  const visibleFilterCounts = canCompose ? {
+  const inboxCoachRows = showInboxTabs ? allRows.filter((row) => inVisibleInbox(clientInbox(row.client))) : allRows;
+  const inboxSupportChats = showInboxTabs ? supportChats.filter((row) => inVisibleInbox(supportInbox(row.threadId))) : supportChats;
+  const visibleFilterCounts = showInboxTabs ? {
     ...Object.fromEntries(COUNTED.map((f) => [f, inboxCoachRows.filter((row) => inFilter(row, f)).length])),
     Support: supportQueueCounts(inboxSupportChats).needs_me,
     Archived: inboxCoachRows.filter((row) => inFilter(row, "Archived")).length
@@ -1203,7 +1207,7 @@ export function MessagesInbox({
     key, title, unread,
     avatar: <UserAvatar src={avatarUrl} name={title} size={44} expandable={false} />,
     inboxKey,
-    inbox: canCompose ? conversationInbox(prefs, inboxKey, automatic) : undefined,
+    inbox: showInboxTabs && canEditInbox ? conversationInbox(prefs, inboxKey, automatic) : undefined,
     pinned: isPinned(prefs, key),
     muted: isMuted(prefs, key),
     canPin: true,
@@ -1330,12 +1334,12 @@ export function MessagesInbox({
               : { paddingTop: "max(env(safe-area-inset-top), 0.5rem)" }
           }
         >
-          {canCompose && <MessageInboxTabs inbox={inbox} counts={{ Work: workUnread, Personal: personalCount }} onPick={pickInbox} />}
+          {showInboxTabs && <MessageInboxTabs inbox={inbox} counts={{ Work: workUnread, Personal: privatePreview ? 0 : personalCount }} onPick={pickInbox} />}
           <InboxControls
             className="pb-2.5 pt-0"
             query={search}
             onQuery={setSearch}
-            placeholder={canCompose ? `Search ${inbox.toLowerCase()} chats` : "Search"}
+            placeholder={showInboxTabs ? `Search ${inbox.toLowerCase()} chats` : "Search"}
             filter={primary}
             onFilter={(f) => { setPrimary(f); if (f === "groups" && filter !== "Inbox" && filter !== "Archived") setFilter("Inbox"); }}
             unread={newChats}
@@ -1444,7 +1448,7 @@ export function MessagesInbox({
           )}
         >
           {/* Cleo stays above the conversation list in the unfiltered inbox. */}
-          {pinnedSystem && cleoOn && (
+          {pinnedSystem && showWork && cleoOn && (
             // Not a client thread: nothing is ever sent.
             <ChatListRow
               as="div"
@@ -1470,7 +1474,7 @@ export function MessagesInbox({
           )}
           <section aria-label="Coaching workspace" className={cn(
             "mx-3 my-2 hidden overflow-hidden rounded-lg border border-border",
-            showWork && (pinnedSystem || queueLink) ? "has-[[data-workspace-row]]:block" : "has-[[data-workspace-urgent]]:block",
+            !showWork ? "hidden" : (pinnedSystem || queueLink) ? "has-[[data-workspace-row]]:block" : "has-[[data-workspace-urgent]]:block",
           )}>
             {showWork && (pinnedSystem || queueLink) ? (
               <button type="button" aria-expanded={workspaceOpen}
@@ -1501,13 +1505,14 @@ export function MessagesInbox({
             <ErrorState error={clientsQ.error} what="your conversations" onRetry={() => clientsQ.refetch()} retrying={clientsQ.isFetching} className="m-4" />
           ) : listRows.length === 0 ? (
             <div className="p-6 text-center text-sm text-muted-foreground">
-              {filter === "Support" && supportQueue === "needs_me" ? "Nothing needs you in Support. Cleo hands chats to you here."
+              {privatePreview && inbox === "Personal" ? "Personal conversations are private in Coach POV."
+                : filter === "Support" && supportQueue === "needs_me" ? "Nothing needs you in Support. Cleo hands chats to you here."
                 : primary === "unread" ? "You're all caught up." : primary === "groups" ? "No group chats yet. Start one from ⋯." : "No conversations."}
             </div>
           ) : listRows.map((row) => {
             if (row.kind === "group") {
               const { group, last, unread } = row.item;
-              const target = chatTarget(group.id, group.name, undefined, unread, "Personal", true);
+              const target = chatTarget(group.id, group.name, undefined, unread, accountRole === "coach" ? "Work" : "Personal", true);
               return rowShell(target, <GroupChatRow group={group} last={last} unread={unread}
                 muted={target.muted} pinned={target.pinned} selected={groupId === group.id}
                 onClick={() => selectGroup(group.id)} />);
