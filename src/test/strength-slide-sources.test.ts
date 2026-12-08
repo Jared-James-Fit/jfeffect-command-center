@@ -65,7 +65,8 @@ describe("Strength source switch", () => {
   it("both boards load up front, so switching is instant; any filter change folds Show all back", () => {
     expect(slide).toContain("const allTime = useStrengthBoard(audience);");
     expect(slide).toContain("const meets = useMeetBoard(audience);");
-    expect(slide).toContain('onClick={() => pick(setSource)(source === "meets" ? "all" : "meets")}');
+    expect(slide).toContain('onClick={() => pick(setSource)(s)}');
+    expect(slide).toContain("data-strength-filter-sheet");
     expect(slide).toContain("onClick={() => pick(setMode)(k)}");
     expect(slide).toContain("onClick={() => pick(setDivision)(d)}");
     expect(slide).toContain("onClick={() => pick(setLift)(l.key)}");
@@ -78,5 +79,28 @@ describe("Strength source switch", () => {
   });
   it("a career opens from either source and Back closes it", () => {
     expect(slide).toContain("<HallOfStrengthSheet careerOnly open={!!careerId} onOpenChange={(o) => !o && setCareerId(null)} initialSource={source}");
+  });
+});
+
+
+describe("Focused Strength leaderboard", () => {
+  const board = readFileSync("src/components/portal/strength-board.tsx", "utf8");
+  const slide = board.slice(board.indexOf("export function StrengthBoardSlide("), board.indexOf("function KingTile("));
+  const detail = readFileSync("src/components/portal/strength-split-view.tsx", "utf8");
+  it("uses one list with no mini split bars, and moves secondary filters into a sheet", () => {
+    expect(slide).toContain("data-strength-standings");
+    expect(slide).not.toContain("<RowSplit");
+    expect(slide).not.toContain("<SplitLegend");
+    expect(slide).toContain("data-strength-filter-sheet");
+    expect(slide).toContain('spectator ? null');
+  });
+  it("opens the exact ranked result rather than another record for the athlete", () => {
+    expect(slide).toContain("onClick={() => setSelectedRow(r)}");
+    expect(slide).toContain("selectedRow={selectedRow}");
+    expect(detail).toContain("const row = selectedRow;");
+    expect(detail).toContain('const total = row?.lift === "total" ? row : null;');
+    expect(detail).toContain("rankOf(row, mode, division)");
+    expect(detail).not.toContain("heaviestTotal(rows, personKey)");
+    expect(detail).toContain("data-strength-advanced");
   });
 });

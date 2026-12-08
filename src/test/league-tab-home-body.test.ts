@@ -94,7 +94,7 @@ describe("Rankings", () => {
   it("Strength: Top 10 on the page, Show all expands inline, Meets only is one toggle; no View Rankings", () => {
     expect(board).toContain("pickBoard(data, mode, lift, division, showAll ? Infinity : TOP)");
     expect(board).toContain('{showAll ? "Show top 10" : `Show all ${count} athletes`}');
-    expect(board).toContain('aria-pressed={source === "meets"}');
+    expect(board).toContain('aria-selected={source === s}');
     expect(board).toContain("Meets only");
     const slide = board.slice(board.indexOf("export function StrengthBoardSlide("), board.indexOf("function KingTile("));
     expect(slide).not.toContain("View Rankings");

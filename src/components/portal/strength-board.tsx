@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ChevronRight, Crown, Dumbbell, Info, Landmark, Loader2, Medal, Scale, ShieldCheck, Swords, Trophy } from "lucide-react";
+import { ChevronRight, Crown, Dumbbell, Info, Landmark, Loader2, Medal, ShieldCheck, SlidersHorizontal, Swords, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { usePortalUserId } from "@/lib/client-impersonation";
+import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation";
 import { useBlockedClientIds, withoutBlocked } from "@/lib/crew-safety";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -22,8 +22,7 @@ import { useServiceTier } from "@/lib/service-tier";
 import { PowerliftingCareer } from "@/components/portal/powerlifting-career";
 import { LEVELS, type MeetLevel } from "@/lib/powerlifting-career";
 import type { WeightUnit } from "@/lib/weight-lifted";
-import { CompareSheet, LifterSplitSheet, SplitBar, SplitLegend } from "@/components/portal/strength-split-view";
-import { splitOf } from "@/lib/strength-split";
+import { CompareSheet, LifterSplitSheet } from "@/components/portal/strength-split-view";
 import {
   BOARD_LIFTS,
   LIFT_NAME,
@@ -302,221 +301,187 @@ export function defaultDivision(rows: StrengthRow[]): Division {
 
 export function StrengthBoardSlide({ initialMode = "p4p", initialDivision = null, audience = "community" }: {
   initialMode?: BoardMode;
-  /** A Rankings podium's division (Women, Men); otherwise your own. */
   initialDivision?: Division | null;
-  /** Whose Hall: JF Effect Athletes or Community (Rankings' switch; the coach's own League page is Community). */
   audience?: RankingsAudience;
 } = {}) {
-  // Tapping a lifter opens their total taken apart (the split, what it says,
-  // ratios), with their meet career and the head to head a tap from there.
   const [careerId, setCareerId] = useState<string | null>(null);
-  const [lifterKey, setLifterKey] = useState<string | null>(null);
-  const show = (key: string) => setLifterKey(key);
+  // Keep the exact ranked row, not just the person: their best meet by
+  // bodyweight may be different from their heaviest training total.
+  const [selectedRow, setSelectedRow] = useState<StrengthRow | null>(null);
   const [compare, setCompare] = useState<{ open: boolean; a: string | null; b: string | null }>({ open: false, a: null, b: null });
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [source, setSource] = useState<BoardSource>("all");
   const [mode, setMode] = useState<BoardMode>(initialMode);
   const [lift, setLift] = useState<BoardLift>("total");
-  // Opens on your own division (the board Home shows you); All if we don't know it yet.
   const [picked, setDivision] = useState<Division | null>(initialDivision);
   const [showAll, setShowAll] = useState(false);
   const allTime = useStrengthBoard(audience);
   const division: Division = picked ?? defaultDivision(allTime.data ?? []);
   const meets = useMeetBoard(audience);
   const roster = useStrengthRoster(audience);
-  // a member reading JF Effect Athletes is looking at a board they can't be on: no "log a lift" nudge, say where they rank
   const { tier } = useServiceTier();
+  const { role } = useAuth();
+  const viewingAs = useViewingAsClient();
+  const spectator = (role === "admin" || role === "coach") && !viewingAs;
   const awayFromBoard = !onAudience(audience, tier) && tier === "self_serve";
   const active = source === "all" ? allTime : meets;
   const data = active.data ?? [];
   const isPending = active.isPending;
   const { unit } = useWeightUnit();
-  // The Top 10 for the board you pick, or everyone once "Show all" is open.
   const { top: top10, me, count } = pickBoard(data, mode, lift, division, showAll ? Infinity : TOP);
   const status = meStatus(me, mode, lift, division);
   const ranked = status.kind === "ranked";
-  const podium = top10.slice(0, 3);
-  const rest = top10.slice(3);
   const meBelow = ranked && me && !top10.some((r) => r.key === me.key) ? me : null;
   const unranked = showAll && source === "all" && roster.data && !isPending ? unrankedFor(roster.data, data, mode, lift, division) : [];
   const pick = <T,>(set: (v: T) => void) => (v: T) => { set(v); setShowAll(false); };
-  // the viewer's own heaviest total on this board, the head to head's left side
-  const myTotalKey = data.find((r) => r.is_me && r.lift === "total" && r.all_rank != null)?.key ?? null;
+  const totals = data.filter((r) => r.lift === "total" && r.all_rank != null);
+  const canCompare = new Set(totals.map((r) => r.key)).size >= 2;
+  const myTotalKey = totals.find((r) => r.is_me)?.key ?? null;
   const openCompare = (with_: string | null = null) => {
-    setLifterKey(null);
+    setSelectedRow(null);
     const a = myTotalKey && myTotalKey !== with_ ? myTotalKey : with_;
     setCompare({ open: true, a, b: a === with_ ? null : with_ });
   };
-  const sourceLabel = source === "all" ? "All-time bests · training and meets" : "Meet results · sanctioned meets";
-  // the split shows on the Total board: a fingerprint under every lifter
-  const splits = lift === "total";
+  const sourceLabel = source === "all" ? "Heaviest totals · training and meets" : "Heaviest totals · sanctioned meets";
+  const divisionLabel = division === "all" ? "All" : division === "male" ? "Men" : "Women";
   const hint =
-    awayFromBoard ? "This board is for coaching clients. You rank in Community."
+    spectator ? null
+    : awayFromBoard ? "This board is for coaching clients. You rank in Community."
     : source === "meets" ? null
     : status.kind === "no-bodyweight" ? "Log your bodyweight to rank pound for pound"
-    : status.kind === "no-division" ? "Pick Men or Women in your profile to rank here"
-    : status.kind === "other-division" ? null
-    : status.kind === "ranked" ? null
-    : "Log a heavy single to get on this board";
-  const chip = (on: boolean) => cn("min-h-8 flex-1 rounded-full text-[12px] font-semibold transition", on ? "bg-foreground text-background" : "text-muted-foreground active:bg-muted");
+    : status.kind === "no-division" ? "Set your division in your profile to rank here"
+    : status.kind === "other-division" || status.kind === "ranked" ? null
+    : "Log your lifts to join the board.";
+  const chip = (on: boolean) => cn("min-h-9 rounded-lg px-2 text-[12px] font-semibold transition", on ? "bg-foreground text-background" : "text-muted-foreground active:bg-muted");
   const MEDAL = ["🥇", "🥈", "🥉"];
 
   return (
     <>
-      <div className="flex h-full flex-col">
-        {/* Same header as the League: what it is and how it's ranked on the left, where you stand on the right */}
+      <div className="flex flex-col">
         <div className="flex w-full items-start gap-3 px-4 pt-4 text-left">
           <span className="min-w-0 flex-1">
             <h3 className="text-base font-semibold">{source === "all" ? "All-time bests" : "Meet results"}</h3>
             <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground" data-strength-explainer>
-              {strengthExplainer(mode, lift, source)}
-              {count > 0 && ` · ${count} athletes`}
+              {divisionLabel} · {source === "all" ? "Training + meets" : "Sanctioned meets"}{count > 0 && ` · ${count} athletes`}
             </span>
           </span>
           {!isPending && ranked && me && (
             <span className="shrink-0 text-right" data-strength-you>
-              <span className="block text-[12px] text-muted-foreground">You</span>
-              <span className="block text-[20px] font-semibold leading-tight tabular-nums">#{status.rank}</span>
-              <span className="block text-[12px] font-medium tabular-nums text-muted-foreground">{boardValue(me, mode, unit)}</span>
+              <span className="block text-[11px] text-muted-foreground">Your rank</span>
+              <span className="block text-lg font-semibold leading-tight tabular-nums">#{status.rank}</span>
             </span>
           )}
         </div>
 
-        <div className="mx-3 mt-2 space-y-1">
-          {/* how it's ranked, and (one tap) meets only: one row instead of two */}
-          <div className="flex items-center gap-1">
-            <div className="grid flex-1 grid-cols-2 rounded-full bg-muted/50 p-0.5 text-[12px] font-semibold" role="tablist" aria-label="Ranked by">
-              {([["p4p", "Pound for pound", "P4P"], ["absolute", "Heaviest", "Heaviest"]] as const).map(([k, label, narrow]) => (
-                <button key={k} type="button" role="tab" aria-selected={mode === k} aria-label={label} onClick={() => pick(setMode)(k)}
-                  className={cn("min-h-8 whitespace-nowrap rounded-full transition", mode === k ? "bg-background shadow-sm" : "text-muted-foreground")}>
-                  <span className="max-[359px]:hidden">{label}</span><span className="min-[360px]:hidden">{narrow}</span>
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              aria-pressed={source === "meets"}
-              aria-label="Competition: sanctioned meets only"
-              onClick={() => pick(setSource)(source === "meets" ? "all" : "meets")}
-              className={cn("min-h-9 shrink-0 rounded-full border px-3 text-[12px] font-semibold transition", source === "meets" ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground active:bg-muted")}
-            >
-              Meets only
-            </button>
-          </div>
-          <div className="flex items-center gap-1">
-            <div className="flex flex-[2] gap-0.5" role="tablist" aria-label="Division">
-              {([["male", "M"], ["female", "W"], ["all", "All"]] as const).map(([d, label]) => (
-                <button key={d} type="button" role="tab" aria-selected={division === d} aria-label={d === "all" ? "All" : d === "male" ? "Men" : "Women"} onClick={() => pick(setDivision)(d)} className={chip(division === d)}>
+        <div className="mx-3 mt-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="grid min-w-0 flex-1 grid-cols-2 rounded-lg bg-muted/50 p-0.5 text-[12px] font-semibold" role="tablist" aria-label="Ranked by">
+              {([["p4p", "Pound for pound"], ["absolute", "Heaviest"]] as const).map(([k, label]) => (
+                <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => pick(setMode)(k)}
+                  className={cn("min-h-9 whitespace-nowrap rounded-md px-1 transition", mode === k ? "bg-background text-foreground" : "text-muted-foreground")}>
                   {label}
                 </button>
               ))}
             </div>
-            <span className="h-4 w-px shrink-0 bg-border" aria-hidden />
-            <div className="flex flex-[4] gap-0.5" role="tablist" aria-label="Lift">
-              {BOARD_LIFTS.map((l) => (
-                <button key={l.key} type="button" role="tab" aria-selected={lift === l.key} onClick={() => pick(setLift)(l.key)} className={chip(lift === l.key)}>
-                  {l.label}
-                </button>
-              ))}
-            </div>
+            <button type="button" aria-label="Strength filters" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(true)}
+              className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-semibold text-muted-foreground active:bg-muted" data-strength-filters>
+              <SlidersHorizontal className="h-4 w-4" /> Filters
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="Lift">
+            {BOARD_LIFTS.map((l) => (
+              <button key={l.key} type="button" role="tab" aria-selected={lift === l.key} onClick={() => pick(setLift)(l.key)} className={chip(lift === l.key)}>
+                {l.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {hint && !isPending && (
-          <div className="mx-3 mt-2 flex items-center gap-2 rounded-xl bg-muted/50 px-3 py-2 text-left">
-            <Scale className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="text-[12px] font-medium">{hint}</span>
-          </div>
-        )}
-
         {isPending ? (
-          <div className="mx-3 mt-2.5 grid grid-cols-3 gap-1.5">
-            {[0, 1, 2].map((i) => <div key={i} className="h-[88px] jf-skeleton rounded-xl bg-muted/40" />)}
-          </div>
+          <div className="space-y-2 px-4 py-4">{[0, 1, 2, 3].map((i) => <div key={i} className="h-10 jf-skeleton rounded-lg bg-muted/40" />)}</div>
         ) : active.error ? (
-          <div className="mx-3 mt-2.5 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-center text-xs text-muted-foreground">
+          <div className="mx-3 my-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-center text-xs text-muted-foreground">
             The board couldn't load. Pull down to refresh or try again in a minute.
           </div>
         ) : top10.length === 0 ? (
-          <div className="mx-3 mt-2.5 rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground">
-            Nobody's on this board yet. Be the first.
-          </div>
+          <div className="mx-3 my-3 py-4 text-center text-xs text-muted-foreground">Nobody's ranked on this board yet.</div>
         ) : (
-          <>
-            {/* the Total board's split fingerprints: the key once, above them */}
-            {splits && <SplitLegend className="mx-3 mt-2.5 justify-end" />}
-            {/* The podium: Top 3 as tiles, like the League */}
-            <div className="mt-2.5 grid grid-cols-3 gap-1.5 px-3">
-              {podium.map((r) => {
-                const place = rankOf(r, mode, division)!;
-                return (
-                  <button type="button" key={r.key} onClick={() => show(r.key)}
-                    className={cn("min-w-0 rounded-xl bg-muted/40 px-1.5 py-2 text-center transition-colors active:bg-muted", r.is_me && "bg-muted ring-1 ring-foreground/20")}>
-                    <div className="text-base leading-none">{MEDAL[place - 1] ?? place}</div>
-                    <div className="mt-1 truncate text-xs font-semibold">{r.is_me ? "You" : r.display_name}</div>
-                    <div className="mt-0.5 truncate text-[13px] font-semibold tabular-nums">{boardValue(r, mode, unit)}</div>
-                    <div className="truncate text-[10px] text-muted-foreground">
-                      {r.source === "meet" ? "Meet" : "Training"}{mode === "p4p" ? ` · ${formatLoad(r.kg, unit)}` : ""}
-                    </div>
-                    {splits && <RowSplit row={r} className="mx-auto mt-1.5 w-[80%]" />}
-                  </button>
-                );
-              })}
-            </div>
-            {/* 4th to 10th (everyone, once Show all is open), then you if you're below them */}
-            {(rest.length > 0 || meBelow) && (
-              <ol className="mx-3 mt-2 divide-y divide-border/60 overflow-hidden rounded-xl bg-muted/25">
-                {[...rest, ...(meBelow ? [meBelow] : [])].map((r) => (
-                  <li key={r.key}>
-                    <button type="button" onClick={() => show(r.key)} className={cn("flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] active:bg-muted", r.is_me && "bg-muted/80")}>
-                      <span className="w-6 shrink-0 text-center text-[12px] font-bold tabular-nums text-muted-foreground">{rankOf(r, mode, division)}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className={cn("block truncate", r.is_me ? "font-semibold" : "font-medium")}>{r.is_me ? "You" : r.display_name}</span>
-                        {splits && <RowSplit row={r} className="mt-1 w-24" />}
+          <ol className="mt-3 divide-y divide-border/60 border-t border-border/60" aria-label="Strength standings" data-strength-standings>
+            {[...top10, ...(meBelow ? [meBelow] : [])].map((r) => {
+              const place = rankOf(r, mode, division)!;
+              return (
+                <li key={r.key}>
+                  <button type="button" onClick={() => setSelectedRow(r)} className={cn("flex min-h-12 w-full items-center gap-2.5 px-3 py-2 text-left active:bg-muted", r.is_me && "bg-muted/60")}>
+                    <span className="w-6 shrink-0 text-center text-[13px] font-medium tabular-nums text-muted-foreground">{MEDAL[place - 1] ?? place}</span>
+                    <LifterAvatar row={r} size="h-8 w-8 shrink-0" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-1">
+                        <span className="truncate text-[14px] font-medium">{r.is_me ? "You" : r.display_name}</span>
+                        {r.is_coach && <VerifiedBadge />}
                       </span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">{r.source === "meet" ? "Meet" : "Training"}</span>
-                      <span className="shrink-0 text-[14px] font-semibold tabular-nums">{boardValue(r, mode, unit)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </>
+                      <span className="block truncate text-[11px] text-muted-foreground">{r.source === "meet" ? "Meet" : "Training"}{mode === "p4p" ? ` · ${formatLoad(r.kg, unit)}` : ""}</span>
+                    </span>
+                    <span className="shrink-0 text-[14px] font-semibold tabular-nums">{boardValue(r, mode, unit)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
         )}
-        <div className="mt-auto space-y-2 px-3 pb-3 pt-2.5">
-          {/* two lifters side by side: lifts, splits, and what sets each apart */}
-          {!isPending && data.some((r) => r.lift === "total" && r.all_rank != null) && (
-            <button type="button" onClick={() => openCompare()} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-foreground text-sm font-semibold text-background active:opacity-90" data-compare-open>
-              <Swords className="h-4 w-4" /> Compare two lifters
+        {hint && !isPending && !active.error && <p className="px-4 pt-3 text-[12px] text-muted-foreground">{hint}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 pb-3 pt-2">
+          {!isPending && canCompare && (
+            <button type="button" onClick={() => openCompare()} className="flex min-h-10 items-center gap-1.5 text-[12px] font-semibold text-muted-foreground active:text-foreground" data-compare-open>
+              <Swords className="h-4 w-4" /> Compare lifters
             </button>
           )}
-          {/* everyone else on this board (and who isn't ranked yet), opened right here */}
           {count > TOP && (
-            <button type="button" onClick={() => setShowAll((v) => !v)} className="flex min-h-11 w-full items-center justify-center gap-1 rounded-xl border bg-background text-sm font-semibold active:bg-muted">
-              {showAll ? "Show top 10" : `Show all ${count} athletes`}
+            <button type="button" onClick={() => setShowAll((v) => !v)} className="ml-auto flex min-h-10 items-center gap-1 text-[12px] font-semibold active:text-muted-foreground">
+              {showAll ? "Show top 10" : `Show all ${count} athletes`} <ChevronRight className="h-4 w-4" />
             </button>
           )}
-          {unranked.length > 0 && <NotRankedYet people={unranked} />}
+          {unranked.length > 0 && <div className="w-full"><NotRankedYet people={unranked} /></div>}
         </div>
       </div>
+      <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <SheetContent side="bottom" className="space-y-5 rounded-t-2xl px-5 pb-safe-bottom pt-5" data-strength-filter-sheet>
+          <SheetHeader className="text-left">
+            <SheetTitle>Leaderboard filters</SheetTitle>
+            <SheetDescription>Choose who and which results to compare.</SheetDescription>
+          </SheetHeader>
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-muted-foreground">Division</p>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/50 p-1" role="tablist" aria-label="Division">
+              {([["all", "All"], ["male", "Men"], ["female", "Women"]] as const).map(([d, label]) => (
+                <button key={d} type="button" role="tab" aria-selected={division === d} onClick={() => pick(setDivision)(d)} className={chip(division === d)}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-muted-foreground">Results</p>
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted/50 p-1" role="tablist" aria-label="Results source">
+              {([["all", "Training + meets"], ["meets", "Meets only"]] as const).map(([s, label]) => (
+                <button key={s} type="button" role="tab" aria-selected={source === s} onClick={() => pick(setSource)(s)} className={chip(source === s)}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <button type="button" onClick={() => setFiltersOpen(false)} className="min-h-11 w-full rounded-xl bg-foreground text-sm font-semibold text-background">Done</button>
+        </SheetContent>
+      </Sheet>
       <HallOfStrengthSheet careerOnly open={!!careerId} onOpenChange={(o) => !o && setCareerId(null)} initialSource={source} initialMode={mode} initialLift={lift} initialDivision={division} initialCareer={careerId} />
       <LifterSplitSheet
         rows={data}
-        personKey={lifterKey}
-        sourceLabel={sourceLabel}
+        selectedRow={selectedRow}
+        mode={mode}
+        division={division}
         unit={unit}
-        onClose={() => setLifterKey(null)}
+        onClose={() => setSelectedRow(null)}
         onCompare={(key) => openCompare(key)}
-        onCareer={(id) => { setLifterKey(null); setCareerId(id); }}
+        onCareer={(id) => { setSelectedRow(null); setCareerId(id); }}
       />
       <CompareSheet rows={data} open={compare.open} initial={compare} sourceLabel={sourceLabel} unit={unit} onClose={() => setCompare((c) => ({ ...c, open: false }))} />
     </>
   );
-}
-
-/** A lifter's split as the board's small fingerprint (the Total board): nothing when the row has no parts. */
-function RowSplit({ row, className }: { row: StrengthRow; className?: string }) {
-  const split = splitOf(row);
-  return split ? <SplitBar split={split} className={className} /> : null;
 }
 
 function KingTile({ label, row, value, loading, className }: {
