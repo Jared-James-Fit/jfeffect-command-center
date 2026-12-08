@@ -232,8 +232,9 @@ export function WorkoutFinishStory({
   const candidates = useMemo(() => finishSlides({
     summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery,
     leagueActivity: activityData, standing, rival, strength: strength?.moment, opportunity: opportunities[0],
+    competitionExpected: live, unranked: !!myRow && (!myRow.qualified || myRow.rank == null),
   }), [summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery,
-    activityData, standing, rival, strength, opportunities]);
+    activityData, standing, rival, strength, opportunities, live, myRow]);
   const snapshot = useMemo(() => ({ slides: candidates, rows: currentRows, rival, strength, opportunity: opportunities[0] }),
     [candidates, currentRows, rival, strength, opportunities]);
   const [sequence, setSequence] = useState<typeof snapshot | null>(null);
@@ -246,7 +247,7 @@ export function WorkoutFinishStory({
   useLayoutEffect(() => { latest.current = snapshot; }, [snapshot]);
   const [openingDeadline, setOpeningDeadline] = useState(false);
   useEffect(() => {
-    const timer = window.setTimeout(() => setOpeningDeadline(true), 2200);
+    const timer = window.setTimeout(() => setOpeningDeadline(true), 3500);
     return () => window.clearTimeout(timer);
   }, []);
   // Give verified competitive reads a bounded head start rather than freezing a
@@ -497,6 +498,9 @@ export function WorkoutFinishStory({
   const opportunityEarned = slide.id === "opportunity" && selected.opportunity && confirmed.includes(selected.opportunity.key);
   let stageAction: ReactNode;
   switch (slide.id) {
+    case "opening":
+      if (slide.competition && league) stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("league")}>View League <ChevronRight size={15} /></button>;
+      break;
     case "standing":
     case "rival":
       stageAction = <button type="button" className={secondaryButton} onClick={openRankings}>Rankings <ChevronRight size={15} /></button>;
