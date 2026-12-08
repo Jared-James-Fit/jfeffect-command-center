@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Input } from "@/components/ui/input";
+import { AccountDirectoryToolbar } from "@/components/accounts/directory-controls";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, X, ArrowUpDown, SlidersHorizontal, ChevronRight, Star } from "lucide-react";
+import { ArrowUpDown, SlidersHorizontal, ChevronRight, Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DirectoryCounts } from "@/lib/clients-directory.functions";
 import { serializeFilterKeys, toggleFilterKey, type DirectoryFilterKey } from "@/lib/clients-directory-filters";
@@ -129,35 +129,10 @@ export function ClientToolbar({
 
   return (
     <>
-    <div className="sticky top-0 z-20 -mx-3 mb-2 border-b border-border/60 bg-background/95 px-3 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:mx-0 sm:rounded-lg sm:border">
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        {/* Search — pinned first, full-width on mobile */}
-        <div className="relative w-full sm:min-w-[14rem] sm:flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input
-            value={local}
-            onChange={(e) => setLocal(e.target.value)}
-            placeholder="Search clients…"
-            className="h-11 pl-9 pr-9"
-            aria-label="Search clients"
-          />
-          {local && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => setLocal("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-
-        {/* Compact filter row — one horizontal line, no wrapping unless it must */}
-        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:gap-2">
+    <AccountDirectoryToolbar search={local} onSearch={setLocal} searchLabel="Search clients">
           <Select value={lifecycle} onValueChange={(v) => setLifecycle(v as Lifecycle)}>
             <SelectTrigger
-              className={cn("h-11 w-20 shrink-0 font-semibold sm:w-[124px]", lifecycle !== "active" && "border-foreground/40")}
+              className={cn("h-11 w-auto min-w-20 shrink-0 font-semibold sm:w-[124px]", lifecycle !== "active" && "border-foreground/40")}
               aria-label="Which clients"
             >
               <SelectValue />
@@ -168,7 +143,7 @@ export function ClientToolbar({
           </Select>
 
           <Select value={sort} onValueChange={(v) => set({ sort: v })}>
-            <SelectTrigger className="h-11 w-24 shrink-0 sm:w-[190px]" aria-label="Sort by">
+            <SelectTrigger className="h-11 w-auto min-w-24 max-w-full shrink-0 sm:w-[190px]" aria-label="Sort by">
               <ArrowUpDown className="mr-2 hidden h-4 w-4 sm:inline" aria-hidden />
               <SelectValue />
             </SelectTrigger>
@@ -198,7 +173,7 @@ export function ClientToolbar({
             onServicePreference(v);
             void set({ service: v === "all" ? undefined : v });
           }}>
-            <SelectTrigger className={cn("h-11 w-24 shrink-0 gap-1 sm:w-auto sm:max-w-48", service !== "all" && "border-foreground/40")} aria-label="Filter by service">
+            <SelectTrigger className={cn("h-11 w-auto min-w-24 max-w-full shrink-0 gap-1 sm:max-w-48", service !== "all" && "border-foreground/40")} aria-label="Filter by service">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -222,9 +197,7 @@ export function ClientToolbar({
           {resultLabel && (
             <div className="ml-auto whitespace-nowrap text-xs text-muted-foreground">{resultLabel}</div>
           )}
-        </div>
-      </div>
-    </div>
+    </AccountDirectoryToolbar>
 
     <ClientFilterRail flags={flags} counts={counts} onToggle={toggleFlag} leading={starChip} />
     <ActiveFilterSummary
