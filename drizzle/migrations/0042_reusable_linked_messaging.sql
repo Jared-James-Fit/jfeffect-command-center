@@ -74,13 +74,13 @@ ON public.community_profiles(same_person_as) WHERE same_person_as IS NOT NULL;
 -- A linked athlete may display the coach's public badge. That does not make
 -- the athlete's signed-in personal session a staff session.
 CREATE OR REPLACE FUNCTION public.linked_personal_social_login(_actor uuid)
-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $linked_personal$
   SELECT coalesce(EXISTS (
     SELECT 1 FROM public.community_profiles p
     WHERE p.same_person_as=_actor AND p.user_id=public.linked_messaging_peer_for(_actor)
       AND NOT public.community_is_staff(_actor) AND NOT public.is_coach_or_admin(_actor)
   ),false)
-$;
+$linked_personal$;
 REVOKE ALL ON FUNCTION public.linked_personal_social_login(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.linked_personal_social_login(uuid) TO service_role;
 --> statement-breakpoint
