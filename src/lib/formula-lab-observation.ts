@@ -15,12 +15,13 @@ export function useFormulaLabObservation(input:{enabled:boolean;scope:string;row
   const pending=useRef(new Map<string,{signature:string;write:Promise<boolean>}>());
   const done=useRef(new Map<string,string>());
   const keyFor=(i:number)=>input.scope+"|"+input.rowId+"|"+i;
+  useEffect(()=>{pending.current.clear();done.current.clear();},[input.scope,input.rowId]);
   useEffect(()=>{
     if(!input.enabled||!ref.current||typeof IntersectionObserver==="undefined"){setVisible(false);return;}
     const observer=new IntersectionObserver(entries=>setVisible(entries.some(e=>e.isIntersecting)),{threshold:.1});
     observer.observe(ref.current);
     return()=>observer.disconnect();
-  },[input.enabled]);
+  },[input.enabled,input.scope,input.rowId]);
   const current=input.nextIndex==null?null:keyFor(input.nextIndex);
   const state:Offer["state"]=!input.show?"off":input.hint?"offered":"unavailable";
   const h=input.hint;

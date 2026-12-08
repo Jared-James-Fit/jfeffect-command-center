@@ -36,6 +36,7 @@ BEGIN
   IF _snapshot IS NULL OR jsonb_typeof(_snapshot)<>'object' OR _snapshot->>'engine' IS DISTINCT FROM 'rpe-load-2026-12-08' OR length(trim(coalesce(_reason,''))) NOT BETWEEN 1 AND 500 THEN
     RAISE EXCEPTION 'Invalid formula snapshot or reason';
   END IF;
+  IF jsonb_typeof(_snapshot->'rpeChart') IS DISTINCT FROM 'array' OR jsonb_array_length(_snapshot->'rpeChart')<>12 OR EXISTS (SELECT 1 FROM unnest(ARRAY['history','competition','other','fatigue','effort','warmup','progression']) AS k WHERE jsonb_typeof(_snapshot->k) IS DISTINCT FROM 'object') THEN RAISE EXCEPTION 'Malformed formula snapshot'; END IF;
   INSERT INTO public.formula_lab_versions(created_by,parent_id,restored_from,reason,snapshot)
   VALUES(auth.uid(),head,_restore,trim(_reason),_snapshot) RETURNING id INTO result_id;
   RETURN result_id;
@@ -70,7 +71,7 @@ CREATE OR REPLACE FUNCTION public.formula_lab_observe(_key text,_exercise_key te
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 BEGIN
   IF auth.uid() IS NULL THEN RETURN; END IF;
-  IF NOT (coalesce(public.has_role(auth.uid(),'client'),false) OR coalesce(public.has_role(auth.uid(),'member'),false)) OR coalesce(public.has_role(auth.uid(),'admin'),false) OR coalesce(public.has_role(auth.uid(),'coach'),false) THEN RETURN; END IF;
+  IF NOT (coalesce(public.has_role(auth.uid(),'client'),false) OR EXISTS (SELECT 1 FROM public.app_members WHERE user_id=auth.uid()) OR EXISTS (SELECT 1 FROM public.clients WHERE user_id=auth.uid())) OR coalesce(public.has_role(auth.uid(),'admin'),false) OR coalesce(public.has_role(auth.uid(),'coach'),false) OR coalesce(public.has_role(auth.uid(),'media_manager'),false) OR coalesce(public.has_role(auth.uid(),'finance'),false) THEN RETURN; END IF;
   IF _state NOT IN ('off','unavailable','offered') OR _version<>'rpe-load-2026-12-08' OR length(_key)>500 THEN RETURN; END IF;
   IF _state='offered' AND (_target IS NULL OR _low IS NULL OR _high IS NULL OR _low<=0 OR _target<_low OR _high<_target OR _high>5000) THEN RETURN; END IF;
   INSERT INTO public.formula_lab_observations AS o(user_id,opportunity_key,exercise_key,exercise_name,equipment,engine_version,state,target_kg,low_kg,high_kg,target_reps,target_rpe)

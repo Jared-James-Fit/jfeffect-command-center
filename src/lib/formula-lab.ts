@@ -120,7 +120,7 @@ export function chartTest(s:FormulaSnapshot,load:number,reps:number,rpe:number|n
   const target=chartPercent(s,targetReps,targetRpe);
   return max>0&&target?{max:Math.round(max*10)/10,target:Math.round(max*target*10)/10}:null;
 }
-export type LabMetric = { dimension:string; key:string; label:string; opportunities:number; offered:number; off:number; unavailable:number; logged:number; applied:number; exact:number; in_range:number; heavier:number; lighter:number; effort_samples:number; effort_hits:number; rated_heavier_hits:number; rated_lighter_hits:number; mean_deviation:number|null };
+export type LabMetric = { dimension:string; key:string; label:string; user_id?:string|null; exercise_key?:string|null; engine_version?:string|null; opportunities:number; offered:number; off:number; unavailable:number; logged:number; applied:number; exact:number; in_range:number; heavier:number; lighter:number; effort_samples:number; effort_hits:number; rated_heavier_hits:number; rated_lighter_hits:number; mean_deviation:number|null };
 export function diagnose(m:LabMetric):{priority:number;message:string} {
   if(m.opportunities<10)return {priority:0,message:"Not enough observed opportunities (need at least 10)."};
   if(m.off/m.opportunities>=.5)return {priority:2,message:"Suggestions often disabled. Investigate discoverability or preference, not formula accuracy."};
