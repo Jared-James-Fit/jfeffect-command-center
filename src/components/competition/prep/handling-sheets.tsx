@@ -8,7 +8,7 @@ import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from "@/lib/account-onb
  * the coach's own phone (copy, text, email, share) on his tap.
  */
 import { useState } from "react";
-import type { PersonFormHeader } from "@/components/accounts/person-draft";
+import type { PersonDraft, PersonFormHeader } from "@/components/accounts/person-draft";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -252,7 +252,7 @@ export function HandlingInviteSheet({
   opportunity,
   defaults,
   onCreated,
-  personHeader,
+  personHeader, personDraft,
 }: {
   open: boolean;
   onClose: () => void;
@@ -260,6 +260,7 @@ export function HandlingInviteSheet({
   defaults?: { clientId?: string | null; competitionId?: string | null; first?: string; last?: string; email?: string; phone?: string; event?: { name: string; meet_date: string } | null } | null;
   onCreated?: (r: { handlingId: string; clientId: string; competitionId: string }) => void;
   personHeader?: PersonFormHeader;
+  personDraft?: PersonDraft;
 }) {
   const create = useServerFn(createHandlingFn);
   const openAccount = useOpenPreparedAccount();
@@ -267,10 +268,14 @@ export function HandlingInviteSheet({
   const [sendNow, setSendNow] = useState(false);
   const qc = useQueryClient();
   const parts = (opportunity?.athleteName ?? defaults?.first ?? "").split(" ");
-  const [first, setFirst] = useState(parts[0] ?? "");
-  const [last, setLast] = useState(parts.slice(1).join(" ") || defaults?.last || "");
-  const [email, setEmail] = useState(defaults?.email ?? "");
-  const [phone, setPhone] = useState(defaults?.phone ?? "");
+  const [localFirst, setLocalFirst] = useState(parts[0] ?? "");
+  const [localLast, setLocalLast] = useState(parts.slice(1).join(" ") || defaults?.last || "");
+  const [localEmail, setLocalEmail] = useState(defaults?.email ?? "");
+  const [localPhone, setLocalPhone] = useState(defaults?.phone ?? "");
+  const { firstName: first, setFirstName: setFirst, lastName: last, setLastName: setLast, email, setEmail, phone, setPhone } = personDraft ?? {
+    firstName: localFirst, setFirstName: setLocalFirst, lastName: localLast, setLastName: setLocalLast,
+    email: localEmail, setEmail: setLocalEmail, phone: localPhone, setPhone: setLocalPhone,
+  };
   const [meetName, setMeetName] = useState(opportunity?.competition?.name ?? defaults?.event?.name ?? "");
   const [meetDate, setMeetDate] = useState(opportunity?.competition?.date ?? defaults?.event?.meet_date ?? "");
   const [coach, setCoach] = useState(opportunity?.existingCoachGuess ?? "");
