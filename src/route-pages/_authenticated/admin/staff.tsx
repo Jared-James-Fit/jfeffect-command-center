@@ -427,7 +427,7 @@ function ClientAccountLine({ m, onChanged }: { m: TeamMember; onChanged: () => v
       {canLink && (
         <>
           <button type="button" disabled={busy} onClick={() => setPicking(true)} className="inline-flex min-h-8 items-center gap-1 font-semibold text-primary disabled:opacity-50">
-            <Link2 className="h-3.5 w-3.5" /> {m.client ? "Change" : "Link their client account"}
+            <Link2 className="h-3.5 w-3.5" /> {m.client ? "Manage link" : "Link personal account"}
           </button>
           {m.client && (
             <button type="button" disabled={busy} onClick={() => save(null)} className="min-h-8 font-semibold text-muted-foreground disabled:opacity-50">Unlink</button>
@@ -437,7 +437,7 @@ function ClientAccountLine({ m, onChanged }: { m: TeamMember; onChanged: () => v
             noteText={m.name ?? ""}
             currentClientId={m.client?.id}
             title={`${m.name?.split(" ")[0] || "Their"} client account`}
-            description="Their home shows this account's sessions and workouts, and their calendar subscription carries them into Google."
+            description="Select this person's own verified personal login. Crew identity and eligible messages sync across linked accounts; coaching permissions and logins stay separate. Confirm the account belongs to the same person before linking."
             suggestedLabel="Same name"
             onPick={(c) => { setPicking(false); void save(c.id, c.name); }}
             onClose={() => setPicking(false)}

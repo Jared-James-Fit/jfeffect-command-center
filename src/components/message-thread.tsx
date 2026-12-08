@@ -745,6 +745,7 @@ export function MessageThread({
   peerAvatarPath,
   focusMessageId = null,
   linkedWork = false,
+  linkedStaffId,
   retainedMemberChat = false,
 }: {
   clientId: string;
@@ -758,6 +759,7 @@ export function MessageThread({
   conversationState?: ConversationState | null;
   hideControls?: boolean;
   linkedWork?: boolean;
+  linkedStaffId?: string;
   retainedMemberChat?: boolean;
   /** When true, render as full-height chat (no card border) and let the
    *  parent control overall height. Composer sits flush at the bottom. */
@@ -770,7 +772,7 @@ export function MessageThread({
   const viewingAsClient = useViewingAsClient();
   const povClient = role === "client" && viewingAsClient;
   const targetUserId = usePortalUserId();
-  const actorId = povClient ? targetUserId : linkedWork ? OWNER_STAFF : user?.id;
+  const actorId = povClient ? targetUserId : linkedWork ? (linkedStaffId ?? OWNER_STAFF) : user?.id;
   const threadKey = ["messages", clientId, role, ...(linkedWork ? [user?.id, "linked-work"] : [])] as const;
   const reactionKey = ["message-reactions", clientId, ...(linkedWork ? [user?.id, "linked-work"] : [])] as const;
   const readLinked = useServerFn(readLinkedWorkChat);

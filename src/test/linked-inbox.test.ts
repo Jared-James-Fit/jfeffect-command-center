@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OWNER_PERSONAL, OWNER_STAFF, isLinkedWorkUpload, linkedMessengerPeer, linkedStaffFor } from "@/lib/linked-inbox.server";
+import { OWNER_PERSONAL, OWNER_STAFF, isLinkedWorkUpload, linkedMessengerPeer, linkedStaffFor, linkedWorkClientIds, assertScopedWorkChat } from "@/lib/linked-inbox.server";
 
 const ctx = (userId: string, peer: unknown, error: unknown = null) => ({
   userId, supabase: { rpc: async () => ({ data: peer, error }) },
@@ -17,6 +17,23 @@ describe("linked owner messaging delegation", () => {
     await expect(linkedMessengerPeer(ctx(OWNER_PERSONAL, OWNER_STAFF))).resolves.toBe(OWNER_STAFF);
     await expect(linkedMessengerPeer(ctx(OWNER_STAFF, OWNER_PERSONAL))).resolves.toBe(OWNER_PERSONAL);
     await expect(linkedMessengerPeer(ctx(OWNER_STAFF, OWNER_STAFF))).rejects.toThrow();
+  });
+  it("accepts a different verified pair for member messages, never for owner-only tools", async () => {
+    const personal = "11111111-1111-1111-1111-111111111111";
+    const staff = "22222222-2222-2222-2222-222222222222";
+    await expect(linkedMessengerPeer(ctx(personal, staff))).resolves.toBe(staff);
+    await expect(linkedMessengerPeer(ctx(staff, personal))).resolves.toBe(personal);
+    await expect(linkedMessengerPeer(ctx(personal, personal))).rejects.toThrow();
+    await expect(linkedStaffFor(ctx(personal, staff))).rejects.toThrow();
+  });
+  it("fails closed for work outside the linked coach's authorized roster", async () => {
+    const staff = "22222222-2222-2222-2222-222222222222";
+    const personal = "11111111-1111-1111-1111-111111111111";
+    const own = "33333333-3333-3333-3333-333333333333";
+    const db = { rpc: async () => ({ data: [own], error: null }) };
+    await expect(linkedWorkClientIds(db, staff, personal)).resolves.toEqual([own]);
+    await expect(assertScopedWorkChat(db, "44444444-4444-4444-4444-444444444444", staff, personal)).rejects.toThrow("Not allowed");
+    await expect(linkedWorkClientIds({ rpc: async () => ({ data: null, error: "unavailable" }) }, staff, personal)).rejects.toThrow();
   });
   it("limits delegated uploads to the signed-in member and the authorized conversation", () => {
     const client = "11111111-1111-1111-1111-111111111111";

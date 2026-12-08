@@ -346,19 +346,36 @@ export const linkTeamMemberClient = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertAdmin(context);
     const sb = await admin();
-    const { data: roles } = await sb.from("user_roles").select("role").eq("user_id", data.userId).in("role", TEAM_ROLES);
+    const { data: roles, error: roleError } = await sb.from("user_roles").select("role").eq("user_id", data.userId).in("role", TEAM_ROLES);
+    if (roleError) throw new Error("Could not verify team member.");
     if (!roles?.length) throw new Error("Not a team member.");
+    const { data: mfa, error: mfaError } = await (context.supabase as any).rpc("caller_mfa_ok", { _uid: context.userId });
+    if (mfaError || mfa !== true) throw new Error("Verify your sign-in before changing an account link.");
     if (!data.clientId) {
       const { error } = await sb.from("community_profiles").update({ same_person_as: null, updated_at: new Date().toISOString() }).eq("user_id", data.userId);
       if (error) throw new Error(error.message);
       return { ok: true };
     }
-    const { data: client } = await sb.from("clients").select("user_id").eq("id", data.clientId).maybeSingle();
+    const { data: client, error: clientError } = await sb.from("clients").select("user_id, archived, status, portal_access_disabled").eq("id", data.clientId).maybeSingle();
+    if (clientError) throw new Error("Could not verify the personal account.");
     if (!client?.user_id) throw new Error("That client hasn't set up their login yet.");
+    if (client.archived || client.portal_access_disabled || ["Archived","Inactive","Deactivated"].includes(client.status)) throw new Error("Choose an active personal account.");
     if (client.user_id === data.userId) throw new Error("That's already this login's own client account.");
     // One hop only: the client account must be the person's main account.
-    const { data: main } = await sb.from("community_profiles").select("same_person_as").eq("user_id", client.user_id).maybeSingle();
+    const [{ data: main, error: mainError }, { data: otherLinks, error: linkError }, { data: existing, error: existingError },
+      personalAuth, staffAuth, { data: deleting, error: deletionError }] = await Promise.all([
+      sb.from("community_profiles").select("same_person_as").eq("user_id", client.user_id).maybeSingle(),
+      sb.from("community_profiles").select("user_id,same_person_as").in("same_person_as", [client.user_id, data.userId]),
+      sb.from("community_profiles").select("same_person_as").eq("user_id", data.userId).maybeSingle(),
+      sb.auth.admin.getUserById(client.user_id), sb.auth.admin.getUserById(data.userId),
+      sb.from("account_deletions").select("id").eq("status","pending").or(`user_id.in.(${data.userId},${client.user_id}),client_id.eq.${data.clientId}`).limit(1),
+    ]);
+    if (mainError || linkError || existingError || deletionError || personalAuth.error || staffAuth.error) throw new Error("Could not verify both accounts.");
     if (main?.same_person_as) throw new Error("That client account is itself linked to another login.");
+    if ((otherLinks ?? []).some((row: any) => row.user_id !== data.userId || row.same_person_as === data.userId)) throw new Error("One of these logins already belongs to another linked pair.");
+    if (existing?.same_person_as && existing.same_person_as !== client.user_id) throw new Error("Unlink the existing personal account first.");
+    const active = (account: any) => !!account?.confirmed_at && !account.deleted_at && !account.is_anonymous && (!account.banned_until || Date.parse(account.banned_until) <= Date.now());
+    if (deleting?.length || !active(personalAuth.data?.user) || !active(staffAuth.data?.user)) throw new Error("Both logins must be active and verified.");
     const { error } = await sb.from("community_profiles").upsert(
       { user_id: data.userId, same_person_as: client.user_id, updated_at: new Date().toISOString() },
       { onConflict: "user_id" },

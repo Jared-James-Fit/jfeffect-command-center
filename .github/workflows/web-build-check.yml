@@ -73,7 +73,7 @@ jobs:
         run: npm test -- src/test/coach-creation-workspace.test.ts src/test/coach-invite-accept.test.ts
 
       - name: Run staff client messaging regression tests
-        run: npm test -- src/test/staff-direct-client-actions.test.ts src/test/direct-message-requests.test.ts src/test/member-support-in-messages.test.ts
+        run: npm test -- src/test/staff-direct-client-actions.test.ts src/test/direct-message-requests.test.ts src/test/member-support-in-messages.test.ts src/test/linked-inbox.test.ts src/test/finance-calendar.test.ts
 
       - name: Run monthly recap and Rankings regression tests
         run: npm test -- src/test/league-recap.test.ts src/test/crew-feed-tabs.test.ts src/test/rankings-swipe-recap.test.ts src/test/workout-finish-story.test.ts

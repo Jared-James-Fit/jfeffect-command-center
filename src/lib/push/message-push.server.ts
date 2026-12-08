@@ -5,7 +5,7 @@
  * cleo-actions.server.ts). Recipients are resolved here from the thread, never
  * picked by a caller. Server-only.
  */
-import { linkedPushPeer, OWNER_STAFF } from "@/lib/linked-inbox.server";
+import { linkedPushPeer } from "@/lib/linked-inbox.server";
 import { buildNotificationPayload, coachLabel, type AttachmentLike } from "@/lib/push/notification-payload";
 
 type Msg = {
@@ -66,9 +66,8 @@ export async function pushNewMessage(supabaseAdmin: any, msg: Msg): Promise<{ re
     }
     const { data: admins } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin");
     (admins ?? []).forEach((a: any) => a.user_id && recipients.add(a.user_id));
-    const linked = recipients.has(OWNER_STAFF)
-      ? await linkedPushPeer(supabaseAdmin, OWNER_STAFF, msg.sender_id).catch(() => null)
-      : null;
+    // Mirror only the assigned coach and the original owner's verified pair.
+    const linked = (await Promise.all([...recipients].map(uid => linkedPushPeer(supabaseAdmin, uid, msg.sender_id).catch(() => null)))).filter((uid): uid is string => !!uid && !recipients.has(uid));
     const mute = await supabaseAdmin.from("chat_thread_prefs").select("user_id")
       .eq("thread_key", `client:${msg.client_id}`).eq("muted", true);
     const muted = new Set((mute.data ?? []).map((row: { user_id: string }) => row.user_id));
@@ -80,13 +79,14 @@ export async function pushNewMessage(supabaseAdmin: any, msg: Msg): Promise<{ re
         { category: n.category, eventKey: n.eventKey });
       results.push({ recipient: uid, ...r });
     }
-    if (linked && !mute.error && !muted.has(linked)) {
-      const n = normalized(linked, "admin", clientName);
+    if (!mute.error) for (const peer of [...new Set(linked)]) {
+      if (muted.has(peer)) continue;
+      const n = normalized(peer, "admin", clientName);
       const url = `/portal/messages?work=${msg.client_id}`;
-      const r = await sendWebPushToUser(supabaseAdmin, linked,
+      const r = await sendWebPushToUser(supabaseAdmin, peer,
         { title: n.title, body: n.body, url, tag: n.tag, data: { ...n.data, url } },
         { category: n.category, eventKey: n.eventKey });
-      results.push({ recipient: linked, ...r });
+      results.push({ recipient: peer, ...r });
     }
   }
   return { results };
