@@ -1,4 +1,4 @@
-import { opportunityImpact, recapRival, recapStanding } from "@/lib/workouts/recap-league";
+import { opportunityImpact, recapAchievement, recapRival, recapStanding } from "@/lib/workouts/recap-league";
 import type { LeagueRow } from "@/lib/league-boost";
 import { recapHighlightCues, recapIntroCues, recapOutroCues } from "@/lib/recap-story-cues";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -404,5 +404,57 @@ describe("competitive recap evidence", () => {
     const water = { key: "water", points: 5, title: "", action: "" } as const;
     expect(opportunityImpact(board, board[1], water)).toBe("Would match #1 on points. They reached that total first.");
     expect(opportunityImpact(board, board[1], { ...water, points: 10 })).toContain("if their score stays the same");
+  });
+});
+
+
+describe("earned recap achievements", () => {
+  const member = (rank: number, population: number, overrides: Partial<LeagueRow> = {}) =>
+    leagueFixture({ client_id: String(rank), rank, ranked_population: population, total_points: 100 - rank,
+      workouts_completed: 4, fully_logged: 2, community_posts: 0, ...overrides });
+
+  it("uses authoritative overall rank even when the recap rows are a slice; rounds conservatively", () => {
+    const mine = member(3, 40, { is_me: true });
+    expect(recapAchievement([mine], "community")).toMatchObject({ kind: "league", topPct: 8, title: "Top 8% in the League" });
+    expect(recapAchievement([member(1, 19, { is_me: true })], "community")).toBeNull();
+    expect(recapAchievement([member(21, 40, { is_me: true })], "community")).toBeNull();
+  });
+
+  it("finds a logging win even at a low overall rank, only with the entire eligible cohort", () => {
+    const board = Array.from({ length: 40 }, (_, i) => member(i + 1, 40,
+      i === 29 ? { is_me: true, fully_logged: 4 } : {}));
+    const mine = board[29];
+    expect(recapAchievement([mine], "community", board)).toMatchObject({ kind: "logging", topPct: 3 });
+    expect(recapAchievement([mine], "community", board.slice(1))).toMatchObject({ kind: "logging", title: "100% of workouts fully logged" });
+    expect(recapAchievement([mine], "community", board.map(r => r.is_me ? { ...r, total_points: r.total_points - 1 } : r))?.topPct).toBeUndefined();
+  });
+
+  it("does not award a fake top-percentile when many athletes tie or logs are too sparse", () => {
+    const board = Array.from({ length: 20 }, (_, i) => member(i + 1, 20, { is_me: i === 14, fully_logged: 4, community_posts: 2 }));
+    expect(recapAchievement([board[14]], "community", board)?.topPct).toBeUndefined();
+    const sparse = board.map(r => ({ ...r, workouts_completed: 1, fully_logged: 1 }));
+    expect(recapAchievement([sparse[14]], "community", sparse)).toBeNull();
+  });
+
+  it("recognizes scoring Crew posts with a verified full board", () => {
+    const board = Array.from({ length: 25 }, (_, i) => member(i + 1, 25, i === 19 ? { is_me: true, community_posts: 3 } : {}));
+    expect(recapAchievement([board[19]], "following", board)).toMatchObject({ kind: "crew", topPct: 4 });
+  });
+
+  it("celebrates private prescribed-plan completion without comparing it to others", () => {
+    const mine = member(35, 40, { is_me: true, eligible_workouts: 10, completed_eligible: 9 });
+    expect(recapAchievement([mine], "community")).toMatchObject({ kind: "plan", title: "90% of your monthly plan complete" });
+    expect(recapAchievement([{ ...mine, completed_eligible: 8 }], "community")).toBeNull();
+  });
+
+  it("keeps rank and points on the first slide, puts the earned headline above chasing a rival, and never uses it offline", () => {
+    const board = [member(2, 40), member(3, 40, { is_me: true })];
+    const achievement = recapAchievement(board, "community");
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const input = { summary, standing: recapStanding(board, undefined), rival: recapRival(board, undefined, undefined), achievement };
+    const slides = finishSlides(input);
+    expect(slides[0]).toMatchObject({ title: "Top 8% in the League", payoff: "standing", competition: { rank: "#3", achievement: achievement?.detail } });
+    expect(slides[1].id).toBe("standing");
+    expect(finishSlides({ ...input, offline: true })[0].competition).toBeUndefined();
   });
 });

@@ -1586,7 +1586,7 @@ export function useSetCommunityAvatar(userId: string | null) {
     onSuccess: async (saved) => {
       if (saved?.canonical_user_id && "avatar_url" in saved) {
         qc.setQueriesData<CommunityProfile | null>({ queryKey: ["community-profile"] }, (old) =>
-          old?.author.user_id === saved.canonical_user_id
+          old && old.author.user_id === saved.canonical_user_id
             ? { ...old, author: { ...old.author, avatar_url: saved.avatar_url ?? null } }
             : old);
       }

@@ -1,6 +1,6 @@
 import { formatDuration } from "@/lib/duration";
 import { recapCountCues, recapHighlightCues, recapIntroCues, recapOutroCues, type RecapCue } from "@/lib/recap-story-cues";
-import type { RecapOpportunity, RecapLeagueActivity, recapRival, recapStanding } from "./recap-league";
+import type { RecapAchievement, RecapOpportunity, RecapLeagueActivity, recapRival, recapStanding } from "./recap-league";
 import { pointWindow } from "./recap-league";
 import type { WorkoutSummary } from "@/lib/workout-summary";
 import type { RecordScope, WorkoutPoints } from "@/lib/training-records";
@@ -43,6 +43,7 @@ export type FinishSlide = {
     today?: string;
     rival?: { name: string; gap: string; label: string };
     status?: string;
+    achievement?: string;
   };
   payoff?: FinishSlide["id"];
   duration: number;
@@ -69,6 +70,7 @@ export type FinishStoryInput = {
   rival?: ReturnType<typeof recapRival>;
   opportunity?: RecapOpportunity | null;
   strength?: StoryMoment | null;
+  achievement?: RecapAchievement | null;
   recovery?: boolean;
   /** A fresh League-eligible finish should open competitively even if live reads fail. */
   competitionExpected?: boolean;
@@ -107,7 +109,7 @@ export function keepOpening(slides: FinishSlide[], opening: FinishSlide, origina
 export function finishSlides(input: FinishStoryInput): FinishSlide[] {
   const { summary, title, athlete, minutes, offline, cardio, recovery } = input;
   // Local working sets are available before server awards and comparison reads can be verified.
-  const { record, volumeRecord, trend, points, discovery, leagueActivity, standing, rival, opportunity, strength } =
+  const { record, volumeRecord, trend, points, discovery, leagueActivity, standing, rival, opportunity, strength, achievement } =
     offline ? {} : input;
   const slides: FinishSlide[] = [];
   const name = athlete?.trim().split(/\s+/)[0];
@@ -137,7 +139,7 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
   const dailyLine = todayPoints == null ? undefined : `+${formatLeaguePoints(todayPoints)} pts today · includes this workout`;
   const competitionExpected = !offline && input.competitionExpected;
   const rank = standing?.me.rank ?? rival?.me.rank;
-  const competitive = !!(competitionExpected || standing || rival || workoutPoints != null || todayPoints != null);
+  const competitive = !!(competitionExpected || standing || rival || achievement || workoutPoints != null || todayPoints != null);
   const competition: FinishSlide["competition"] = competitive ? {
     rank: rank == null ? undefined : `#${rank}`,
     workout: workoutPoints == null ? undefined : `+${formatLeaguePoints(workoutPoints)}`,
@@ -168,6 +170,7 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
     : effort?.kind === "easier" ? "This lift felt lighter than planned." : "Where did the reps drop off?";
   const hook: OpeningHook | null = rival?.crossed ? { title: `You passed ${rival.rival.display_name}.`, detail: `Now #${rival.me.rank} in the League · see who’s next.`, payoff: "rival" }
     : standing?.reachedPodium ? { title: `You’re in the top three.`, detail: `#${standing.me.rank} in the Performance League`, payoff: "standing" }
+    : achievement ? { title: achievement.title, detail: achievement.detail, payoff: standing ? "standing" : "league" }
     : rival && rival.gap > 0 ? { title: `${formatLeaguePoints(rival.gap)} points to tie.`, detail: `#${rival.me.rank} · chasing ${rival.rival.display_name}`, payoff: "rival" }
     : rival && rival.gap === 0 ? { title: `Tied on points.`, detail: `#${rival.me.rank} · ${rival.rival.display_name} is right there`, payoff: "rival" }
     : standing ? { title: standing.me.rank === 1 ? "#1. You’re the one to beat." : `You’re #${standing.me.rank}.`, detail: rival ? `${formatLeaguePoints(-rival.gap)} pts ahead of ${rival.rival.display_name} · see what you earned.` : "Performance League · see what you earned.", payoff: "standing" }
@@ -191,7 +194,8 @@ export function finishSlides(input: FinishStoryInput): FinishSlide[] {
     label: competitive ? "Performance League" : name ? `${name}’s workout recap` : "Workout recap",
     title: hook?.title ?? (competitive ? "Your League recap" : logged ? `You logged ${setCount}.` : title?.trim() || "Your training log"),
     detail: hook?.detail || title?.trim() || [exercises, time].filter(Boolean).join(" · ") || undefined,
-    competition,
+    competition: competition && achievement && hook?.title === achievement.title
+      ? { ...competition, achievement: achievement.detail } : competition,
     payoff: hook?.payoff,
     duration: hook ? 3400 : 2600,
     cue: record?.exceptional ? "rise" : undefined,

@@ -4,7 +4,7 @@
  * most. Pure presentation logic over get_performance_league() rows; the
  * database stays the source of truth for every number.
  */
-import { LEAGUE_RECORD_CAP, LEAGUE_RECORDS_START, formatLeaguePoints } from "@/lib/league-points";
+import { LEAGUE_RECORD_CAP, LEAGUE_RECORDS_START, formatLeaguePoints, leagueRulesFor } from "@/lib/league-points";
 import { leagueToday, type LeagueRow } from "@/lib/league-boost";
 
 export type PointSourceKey = "workouts" | "logging" | "bodyweight" | "water" | "checkin" | "records" | "community" | "boost";
@@ -148,7 +148,7 @@ export function coachFocus(me: MeRow, now = new Date(), max = 2): CoachTip[] {
     tips.push({
       key: "workouts",
       title: "Get your planned sessions in",
-      detail: `+10 a workout, +15 fully logged. ${s(Number(me.open_workouts), "session")} left on your plan this month.`,
+      detail: `+10 for completing a workout, +5 for fully logging it (15 total). ${s(Number(me.open_workouts), "session")} left on your plan this month.`,
       upTo,
       score: upTo * (1 - Number(me.adherence_pct) / 100),
     });
@@ -167,4 +167,104 @@ export function coachFocus(me: MeRow, now = new Date(), max = 2): CoachTip[] {
   }
 
   return tips.filter((t) => t.score >= 5).sort((a, b) => b.score - a.score).slice(0, max);
+}
+
+
+export type RivalMove = { key: string; title: string; detail: string; points: number };
+const rivalLabels: Record<PointSourceKey, string> = {
+  workouts: "Workout completion", logging: "Complete workout logs", bodyweight: "Bodyweight logging",
+  water: "Water logging", checkin: "Weekly check-ins", records: "Records", community: "Crew participation", boost: "Final Week Boost",
+};
+
+/**
+ * Rival coaching is evidence, not an extra scoring engine. Only suggest ordinary
+ * scheduled training and eligible actions, never extra sessions or forced PRs.
+ * Monthly rows do not prove a daily/weekly claim is still available, so every
+ * example projection is explicitly conditional.
+ */
+export function rivalGamePlan(me: LeagueRow, them: LeagueRow, now = new Date()) {
+  const gap = Number(them.total_points) - Number(me.total_points);
+  const strengths = edgesOver(me, them);
+  const deficits = edgesOver(them, me);
+  const a = pointsBySource(me);
+  const b = pointsBySource(them);
+  const best = strengths[0];
+  const tied = POINT_SOURCES.filter((source) => a[source.key] > 0 && a[source.key] === b[source.key])
+    .sort((x, y) => a[y.key] - a[x.key])[0];
+  const strength = best
+    ? { title: rivalLabels[best.key], detail: `+${formatLeaguePoints(best.diff)} pts over your rival` }
+    : tied
+      ? { title: rivalLabels[tied.key], detail: `You're level at ${formatLeaguePoints(a[tied.key])} pts each` }
+      : me.workouts_completed > 0
+        ? { title: "Showing up", detail: `${s(me.workouts_completed, "workout")} completed this month` }
+        : null;
+  const biggest = deficits[0];
+  const opportunity = biggest
+    ? { key: biggest.key, title: rivalLabels[biggest.key], detail: `${formatLeaguePoints(biggest.diff)} pts behind in this category` }
+    : null;
+  const moves: RivalMove[] = [];
+  const current = !me.month_closed && !them.month_closed && me.month_start === them.month_start &&
+    leagueToday(now).slice(0, 7) === me.month_start.slice(0, 7);
+  let boost: { title: string; detail: string } | null = null;
+  if (current) {
+    const rules = leagueRulesFor(me.month_start, me.scoring_starts);
+    const points = (key: string) => rules.find((rule) => rule.key === key)?.points ?? 0;
+    const planned = me.open_workouts != null && me.open_workouts > 0;
+    const training: RivalMove = {
+      key: "training", title: "Complete your next planned workout",
+      detail: `Follow your program and log every prescribed set. +${points("workout")} for completion, +${points("logging")} for full logging.`,
+      points: points("workout") + points("logging"),
+    };
+    const crew: RivalMove = {
+      key: "crew", title: "Share an eligible workout to Crew",
+      detail: "Share a session you've completed. Scoring limit: 1 per day, 2 per week.",
+      points: points("community"),
+    };
+    const checkin: RivalMove = {
+      key: "checkin", title: "Complete your weekly check-in",
+      detail: "If your check-in is due and has not already earned points.",
+      points: points("checkin"),
+    };
+    // The clearest path is a scheduled session, then a complementary habit.
+    // Never count the logging bonus twice or include uncertain record/boost points.
+    if (planned && training.points > 0) moves.push(training);
+    const habits: Partial<Record<PointSourceKey, RivalMove>> = {
+      community: me.month_start >= LEAGUE_RECORDS_START ? crew : undefined,
+      checkin,
+      water: {
+        key: "water", title: "Log the water you've already had",
+        detail: "If you haven't earned today's water-log points. No extra water needed.",
+        points: points("water"),
+      },
+      bodyweight: {
+        key: "bodyweight", title: "Log your usual weigh-in, if you track it",
+        detail: "Use a measurement already taken as part of your routine, if not logged. No weight change needed.",
+        points: points("bodyweight"),
+      },
+    };
+    const relevantHabits = deficits.map((edge) => habits[edge.key])
+      .filter((move): move is RivalMove => !!move && move.points > 0);
+    // Fill the second slot with the biggest actionable rival deficit, or a
+    // meaningful community action if there is no other eligible candidate.
+    const choices = relevantHabits.length ? relevantHabits
+      : gap >= 0 && habits.community && crew.points > 0 ? [crew] : [];
+    for (const move of choices) {
+      if (moves.length >= 2) break;
+      if (!moves.some((existing) => existing.key === move.key)) moves.push(move);
+    }
+    if (me.boost_status === "chasing" && me.needed_workouts > 0 && Number(me.projected_match) > 0) {
+      boost = {
+        title: `${s(me.needed_workouts, "planned workout")} to qualify for Boost`,
+        detail: "Reach 90% of your eligible workouts this month. Matching points depend on final League standings.",
+      };
+    }
+  }
+  const potential = moves.reduce((sum, move) => sum + move.points, 0);
+  const nextGap = gap - potential;
+  const impact = potential === 0 ? null : nextGap > 0
+    ? `${formatLeaguePoints(nextGap)} pts behind`
+    : nextGap < 0
+      ? `${formatLeaguePoints(-nextGap)} pts ahead`
+      : "Tied on points";
+  return { gap, strength, opportunity, moves, potential, impact, boost };
 }
