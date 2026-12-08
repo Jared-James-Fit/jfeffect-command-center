@@ -102,6 +102,8 @@ WITH bounds AS (
  WHERE (_client IS NULL OR pc.client_id=_client)
   AND r.created_at>=greatest(b.start_at-interval '7 days',public.local_to_instant(public.league_adherence_starts()::timestamp,public.league_tz()))
   AND r.created_at<b.end_at AND r.created_at<=_now
+  AND (r.created_at>=b.start_at OR NOT EXISTS(SELECT 1 FROM public.league_adherence_archived_months m WHERE m.league_month=(b.month_start-interval '1 month')::date))
+  AND NOT EXISTS(SELECT 1 FROM public.league_adherence_award_archive a WHERE a.client_id=pc.client_id AND a.kind='crew_like' AND a.source_key=p.id::text AND a.league_month<b.month_start)
   AND r.created_at BETWEEN p.created_at AND p.created_at+interval '7 days' AND pc.person_id<>p.author_id
  GROUP BY pc.client_id,pc.person_id,p.author_id,p.id
  UNION ALL
@@ -112,6 +114,8 @@ WITH bounds AS (
   AND (length(trim(coalesce(c.body,'')))>=8 OR c.media_path IS NOT NULL)
   AND c.created_at>=greatest(b.start_at-interval '7 days',public.local_to_instant(public.league_adherence_starts()::timestamp,public.league_tz()))
   AND c.created_at<b.end_at AND c.created_at<=_now
+  AND (c.created_at>=b.start_at OR NOT EXISTS(SELECT 1 FROM public.league_adherence_archived_months m WHERE m.league_month=(b.month_start-interval '1 month')::date))
+  AND NOT EXISTS(SELECT 1 FROM public.league_adherence_award_archive a WHERE a.client_id=pc.client_id AND a.kind='crew_comment' AND a.source_key=p.id::text AND a.league_month<b.month_start)
   AND c.created_at BETWEEN p.created_at AND p.created_at+interval '7 days' AND pc.person_id<>p.author_id
  GROUP BY pc.client_id,pc.person_id,p.author_id,p.id
 ), daily AS (
@@ -126,7 +130,10 @@ WITH bounds AS (
 ), crew AS (
  SELECT w.client_id,w.at,w.kind,CASE w.kind WHEN 'crew_like' THEN 1 ELSE 3 END points,w.post_id::text source_key
  FROM weekly w CROSS JOIN bounds b WHERE w.at>=b.start_at
-  AND w.week_position<=CASE w.kind WHEN 'crew_like' THEN 15 ELSE 5 END
+  AND w.week_position+(SELECT count(*) FROM public.league_adherence_award_archive a
+    WHERE a.client_id=w.client_id AND a.kind=w.kind AND a.league_month<b.month_start
+      AND public.league_week_of(a.awarded_at)=public.league_week_of(w.at))
+    <=CASE w.kind WHEN 'crew_like' THEN 15 ELSE 5 END
 ), cardio_counts AS (
  SELECT s.week_start,s.client_id,s.target_id,s.expected,least(s.expected,count(DISTINCT c.completed_date)::int) done
  FROM public.league_cardio_week_targets s CROSS JOIN bounds b

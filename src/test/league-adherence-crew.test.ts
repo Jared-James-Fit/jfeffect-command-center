@@ -28,7 +28,8 @@ describe("expanded league rules", () => {
   it("requires a frozen prescribed cardio week, caps engagement, and archives closed awards", () => {
     const sql = readFileSync("supabase/migrations/20271216090000_performance_league_adherence_crew.sql","utf8");
     expect(sql).toContain("sum(c.done)*10>=sum(c.expected)*9");
-    expect(sql).toContain("w.week_position<=CASE w.kind WHEN 'crew_like' THEN 15 ELSE 5 END");
+    expect(sql).toContain("<=CASE w.kind WHEN 'crew_like' THEN 15 ELSE 5 END");
+    expect(sql).toContain("a.source_key=p.id::text AND a.league_month<b.month_start");
     expect(sql).toContain("pc.person_id<>p.author_id");
     expect(sql).toContain("league_adherence_award_archive");
     expect(sql).toContain("t.logging_match_qualified");
