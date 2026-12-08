@@ -1,7 +1,7 @@
 import { boostLine, rankedRows, standingOf, standingText } from "@/lib/league-standing";
 import { type LeagueRow } from "@/lib/league-boost";
 import { formatLeaguePoints } from "@/lib/league-points";
-import type { RankingsAudience } from "@/lib/rankings-audience";
+import { audienceLabel, type RankingsAudience } from "@/lib/rankings-audience";
 import type { WeekBaseline } from "@/lib/league-week";
 
 export type LeagueBefore = {
@@ -128,4 +128,83 @@ export function opportunityImpact(rows: LeagueRow[], me: LeagueRow | undefined, 
   if (opportunity.points < gap) return `Would come within ${pointWord(gap - opportunity.points)} of #${target.rank} at today’s scores.`;
   if (opportunity.points === gap) return `Would match #${target.rank} on points. They reached that total first.`;
   return `Could pass #${target.rank} if their score stays the same.`;
+}
+
+
+/** One earned highlight for the fresh workout recap. This never changes points.
+ * Overall rank uses the authoritative population even when the recap RPC
+ * returns only nearby rows. Category comparisons require the entire visible
+ * ranked cohort, not the top 50 or a hand-picked subset. Ties count against
+ * the claim (everyone tied is included); round up, never exaggerate.
+ */
+export type RecapAchievement = { kind: "league" | "logging" | "crew" | "plan"; title: string; detail: string; topPct?: number };
+const MIN_ACHIEVEMENT_COHORT = 20;
+const topShare = (atOrAbove: number, population: number) => {
+  if (!Number.isInteger(population) || population < MIN_ACHIEVEMENT_COHORT ||
+    !Number.isInteger(atOrAbove) || atOrAbove < 1 || atOrAbove > population) return null;
+  const top = Math.ceil(100 * atOrAbove / population);
+  return top <= 25 ? top : null;
+};
+const loggedRatio = (r: LeagueRow) => Number.isInteger(r.workouts_completed) &&
+  r.workouts_completed >= 3 && Number.isInteger(r.fully_logged) &&
+  r.fully_logged >= 0 && r.fully_logged <= r.workouts_completed
+  ? r.fully_logged / r.workouts_completed : null;
+
+export function recapAchievement(rows: LeagueRow[], audience: RankingsAudience, fullRows: LeagueRow[] = []): RecapAchievement | null {
+  const me = rows.find(r => r.is_me);
+  if (!me) return null;
+  const population = me.ranked_population ?? 0;
+  const scope = audienceLabel(audience);
+  const wins: RecapAchievement[] = [];
+  const rankTop = me.qualified && me.rank != null && me.total_points > 0 ? topShare(me.rank, population) : null;
+  if (rankTop != null) wins.push({
+    kind: "league", title: `Top ${rankTop}% in the League`,
+    detail: `#${me.rank} of ${population} ranked · ${scope} · this month`, topPct: rankTop,
+  });
+
+  // The optional normal board is capped at 50. A missing, hidden, stale or
+  // duplicate row makes category comparisons ineligible, not a smaller cohort.
+  const ranked = rankedRows(fullRows.length ? fullRows : rows);
+  const boardMe = ranked.find(r => r.is_me);
+  const complete = me.qualified && me.rank != null && population >= MIN_ACHIEVEMENT_COHORT &&
+    ranked.length === population && new Set(ranked.map(r => r.client_id)).size === population &&
+    ranked.every((r, i) => r.rank === i + 1 && r.month_start === me.month_start && r.ranked_population === population) &&
+    boardMe?.client_id === me.client_id && boardMe.rank === me.rank &&
+    boardMe.total_points === me.total_points && boardMe.workouts_completed === me.workouts_completed &&
+    boardMe.fully_logged === me.fully_logged && boardMe.community_posts === me.community_posts;
+  if (complete) {
+    const ratio = loggedRatio(me);
+    const logging = ranked.map(loggedRatio).filter((v): v is number => v != null);
+    if (ratio != null && ratio >= 0.8) {
+      const top = topShare(logging.filter(v => v >= ratio).length, logging.length);
+      if (top != null) wins.push({
+        kind: "logging", title: `Top ${top}% for workout logging`,
+        detail: `${me.fully_logged}/${me.workouts_completed} workouts fully logged · ${logging.length} ranked members with 3+ workouts · ${scope} · this month`,
+        topPct: top,
+      });
+    }
+    const posts = me.community_posts;
+    if (posts != null && Number.isInteger(posts) && posts >= 2 &&
+      ranked.every(r => r.community_posts != null && Number.isInteger(r.community_posts) && r.community_posts >= 0)) {
+      const top = topShare(ranked.filter(r => (r.community_posts ?? 0) >= posts).length, population);
+      if (top != null) wins.push({
+        kind: "crew", title: `Top ${top}% for Crew posts`,
+        detail: `${posts} scoring posts · among ${population} ranked members · ${scope} · this month`, topPct: top,
+      });
+    }
+  }
+  if (wins.length) return wins.sort((a, b) => (a.topPct ?? 100) - (b.topPct ?? 100))[0];
+
+  // Private adherence is only available for the viewer. Celebrate it without
+  // inventing a peer comparison or treating future scheduled workouts as misses.
+  const eligible = me.eligible_workouts;
+  const done = me.completed_eligible;
+  if (eligible != null && done != null && Number.isInteger(eligible) && Number.isInteger(done) &&
+      eligible >= 3 && done >= 3 && done <= eligible && done / eligible >= 0.9) {
+    return { kind: "plan", title: `${Math.floor(100 * done / eligible)}% of your monthly plan complete`,
+      detail: `${done} of ${eligible} prescribed workouts completed · this month` };
+  }
+  if (loggedRatio(me) === 1) return { kind: "logging", title: "100% of workouts fully logged",
+    detail: `${me.fully_logged} of ${me.workouts_completed} completed workouts · this month` };
+  return null;
 }
