@@ -6,7 +6,9 @@ import { CardSkeleton, EmptyState, ErrorState, OfflineState, SlowNote } from "@/
 import { PovAccessLogDialog } from "@/components/pov/pov-access-log";
 import { noteAccessAttempt } from "@/lib/pov/access-check";
 import { useAuth } from "@/lib/auth";
-import { getClientMemberLinkFn } from "@/lib/members.functions";
+import { getClientMemberLinkFn, getStaffClientIntakeFn } from "@/lib/members.functions";
+import { UserAvatar } from "@/components/user-avatar";
+import { StaffMemberIntakeDetails } from "@/components/clients/staff-member-intake-details";
 import { loadErrorKind, queryView } from "@/lib/loading/load-state";
 import { ClientFormsOverview } from "@/components/forms/client-forms-overview";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -300,6 +302,8 @@ export function ClientProfileWorkspace({
   const isAdminLogin = loginRole === "admin";
   const [manageServicesOpen, setManageServicesOpen] = useState(false);
   const readMember = useServerFn(getClientMemberLinkFn);
+  const readStaffIntake = useServerFn(getStaffClientIntakeFn);
+  const staffIntake = useQuery({ queryKey: ["staff-client-intake", id, loginRole], enabled: (loginRole === "admin" || loginRole === "coach") && !!data, queryFn: () => readStaffIntake({ data: { clientId: id } }), staleTime: 0, refetchOnMount: "always" });
   const memberLink = useQuery({ queryKey: ["client-member-link", id], enabled: isAdminLogin && !!(data?.user_id || data?.prepared_member_id), queryFn: () => readMember({ data: { clientId: id } }) });
 
   if (!form) {
@@ -662,6 +666,7 @@ export function ClientProfileWorkspace({
         breadcrumbs={[{ label: "Clients", to: "/admin/clients" }, { label: form.full_name }]}
         title={
           <>
+            <UserAvatar src={form.profile_picture_url || staffIntake.data?.avatarUrl} name={form.full_name} size={40} />
             <span>{form.full_name}</span>
             {form.is_powerlifter && (
               <PowerlifterBadge label={form.powerlifter_badge_label} size="sm" />
@@ -700,7 +705,7 @@ export function ClientProfileWorkspace({
       />}
       {embedded && (
         <EmbeddedIdentityHeader
-          form={form}
+          form={{ ...form, profile_picture_url: form.profile_picture_url || staffIntake.data?.avatarUrl }}
           canPov={canPov}
           povBusy={pov.busy}
           onClose={onClose}
@@ -757,9 +762,27 @@ export function ClientProfileWorkspace({
               void qc.invalidateQueries({ queryKey: ["client", id] });
             }} />
           </Card>}
-          <ClientSetupStatus form={data ?? form} clientId={id} onGoToTab={setTab} onSendSetup={sendSetup} onCopySetup={copySetupLink} onTextSetup={smsLink("setup")} memberSetup={memberLink.data} memberSetupUnknown={memberLink.isError} />
+          <ClientSetupStatus form={data ?? form} clientId={id} onGoToTab={setTab} onSendSetup={sendSetup} onCopySetup={copySetupLink} onTextSetup={smsLink("setup")} memberSetup={memberLink.data ?? (staffIntake.data?.setup ? { applies: staffIntake.data.setup.applicable, missing: staffIntake.data.setup.missing } : null)} memberSetupUnknown={memberLink.isError || staffIntake.isError} />
           {memberLink.data && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 flex items-center justify-between gap-3"><div><p className="text-xs text-muted-foreground">Membership</p><p className="text-sm font-semibold">{memberLink.data.type === "jf_member" ? "JF Membership" : memberLink.data.type === "program_only" ? "Program-only" : "App account"}</p><p className="text-xs text-muted-foreground">{memberLink.data.subscription || memberLink.data.status} · Membership access {memberLink.data.accessActive ? "on" : "off"}</p></div><Button size="sm" variant="outline" onClick={() => setTab("account")}>Manage</Button></Card>}
           {memberLink.isError && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 text-sm">Membership details couldn’t load. <button className="underline" onClick={() => memberLink.refetch()}>Retry</button></Card>}
+          <Card className="md:col-span-3 space-y-3 p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div><h3 className="text-sm font-semibold">Onboarding &amp; setup</h3><p className="text-xs text-muted-foreground">Client answers, personal information and coaching preferences.</p></div>
+              {staffIntake.data?.setup?.applicable && <Badge variant="outline">{staffIntake.data.setup.complete ? "Complete" : "Needs setup"}</Badge>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={() => setTab("info")}>Personal details</Button>
+              <Button variant="outline" size="sm" onClick={() => setTab("goals-setup")}>Goals &amp; setup</Button>
+              <IntakeAnswersDialog clientId={id} clientName={form.full_name} trigger={<Button variant="outline" size="sm">Intake answers</Button>} />
+              <Button variant="outline" size="sm" onClick={() => setTab("documents")}>Forms &amp; agreements</Button>
+            </div>
+            {staffIntake.isLoading && <p className="text-xs text-muted-foreground">Loading saved intake…</p>}
+            {staffIntake.isError && <p className="text-xs text-muted-foreground">Saved membership intake could not load. <button className="underline" onClick={() => staffIntake.refetch()}>Retry</button></p>}
+            {staffIntake.data?.answers && <details className="rounded-lg border border-border p-3">
+              <summary className="cursor-pointer text-sm font-medium">Saved membership setup answers</summary>
+              <div className="mt-3"><StaffMemberIntakeDetails answers={staffIntake.data.answers} applies={staffIntake.data.setup?.applicable} missing={staffIntake.data.setup?.missing} /></div>
+            </details>}
+          </Card>
           <ClientOverviewSnapshot
             form={form}
             clientId={id}

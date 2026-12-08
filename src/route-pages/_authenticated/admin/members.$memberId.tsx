@@ -1,4 +1,7 @@
 import { AccountOnboarding } from "@/components/account/account-onboarding";
+import { UserAvatar } from "@/components/user-avatar";
+import { StaffMemberIntakeDetails } from "@/components/clients/staff-member-intake-details";
+import { memberSetupSummary } from "@/lib/member-setup-steps";
 import { useAuth } from "@/lib/auth";
 import { adminDeleteCopy, deletedToast } from "@/lib/recently-deleted";
 import { Link } from "@tanstack/react-router";
@@ -283,7 +286,7 @@ export function MemberProfileWorkspace({
             backTo="/admin/members"
             backLabel="Back to Members"
             breadcrumbs={[{ label: "Members", to: "/admin/members" }, { label: member.full_name || member.email }]}
-            title={member.full_name || member.email}
+            title={<><UserAvatar src={member.avatar_url} name={member.full_name || member.email} size={40} /><span>{member.full_name || member.email}</span></>}
             subtitle={member.email}
             actions={<div className="flex flex-wrap items-center gap-2">
               <Badge variant="outline" className="bg-emerald-500/10 text-emerald-300 border-emerald-500/30 font-bold uppercase tracking-wider">
@@ -678,7 +681,7 @@ function MemberSetupInfoCard({ member, memberId }: { member: any; memberId: stri
       <div>
         <div className="text-xs uppercase tracking-wider text-muted-foreground">Required setup fields</div>
         <p className="mt-1 text-xs text-muted-foreground">
-          These mirror the client intake. Members are blocked from /m until all required fields are completed.
+          Saved answers from onboarding. Required fields vary by membership type; additional preferences are shown below.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -709,8 +712,9 @@ function MemberSetupInfoCard({ member, memberId }: { member: any; memberId: stri
           <Textarea rows={3} defaultValue={member.training_background ?? ""} onBlur={(e) => flush({ training_background: e.target.value })} />
         </div>
       </div>
+      <StaffMemberIntakeDetails answers={member} omitContact applies={memberSetupSummary(member).applicable} missing={memberSetupSummary(member).missing} />
       <div className="flex items-center gap-2 pt-2 text-xs">
-        <span className="text-muted-foreground">Setup complete:</span>
+        <span className="text-muted-foreground">Setup completion recorded:</span>
         <Badge variant={member.setup_completed_at ? "default" : "outline"}>
           {member.setup_completed_at ? new Date(member.setup_completed_at).toLocaleString() : "Not yet"}
         </Badge>
