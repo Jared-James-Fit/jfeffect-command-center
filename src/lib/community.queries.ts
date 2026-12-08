@@ -81,11 +81,11 @@ export function usePovViewer(): string | null {
   return client.user_id ?? "";
 }
 
-export function useCommunityFeed(authorUserId: string | null = null, enabled = true) {
+export function useCommunityFeed(authorUserId: string | null = null, enabled = true, kind: "posts" | "tagged" = "posts") {
   const pov = usePovCrewRead();
   return useInfiniteQuery({
-    queryKey: pov.key(communityKeys.feed(authorUserId)),
-    enabled: enabled && pov.ready,
+    queryKey: pov.key(kind === "tagged" ? [...communityKeys.feed(authorUserId), "tagged"] : communityKeys.feed(authorUserId)),
+    enabled: enabled && pov.ready && (kind !== "tagged" || !!authorUserId),
     initialPageParam: null as { at: string; id: string } | null,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -93,7 +93,7 @@ export function useCommunityFeed(authorUserId: string | null = null, enabled = t
       // Unused arguments are left out (they default to null), so the call is
       // all plain values and a view-only login can make it as a read.
       // A profile's grid loads whole rows of three; the feed, a few posts at a time.
-      const { data, error } = await pov.read("feed", "community_feed", {
+      const { data, error } = await pov.read(kind === "tagged" ? "tagged" : "feed", kind === "tagged" ? "community_tagged_feed" : "community_feed", {
         _limit: authorUserId ? (pageParam ? GRID_PAGE_SIZE : GRID_FIRST_PAGE) : pageParam ? FEED_PAGE_SIZE : FIRST_FEED_PAGE,
         ...(pageParam ? { _before_at: pageParam.at, _before_id: pageParam.id } : {}),
         ...(authorUserId ? { _author_user_id: authorUserId } : {}),

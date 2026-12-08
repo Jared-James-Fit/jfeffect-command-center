@@ -216,7 +216,8 @@ export function CommunityScreen({
   // Same authorized queries and exact ordering as the profile's grid, including subsequent pages.
   const profileFeed = useCommunityFeed(postGrid?.kind === "posts" ? postGrid.userId : null, postGrid?.kind === "posts");
   const profileReposts = useUserReposts(postGrid?.kind === "reposts" ? postGrid.userId : null, postGrid?.kind === "reposts");
-  const gridPager = postGrid?.kind === "posts" ? profileFeed : postGrid?.kind === "reposts" ? profileReposts : null;
+  const profileTagged = useCommunityFeed(postGrid?.kind === "tagged" ? postGrid.userId : null, postGrid?.kind === "tagged", "tagged");
+  const gridPager = postGrid?.kind === "posts" ? profileFeed : postGrid?.kind === "tagged" ? profileTagged : postGrid?.kind === "reposts" ? profileReposts : null;
   const tab: Tab = view.kind === "author" ? view.from : view.kind;
   // Find athletes: where its back arrow goes, and whether the search box takes the keyboard straight away
   const [discoverBack, setDiscoverBack] = useState<Tab>("feed");
@@ -503,7 +504,7 @@ export function CommunityScreen({
     try {
       const grid = sc.grid;
       const idsFrom = (pages: readonly { posts: CommunityPost[] }[] | undefined) => {
-        const live = pages ? gridPostIds(pages.flatMap((page) => page.posts), grid.kind) : [];
+        const live = pages ? gridPostIds(pages.flatMap((page) => page.posts), grid.kind, grid.kind === "posts" ? grid.userId : undefined) : [];
         return live.includes(sc.open.id) ? live : grid.ids;
       };
       let ids = idsFrom(gridPager?.data?.pages);

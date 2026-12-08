@@ -187,11 +187,11 @@ describe("the database: private saves, albums, reposts", () => {
 });
 
 describe("the account's side", () => {
-  it("profile tabs: Saved only on yours, Reposts once there are some, Archived while it has something", () => {
-    expect(profileTabs({ isMe: true, reposts: 0, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "saved"]);
-    expect(profileTabs({ isMe: false, reposts: 0, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts"]);
-    expect(profileTabs({ isMe: false, reposts: 2, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts"]);
-    expect(profileTabs({ isMe: true, reposts: 0, archived: 3, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "saved", "archived"]);
+  it("profile tabs: stable public sections, Saved and Archive owner-only even when empty", () => {
+    expect(profileTabs({ isMe: true, reposts: 0, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "tagged", "saved", "archived"]);
+    expect(profileTabs({ isMe: false, reposts: 0, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "tagged"]);
+    expect(profileTabs({ isMe: false, reposts: 2, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "tagged"]);
+    expect(profileTabs({ isMe: true, reposts: 0, archived: 3, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "tagged", "saved", "archived"]);
     expect(profileTabs({ isMe: false, reposts: 5, archived: 0, current: "posts", blocked: true }).map((t) => t.key)).toEqual(["posts"]);
   });
 

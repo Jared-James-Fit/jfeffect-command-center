@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorState, OfflineState } from "@/components/loading";
-import { Archive, Bookmark, Camera, Dumbbell, Grid3x3, Lock, MapPin, MoreHorizontal, Repeat2 } from "lucide-react";
+import { Archive, Bookmark, Camera, Dumbbell, Grid3x3, Lock, MapPin, MoreHorizontal, Repeat2, Contact } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,13 +18,13 @@ import { SuggestedAthletes } from "@/components/community/suggested-athletes";
 import { useCrewPhotoPicker } from "@/components/community/crew-photo-picker";
 import { GridSkeleton, PostGrid } from "@/components/community/post-grid";
 import { RepostsGrid, SavedView } from "@/components/community/saved-view";
-import { PREVIEW_ONLY_MESSAGE, isWorkoutCard, trainingSinceLabel, type CommunityAuthor, type CommunityPost } from "@/lib/community";
+import { PREVIEW_ONLY_MESSAGE, trainingSinceLabel, type CommunityAuthor, type CommunityPost } from "@/lib/community";
 import { useCommunityFeed, useCommunityProfile, useMyArchived, usePostMediaUrls } from "@/lib/community.queries";
 import { StoryAvatar, StoryHostContext, useStoryRing } from "@/components/community/story-ring";
 import { storyGroupFor, storyRings } from "@/lib/story-ring";
 import { useSeenStories } from "@/lib/story-seen";
 import { NameMarks } from "@/components/name-marks";
-import { gridPostIds, type ProfilePostGrid } from "@/lib/profile-post-navigation";
+import { gridPostIds, profileGridPosts, type ProfilePostGrid } from "@/lib/profile-post-navigation";
 
 /**
  * A person's corner of the community: photo, name, a short bio, follower /
@@ -39,12 +39,18 @@ export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId
   const { role } = useAuth();
   const { isImpersonating } = useClientImpersonation();
   const viewerIsStaff = (role === "admin" || role === "coach") && !isImpersonating;
-  const feed = useCommunityFeed(userId);
+  const canOpenGrid = !!profile && !profile.blocked && (profile.is_me || profile.can_see !== false);
+  const feed = useCommunityFeed(userId, canOpenGrid);
+  const [selection, setSelection] = useState<{ userId: string; tab: ProfileTab }>({ userId, tab: "posts" });
+  const tab = selection.userId === userId && (profile?.is_me || (selection.tab !== "saved" && selection.tab !== "archived")) ? selection.tab : "posts";
+  const setTab = (next: ProfileTab) => setSelection({ userId, tab: next });
+  const taggedQ = useCommunityFeed(userId, canOpenGrid && tab === "tagged", "tagged");
   // a block (either way) shows no grid: the server already sends none, so no "Nothing shared yet" either
   const blocked = !!profile?.blocked;
   // (a story someone posted lives in the story rail only, never on the grid: Instagram's way)
   // a profile is what they posted: never a story or a workout's bare card (isWorkoutCard)
-  const shown = useMemo(() => (blocked ? [] : (feed.data?.pages.flatMap((p) => p.posts) ?? []).filter((p) => !p.story && !isWorkoutCard(p))), [feed.data, blocked]);
+  const shown = useMemo(() => canOpenGrid ? profileGridPosts(feed.data?.pages.flatMap((p) => p.posts) ?? [], "posts", profile?.author.user_id ?? userId) : [], [feed.data, canOpenGrid, profile?.author.user_id, userId]);
+  const tagged = useMemo(() => canOpenGrid ? profileGridPosts(taggedQ.data?.pages.flatMap((p) => p.posts) ?? [], "tagged") : [], [taggedQ.data, canOpenGrid]);
   // Their story ring: the Crew's read of who has a story up, else their own posts' (a story the Crew
   // hasn't loaded yet still rings here). No story, no ring: a plain photo.
   const host = useContext(StoryHostContext);
@@ -66,11 +72,13 @@ export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId
           return true;
         },
       };
-  // Posts | Reposts | Saved | Archived (Instagram's tabs; only you see Saved and Archived)
-  const [tab, setTab] = useState<ProfileTab>("posts");
-  const showArchived = tab === "archived";
-  const archivedQ = useMyArchived(showArchived);
-  const posts = showArchived ? archivedQ.data ?? [] : shown;
+  // Public tabs are stable; the last two are strictly owner-only.
+  const showArchived = tab === "archived" && !!profile?.is_me;
+  const archivedQ = useMyArchived(showArchived && canOpenGrid);
+  const gridKind = showArchived ? "archived" : tab === "tagged" ? "tagged" : "posts";
+  const gridQ = showArchived ? archivedQ : tab === "tagged" ? taggedQ : feed;
+  const pager = showArchived || !canOpenGrid ? undefined : tab === "tagged" ? taggedQ : feed;
+  const posts = !canOpenGrid ? [] : showArchived ? archivedQ.data ?? [] : tab === "tagged" ? tagged : shown;
   const { data: urls } = usePostMediaUrls(posts);
   const [editing, setEditing] = useState(false);
   // Instagram: follow someone and people close to them slide in under their profile
@@ -246,45 +254,47 @@ export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId
               role="tab"
               aria-selected={tab === t.key}
               aria-label={t.label}
+              disabled={!canOpenGrid}
               onClick={() => setTab(t.key)}
               className={cn(
-                "relative grid h-11 flex-1 place-items-center transition-colors",
-                tab === t.key ? "text-foreground" : "text-muted-foreground",
+                "relative grid h-12 min-w-0 flex-1 place-items-center transition-colors disabled:opacity-50",
+                tab === t.key ? "text-primary" : "text-muted-foreground",
               )}
               data-profile-tab={t.key}
             >
               <t.Icon className="h-[22px] w-[22px]" strokeWidth={tab === t.key ? 2.4 : 2} />
-              {tab === t.key && <span className="absolute inset-x-6 bottom-0 h-[2px] rounded-full bg-foreground" aria-hidden />}
+              {tab === t.key && <span className="absolute inset-x-4 bottom-0 h-[2px] rounded-full bg-primary" aria-hidden />}
             </button>
           ))}
         </div>
       )}
       {showArchived && <p className="mt-2 text-[11px] text-muted-foreground">Only you can see these. Open one and use ••• to show it on your profile again.</p>}
 
-      {tab === "saved" ? (
+      {!canOpenGrid ? null : tab === "saved" && profile.is_me ? (
         <div className="mt-4"><SavedView unit={unit} onOpenPost={onOpenPost} /></div>
       ) : tab === "reposts" ? (
         <div className="mt-4"><RepostsGrid userId={profile.author.user_id} isMe={profile.is_me} unit={unit} onOpenPost={onOpenPost} /></div>
       ) : (
       <>
       <div className="mt-4">
-        {(showArchived ? archivedQ.isLoading : feed.isLoading) && !blocked ? (
+        {gridQ.isLoading ? (
           <GridSkeleton />
+        ) : gridQ.isError && !gridQ.data ? (
+          <ErrorState error={gridQ.error} what={tab === "tagged" ? "tagged posts" : "posts"} onRetry={() => gridQ.refetch()} retrying={gridQ.isFetching} />
         ) : (
           <PostGrid
             posts={posts}
             urls={urls}
             unit={unit}
-            onTap={(post) => onOpenPost(post, { userId, kind: showArchived ? "archived" : "posts", ids: gridPostIds(posts, showArchived ? "archived" : "posts") })}
-            showAudience
-            // Archived comes all at once; Posts loads as you scroll, and simply ends
-            pager={showArchived || blocked ? undefined : feed}
+            onTap={(post) => onOpenPost(post, { userId, kind: gridKind, ids: gridPostIds(posts, gridKind) })}
+            showAudience={profile.is_me && tab !== "tagged"}
+            pager={pager}
           />
         )}
       </div>
-      {posts.length === 0 && !blocked && !(showArchived ? archivedQ.isLoading : feed.isLoading) && (
+      {posts.length === 0 && !gridQ.isLoading && !gridQ.isError && !pager?.hasNextPage && (
         <div className="mt-2 rounded-2xl border border-dashed border-border px-6 py-10 text-center text-[13px] text-muted-foreground">
-          {showArchived ? "Nothing archived." : profile.is_me ? "Lock in at your next session, or share a finished workout. It shows up here." : "Nothing shared yet."}
+          {showArchived ? "Nothing archived yet." : tab === "tagged" ? "No tagged posts yet." : profile.is_me ? "Your posts will appear here." : "Nothing shared yet."}
         </div>
       )}
       </>
@@ -296,20 +306,20 @@ export function ProfileView({ userId, unit, onOpenPost, onOpenPerson }: { userId
   );
 }
 
-type ProfileTab = "posts" | "reposts" | "saved" | "archived";
+type ProfileTab = "posts" | "reposts" | "tagged" | "saved" | "archived";
 
 /**
- * A profile's tabs: Posts always; Reposts once they've reposted something
- * (always on yours); Saved on yours only; Archived on yours while there's
- * something in it. None across a block. One tab = no tab row at all.
+ * Stable public tabs on every profile. Saved and Archive are owner-only,
+ * even when empty. A block suppresses the row and all post content.
  */
-export function profileTabs({ isMe, reposts, archived, current, blocked }: { isMe: boolean; reposts: number; archived: number; current: ProfileTab; blocked: boolean }) {
+export function profileTabs({ isMe, archived, blocked }: { isMe: boolean; reposts: number; archived: number; current: ProfileTab; blocked: boolean }) {
   if (blocked) return [{ key: "posts" as const, label: "Posts", Icon: Grid3x3 }];
   return [
     { key: "posts" as const, label: "Posts", Icon: Grid3x3, show: true },
-    { key: "reposts" as const, label: "Reposts", Icon: Repeat2, show: isMe || reposts > 0 },
+    { key: "reposts" as const, label: "Reposts", Icon: Repeat2, show: true },
+    { key: "tagged" as const, label: "Tagged", Icon: Contact, show: true },
     { key: "saved" as const, label: "Saved (only you)", Icon: Bookmark, show: isMe },
-    { key: "archived" as const, label: `Archived${archived ? ` (${archived})` : ""}`, Icon: Archive, show: isMe && (archived > 0 || current === "archived") },
+    { key: "archived" as const, label: `Archived${archived ? ` (${archived})` : ""}`, Icon: Archive, show: isMe },
   ].filter((t) => t.show);
 }
 

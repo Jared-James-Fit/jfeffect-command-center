@@ -20,6 +20,14 @@ describe("profile post paging", () => {
     expect(gridPostIds(entries, "reposts")).toEqual(["c", "story", "b", "a"]);
   });
 
+  it("keeps other authors off Posts and navigates Tagged independently", () => {
+    const post = (id: string, user_id: string, story = false) => ({ id, story, kind: "note", author: { user_id } }) as CommunityPost;
+    const own = post("own", "person");
+    const tagged = post("tagged", "other");
+    expect(gridPostIds([tagged, own, post("story", "person", true)], "posts", "person")).toEqual(["own"]);
+    expect(gridPostIds([tagged, tagged, post("story", "other", true)], "tagged")).toEqual(["tagged"]);
+  });
+
   it("separates vertical swipes from carousel swipes, diagonal drags, and taps", () => {
     expect(gridSwipeDirection(9, -100)).toBe(1);
     expect(gridSwipeDirection(-9, 100)).toBe(-1);
