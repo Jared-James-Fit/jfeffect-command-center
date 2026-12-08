@@ -108,7 +108,7 @@ describe("Clients page: every account in one place", () => {
     expect(page).toContain('const kind: AccountKind = isAdmin ? search.kind ?? "clients" : "clients";');
     expect(page).toContain("<AccountsSwitcher");
     expect(page).toContain("<MembersDirectory onQuickView={openPeek}");
-    expect(page).toContain("<StaffPage embedded />");
+    expect(page).toContain("<StaffPage embedded openAddPerson={teamAddOpen} onAddPersonHandled={clearTeamAdd} />");
   });
 
   it("switching tabs doesn't refetch the client list", () => {
@@ -116,6 +116,25 @@ describe("Clients page: every account in one place", () => {
     expect(page).toContain('queryKey: ["clients-directory", "whole", user?.id, coachPov?.id, wholeKey]');
     expect(page).toContain('!search.coachId && !coachPov && previous?.queryKey.includes(user?.id)');
     expect(page).not.toContain('queryKey: ["clients-directory", clientSearch]');
+  });
+
+  it("uses one quiet Add button and search-first toolbar across account types", () => {
+    const controls = read("src/components/accounts/directory-controls.tsx");
+    const members = read("src/components/members/members-directory.tsx");
+    const team = read("src/components/account/team-directory.tsx");
+    const staff = read("src/route-pages/_authenticated/admin/staff.tsx");
+    expect(controls).toContain('variant="outline" size="sm" className="h-10 w-32');
+    expect(page).toContain('isAdmin && !viewOnly && kind === "team"');
+    expect(page).toContain('setTeamAddOpen(true)');
+    expect(staff).toContain('setAdding(preferredAddKind)');
+    expect(staff).toContain('showAdd={!onAddPersonHandled}');
+    expect(team).toContain('canManage && showAdd');
+    expect(members).toContain('<AccountAddButton asChild>');
+    expect(members).toContain('to="/admin/members/new"');
+    expect(members.indexOf('<AccountDirectoryToolbar')).toBeLessThan(members.indexOf('<AccountSyncCard />'));
+    for (const directory of [members, team, read("src/components/clients/client-toolbar.tsx")]) {
+      expect(directory).toContain('<AccountDirectoryToolbar');
+    }
   });
 
   it("swiping works, without fighting the app's swipe-back on the first tab", () => {
