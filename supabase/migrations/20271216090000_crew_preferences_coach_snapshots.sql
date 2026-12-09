@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS public.crew_coach_snapshots (
   credentials text NOT NULL DEFAULT '',
   accepting boolean NOT NULL DEFAULT false,
   published boolean NOT NULL DEFAULT false,
+  setup_completed_at timestamptz,
+  setup_remind_after timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS public.crew_coach_inquiries (
@@ -88,7 +90,7 @@ DECLARE v_me uuid:=public.community_main_account(auth.uid());
 BEGIN
  IF auth.uid() IS NULL OR NOT public.can_view_community() THEN RAISE EXCEPTION 'Not allowed' USING ERRCODE='42501'; END IF;
  RETURN coalesce((SELECT jsonb_build_object('interests',interests,'content_types',content_types,'confirmed_at',confirmed_at,'remind_after',remind_after,'enabled',enabled) FROM public.crew_content_preferences WHERE user_id=v_me),
- jsonb_build_object('interests','[]'::jsonb,'content_types','[]'::jsonb,'confirmed_at',NULL,'remind_after',NULL,'enabled',false));
+ jsonb_build_object('interests',coalesce((SELECT disciplines FROM public.community_profiles WHERE user_id=v_me),'{}'::text[]),'content_types','[]'::jsonb,'confirmed_at',NULL,'remind_after',NULL,'enabled',false));
 END; $$;
 CREATE OR REPLACE FUNCTION public.crew_save_preferences(_interests text[],_content_types text[],_action text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
@@ -137,7 +139,9 @@ BEGIN
   'services',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.services,'{}') ELSE '{}'::text[] END,
   'introduction',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.introduction,'') ELSE '' END,
   'credentials',CASE WHEN v_me=v_them OR v_row.published THEN coalesce(v_row.credentials,'') ELSE '' END,
-  'accepting',coalesce(v_row.published AND v_row.accepting,false),'published',coalesce(v_row.published,false));
+  'accepting',coalesce((v_me=v_them OR v_row.published) AND v_row.accepting,false),'published',coalesce(v_row.published,false),
+  'setup_completed_at',CASE WHEN v_me=v_them THEN v_row.setup_completed_at END,
+  'setup_remind_after',CASE WHEN v_me=v_them THEN v_row.setup_remind_after END);
 END; $$;
 CREATE OR REPLACE FUNCTION public.crew_save_coach_snapshot(_locations text[],_specialties text[],_services text[],_introduction text,_credentials text,_accepting boolean,_published boolean)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
@@ -152,9 +156,12 @@ BEGIN
      FROM unnest(coalesce(_locations,'{}')) WITH ORDINALITY t(value,n)
    ) cleaned WHERE place<>'' ORDER BY lower(place),n
  ) unique_places;
- INSERT INTO public.crew_coach_snapshots(user_id,locations,specialties,services,introduction,credentials,accepting,published)
- VALUES(v_me,v_locations,public.crew_clean_keys(_specialties,public.crew_topic_keys(),3),v_services,btrim(coalesce(_introduction,'')),btrim(coalesce(_credentials,'')),coalesce(_accepting,false) AND cardinality(v_services)>0 AND coalesce(_published,false),coalesce(_published,false))
- ON CONFLICT(user_id) DO UPDATE SET locations=excluded.locations,specialties=excluded.specialties,services=excluded.services,introduction=excluded.introduction,credentials=excluded.credentials,accepting=excluded.accepting,published=excluded.published,updated_at=now();
+ IF coalesce(_published,false) AND (cardinality(public.crew_clean_keys(_specialties,public.crew_topic_keys(),3))=0 OR cardinality(v_services)=0) THEN
+   RAISE EXCEPTION 'Choose your specialties and services first';
+ END IF;
+ INSERT INTO public.crew_coach_snapshots(user_id,locations,specialties,services,introduction,credentials,accepting,published,setup_completed_at,setup_remind_after)
+ VALUES(v_me,v_locations,public.crew_clean_keys(_specialties,public.crew_topic_keys(),3),v_services,btrim(coalesce(_introduction,'')),btrim(coalesce(_credentials,'')),coalesce(_accepting,false) AND cardinality(v_services)>0,coalesce(_published,false),CASE WHEN _published THEN now() END,CASE WHEN NOT coalesce(_published,false) THEN now()+interval '14 days' END)
+ ON CONFLICT(user_id) DO UPDATE SET locations=excluded.locations,specialties=excluded.specialties,services=excluded.services,introduction=excluded.introduction,credentials=excluded.credentials,accepting=excluded.accepting,published=excluded.published,setup_completed_at=coalesce(crew_coach_snapshots.setup_completed_at,excluded.setup_completed_at),setup_remind_after=excluded.setup_remind_after,updated_at=now();
 END; $$;
 
 -- The message and queue item are created in one transaction. Never assign a client or send to a different coach.

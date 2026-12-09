@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CREW_TOPICS, CREW_CONTENT_TYPES, COACH_SERVICES, preferencesDue, toggleChoice, cleanCoachLocations, supportsInPersonLocation, MAX_COACH_LOCATIONS } from "@/lib/crew-preferences";
+import { CREW_TOPICS, CREW_CONTENT_TYPES, COACH_SERVICES, preferencesDue, toggleChoice, cleanCoachLocations, supportsInPersonLocation, MAX_COACH_LOCATIONS, crewSetupPrompt, coachSnapshotDue, type CoachSnapshot } from "@/lib/crew-preferences";
 describe("Crew preference foundation",()=>{
  it("has unique expandable topic keys and supports multiple disciplines",()=>{
   expect(new Set(CREW_TOPICS.map(x=>x.key)).size).toBe(CREW_TOPICS.length);
@@ -26,5 +26,23 @@ describe("Crew preference foundation",()=>{
   expect(preferencesDue({...base,confirmed_at:new Date(now-89*86400000).toISOString()},now)).toBe(false);
   expect(preferencesDue({...base,confirmed_at:new Date(now-90*86400000).toISOString()},now)).toBe(true);
   expect(preferencesDue({...base,remind_after:new Date(now+86400000).toISOString()},now)).toBe(false);
+ });
+});
+
+describe("role-aware Crew setup",()=>{
+ const now=Date.parse("2026-12-08T12:00:00Z");
+ const preferences={interests:[],content_types:[],confirmed_at:null,remind_after:null,enabled:false};
+ const snapshot:CoachSnapshot={user_id:"coach",name:"Coach",avatar_url:null,is_me:true,locations:[],specialties:[],services:[],introduction:"",credentials:"",accepting:false,published:false,setup_completed_at:null,setup_remind_after:null};
+ it("disables setup if the migration or role lookup is missing",()=>{
+   expect(crewSetupPrompt(null,snapshot,true,now)).toBeNull();
+   expect(crewSetupPrompt(preferences,snapshot,false,now)).toBeNull();
+ });
+ it("prioritizes coach setup and respects snoozes",()=>{
+   expect(crewSetupPrompt(preferences,snapshot,true,now)).toBe("coach");
+   expect(crewSetupPrompt(preferences,null,true,now)).toBe("preferences");
+   expect(crewSetupPrompt(preferences,{...snapshot,setup_remind_after:new Date(now+86400000).toISOString()},true,now)).toBe("preferences");
+ });
+ it("never nags completed coaches who hide their Snapshot",()=>{
+   expect(coachSnapshotDue({...snapshot,setup_completed_at:new Date(now-86400000).toISOString()},now)).toBe(false);
  });
 });

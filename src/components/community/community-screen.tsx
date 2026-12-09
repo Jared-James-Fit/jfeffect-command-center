@@ -63,7 +63,7 @@ import { CrewPhotoReminderScreen, crewPhotoShownThisSession, useCrewPhotoReminde
 import { ownAudience } from "@/lib/rankings-audience";
 import { useRankingsAudience } from "@/lib/use-rankings-audience";
 import { useServiceTier } from "@/lib/service-tier";
-import { CrewPreferencesPrompt } from "@/components/community/crew-preferences-sheet";
+import { CrewSetupPrompt } from "@/components/community/crew-setup-prompt";
 
 /**
  * Crew opens on the feed, under one slim bar (TikTok's / Instagram's): + to
@@ -1203,7 +1203,7 @@ export function CommunityScreen({
         </Suspense>
       )}
     </div>
-    <CrewPreferencesPrompt eligible={!previewOnly && !hideTabs && scope.kind === "feed" && !following && !sheet && !commentsFor && !postOpen && !reel && !detailId} />
+    <CrewSetupPrompt userId={portalUserId} eligible={!previewOnly && !hideTabs && scope.kind === "feed" && !following && !sheet && !commentsFor && !postOpen && !reel && !detailId} />
     {/* outside the page that slides, so they stay put */}
     <SwipeBack enabled={canSwipeBack} target={rootRef} onBack={swipeBack} onUsed={onSwipeUsed} />
     {swipeTip && <SwipeBackTip onDismiss={() => setSwipeTip(false)} />}

@@ -2,12 +2,18 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Circle, Clock, MapPin, LogIn, Smartphone, CheckCircle2 } from "lucide-react";
+import { Circle, Clock, MapPin, LogIn, Smartphone, CheckCircle2, CalendarPlus } from "lucide-react";
 import { formatDistanceToNow, parseISO, format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
+import { CoachingTenureSection } from "@/components/clients/coaching-tenure-section";
 
 type Props = {
   clientId: string;
+  accountCreatedAt?: string | null;
+  hasLogin?: boolean;
+  assignedCoachId?: string | null;
+  suggestedCoachingStart?: string | null;
+  serviceTier?: string | null;
   lastSignedInAt: string | null | undefined;
   lastActiveAt: string | null | undefined;
   lastActiveRoute: string | null | undefined;
@@ -24,7 +30,7 @@ type ActivityRow = {
 
 /** Live presence + last action card shown on the admin/coach client profile.
  *  Falls back gracefully when the client has never signed in. */
-export function AppActivityCard({ clientId, lastSignedInAt, lastActiveAt, lastActiveRoute, complianceStatus }: Props) {
+export function AppActivityCard({ clientId, accountCreatedAt, hasLogin, assignedCoachId, suggestedCoachingStart, serviceTier, lastSignedInAt, lastActiveAt, lastActiveRoute, complianceStatus }: Props) {
   const [recent, setRecent] = useState<ActivityRow | null>(null);
   const verification = useQuery({
     queryKey: ["home-screen-verification", clientId],
@@ -62,6 +68,9 @@ export function AppActivityCard({ clientId, lastSignedInAt, lastActiveAt, lastAc
       </div>
 
       <dl className="grid grid-cols-2 gap-y-1.5 text-xs">
+        <dt className="text-muted-foreground inline-flex items-center gap-1"><CalendarPlus className="h-3 w-3" /> Account created</dt>
+        <dd className="font-medium">{accountCreatedAt ? formatAccountCreated(accountCreatedAt) : hasLogin ? "Not recorded" : "Not created"}</dd>
+
         <dt className="text-muted-foreground inline-flex items-center gap-1"><LogIn className="h-3 w-3" /> Last signed in</dt>
         <dd className="font-medium">{formatRelative(lastSignedInAt)}</dd>
 
@@ -75,6 +84,8 @@ export function AppActivityCard({ clientId, lastSignedInAt, lastActiveAt, lastAc
           </>
         )}
       </dl>
+
+      <CoachingTenureSection clientId={clientId} assignedCoachId={assignedCoachId} suggestedStart={suggestedCoachingStart} serviceTier={serviceTier} />
 
       {recent && (
         <div className="rounded-md border border-border bg-secondary/30 p-2.5">
@@ -138,6 +149,10 @@ function complianceTone(status: string) {
     case "Paused": return "border-muted-foreground/40 bg-muted text-muted-foreground";
     default: return "border-border";
   }
+}
+
+function formatAccountCreated(ts: string): string {
+  try { return format(parseISO(ts), "MMM d, yyyy"); } catch { return "Not recorded"; }
 }
 
 function formatRelative(ts: string | null | undefined): string {

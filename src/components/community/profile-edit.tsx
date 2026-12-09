@@ -7,6 +7,8 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTi
 import { cn } from "@/lib/utils";
 import { BIO_MAX } from "@/lib/community";
 import { ChoiceChips } from "@/components/community/crew-preferences-sheet";
+import { LEGACY_CREW_TOPICS } from "@/lib/crew-preferences";
+import { useCrewPreferencesReady } from "@/lib/crew-preferences.queries";
 import { useMyCommunitySettings, useSetBio } from "@/lib/community.queries";
 import {
   DISCIPLINES, MAX_DISCIPLINES, isValidUsername, useGymNames, useSetTraining, useSetUsername, useUsernameCheck,
@@ -20,6 +22,7 @@ export function ProfileEditSheet({ open, onOpenChange, userId, bio: bioNow }: {
   bio: string | null;
 }) {
   const { data: settings } = useMyCommunitySettings(open);
+  const preferencesReady = useCrewPreferencesReady(open);
   const [username, setUsername] = useState("");
   const [bio, setBio] = useState("");
   const [disc, setDisc] = useState<string[]>([]);
@@ -121,7 +124,7 @@ export function ProfileEditSheet({ open, onOpenChange, userId, bio: bioNow }: {
               </Field>
 
               <Field label="What you train" hint={`Up to ${MAX_DISCIPLINES}. People who train the same way see you in their suggestions.`}>
-                <ChoiceChips choices={DISCIPLINES} value={disc} onChange={setDisc} max={MAX_DISCIPLINES} initial={5} />
+                <ChoiceChips choices={preferencesReady ? DISCIPLINES : LEGACY_CREW_TOPICS} value={disc} onChange={setDisc} max={MAX_DISCIPLINES} initial={5} />
               </Field>
 
               <Field label="Home gym" hint="Optional. People who train there see you first.">

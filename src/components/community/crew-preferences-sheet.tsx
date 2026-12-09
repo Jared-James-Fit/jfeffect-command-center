@@ -4,8 +4,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { CREW_TOPICS, CREW_CONTENT_TYPES, preferencesDue, toggleChoice, type Choice } from "@/lib/crew-preferences";
-import { useCrewPreferences, useSaveCrewPreferences } from "@/lib/crew-preferences.queries";
+import { CREW_TOPICS, CREW_CONTENT_TYPES, toggleChoice, type Choice } from "@/lib/crew-preferences";
+import { useCrewPreferences, useSaveCrewPreferences, useCrewPreferencesReady } from "@/lib/crew-preferences.queries";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 
 export function ChoiceChips({ choices, value, onChange, initial = 8, max = 30, expandable = true }: {
@@ -53,7 +53,7 @@ export function CrewPreferencesSheet({ open, onOpenChange, automatic = false }: 
       {q.isError ? <Button variant="outline" onClick={() => void q.refetch()}>Retry</Button> : !q.data ? <p className="py-5 text-sm text-muted-foreground">Loading your preferences…</p> : <div className="space-y-4">
         {editing ? <>
           <div><p className="mb-2 text-sm font-semibold">Training interests</p><ChoiceChips choices={CREW_TOPICS} value={interests} onChange={setInterests} /></div>
-          <div><p className="mb-2 text-sm font-semibold">Content you enjoy <span className="font-normal text-muted-foreground">(optional)</span></p><ChoiceChips choices={CREW_CONTENT_TYPES} value={content} onChange={setContent} initial={5} /></div>
+          <details className="rounded-xl border border-border px-3 py-2"><summary className="cursor-pointer text-sm font-semibold">Content you enjoy <span className="font-normal text-muted-foreground">(optional)</span></summary><div className="mt-2"><ChoiceChips choices={CREW_CONTENT_TYPES} value={content} onChange={setContent} initial={5} /></div></details>
         </> : <div className="flex flex-wrap gap-1.5">{[...CREW_TOPICS,...CREW_CONTENT_TYPES].filter(x=>interests.includes(x.key)||content.includes(x.key)).map(x=><span key={x.key} className="rounded-full bg-muted px-3 py-1.5 text-xs">{x.label}</span>)}</div>}
         <Button className="w-full rounded-xl" disabled={save.isPending} onClick={() => void finish("save")}>{editing ? "Save preferences" : "Looks good"}</Button>
         {!editing && <Button className="w-full" variant="outline" onClick={() => setEditing(true)}>Update interests</Button>}
@@ -65,18 +65,7 @@ export function CrewPreferencesSheet({ open, onOpenChange, automatic = false }: 
 export function CrewPreferencesRow() {
   const [open, setOpen] = useState(false);
   const { isImpersonating } = useClientImpersonation();
-  if (isImpersonating) return null;
+  const ready = useCrewPreferencesReady(!isImpersonating);
+  if (!ready || isImpersonating) return null;
   return <><button type="button" className="flex min-h-[48px] w-full items-center gap-3 px-3 py-2 text-left active:bg-muted" onClick={() => setOpen(true)}><SlidersHorizontal className="h-4 w-4 text-primary" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Content preferences</span><span className="block text-xs text-muted-foreground">What you want to see more of</span></span><ChevronRight className="h-4 w-4 text-muted-foreground" /></button>{open && <CrewPreferencesSheet open={open} onOpenChange={setOpen} />}</>;
-}
-export function CrewPreferencesPrompt({ eligible }: { eligible: boolean }) {
-  const q = useCrewPreferences(eligible);
-  const [open,setOpen] = useState(false);
-  const shown = useRef(false);
-  useEffect(() => {
-    if (!eligible || shown.current || !preferencesDue(q.data)) return;
-    const t = window.setTimeout(() => { shown.current = true; setOpen(true); }, 1200);
-    return () => window.clearTimeout(t);
-  }, [eligible, q.data]);
-  useEffect(() => { if (!eligible) setOpen(false); }, [eligible]);
-  return open && eligible ? <CrewPreferencesSheet open={open} onOpenChange={setOpen} automatic /> : null;
 }

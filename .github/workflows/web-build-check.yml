@@ -81,6 +81,9 @@ jobs:
       - name: Run training calendar regression tests
         run: npm test -- src/test/training-date-calendar.test.ts src/test/schedule-calendar-chips.test.ts src/test/block-schedule-model.test.ts src/test/coach-schedule.test.ts
 
+      - name: Run membership submission and contact persistence regression tests
+        run: npm test -- src/test/membership-apply.test.ts src/test/membership-resubmission.test.ts src/test/applications-lifecycle.test.ts src/test/member-invite-actions.test.ts
+
       - name: Run Crew preferences regression tests
         run: npm test -- src/test/crew-preferences.test.ts src/test/crew-settings.test.ts src/test/crew-discover.test.ts src/test/crew-privacy-settings.test.ts src/test/profile-post-navigation.test.ts
 

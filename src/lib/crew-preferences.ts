@@ -201,5 +201,15 @@ export function cleanCoachLocations(values: readonly string[]): string[] {
 export function supportsInPersonLocation(service: string) {
   return ["personal", "hybrid", "handling"].includes(service);
 }
-export type CoachSnapshot = { user_id: string; name: string; avatar_url: string | null; is_me: boolean; locations: string[]; specialties: string[]; services: string[]; introduction: string; credentials: string; accepting: boolean; published: boolean };
+export type CoachSnapshot = { user_id: string; name: string; avatar_url: string | null; is_me: boolean; locations: string[]; specialties: string[]; services: string[]; introduction: string; credentials: string; accepting: boolean; published: boolean; setup_completed_at: string | null; setup_remind_after: string | null };
 export type CoachingInquiry = { id: string; person: string; applicant_user_id: string; group_id: string | null; client_id: string | null; service: string; location: string | null; created_at: string; pending_at: string | null; follow_up_at: string | null; status: "needs_reply" | "follow_up" | "waiting" | "closed" };
+
+export const LEGACY_CREW_TOPICS = CREW_TOPICS.filter(x => ["powerlifting","bodybuilding","strength","glutes","fitness"].includes(x.key));
+export function coachSnapshotDue(s: CoachSnapshot | null | undefined, now = Date.now()) {
+  return !!s?.is_me && !s.published && !s.setup_completed_at && (!s.setup_remind_after || Date.parse(s.setup_remind_after) <= now);
+}
+export function crewSetupPrompt(p: CrewPreferences | null | undefined, s: CoachSnapshot | null | undefined, resolved: boolean, now = Date.now()): "coach" | "preferences" | null {
+  if (!p || !resolved) return null;
+  if (coachSnapshotDue(s,now)) return "coach";
+  return preferencesDue(p,now) ? "preferences" : null;
+}

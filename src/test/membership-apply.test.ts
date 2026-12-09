@@ -19,6 +19,7 @@ import {
   memberInviteRoute,
   memberStepProblem,
   needsFirstReply,
+  resubmittedAt,
   sortForReview,
   welcomeNote,
   type MemberAnswers,
@@ -208,6 +209,13 @@ const app = (over: Partial<MemberApplication>): MemberApplication => ({
 });
 
 describe("the coach's list", () => {
+  it("prioritizes actual repeat submissions, not admin changes", () => {
+    const first = app({ id: "first", created_at: "2026-11-19T10:00:00Z", contact_consent_at: "2026-11-19T09:59:59.990Z", updated_at: "2026-12-08T20:00:00Z" });
+    const repeat = app({ id: "repeat", contact_status: "messaged", created_at: "2026-11-20T10:00:00Z", contact_consent_at: "2026-12-08T19:00:00Z" });
+    const newer = app({ id: "newer", created_at: "2026-11-21T10:00:00Z", contact_consent_at: "2026-12-08T19:30:00Z" });
+    expect(resubmittedAt(first)).toBeNull();
+    expect(sortForReview([first, repeat, newer]).map(a => a.id)).toEqual(["newer", "repeat", "first"]);
+  });
   it("puts the ones nobody has written to first, oldest first, then the rest still waiting, then everything else newest first", () => {
     const list = sortForReview([
       app({

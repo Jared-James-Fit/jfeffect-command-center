@@ -2232,6 +2232,11 @@ function ClientOverviewSnapshot({
             lastActiveRoute={form.last_active_route}
             complianceStatus={form.compliance_status}
             homeScreenStatus={form.home_screen_setup_status}
+            accountCreatedAt={form.account_created_at}
+            hasLogin={!!form.user_id}
+            assignedCoachId={form.assigned_coach_id}
+            suggestedCoachingStart={form.start_date}
+            serviceTier={form.service_tier}
           />
         </div>
         {(missing.length > 0 || loginIssue) && (

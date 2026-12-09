@@ -80,6 +80,10 @@ describe("the landing application flow, end to end", () => {
     expect(fns).toContain('if (account.kind === "athlete" || account.kind === "staff")');
     expect(fns).toContain("// Applying again while it's pending updates the one they have.");
     expect(fns).toContain("await m.pushNewApplication(sb,");
+    expect(fns).toContain("await m.savePendingMemberApplication(sb, row)");
+    expect(fns).not.toContain("data.elapsed_ms < MIN_HUMAN_MS");
+    expect(fns).toContain("status === \"updated\" ? { resubmittedAt: now }");
+    expect(read("src/lib/membership-applications.server.ts")).toContain('if (error?.code === "23505") continue;');
     expect(fns).toContain('.catch((e: any) => console.warn("[member-apply] confirmation email failed", e?.message));');
     expect(fns).toContain("That didn't send. Your answers are saved: tap Send again.");
     expect(read("supabase/migrations/20270527106200_application_lifecycle.sql")).toContain("ADD COLUMN IF NOT EXISTS archived_at timestamptz");

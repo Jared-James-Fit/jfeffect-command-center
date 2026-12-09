@@ -17,6 +17,7 @@ import { SavedView } from "@/components/community/saved-view";
 import { PageHelpButton } from "@/components/tutorials/page-help";
 import { CrewPreferencesRow } from "@/components/community/crew-preferences-sheet";
 import { CoachSnapshotEditRow } from "@/components/community/coach-snapshot";
+import { useCrewPreferencesReady } from "@/lib/crew-preferences.queries";
 import { gridPostIds, type ProfilePostGrid } from "@/lib/profile-post-navigation";
 import type { CommunityAuthor, CommunityPost } from "@/lib/community";
 
@@ -71,12 +72,13 @@ function SettingRow({ icon: Icon, label, onClick }: { icon: LucideIcon; label: s
 function CrewSettingsView({ author, bio, specialties, isCoach, readOnly, onNavigate, onOpenPerson }: { author: CommunityAuthor; bio: string | null; specialties?: string[]; isCoach: boolean; readOnly: boolean; onNavigate: PrivatePageProps["onNavigate"]; onOpenPerson: PrivatePageProps["onOpenPerson"] }) {
   const [blocked, setBlocked] = useState(false);
   const [guidelines, setGuidelines] = useState(false);
+  const preferencesReady = useCrewPreferencesReady(!readOnly);
   return <div className="space-y-5 pt-2" data-crew-settings>
     <Section title="Your content">
       <SettingRow icon={Bookmark} label="Saved" onClick={() => onNavigate("saved")} />
       <SettingRow icon={Archive} label="Archive" onClick={() => onNavigate("archived")} />
     </Section>
-    {!readOnly && <Section title="Personalization">
+    {!readOnly && preferencesReady && <Section title="Personalization">
       <CrewPreferencesRow />
       {isCoach && <CoachSnapshotEditRow userId={author.user_id} bio={bio} specialties={specialties} />}
     </Section>}

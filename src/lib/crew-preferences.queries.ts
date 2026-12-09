@@ -10,17 +10,27 @@ async function rpc<T>(name: string, args: Record<string, unknown> = {}): Promise
   return data as T;
 }
 function useIdentity() {
-  const { user, role } = useAuth();
+  const { user, role, viewOnly } = useAuth();
   const { isImpersonating } = useClientImpersonation();
-  return { id: user?.id, role, isImpersonating };
+  return { id: user?.id, role, isImpersonating: isImpersonating || !!viewOnly };
 }
 export function useCrewPreferences(enabled = true) {
   const { id, isImpersonating } = useIdentity();
   return useQuery({
     queryKey: ["crew-private-preferences", id], enabled: enabled && !!id && !isImpersonating,
-    queryFn: () => rpc<CrewPreferences>("crew_get_preferences"),
-    staleTime: 60000,
+    // Frontend publishing does not install the managed database migration.
+    queryFn: async (): Promise<CrewPreferences | null> => {
+      const { data, error } = await db.rpc("crew_get_preferences");
+      if (error?.code === "PGRST202" || error?.code === "42883") return null;
+      if (error) throw new Error(error.message);
+      return data as CrewPreferences;
+    },
+    retry: false, staleTime: 60000,
   });
+}
+export function useCrewPreferencesReady(enabled = true) {
+  const q = useCrewPreferences(enabled);
+  return enabled && !!q.data && !q.isError;
 }
 export function useSaveCrewPreferences() {
   const qc = useQueryClient(); const { id, isImpersonating } = useIdentity();
@@ -75,9 +85,10 @@ export function useSendCoachingInquiry() {
 }
 export function useCoachInquiries(enabled = true) {
   const { id, role, isImpersonating } = useIdentity();
+  const ready = useCrewPreferencesReady(enabled && !!id && !isImpersonating && (role === "coach" || role === "admin"));
   return useQuery({
     queryKey: ["crew-coaching-inquiries", id],
-    enabled: enabled && !!id && !isImpersonating && (role === "coach" || role === "admin"),
+    enabled: ready,
     queryFn: () => rpc<CoachingInquiry[]>("crew_list_coach_inquiries"),
     staleTime: 10000, refetchInterval: 15000,
   });
