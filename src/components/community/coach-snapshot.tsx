@@ -12,16 +12,61 @@ import { ChoiceChips } from "@/components/community/crew-preferences-sheet";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import type { CommunityAuthor } from "@/lib/community";
+import { useCommunityProfile } from "@/lib/community.queries";
+import { disciplineLabel } from "@/lib/community-discover";
 import { COACH_SERVICES, CREW_TOPICS, MAX_COACH_LOCATIONS, MAX_COACH_LOCATION_LENGTH, cleanCoachLocations, supportsInPersonLocation, choiceLabel, type CoachSnapshot } from "@/lib/crew-preferences";
 import { useCoachSnapshot, useSaveCoachSnapshot, useSendCoachingInquiry, useCrewPreferencesReady } from "@/lib/crew-preferences.queries";
 type Draft = Pick<CoachSnapshot,"locations"|"specialties"|"services"|"introduction"|"credentials"|"accepting"|"published">;
 const empty: Draft = { locations:[],specialties:[],services:[],introduction:"",credentials:"",accepting:false,published:false };
+/** The existing server-provided coach role controls the mark. The Snapshot
+ * database controls only what opens, never whether the role is displayed.
+ * Keep the selected sheet stable for the duration of a tap. */
 export function CoachMark({ author, size = 14 }: { author: CommunityAuthor; size?: number }) {
-  const [open,setOpen] = useState(false);
+  const [sheet,setSheet] = useState<"snapshot"|"about"|null>(null);
   const { isImpersonating } = useClientImpersonation();
   const ready = useCrewPreferencesReady(!!author.is_coach && !isImpersonating);
-  if (!ready || !author.is_coach || isImpersonating) return <NameMarks person={author} userId={author.user_id} size={size} />;
-  return <><button type="button" aria-label={`About coach ${author.name}`} onClick={e=>{e.stopPropagation();setOpen(true);}} className="inline-flex shrink-0 items-center gap-1 rounded-md text-inherit focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"><NameMarks person={author} userId={author.user_id} size={size} /><span className="text-[10px] font-medium opacity-75">Coach</span></button>{open && <CoachSnapshotSheet userId={author.user_id} open={open} onOpenChange={setOpen} />}</>;
+  if (!author.is_coach) return <NameMarks person={author} userId={author.user_id} size={size} />;
+  return <>
+    <button type="button" data-coach-badge aria-label={`About coach ${author.name}`} onClick={e=>{e.stopPropagation();setSheet(ready?"snapshot":"about");}} className="inline-flex shrink-0 items-center gap-1 rounded-md text-inherit focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+      <NameMarks person={author} userId={author.user_id} size={size} />
+      <span data-coach-label className="text-[11px] font-medium leading-none opacity-80">Coach</span>
+    </button>
+    {sheet==="snapshot" && <CoachSnapshotSheet userId={author.user_id} open onOpenChange={v=>{if(!v)setSheet(null);}} />}
+    {sheet==="about" && <CoachAboutSheet userId={author.user_id} onClose={()=>setSheet(null)} />}
+  </>;
+}
+
+/** Until the managed migration is installed, display only the public fields
+ * already available from the normal permission-checked Crew profile RPC.
+ * No guessed services, locations, credentials or private coaching data. */
+function CoachAboutSheet({userId,onClose}:{userId:string;onClose:()=>void}) {
+  const profile=useCommunityProfile(userId);
+  const d=profile.data;
+  const allowed=!!d?.author.is_coach && !d.blocked && d.can_see!==false;
+  return <Sheet open onOpenChange={v=>{if(!v)onClose();}}>
+    <SheetContent side="bottom" swipeToClose data-coach-about className="mx-auto max-h-[80dvh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl p-4 pb-[max(env(safe-area-inset-bottom),16px)]" onClick={e=>e.stopPropagation()}>
+      <SheetHeader className="text-left">
+        <SheetTitle>About the coach</SheetTitle>
+        <SheetDescription>The Coach badge identifies a coaching role on JF Effect, not an independently verified qualification.</SheetDescription>
+      </SheetHeader>
+      {profile.isError ? <Button variant="outline" className="w-full" onClick={()=>void profile.refetch()}>Retry</Button> :
+        profile.isPending ? <p className="py-4 text-sm text-muted-foreground">Loading…</p> :
+        !allowed || !d ? <p className="text-sm text-muted-foreground">Coach information isn't available.</p> :
+        <div className="space-y-3">
+          <div className="flex items-center gap-3">
+            <UserAvatar src={d.author.avatar_url} name={d.author.name} size={52}/>
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 font-bold"><span className="truncate">{d.author.name}</span><NameMarks person={d.author} userId={d.author.user_id}/></p>
+              <p className="text-xs text-muted-foreground">Coach</p>
+            </div>
+          </div>
+          {d.bio?.trim() && <p className="whitespace-pre-wrap text-sm leading-relaxed">{d.bio}</p>}
+          {!!d.disciplines?.length && <div className="flex flex-wrap gap-1.5">{d.disciplines.map(key=><span key={key} className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium">{disciplineLabel(key)}</span>)}</div>}
+          {d.home_gym && <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><MapPin className="h-4 w-4 shrink-0"/>{d.home_gym}</p>}
+          {!d.bio?.trim() && !d.disciplines?.length && !d.home_gym && <p className="text-sm text-muted-foreground">No public coach details have been added yet.</p>}
+        </div>}
+    </SheetContent>
+  </Sheet>;
 }
 export function CoachSnapshotEditRow({ userId, bio, specialties }: { userId:string;bio?:string|null;specialties?:string[] }) {
   const [open,setOpen] = useState(false);

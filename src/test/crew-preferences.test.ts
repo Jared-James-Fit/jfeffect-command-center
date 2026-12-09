@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { CREW_TOPICS, CREW_CONTENT_TYPES, COACH_SERVICES, preferencesDue, toggleChoice, cleanCoachLocations, supportsInPersonLocation, MAX_COACH_LOCATIONS, crewSetupPrompt, coachSnapshotDue, type CoachSnapshot } from "@/lib/crew-preferences";
 describe("Crew preference foundation",()=>{
  it("has unique expandable topic keys and supports multiple disciplines",()=>{
@@ -44,5 +45,27 @@ describe("role-aware Crew setup",()=>{
  });
  it("never nags completed coaches who hide their Snapshot",()=>{
    expect(coachSnapshotDue({...snapshot,setup_completed_at:new Date(now-86400000).toISOString()},now)).toBe(false);
+ });
+});
+
+describe("Coach badge before migration",()=>{
+ const read=(path:string)=>readFileSync(new URL(`../../${path}`,import.meta.url),"utf8");
+ it("shows the role label independently of Snapshot readiness",()=>{
+   const source=read("src/components/community/coach-snapshot.tsx");
+   const mark=source.slice(source.indexOf("export function CoachMark("),source.indexOf("function CoachAboutSheet("));
+   expect(mark).toContain("if (!author.is_coach)");
+   expect(mark).not.toContain("if (!ready");
+   expect(mark).toContain(">Coach</span>");
+   expect(mark).toContain('setSheet(ready?"snapshot":"about")');
+   expect(read("src/components/community/post-card.tsx")).toContain("<CoachMark author={author} />");
+   expect(read("src/components/community/profile-view.tsx")).toContain("<CoachMark author={profile.author}");
+ });
+ it("uses only permission-checked public profile data for the fallback",()=>{
+   const source=read("src/components/community/coach-snapshot.tsx");
+   const fallback=source.slice(source.indexOf("function CoachAboutSheet("),source.indexOf("export function CoachSnapshotEditRow("));
+   expect(fallback).toContain("useCommunityProfile(userId)");
+   expect(fallback).toContain("!d.blocked && d.can_see!==false");
+   expect(fallback).not.toContain("useSendCoachingInquiry");
+   expect(fallback).not.toContain("useSaveCoachSnapshot");
  });
 });
