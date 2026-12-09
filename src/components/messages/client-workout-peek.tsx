@@ -24,7 +24,6 @@ import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { getClientWorkouts } from "@/lib/pl-programs";
-import { isAtHomeBackupClient } from "@/lib/at-home-backup";
 import { buildWorkoutDateMap } from "@/lib/workout-calendar";
 import { cleanDayTitle, dayDisplayTitle, type WorkoutItem } from "@/lib/workout-today";
 import { getWorkoutStatus } from "@/lib/workout-status";
@@ -206,7 +205,7 @@ function WorkoutPeekBody({
     queryKey: ["my-workouts", clientId],
     queryFn: () => getClientWorkouts(
       clientId,
-      { includeAtHomeBackupSessions: isAtHomeBackupClient(clientId) },
+      { includeAtHomeBackupSessions: true },
     ) as Promise<WorkoutItem[]>,
   });
 
