@@ -162,6 +162,10 @@ Founder-only steps: superseded by §16.
 - No statement in 0042–0048 refuses to run inside a transaction. Drizzle applies the pending set in one transaction: one failure rolls all back.
 - Two unmerged branches carry a *different* `0042` (`0042_league_adherence_crew`, `0042_reusable_linked_messaging`); they must be renumbered after 0048 if ever merged.
 
+- **Velocity (#1462 and its sibling), checked 2026-12-09:** `20271209110000_velocity_estimate_on_the_set` and `20271209111000_velocity_wait_for_logged_set` (the only migration in #1462) have no ledger entry, but their logic is live: `velocity_worker_claim` is byte-identical; `_apply_video_velocity` and `velocity_worker_watch` match exactly once comments and whitespace are removed (applied without comments); grants are service_role only as the files set; both one-time backfills have 0 rows left to change. **Not** recorded as Drizzle entries on purpose: replaying 111000 would requeue current set-velocity jobs. They stay applied-outside-the-ledger, verified by catalog.
+- **Published state, 2026-12-09:** live `jf-release-revision` = `2df8b9a` = tip of `main` (#1636, #1637 published after f2c62aa). Nothing on `main` is unpublished. The unmigrated features are already live code and fail safe (Cleo Control Center falls back to recommended settings; Activity says unavailable; Calls & Meetings is off by `CALLS_MEETINGS_RELEASED = false`) except two staff-only actions that error today: starting a staff direct message (`chat_staff_direct_start`, 0045) and a coach adding a client in coach view (`coach_pov_prepare_client`, 0042). No client screen depends on the missing objects.
+- Cloudflare: account `e10958b17e19c8651d2257cab987c666`; both Workers created in the dashboard (2026-12-09); `jfeffect` workers.dev and Preview URLs off; GitHub has `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; staging Access and `CF_ACCESS_*` pending.
+
 ### Order
 
 | # | Who | Step | Check |

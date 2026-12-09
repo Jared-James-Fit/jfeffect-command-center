@@ -15,7 +15,7 @@
 // PR that confirms the copy.
 
 /** The Cloudflare account the Workers live in. Set once the account exists; empty = refused. */
-export const CLOUDFLARE_ACCOUNT_ID = "";
+export const CLOUDFLARE_ACCOUNT_ID = "e10958b17e19c8651d2257cab987c666";
 
 /** The only Workers that may receive secrets. */
 export const TARGET_SCRIPTS = ["jfeffect-staging", "jfeffect"] as const;

@@ -33,9 +33,23 @@ describe("secret transfer to Cloudflare", () => {
     expect([...TARGET_SCRIPTS]).toEqual(["jfeffect-staging", "jfeffect"]);
   });
 
-  it("refuses everything until the account is set in the code", () => {
-    if (CLOUDFLARE_ACCOUNT_ID) return;
-    expect(() => scriptCheckRequest("jfeffect", "x".repeat(40))).toThrow(/account/);
+  it("writes only to the JF Effect Cloudflare account", () => {
+    expect(CLOUDFLARE_ACCOUNT_ID).toBe("e10958b17e19c8651d2257cab987c666");
+    for (const script of TARGET_SCRIPTS) {
+      expect(scriptCheckRequest(script, "x".repeat(40)).url).toBe(
+        `https://api.cloudflare.com/client/v4/accounts/e10958b17e19c8651d2257cab987c666/workers/scripts/${script}/settings`,
+      );
+      const put = putSecretRequest(script, "x".repeat(40), "OPENAI_API_KEY", "v");
+      expect(put.url).toBe(
+        `https://api.cloudflare.com/client/v4/accounts/e10958b17e19c8651d2257cab987c666/workers/scripts/${script}/secrets`,
+      );
+      expect(put.init.method).toBe("PUT");
+      expect(JSON.parse(String(put.init.body))).toEqual({
+        name: "OPENAI_API_KEY",
+        text: "v",
+        type: "secret_text",
+      });
+    }
   });
 
   it("refuses a Worker or a name outside the lists", () => {
