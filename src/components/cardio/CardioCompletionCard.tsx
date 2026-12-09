@@ -261,8 +261,8 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
   const isPrimary = emphasis === "primary";
 
   return (
-    <Card className="overflow-hidden" data-cardio-card={status} data-cardio-emphasis={emphasis}>
-      <div className={isPrimary ? "p-4 md:p-5" : "p-3.5"}>
+    <Card className="overflow-hidden" data-section data-cardio-card={status} data-cardio-emphasis={emphasis}>
+      <div className={isPrimary ? "p-4 md:p-5" : "px-4 py-3.5"}>
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <div className={`flex items-center gap-1.5 font-semibold leading-snug ${isPrimary ? "text-lg" : "text-base"}`}>

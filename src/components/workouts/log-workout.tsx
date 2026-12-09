@@ -7,7 +7,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { ChevronRight, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { startLoggedWorkout } from "@/lib/at-home-backup.functions";
@@ -33,7 +33,9 @@ export function LogWorkoutButton({
   clientId: string;
   date?: Date;
   className?: string;
-  variant?: "outline" | "ghost" | "default";
+  /** "row": a section of the day, laid out like the rest day's row (a + in a circle, what
+   *  it is, why), so it reads as part of the day instead of a floating button. */
+  variant?: "outline" | "ghost" | "default" | "row";
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -51,6 +53,31 @@ export function LogWorkoutButton({
       toast.error(e?.message || "Couldn't start the workout");
     }
   });
+  if (variant === "row") {
+    return (
+      <button
+        type="button"
+        onClick={() => void run()}
+        disabled={pending}
+        aria-busy={pending || undefined}
+        className={cn(
+          "flex min-h-[60px] w-full items-center gap-3 rounded-2xl border border-dashed border-border px-4 py-3 text-left transition active:bg-muted/40 disabled:opacity-70",
+          className,
+        )}
+        data-log-workout
+        data-section
+      >
+        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-foreground" aria-hidden>
+          {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold leading-snug">Log a workout</span>
+          <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">Trained off your program? Add it here</span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+      </button>
+    );
+  }
   return (
     <Button
       type="button"
