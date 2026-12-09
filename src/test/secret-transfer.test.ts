@@ -94,3 +94,79 @@ describe("secret transfer to Cloudflare", () => {
     expect(got).toEqual([{ name: "OPENAI_API_KEY", value: "k" }]);
   });
 });
+
+describe("secret transfer caller", () => {
+  const base = {
+    iss: "https://token.actions.githubusercontent.com",
+    aud: "jfeffect-secret-transfer",
+    exp: 2_000_000_000,
+    iat: 1_900_000_000,
+    repository: "Jared-James-Fit/jfeffect-command-center",
+    repository_id: "1261494398",
+    repository_owner_id: "291368398",
+    ref: "refs/heads/main",
+    event_name: "workflow_dispatch",
+    job_workflow_ref:
+      "Jared-James-Fit/jfeffect-command-center/.github/workflows/secret-transfer.yml@refs/heads/main",
+    runner_environment: "github-hosted",
+  };
+  const now = 1_900_000_100;
+
+  it("accepts only the secret-transfer workflow, hand-started on main", async () => {
+    const { workflowClaimsProblem } = await import("@/lib/lift-analysis/worker-oidc");
+    const { SECRET_TRANSFER_WORKFLOW } = await import("@/lib/secret-transfer");
+    expect(workflowClaimsProblem(base, now, SECRET_TRANSFER_WORKFLOW)).toBeNull();
+    expect(
+      workflowClaimsProblem({ ...base, event_name: "pull_request" }, now, SECRET_TRANSFER_WORKFLOW),
+    ).toBe("event");
+    expect(
+      workflowClaimsProblem({ ...base, event_name: "push" }, now, SECRET_TRANSFER_WORKFLOW),
+    ).toBe("event");
+    expect(
+      workflowClaimsProblem({ ...base, ref: "refs/heads/claude/x" }, now, SECRET_TRANSFER_WORKFLOW),
+    ).toBe("ref");
+    expect(
+      workflowClaimsProblem(
+        { ...base, runner_environment: "self-hosted" },
+        now,
+        SECRET_TRANSFER_WORKFLOW,
+      ),
+    ).toBe("runner");
+    expect(
+      workflowClaimsProblem({ ...base, repository_id: "1" }, now, SECRET_TRANSFER_WORKFLOW),
+    ).toBe("repository");
+  });
+
+  it("never accepts the velocity worker's token, and the velocity worker never accepts this one", async () => {
+    const { workflowClaimsProblem, workerClaimsProblem } =
+      await import("@/lib/lift-analysis/worker-oidc");
+    const { SECRET_TRANSFER_WORKFLOW } = await import("@/lib/secret-transfer");
+    const velocity = {
+      ...base,
+      aud: "jfeffect-velocity-worker",
+      job_workflow_ref:
+        "Jared-James-Fit/jfeffect-command-center/.github/workflows/velocity-worker.yml@refs/heads/main",
+    };
+    expect(workflowClaimsProblem(velocity, now, SECRET_TRANSFER_WORKFLOW)).toBe("audience");
+    expect(workerClaimsProblem(base, now)).toBe("audience");
+    expect(
+      workflowClaimsProblem(
+        { ...base, job_workflow_ref: velocity.job_workflow_ref },
+        now,
+        SECRET_TRANSFER_WORKFLOW,
+      ),
+    ).toBe("workflow");
+  });
+
+  it("the workflow never prints a value, a fingerprint or the nonce", () => {
+    const wf = fs.readFileSync(
+      path.resolve(__dirname, "../../.github/workflows/secret-transfer.yml"),
+      "utf8",
+    );
+    expect(wf).toContain("::add-mask::$nonce");
+    expect(wf).toContain("::add-mask::$token");
+    expect(wf).not.toMatch(/cat (out|src|dst)\.json/);
+    expect(wf).toContain("workflow_dispatch");
+    expect(wf).not.toMatch(/^\s+(push|pull_request|schedule):/m);
+  });
+});

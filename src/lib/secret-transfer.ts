@@ -11,11 +11,19 @@
 // - A fingerprint is HMAC-SHA256 keyed with a one-time nonce the admin types
 //   on both sides; without the nonce it can't be checked against a guess, so
 //   short values (VAPID_SUBJECT, SIGNNOW_USERNAME, model names) are safe.
-// DELETE this file, secret-transfer.functions.ts and the settings card in the
-// PR that confirms the copy.
+// The caller is only this repository's secret-transfer workflow on main
+// (GitHub OIDC). DELETE this file, secret-transfer.server.ts, the hook route
+// and the workflow in the PR that confirms the copy.
 
 /** The Cloudflare account the Workers live in. Set once the account exists; empty = refused. */
 export const CLOUDFLARE_ACCOUNT_ID = "e10958b17e19c8651d2257cab987c666";
+
+/** The only caller: this repository's secret-transfer workflow, hand-started on main (GitHub OIDC, worker-oidc.ts). */
+export const SECRET_TRANSFER_WORKFLOW = {
+  audience: "jfeffect-secret-transfer",
+  workflow: ".github/workflows/secret-transfer.yml",
+  events: ["workflow_dispatch"],
+} as const;
 
 /** The only Workers that may receive secrets. */
 export const TARGET_SCRIPTS = ["jfeffect-staging", "jfeffect"] as const;

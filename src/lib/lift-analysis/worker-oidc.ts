@@ -38,11 +38,24 @@ export type OidcClaims = {
   run_id?: string;
 };
 
-/** Why a token's claims aren't this repository's worker (null: they are). */
-export function workerClaimsProblem(c: OidcClaims, nowS: number): string | null {
+/** What a workflow token must say: its audience, workflow file and trigger events (always this repository, main, GitHub-hosted). */
+export type WorkflowExpectation = { audience: string; workflow: string; events: readonly string[] };
+
+export const VELOCITY_WORKER: WorkflowExpectation = {
+  audience: WORKER_AUDIENCE,
+  workflow: WORKER_WORKFLOW,
+  events: WORKER_EVENTS,
+};
+
+/** Why a token's claims aren't the expected workflow of this repository (null: they are). */
+export function workflowClaimsProblem(
+  c: OidcClaims,
+  nowS: number,
+  expect: WorkflowExpectation,
+): string | null {
   if (c.iss !== OIDC_ISSUER) return "issuer";
   const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
-  if (!aud.includes(WORKER_AUDIENCE)) return "audience";
+  if (!aud.includes(expect.audience)) return "audience";
   if (typeof c.exp !== "number" || c.exp < nowS - 30) return "expired";
   if (typeof c.nbf === "number" && c.nbf > nowS + 60) return "not_yet";
   if (typeof c.iat === "number" && c.iat > nowS + 60) return "not_yet";
@@ -50,11 +63,16 @@ export function workerClaimsProblem(c: OidcClaims, nowS: number): string | null 
   if (String(c.repository_owner_id) !== WORKER_REPO.ownerId) return "owner";
   if ((c.repository ?? "").toLowerCase() !== WORKER_REPO.name) return "repository";
   if (c.ref !== "refs/heads/main") return "ref";
-  if (!(WORKER_EVENTS as readonly string[]).includes(c.event_name ?? "")) return "event";
+  if (!expect.events.includes(c.event_name ?? "")) return "event";
   const wf = (c.job_workflow_ref ?? c.workflow_ref ?? "").toLowerCase();
-  if (wf !== `${WORKER_REPO.name}/${WORKER_WORKFLOW}@refs/heads/main`) return "workflow";
+  if (wf !== `${WORKER_REPO.name}/${expect.workflow}@refs/heads/main`) return "workflow";
   if (c.runner_environment !== "github-hosted") return "runner";
   return null;
+}
+
+/** Why a token's claims aren't this repository's velocity worker (null: they are). */
+export function workerClaimsProblem(c: OidcClaims, nowS: number): string | null {
+  return workflowClaimsProblem(c, nowS, VELOCITY_WORKER);
 }
 
 const b64urlBytes = (s: string): Uint8Array<ArrayBuffer> => {
@@ -75,6 +93,16 @@ export type Jwk = { kid?: string; kty: string; n: string; e: string; alg?: strin
 export async function verifyWorkerToken(
   token: string,
   keys: Jwk[],
+  nowS = Math.floor(Date.now() / 1000),
+): Promise<{ ok: true; claims: OidcClaims } | { ok: false; why: string }> {
+  return verifyWorkflowToken(token, keys, VELOCITY_WORKER, nowS);
+}
+
+/** A GitHub Actions OIDC token verified (RS256) against the given keys, then its claims checked for `expect`. */
+export async function verifyWorkflowToken(
+  token: string,
+  keys: Jwk[],
+  expect: WorkflowExpectation,
   nowS = Math.floor(Date.now() / 1000),
 ): Promise<{ ok: true; claims: OidcClaims } | { ok: false; why: string }> {
   const parts = token.split(".");
@@ -108,6 +136,6 @@ export async function verifyWorkerToken(
   } catch {
     return { ok: false, why: "signature" };
   }
-  const problem = workerClaimsProblem(claims, nowS);
+  const problem = workflowClaimsProblem(claims, nowS, expect);
   return problem ? { ok: false, why: problem } : { ok: true, claims };
 }

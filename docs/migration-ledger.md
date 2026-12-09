@@ -176,11 +176,11 @@ Founder-only steps: superseded by §16.
 | 4 | Founder | Merge the PR to `main`. Nothing publishes; the deploy workflow stays inert (no token yet). | GitHub CI |
 | 5 | Founder | **Apply migrations 0042–0048** through Lovable's recorded runner (one Lovable request; spends credits, needs your OK). Must come before any publish: the app on `main` needs these tables. | Claude: `docs/migration/verify-step5.sql` all ok (ledger 50 rows ending `…214561` with the journal hashes, every feature's objects, nothing on the Lovable host, backup 41 jobs + 16 functions = 57 rows, velocity unchanged) and each repointed object matches `docs/migration/hook-repoint-before-2026-12-09.json` |
 | 6 | Founder | **Publish** in Lovable. Meetings, Activity, Cleo Control Center and staff messages go live with their tables; the copy tool goes live. | Claude: live `jf-release-revision` = merged commit; smoke-check those screens |
-| 7 | Founder | Short-lived token (Workers Scripts Edit, this account, TTL hours). Admin → Settings → Copy secrets: New nonce, Copy. Save the nonce. Revoke the token. | Tool reports copied counts per Worker; any failure is named |
+| 7 | Claude or founder | Actions → "Copy secrets to Cloudflare (one-off)" → `copy` (GitHub OIDC; uses the repo's `CLOUDFLARE_API_TOKEN`; no human sees a value). | Log: copied counts per Worker, failures named, names Lovable doesn't have |
 | 8 | Founder | GitHub secret/variables (runbook setup step 4). Run workflow → `staging`. | health check: staging serves the commit and `/sw.js` |
-| 9 | Founder | On staging (Access), signed in as admin with two-step: Fingerprints with the same nonce. | every row equals Lovable's |
+| 9 | Claude or founder | Same workflow → `verify`. | prints VERIFIED (every keyed fingerprint equal) |
 | 10 | Founder | `CF_PRODUCTION_ENABLED=true`, run workflow → `production` (unreachable: no domain). | workflow green |
-| 11 | Claude | PR deleting the copy tool (`src/lib/secret-transfer*.ts`, the card, its test); ledger records the fingerprint match. Founder merges and publishes. | — |
+| 11 | Claude | PR deleting the copy hook, workflow and module (`src/lib/secret-transfer*.ts`, `src/routes/api/public/hooks/secret-transfer.ts`, `.github/workflows/secret-transfer.yml`, the test); ledger records VERIFIED. | — |
 | 12 | Both | DNS step A, rehearsal on `staging.jfeffect.com`, step B (runbook). | runbook checks |
 
 The `jfeffect` Worker can't be reached before step 12, so its secrets are confirmed by Cloudflare accepting each write in the same run that wrote staging's (same bytes from one loop), and by step 9 on staging. A fingerprint check on jfeffect.com after step B needs the tool back; if wanted, delay step 11 until after cutover.
