@@ -16,7 +16,7 @@ import { getRequestHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertAdminView } from "@/lib/permissions.server";
-import { clip } from "@/lib/apply-form";
+import { clip, phoneOk } from "@/lib/apply-form";
 import {
   CONSENT_VERSION,
   FUNNEL_EVENTS,
@@ -27,6 +27,7 @@ import {
   firstMemberProblem,
   firstNameFrom,
   memberInviteRoute,
+  memberInstagramHandle,
   memberStepProblem,
   type FunnelCounts,
   type MemberAnswers,
@@ -152,8 +153,6 @@ const ApplyInput = z.object({
   utm_campaign: optText(120),
 });
 
-/** Faster than a person could read the questions: a script. */
-const MIN_HUMAN_MS = 2500;
 const MAX_PER_HOUR = 5;
 
 export type ApplyResult =
@@ -186,17 +185,9 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
     const clean = cleanMemberAnswers(answers);
     const firstName = firstNameFrom(clean.full_name);
 
-    // A bot gets the same answer a person does, and nothing is saved.
-    if (data.honeypot || data.elapsed_ms < MIN_HUMAN_MS) {
-      return {
-        ok: true,
-        status: "received",
-        firstName,
-        contactMethod: clean.contact_method,
-        coachingInterest: clean.coaching_interest,
-        bookingUrl: null,
-      };
-    }
+    // A resumed form can be submitted immediately, so elapsed time is not a
+    // reliable bot signal. Keep the honeypot and IP rate limit, but never fake success.
+    if (data.honeypot) throw new Error("That didn't send. Your answers are saved: tap Send again.");
 
     const m = await import("@/lib/membership-applications.server");
     const sb = await m.admin();
@@ -220,7 +211,7 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
     }
 
     // A repeat application can request a new invitation after an hour.
-    const { data: approved } = await sb
+    const { data: approved, error: approvedError } = await sb
       .from("membership_applications")
       .select(
         "id, email, full_name, status, invite_sent_at, invite_count, activated_at, existing_account, client_id, decided_at",
@@ -231,6 +222,7 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
       .order("decided_at", { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (approvedError) throw new Error("That didn't send. Your answers are saved: tap Send again.");
     if (approved) {
       const route = memberInviteRoute(approved);
       if (account.kind === "coach_record" || route === "client_setup")
@@ -269,42 +261,7 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
     };
 
     // Applying again while it's pending updates the one they have.
-    const { data: pending } = await sb
-      .from("membership_applications")
-      .select("id")
-      .eq("email", clean.email)
-      .eq("status", "pending")
-      .limit(1)
-      .maybeSingle();
-    let id: string;
-    let status: "received" | "updated" = "received";
-    if (pending) {
-      const { error } = await sb.from("membership_applications").update(row).eq("id", pending.id);
-      if (error) throw new Error("That didn't send. Your answers are saved: tap Send again.");
-      id = pending.id;
-      status = "updated";
-    } else {
-      const { data: ins, error } = await sb
-        .from("membership_applications")
-        .insert(row)
-        .select("id")
-        .single();
-      if (error) {
-        // two taps at once: the other one landed
-        if (error.code === "23505")
-          return {
-            ok: true,
-            status: "updated",
-            firstName,
-            contactMethod: clean.contact_method,
-            coachingInterest: clean.coaching_interest,
-            bookingUrl: null,
-          };
-        console.warn("[member-apply] insert failed", error.message);
-        throw new Error("That didn't send. Your answers are saved: tap Send again.");
-      }
-      id = ins.id;
-    }
+    const { id, status } = await m.savePendingMemberApplication(sb, row);
 
     if (data.visitor_id) {
       await sb
@@ -324,8 +281,11 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
       const { leadBookingUrl } = await import("@/lib/coaching-leads.server");
       bookingUrl = await leadBookingUrl(sb, null).catch(() => null);
     }
-    if (status === "received" && !row.is_test) {
-      await m.pushNewApplication(sb, { id, full_name: clean.full_name, goal: clean.goal });
+    if (!row.is_test) {
+      await m.pushNewApplication(sb, {
+        id, full_name: clean.full_name, goal: clean.goal,
+        ...(status === "updated" ? { resubmittedAt: now } : {}),
+      });
     }
     // the application is saved: a mail problem never turns that into an error (they'd send it again)
     await m.sendReceivedEmail(
@@ -655,6 +615,7 @@ export const listMemberApplications = createServerFn({ method: "GET" })
       .from("membership_applications")
       .select(cols)
       .eq("is_test", false)
+      .order("contact_consent_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
       .limit(300);
     let { data, error } = await read(APPLICATION_COLUMNS);
@@ -692,20 +653,49 @@ export const updateMemberApplication = createServerFn({ method: "POST" })
         admin_notes: z.string().max(4000).nullable().optional(),
         contact_status: z.enum(["not_contacted", "messaged", "talking"]).optional(),
         flagged: z.boolean().optional(),
+        instagram: z.string().max(120).nullable().optional(),
+        phone: z.string().max(40).nullable().optional(),
       })
       .parse(i),
   )
   .handler(async ({ data, context }) => {
     await assertAdmin(context);
-    const { admin } = await import("@/lib/membership-applications.server");
+    const { admin, recordMemberContactHistory } = await import("@/lib/membership-applications.server");
     const sb = await admin();
-    const { id, ...rest } = data;
+    const { id, instagram, phone, ...rest } = data;
     const patch: Record<string, unknown> = { ...rest };
     if (rest.contact_status && rest.contact_status !== "not_contacted")
       patch.contacted_at = new Date().toISOString();
     if (rest.contact_status === "not_contacted") patch.contacted_at = null;
-    const { error } = await sb.from("membership_applications").update(patch).eq("id", id);
-    if (error) throw new Error(error.message);
+    const editingContact = instagram !== undefined || phone !== undefined;
+    const fields = "id, full_name, email, instagram, phone, contact_method, contact_consent_at, status, updated_at";
+    if (editingContact) {
+      const { data: before, error: readError } = await sb.from("membership_applications")
+        .select(fields).eq("id", id).maybeSingle();
+      if (readError || !before) throw new Error("Application not found.");
+      if (before.status !== "pending") throw new Error("Only pending applications can have contact details corrected here.");
+      if (instagram !== undefined) {
+        const raw = instagram?.trim() ?? "";
+        const handle = raw ? memberInstagramHandle(raw) : null;
+        if (raw && !handle) throw new Error("Enter an Instagram @username or profile link.");
+        if (!handle && before.contact_method === "instagram") throw new Error("An Instagram username is needed for their preferred contact method.");
+        patch.instagram = handle;
+      }
+      if (phone !== undefined) {
+        const raw = phone?.trim() ?? "";
+        if (raw && (!phoneOk(raw) || !/^\+?[\d\s().-]+$/.test(raw))) throw new Error("Enter a valid phone number with area code.");
+        if (!raw && before.contact_method === "text") throw new Error("A number is needed for their preferred contact method.");
+        patch.phone = raw || null;
+      }
+      const { data: after, error } = await sb.from("membership_applications").update(patch)
+        .eq("id", id).eq("status", "pending").eq("updated_at", before.updated_at)
+        .select(fields).maybeSingle();
+      if (error || !after) throw new Error("This application changed. Refresh and try again.");
+      await recordMemberContactHistory(sb, id, "admin_contact_edit", before, after, context.userId);
+    } else {
+      const { data: saved, error } = await sb.from("membership_applications").update(patch).eq("id", id).select("id").maybeSingle();
+      if (error || !saved) throw new Error(error?.message ?? "Application not found.");
+    }
     return { ok: true };
   });
 
