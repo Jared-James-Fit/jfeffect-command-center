@@ -129,6 +129,7 @@ Vercel Pro ($20/user + usage) and Railway were considered: both would need the N
 | Date | Gate | Decision |
 |---|---|---|
 | 2026-12-09 | Gate 1 | Approved by founder ("do this all for me", "always allow for everything"): Cloudflare Workers Paid (US$5/mo), read-only DB size checks, Phase 1 preparation |
+| 2026-12-09 | Steps 6–7 | Founder said "continue" to: publish `main` from Lovable once its build passed; then Claude ran the secret copy (3 runs, last one complete) and published #1643 |
 | 2026-12-09 | Step 5 | Approved by founder ("Approved for step 5", "you do it"): migrations 0042–0048 applied through Lovable's managed runner with the required `0049` `SELECT 1;` marker (6.7 Lovable credits) |
 | — | Gate 2 (production cutover) | pending: needs founder's Cloudflare and Squarespace logins |
 
@@ -185,6 +186,7 @@ Founder-only steps: superseded by §16.
 
 - Lovable has **24** of the 47 listed names. The other 23 are not set on Lovable at all, so there is nothing to copy. Every link and invite signer (`SETUP_/BOOKING_/HANDLING_INVITE_SECRET`, `INTEL_LINK_SECRET`) falls back to `SUPABASE_SERVICE_ROLE_KEY` when unset, which is how live links are signed today, so that key is the one that must be identical. `GOOGLE_OAUTH_STATE_SECRET` and `WEARABLES_OAUTH_STATE_SECRET` are unset on Lovable too, so those connect flows don't work there today either; parity, not a regression.
 - Cloudflare answered random writes with HTTP 500 / code 10013 (each write deploys a Worker version; rapid writes collide). After two runs every staging secret had landed at least once; `jfeffect` still lacked `TWILIO_API_KEY`, `VAPID_SUBJECT`, `SIGNNOW_WEBHOOK_SECRET`. Fix: paced writes with retry (PR #1643), then a third run.
+- **Run 48410610684 (after publishing #1643, deployment `f886ee38…`): `jfeffect-staging` 24 copied, 0 failed; `jfeffect` 24 copied, 0 failed.** Step 7 done. Next: step 8 needs the founder to set GitHub variables (`CF_STAGING_ENABLED=true`, `CF_STAGING_URL`) and the `CF_ACCESS_*` secrets; the Actions variables/secrets API is blocked from this sandbox.
 
 ### Unrelated work that landed on `main` during step 5
 
