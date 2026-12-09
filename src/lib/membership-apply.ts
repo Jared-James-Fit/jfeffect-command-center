@@ -212,6 +212,8 @@ export type MemberApplication = {
   id: string;
   created_at: string;
   updated_at?: string | null;
+  /** Last real applicant submission, not an admin edit or an invite. */
+  contact_consent_at?: string | null;
   full_name: string;
   email: string;
   instagram: string | null;
@@ -287,12 +289,19 @@ export function applicationStage(
   return { label: "New", tone: "new" };
 }
 
-/** Order for the coach: needs a first reply, then the rest still pending (oldest first in each), then everything else newest first. */
+/** Initial consent is written just before creation; allow one second of clock skew. */
+export function resubmittedAt(a: Pick<MemberApplication, "created_at" | "contact_consent_at">): string | null {
+  const submitted = a.contact_consent_at;
+  return submitted && Date.parse(submitted) - Date.parse(a.created_at) > 1000 ? submitted : null;
+}
+
+/** Resubmitted pending applications first; otherwise keep the existing review queue. */
 export function sortForReview<T extends MemberApplication>(apps: readonly T[]): T[] {
-  const rank = (a: T) => (needsFirstReply(a) ? 0 : a.status === "pending" ? 1 : 2);
+  const rank = (a: T) => (a.status === "pending" && resubmittedAt(a) ? -1 : needsFirstReply(a) ? 0 : a.status === "pending" ? 1 : 2);
   return [...apps].sort((x, y) => {
     const r = rank(x) - rank(y);
     if (r !== 0) return r;
+    if (rank(x) === -1) return Date.parse(resubmittedAt(y)!) - Date.parse(resubmittedAt(x)!);
     const tx = Date.parse(x.created_at);
     const ty = Date.parse(y.created_at);
     return rank(x) < 2 ? tx - ty : ty - tx;
@@ -305,7 +314,7 @@ export function applicationLine(a: Pick<MemberApplication, "goal" | "experience"
 }
 
 /** Profile links only: sharing a post/reel/story must not become a username. */
-function memberInstagramHandle(raw: string): string | null {
+export function memberInstagramHandle(raw: string): string | null {
   const s = raw.trim();
   const link = /^(?:https?:\/\/)?(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\//i;
   if (link.test(s)) {
