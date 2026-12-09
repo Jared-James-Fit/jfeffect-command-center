@@ -2,8 +2,8 @@
 -- Every row should read ok = true. Compare the hash columns with
 -- docs/migration/hook-repoint-before-2026-12-09.json.
 
--- 1. Ledger: 50 rows; the 7 new ones exactly as journaled.
-SELECT 'ledger count = 50' AS item, count(*) = 50 AS ok, count(*)::text AS detail FROM drizzle.__drizzle_migrations
+-- 1. Ledger: 51 rows (the 7 new ones exactly as journaled + Lovable's 0049 SELECT 1 marker).
+SELECT 'ledger count = 51' AS item, count(*) = 51 AS ok, count(*)::text AS detail FROM drizzle.__drizzle_migrations
 UNION ALL
 SELECT 'ledger rows 44-50', bool_and(ok), string_agg(detail, ', ' ORDER BY w) FROM (
   SELECT e.w, m.hash = e.h AS ok, e.w || CASE WHEN m.hash = e.h THEN ' ok' ELSE ' MISMATCH' END AS detail
