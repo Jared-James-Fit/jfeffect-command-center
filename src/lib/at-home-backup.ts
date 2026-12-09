@@ -18,6 +18,13 @@
  *      would have required changing shared RLS for every client, which is
  *      out of scope for this feature. Adherence semantics are unchanged;
  *      backup sessions are tagged distinctly in the UI instead.
+ *
+ * Workouts logged off-program ("Log a workout", any client or member) live in
+ * the same sessions block: it's the one place every program surface, schedule
+ * job and SQL check (program gaps, cardio sync, realign, member program
+ * history) already leaves out, while the logger, Workouts calendar, history,
+ * records and analytics read it like any workout. A logged workout is a
+ * session day with no `at_home_backup_session_key` (a backup always has one).
  */
 
 export const AT_HOME_BACKUP_DEFINITIONS_KEY = "at_home_backup_definitions_v1";
@@ -85,6 +92,19 @@ export function isAtHomeBackupSessionBlock(
   block: { source_template_block_key?: string | null } | null | undefined,
 ): boolean {
   return block?.source_template_block_key === AT_HOME_BACKUP_SESSIONS_KEY;
+}
+
+/** A logged workout's day title: generic, so its name is read from its exercises (workout-title.ts). */
+export const LOGGED_WORKOUT_TITLE = "Workout";
+/** The sessions block's name when it's first made by logging a workout. */
+export const LOGGED_WORKOUTS_BLOCK_NAME = "Logged workouts";
+
+/** A workout logged off-program: a session day that isn't an at-home backup. */
+export function isLoggedWorkout(
+  block: { source_template_block_key?: string | null } | null | undefined,
+  day: { at_home_backup_session_key?: string | null } | null | undefined,
+): boolean {
+  return isAtHomeBackupSessionBlock(block) && !!day && !day.at_home_backup_session_key;
 }
 
 /** True when a pl_blocks row is the private definitions block. */
