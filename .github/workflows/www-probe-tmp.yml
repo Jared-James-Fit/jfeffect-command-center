@@ -1,0 +1,42 @@
+name: www cutover rehearsal probe (temporary, read-only)
+on:
+  push:
+    branches: [claude/compassionate-cerf-maitzk]
+    paths: [.github/workflows/www-probe-tmp.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - run: |
+          sudo apt-get install -y -qq dnsutils >/dev/null 2>&1 || true
+          echo "--- www today (full headers)"; curl -sS -D - -o /dev/null --max-time 10 https://www.jfeffect.com/ | tr -d '\r' | grep -iE '^HTTP|^location|^x-deployment-id|^server|^strict' 
+          LOV=185.158.133.1
+          st() {
+            h=$1
+            auth=$(dig +norecurse +short $h A @sky.ns.cloudflare.com | sort | tr '\n' ',' | sed 's/,$//')
+            pub=$(dig +short $h A @1.1.1.1 | grep -E '^[0-9.]+$' | sort | head -1)
+            hdr=$(curl -sS -D - -o /dev/null --max-time 8 "https://$h/" 2>&1 | tr -d '\r')
+            code=$(echo "$hdr" | awk '/^HTTP\//{c=$2} END{print c}')
+            loc=$(echo "$hdr" | awk 'tolower($1)=="location:"{print $2}')
+            if echo "$hdr" | grep -qi '^x-deployment-id: psr2'; then cls=LOVABLE
+            elif [ -n "$code" ] && echo "$hdr" | grep -qi '^server: cloudflare'; then cls=WORKER
+            elif [ -z "$code" ]; then cls="NO-HTTP$(echo "$hdr" | grep -o '(\([0-9]*\))' | head -1)"
+            else cls=OTHER; fi
+            echo "$h auth=[${auth:-none}] 1.1.1.1=[${pub:-none}] $code $cls${loc:+ -> $loc}"
+          }
+          prev=""; t0=$(date +%s); seen=0; back=0
+          while [ $(( $(date +%s) - t0 )) -lt 3300 ]; do
+            s="$(st www.jfeffect.com) | $(st jfeffect.com)"
+            [ "$s" != "$prev" ] && { echo "$(date -u +%H:%M:%S) $s"; prev="$s"; }
+            w=${s%% | *}
+            case "$w" in *WORKER*) seen=1; back=0;; esac
+            if [ $seen = 1 ] && echo "$w" | grep -q "LOVABLE" && echo "$w" | grep -q "auth=\[$LOV\]"; then
+              [ $back = 0 ] && back=$(date +%s)
+              [ $(( $(date +%s) - back )) -ge 90 ] && { echo "$(date -u +%H:%M:%S) www back on Lovable for 90 s; done"; exit 0; }
+            fi
+            sleep 5
+          done
+          echo "$(date -u +%H:%M:%S) window ended"
