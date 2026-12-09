@@ -3,6 +3,8 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { listenChannel } from "@/lib/realtime-channel";
+import { countsTowardBadge, type AttentionChat } from "@/lib/inbox-attention";
+import { listChatPrefs, toPrefMap, isMuted, isHidden, type ChatPrefs } from "@/lib/chat-prefs";
 
 /**
  * Single source of truth for admin/coach nav badge counts.
@@ -33,26 +35,48 @@ export type AdminBadgeCounts = {
 
 export type NavBadge = { count?: number; dot?: boolean };
 
-export type InboxBadgeRow = { client_id: string; unread: boolean; archived: boolean };
+export type InboxBadgeRow = {
+  client_id: string; unread: boolean; archived: boolean;
+  /** Newest client message (staff_inbox_state); older unread chats stop counting toward the badge. */
+  last_inbound_at?: string | null;
+  workflow_status?: string | null;
+};
 /** A member's Support chat (member_support_threads). */
-export type SupportBadgeRow = { id: string; unread_for_team: number | null; status: string };
+export type SupportBadgeRow = { id: string; unread_for_team: number | null; status: string; last_member_message_at?: string | null };
 
 /**
- * The Messages tab's number: how many chats have a new message from the
- * client you haven't read (or that you marked unread). The same chats carry
- * the blue dot in the inbox and are counted on its Inbox chip. A form sent
- * in or a check-in card is never "new message" (staff_inbox_state leaves
- * them out); archived chats don't count (a new message reopens one).
+ * The Messages tab's number: chats that NEED YOU (`countsTowardBadge`): a
+ * recent new message from a client or member, in a chat you haven't muted,
+ * deleted from your list or marked Done. The same chats are still blue-dotted
+ * in the inbox and counted on its Unread chip, so nothing is hidden: older
+ * unread chats, busy group chats and muted chats just don't pile up on the
+ * badge. A form sent in or a check-in card is never "new message"
+ * (staff_inbox_state leaves them out); a new message reopens an archived chat.
  */
-export function messagesBadge(rows: InboxBadgeRow[], support: SupportBadgeRow[] = [], groups = 0): number {
+export function messagesBadge(
+  rows: InboxBadgeRow[], support: SupportBadgeRow[] = [], groups = 0,
+  prefs: ChatPrefs = new Map(), opts: { now?: number; includeGroups?: boolean } = {},
+): number {
   const chats = new Set<string>();
-  for (const r of rows) if (r.unread && !r.archived) chats.add(r.client_id);
+  const chatFor = (key: string, c: AttentionChat) => ({ ...c, muted: isMuted(prefs, key), hidden: isHidden(prefs, key, c.lastInboundAt) });
+  for (const r of rows) {
+    const key = `client:${r.client_id}`;
+    if (countsTowardBadge(chatFor(key, {
+      kind: "client", unread: r.unread, archived: r.archived,
+      lastInboundAt: r.last_inbound_at, done: r.workflow_status === "done",
+    }), opts)) chats.add(key);
+  }
   // A JF member's Support chat with a message you haven't read is a new message
   // too (it's a row in 1:1 Chats). One marked Done is reopened by a new message.
-  for (const t of support) if ((t.unread_for_team ?? 0) > 0 && t.status !== "closed") chats.add(`support:${t.id}`);
-  // Coach-run group chats with a message from someone else since I read them
-  // (the inbox's Unread chip counts the same groups).
-  return chats.size + groups;
+  for (const t of support) {
+    const key = `support:${t.id}`;
+    if (countsTowardBadge(chatFor(key, {
+      kind: "support", unread: (t.unread_for_team ?? 0) > 0 && t.status !== "closed", lastInboundAt: t.last_member_message_at,
+    }), opts)) chats.add(key);
+  }
+  // Coach-run groups are busy: they keep the blue dot and the Unread chip,
+  // and join the badge only when the coach opts in (`includeGroups`).
+  return chats.size + (opts.includeGroups ? groups : 0);
 }
 
 /** My coach-run groups (not archived) whose latest message is someone else's, after I last read them. */
@@ -91,7 +115,7 @@ export function useAdminNavBadgeCounts(enabledOverride?: boolean) {
     refetchIntervalInBackground: false,
     placeholderData: (prev) => prev, // keep last known count while refetching
     queryFn: async (): Promise<AdminBadgeCounts> => {
-      const [inbox, mediaPending, supportAlerts, supportChats, myGroups, personal] = await Promise.all([
+      const [inbox, mediaPending, supportAlerts, supportChats, myGroups, personal, prefRows] = await Promise.all([
         // Per staff login: which chats have a new message from the client
         // (staff_inbox_state's `unread`: never a form sent in or a check-in card).
         (supabase as any).rpc("staff_inbox_state"),
@@ -104,7 +128,7 @@ export function useAdminNavBadgeCounts(enabledOverride?: boolean) {
           .in("status", ["open", "in_progress"]),
         // Members' Support chats with a message nobody on the team has read.
         (supabase.from("member_support_threads") as any)
-          .select("id, unread_for_team, status")
+          .select("id, unread_for_team, status, last_member_message_at")
           .gt("unread_for_team", 0),
         // The coach-run groups I'm in (not archived), with when I last read each.
         (supabase.from("chat_group_members") as any)
@@ -113,7 +137,11 @@ export function useAdminNavBadgeCounts(enabledOverride?: boolean) {
           .eq("chat_groups.kind", "group")
           .eq("chat_groups.archived", false),
         (supabase as any).rpc("chat_direct_threads"),
+        // My own chat settings: a muted or deleted chat never counts.
+        listChatPrefs(),
       ]);
+      const prefs = toPrefMap(prefRows);
+      const now = Date.now();
       const memberships = (myGroups.data ?? []) as { group_id: string; last_read_at: string | null }[];
       let groups = 0;
       if (memberships.length) {
@@ -126,8 +154,16 @@ export function useAdminNavBadgeCounts(enabledOverride?: boolean) {
         groups = unreadGroupCount(memberships, latest ?? [], user!.id);
       }
       return {
-        messages: messagesBadge((inbox.data ?? []) as InboxBadgeRow[], (supportChats.data ?? []) as SupportBadgeRow[], groups)
-          + (Array.isArray(personal.data) ? personal.data.filter((t: any) => t.last && t.last.sender_id !== user!.id && (!t.read_at || new Date(t.last.created_at).getTime() > new Date(t.read_at).getTime())).length : 0),
+        messages: messagesBadge((inbox.data ?? []) as InboxBadgeRow[], (supportChats.data ?? []) as SupportBadgeRow[], groups, prefs, { now })
+          + (Array.isArray(personal.data)
+            ? personal.data.filter((t: any) => countsTowardBadge({
+                kind: "direct",
+                unread: !!t.last && t.last.sender_id !== user!.id && (!t.read_at || new Date(t.last.created_at).getTime() > new Date(t.read_at).getTime()),
+                lastInboundAt: t.last?.created_at,
+                muted: isMuted(prefs, t.group_id),
+                hidden: isHidden(prefs, t.group_id, t.last_at ?? t.last?.created_at),
+              }, { now })).length
+            : 0),
         checkIns: mediaPending.count ?? 0,
         supportAlerts: supportAlerts.count ?? 0,
       };
@@ -147,6 +183,7 @@ export function useAdminNavBadgeCounts(enabledOverride?: boolean) {
       .on("postgres_changes", { event: "*", schema: "public", table: "member_support_threads" }, bump)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "group_messages" }, bump)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_group_members" }, bump)
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_thread_prefs", filter: `user_id=eq.${user.id}` }, bump)
       .subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [enabled, user, qc]);

@@ -29,7 +29,7 @@ import { MeetingStrip } from "@/components/coaching-sessions/meeting-strip";
 import {
   type ConversationState, type Message,
   setConversationStatus, setConversationPriority, PRIORITIES,
-  markUnread, markRead, setConversationWorkflow, type WorkflowStatus,
+  markUnread, markRead, markAllCoachChatsRead, setConversationWorkflow, type WorkflowStatus,
 } from "@/lib/messages";
 import { AlertTriangle, CalendarClock, ChevronDown, Clock, Hourglass, Image as ImageIcon, ClipboardCheck, Search, ChevronLeft, MoreHorizontal, Phone, MessageSquare, MailOpen, Mail, Trash2, Archive, Eye, NotebookPen } from "lucide-react";
 import { ClientNotesSheet } from "@/components/messages/client-notes-log";
@@ -1149,6 +1149,46 @@ export function MessagesInbox({
     await setPrefs.mutateAsync([{ key, patch }]);
   };
 
+  // "Mark all as read": clears my blue dots everywhere in one go (coach chats in one
+  // call, then groups, members' Support chats and personal 1:1s). Only my own read
+  // markers move: no client gets a "Seen" receipt, workflow status is untouched.
+  const [markingAll, setMarkingAll] = useState(false);
+  const markAllRead = async () => {
+    if (markingAll || !canEditInbox) return;
+    setMarkingAll(true);
+    try {
+      let cleared = await markAllCoachChatsRead();
+      const failures: unknown[] = [];
+      const run = async (fn: () => Promise<unknown>) => { try { await fn(); cleared += 1; } catch (e) { failures.push(e); } };
+      for (const g of groupItems) {
+        if (g.unread && user?.id) await run(async () => {
+          await markGroupRead(g.group.id, user.id);
+          if (isMarkedUnread(prefs, g.group.id)) await savePref(g.group.id, { unread_at: null });
+        });
+      }
+      for (const c of supportChats) {
+        if (c.unread > 0 && !c.done) await run(() => updateSupport({ data: { threadId: c.threadId, read: true } }));
+      }
+      for (const t of standaloneDirects) {
+        if (directIsUnread(t) && user?.id) await run(async () => {
+          if (t.linkedStaffId) await updateLinkedDirect({ data: { groupId: t.group_id, change: { action: "read" } } });
+          else await markGroupRead(t.group_id, user.id);
+          if (isMarkedUnread(prefs, t.group_id)) await savePref(t.group_id, { unread_at: null });
+        });
+      }
+      refreshInbox();
+      SUPPORT_REFRESH_KEYS.forEach((k) => qc.invalidateQueries({ queryKey: [...k] }));
+      void qc.invalidateQueries({ queryKey: directThreadsKey });
+      void qc.invalidateQueries({ queryKey: ["group-memberships"] });
+      if (failures.length) toast.error("Some chats couldn't be marked read. Try again.");
+      else toast.success(cleared ? `Marked ${cleared} ${cleared === 1 ? "chat" : "chats"} read` : "Nothing was unread");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't mark chats read");
+    } finally {
+      setMarkingAll(false);
+    }
+  };
+
   const runChatAction = async (action: ChatMenuAction, target: ChatMenuTarget) => {
     if (!canEditInbox) return;
     setChatMenu(null);
@@ -1359,6 +1399,9 @@ export function MessagesInbox({
               />
               <InboxMoreMenu
                 appAlerts={appAlerts}
+                unreadChats={newChats}
+                onMarkAllRead={markAllRead}
+                markingAll={markingAll}
                 onNewGroup={() => setNewGroupOpen(true)}
                 onMass={() => setMassOpen(true)}
                 onGuide={() => setGuideOpen(true)}
@@ -1931,7 +1974,10 @@ function SupportChatRow({
  * Everything that isn't a chat, out of the way under one ⋯ beside the search:
  * a new group, a mass message, automations, app alerts and the guide.
  */
-function InboxMoreMenu({ appAlerts, onNewGroup, onMass, onGuide }: { appAlerts: number; onNewGroup: () => void; onMass: () => void; onGuide: () => void }) {
+function InboxMoreMenu({ appAlerts, unreadChats, onMarkAllRead, markingAll, onNewGroup, onMass, onGuide }: {
+  appAlerts: number; unreadChats: number; onMarkAllRead: () => void; markingAll: boolean;
+  onNewGroup: () => void; onMass: () => void; onGuide: () => void;
+}) {
   const navigate = useNavigate();
   // after the menu has closed, so a dialog takes focus cleanly
   const later = (fn: () => void) => () => window.setTimeout(fn, 0);
@@ -1944,6 +1990,11 @@ function InboxMoreMenu({ appAlerts, onNewGroup, onMass, onGuide }: { appAlerts: 
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuItem className="min-h-10" disabled={unreadChats === 0 || markingAll} onSelect={onMarkAllRead} data-inbox-mark-all-read>
+          <MailOpen className="mr-2 h-4 w-4" /> Mark all as read
+          {unreadChats > 0 && <span className="ml-auto text-xs tabular-nums text-muted-foreground">{unreadChats > 99 ? "99+" : unreadChats}</span>}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem className="min-h-10" onSelect={later(onNewGroup)}>
           <UsersIcon className="mr-2 h-4 w-4" /> New group chat
         </DropdownMenuItem>
