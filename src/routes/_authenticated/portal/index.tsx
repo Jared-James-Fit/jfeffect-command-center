@@ -183,7 +183,7 @@ function PortalHome() {
       )}
       {client?.id && portalUserId && <MissingBodyweightPrompt userId={portalUserId} />}
 
-      <div className="mx-auto w-full max-w-2xl space-y-6 px-4 pb-safe-bottom pt-3 md:max-w-5xl md:px-8 md:pt-6 animate-fade-in">
+      <div className="mx-auto w-full max-w-2xl space-y-6 px-4 pb-safe-bottom pt-3 md:max-w-5xl md:px-8 md:pt-6 animate-fade-in" data-flat-sections="auto">
         {/* Home is two sections: Today (what to do) and Progress (what to log).
             Rankings and the feed live in Crew. Anything else shows only while it needs you. */}
 

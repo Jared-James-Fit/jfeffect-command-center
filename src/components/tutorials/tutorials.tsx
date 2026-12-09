@@ -17,15 +17,13 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QuickLogTips } from "@/components/workout-day/quick-log-tips";
+import { AddProgramTour } from "@/components/athlete-programs/add-program-tour";
 import { MemberSetupWizard } from "@/components/member/member-setup-wizard";
 import { cn } from "@/lib/utils";
 import { CREW_CONTACT_EMAIL, CREW_TERMS_SLUG } from "@/lib/crew-safety";
 
-/** "Replay this tutorial" from anywhere (the hub): the gate in the portal opens it. */
-const OPEN_EVENT = "jf:open-tutorial";
-export function openTutorial(id: string) {
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: id }));
-}
+import { OPEN_TUTORIAL_EVENT as OPEN_EVENT, openTutorial } from "@/lib/tutorials/open";
+export { openTutorial };
 
 /** Which tutorials this login has finished or skipped (server-side, every device). */
 export function useTutorialSeen() {
@@ -105,6 +103,7 @@ export function TutorialGate() {
 
   if (!open || !tier) return null;
   if (open.t.id === "logger") return <QuickLogTips onClose={() => void close(true)} videoOn={tier === "coaching"} />;
+  if (open.t.id === "programs") return <AddProgramTour onClose={() => void close(true)} selfServe={tier === "self_serve"} />;
   return <TutorialSheet tutorial={open.t} tier={tier} onClose={(f) => void close(f)} />;
 }
 

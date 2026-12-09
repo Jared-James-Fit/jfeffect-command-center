@@ -268,7 +268,7 @@ function PortalNutrition() {
     <FoodLogPlanProvider value={foodLogPlan}>
       <PageHeader title="Nutrition" />
 
-      <div className="space-y-4 px-4 pb-[max(6rem,env(safe-area-inset-bottom))] pt-4 md:px-6">
+      <div className="space-y-4 px-4 pb-[max(6rem,env(safe-area-inset-bottom))] pt-4 md:px-6" data-flat-sections="auto">
         <SectionErrorBoundary label="Today's plan">
           <TodaysPlanHero
             planChoices={planChoices}
