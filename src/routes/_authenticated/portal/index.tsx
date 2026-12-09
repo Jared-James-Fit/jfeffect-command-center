@@ -266,7 +266,7 @@ function PortalHome() {
             photos and measurements. No tabs: every card is right there as you
             scroll. Rankings aren't repeated here (Crew → Rankings has them). */}
         {client?.id && portalUserId ? (
-          <section className="space-y-3" aria-label="Progress">
+          <section className="space-y-3 [--flat-gap:0.375rem]" aria-label="Progress">
             <HomeSectionLabel>Progress</HomeSectionLabel>
             <DeferRender placeholderHeight="h-80">
               <SectionErrorBoundary label="Bodyweight">
