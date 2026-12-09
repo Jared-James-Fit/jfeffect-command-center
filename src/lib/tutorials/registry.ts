@@ -139,14 +139,10 @@ export const TUTORIALS: Tutorial[] = [
   },
   {
     id: "programs",
-    title: "Choosing a program",
-    route: "/portal/programs",
-    tiers: ["self_serve"],
-    steps: () => [
-      { title: "Pick a plan", body: "Programs has the JF Effect plans, the crew's programs and your own. Open one to see what it is." },
-      { title: "Start it", body: "Starting a plan puts its workouts on your calendar on your training days." },
-      { title: "Change any time", body: "Switch or end a program from the same page. Everything you've logged stays." },
-    ],
+    title: "How to add a program",
+    // an animated walkthrough (AddProgramTour), opened from "How it works" beside the ways in
+    ownTrigger: true,
+    steps: () => [],
   },
   {
     id: "nutrition",
