@@ -27,6 +27,7 @@ import { JfMembershipSettingsCard } from "@/components/admin/jf-membership-setti
 import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { AppReviewDemoCard } from "@/components/admin/app-review-demo-card";
 import { DeveloperToolsCard } from "@/components/admin/developer-tools-card";
+import { SecretTransferCard } from "@/components/admin/secret-transfer-card";
 
 export const Route = createFileRoute("/_authenticated/admin/settings")({ component: SettingsPage });
 
@@ -237,6 +238,8 @@ function SettingsPage() {
          {/* synthetic data for the App Store reviewer's two logins (admins) */}
          {isAdmin && <AppReviewDemoCard />}
          {isAdmin && <DeveloperToolsCard />}
+         {/* one-off: copy secrets to Cloudflare; delete after the copy is confirmed (docs/migration-ledger.md) */}
+         {isAdmin && <SecretTransferCard />}
        </div>
      </>
    );

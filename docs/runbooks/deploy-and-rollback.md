@@ -16,25 +16,15 @@ Status of each step: docs/migration-ledger.md.
 
 Builds run on GitHub (16 GB runner). Cloudflare's own builders (8 GB) can't build this app.
 
-## One-time setup (founder, ~30 min)
+## One-time setup (the full ordered sequence is in docs/migration-ledger.md §16)
 
-1. **Cloudflare account** → Workers & Pages → subscribe to **Workers Paid** (US$5/month).
-2. **API token**: My Profile → API Tokens → Create Token → template "Edit Cloudflare Workers". Add the zone permission `Zone → Workers Routes → Edit` for jfeffect.com once the zone exists.
-3. **GitHub** → repo Settings → Secrets and variables → Actions:
-   - Secret `CLOUDFLARE_API_TOKEN`
-   - Variable `CLOUDFLARE_ACCOUNT_ID` (Cloudflare dashboard, right sidebar)
-   - Variable `CF_STAGING_URL` = `https://jfeffect-staging.<your-subdomain>.workers.dev` (after the first staging deploy)
-   - Leave `CF_PRODUCTION_ENABLED` and `CF_ATTACH_DOMAINS` unset for now.
-4. **Secrets into both Workers.** Copy `deploy/cloudflare/secrets.env.example` to `.env.cloudflare` (gitignored), fill values from Lovable → Cloud → Secrets, delete empty lines, then:
-   ```bash
-   npx wrangler@4 secret bulk .env.cloudflare --name jfeffect-staging
-   ```
-   ```bash
-   npx wrangler@4 secret bulk .env.cloudflare --name jfeffect
-   ```
-   then delete `.env.cloudflare`. Values marked "MUST BE IDENTICAL" in the template must be exact copies.
-5. **Lock staging**: Workers & Pages → `jfeffect-staging` → Settings → Domains & Routes → workers.dev → **Enable Cloudflare Access** (allow your email only). Create an Access service token and save it as GitHub secrets `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` for the health check. Every non-jfeffect.com host also sends `X-Robots-Tag: noindex, nofollow`.
-6. Run the workflow with target `staging`. Test on staging with test logins only (reserved test domains, e.g. `@example.com`). **Staging talks to the live database in Phase 1**: no real client accounts, no live Stripe checkouts.
+1. **Cloudflare account** → Workers & Pages → subscribe to **Workers Paid** (US$5/month). Send Claude the **Account ID** (right sidebar; not a secret): it goes into `CLOUDFLARE_ACCOUNT_ID` in `src/lib/secret-transfer.ts`, the only account the copy tool may write to.
+2. **Create both Workers in the dashboard** (Workers & Pages → Create → Start with Hello World), named exactly `jfeffect-staging` and `jfeffect`. On `jfeffect`: Settings → Domains & Routes → turn **off** workers.dev and Preview URLs. On `jfeffect-staging`: workers.dev → **Enable Cloudflare Access** (your email only). Secrets set on a Worker stay when later deploys replace its code.
+3. **Copy the secrets server to server** (after the release that ships the copy tool is published): make a Cloudflare token with only `Account → Workers Scripts → Edit` on this account and a TTL of a few hours. Admin → Settings → "Copy secrets to Cloudflare": New nonce, paste the token, Copy to Cloudflare. Keep the nonce, revoke the token. Fallback only if the tool can't run: `npx wrangler@4 secret bulk .env.cloudflare --name <worker>` from `deploy/cloudflare/secrets.env.example`.
+4. **GitHub** → repo Settings → Secrets and variables → Actions: secret `CLOUDFLARE_API_TOKEN` (a separate deploy token: Edit Cloudflare Workers template), variable `CLOUDFLARE_ACCOUNT_ID`, variable `CF_STAGING_URL`, secrets `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` (an Access service token, for the health check).
+5. Actions → Deploy to Cloudflare → Run workflow → `staging` (the workflow file must be on `main`). On staging, as an admin confirmed with two-step, run "Fingerprints on this host" with the same nonce and compare every row with Lovable's.
+6. Variable `CF_PRODUCTION_ENABLED=true`, run the workflow with `production`. Safe before cutover: `jfeffect` has no workers.dev and no domain; only `CF_ATTACH_DOMAINS=true` connects jfeffect.com.
+7. Test on staging with test logins only (reserved test domains, e.g. `@example.com`). **Staging talks to the live database in Phase 1**: no real client accounts, no live Stripe checkouts. Every non-jfeffect.com host sends `X-Robots-Tag: noindex, nofollow`.
 
 ## Cutover, step A: DNS to Cloudflare (no change for users)
 
@@ -66,11 +56,11 @@ Rollback of step A: set Squarespace nameservers back to the Google ones (Google'
 
 ## Cutover, step B: point jfeffect.com at the Worker (the real switch)
 
-Before: staging verified; secrets in `jfeffect`; migration `0043_hooks_follow_site_domain` applied (database hooks call jfeffect.com, so they follow automatically); Stripe webhook endpoint confirmed as `https://jfeffect.com/api/public/stripe-webhook`.
+Before: staging verified; secrets in `jfeffect`; migration `0048_hooks_follow_site_domain` applied (database hooks call jfeffect.com, so they follow automatically); Stripe webhook endpoint confirmed as `https://jfeffect.com/api/public/stripe-webhook`.
 
 **Rehearse first** on a name nobody uses: attach `staging.jfeffect.com` to `jfeffect-staging` exactly as below (create `A staging 185.158.133.1` DNS-only, then swap it to a Custom Domain). Time the swap and the rollback and record both in the ledger.
 
-1. GitHub variables: `CF_PRODUCTION_ENABLED=true` (leave `CF_ATTACH_DOMAINS` unset). Run the workflow with target `production`: the `jfeffect` Worker is uploaded with every secret, unreachable (no workers.dev, no domain). Nothing changes for users.
+1. Confirm setup step 6 ran: the `jfeffect` Worker holds the current release and every secret, unreachable. Nothing changes for users.
 2. The switch, back to back in the Cloudflare dashboard (zone already active, so Universal SSL already covers `jfeffect.com` and `www`):
    1. DNS → delete `A jfeffect.com 185.158.133.1` → Workers & Pages → `jfeffect` → Settings → Domains & Routes → Add → Custom Domain → `jfeffect.com`.
    2. Same for `www`.

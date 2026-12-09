@@ -62,7 +62,7 @@ No secrets or personal data in this file. Update it after every milestone.
 
 - Live (queried 2026-12-09): **40 pg_cron jobs (39 active) + 14 functions** call **`https://project--5f1f340c-…lovable.app/api/public/hooks/…`** with `x-hook-secret` from Vault; 1 job already calls `jfeffect.com` and succeeds; 29 jobs are SQL-only. Every hook response in the last 24 h was 200.
 - After a hosting cutover these still run on **Lovable's deployment** of the app, not ours. Same database, so no data split, but: (a) jobs break the moment Lovable stops serving that host; (b) jobs run whatever build Lovable last published.
-- **Done (code):** `drizzle/migrations/0043_hooks_follow_site_domain.sql` repoints all of them to `jfeffect.com`, backing up old definitions in `hook_host_repoint_backup`. Tested on local Postgres 16 with real definitions: repointed, idempotent, owner/grants/SECURITY DEFINER/search_path/schedules kept. Safe to apply now (jfeffect.com serves the same app today), so hooks follow the domain at cutover. **Not yet applied**: goes through the recorded Lovable migration runner (docs/PRODUCTION_RELEASE.md).
+- **Done (code):** `drizzle/migrations/0048_hooks_follow_site_domain.sql` (renumbered from 0043; runs last so it also repoints the job 0047 creates) repoints all of them to `jfeffect.com`, backing up old definitions in `hook_host_repoint_backup`. Tested on local Postgres 16 with real definitions: repointed, idempotent, owner/grants/SECURITY DEFINER/search_path/schedules kept. Safe to apply now (jfeffect.com serves the same app today), so hooks follow the domain at cutover. **Not yet applied**: goes through the recorded Lovable migration runner (docs/PRODUCTION_RELEASE.md).
 
 ## 7. DNS, TLS, domain (read-only; via the repo's `site-health` workflow log, run 48239932583)
 
@@ -147,14 +147,36 @@ Done (branch `claude/compassionate-cerf-maitzk`):
 - `.github/workflows/deploy-cloudflare.yml`: build on GitHub, deploy staging/production with wrangler, PR previews, health check, one-click rollback. Inert until Cloudflare credentials exist; production also needs `CF_PRODUCTION_ENABLED=true`.
 - `deploy/cloudflare/worker-settings.json`, `deploy/cloudflare/_headers`, `deploy/cloudflare/secrets.env.example` (names only), `scripts/deploy/prepare-wrangler.mjs` + `src/test/deploy-prepare-wrangler.test.ts`.
 - `src/lib/security-headers.ts`: HSTS on jfeffect.com pages; `X-Robots-Tag: noindex, nofollow` everywhere except jfeffect.com/www.
-- `drizzle/migrations/0043_hooks_follow_site_domain.sql` (not applied).
+- `drizzle/migrations/0043`–`0048` (not applied; see §16).
 - Verified: unit tests, whole-project `tsc`, wrangler dry run with the production config.
 
-Founder-only steps, in order (each in the runbook):
-1. Squarespace: turn on auto-renew for jfeffect.com (expires 2027-01-14).
-2. Merge this branch to main (the deploy workflow stays inert), then apply migration 0043 through Lovable's migration runner.
-3. Cloudflare: create account, Workers Paid, API token; add GitHub secret/variables.
-4. Copy secrets from Lovable → Cloud → Secrets into `.env.cloudflare`, `wrangler secret bulk` to both Workers.
-5. Deploy staging, lock it with Cloudflare Access, test with test logins.
-6. Step A (DNS to Cloudflare), wait for propagation.
-7. Rehearse step B on staging.jfeffect.com, record timings; then step B for jfeffect.com.
+Founder-only steps: superseded by §16.
+
+## 16. The one ordered sequence (2026-12-09)
+
+### Production migration state (live catalog + ledger, read-only)
+
+- Live Drizzle ledger: 43 records, newest timestamp `1796669214554` (= `0041`). **Not applied:** `0042_coach_pov_add_client` and four features that existed only as timestamped `supabase/migrations` files, which Lovable's runner never reads: `cleo_control_center`, `cleo_tasks_activity`, `staff_direct_registered_accounts`, `calls_and_meetings` (+ `_schedule`). Their key objects are absent in production (`cleo_config`, `activity_feed`, `chat_staff_recipient_ok`, `coaching_sessions.deck`, `tg_pt_sessions_host_guard`, the meeting-suggestions job). `external_activity_recovery` **is** applied (`0018`, table present).
+- Recorded as Drizzle entries the way `0018` was (byte-identical copies, verified with `cmp`): `0043_cleo_control_center`, `0044_cleo_tasks_activity`, `0045_staff_direct_registered_accounts`, `0046_calls_and_meetings`, `0047_calls_and_meetings_schedule`, then `0048_hooks_follow_site_domain`. Journal timestamps `…214555`–`…214561`, strictly after the live maximum, so the runner applies them in exactly this order. Order is by journal timestamp, not file name; the `supabase/migrations` timestamps play no part.
+- `node scripts/release/preflight.mjs` against the live ledger with `--expect-pending 0042…0048`: **0 problems**, 7 unapplied in that order. Known pre-existing notes unchanged (1 unmatched record `1790442574536`, 15 unjournaled historical files).
+- No statement in 0042–0048 refuses to run inside a transaction. Drizzle applies the pending set in one transaction: one failure rolls all back.
+- Two unmerged branches carry a *different* `0042` (`0042_league_adherence_crew`, `0042_reusable_linked_messaging`); they must be renumbered after 0048 if ever merged.
+
+### Order
+
+| # | Who | Step | Check |
+|---|---|---|---|
+| 1 | Founder | Cloudflare account, Workers Paid. Send the Account ID. | — |
+| 2 | Claude | Put the Account ID in `CLOUDFLARE_ACCOUNT_ID` (src/lib/secret-transfer.ts), push. | unit tests |
+| 3 | Founder | Dashboard: create `jfeffect-staging` and `jfeffect` (Hello World). `jfeffect`: workers.dev and Preview URLs off. Staging: Access on. | Claude confirms both exist via the API check inside the tool |
+| 4 | Founder | Merge the PR to `main`. Nothing publishes; the deploy workflow stays inert (no token yet). | GitHub CI |
+| 5 | Founder | **Apply migrations 0042–0048** through Lovable's recorded runner (one Lovable request; spends credits, needs your OK). Must come before any publish: the app on `main` needs these tables. | Claude: ledger shows 50 records ending `…214561`; catalog checks for each feature; `select count(*) from cron.job where command like '%lovable.app%'` = 0 |
+| 6 | Founder | **Publish** in Lovable. Meetings, Activity, Cleo Control Center and staff messages go live with their tables; the copy tool goes live. | Claude: live `jf-release-revision` = merged commit; smoke-check those screens |
+| 7 | Founder | Short-lived token (Workers Scripts Edit, this account, TTL hours). Admin → Settings → Copy secrets: New nonce, Copy. Save the nonce. Revoke the token. | Tool reports copied counts per Worker; any failure is named |
+| 8 | Founder | GitHub secret/variables (runbook setup step 4). Run workflow → `staging`. | health check: staging serves the commit and `/sw.js` |
+| 9 | Founder | On staging (Access), signed in as admin with two-step: Fingerprints with the same nonce. | every row equals Lovable's |
+| 10 | Founder | `CF_PRODUCTION_ENABLED=true`, run workflow → `production` (unreachable: no domain). | workflow green |
+| 11 | Claude | PR deleting the copy tool (`src/lib/secret-transfer*.ts`, the card, its test); ledger records the fingerprint match. Founder merges and publishes. | — |
+| 12 | Both | DNS step A, rehearsal on `staging.jfeffect.com`, step B (runbook). | runbook checks |
+
+The `jfeffect` Worker can't be reached before step 12, so its secrets are confirmed by Cloudflare accepting each write in the same run that wrote staging's (same bytes from one loop), and by step 9 on staging. A fingerprint check on jfeffect.com after step B needs the tool back; if wanted, delay step 11 until after cutover.
