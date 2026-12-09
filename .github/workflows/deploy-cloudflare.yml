@@ -4,8 +4,10 @@ name: Deploy to Cloudflare
 # builders have 8 GB) and deploys the Worker with wrangler.
 #
 # Nothing happens until the repository has a CLOUDFLARE_API_TOKEN secret and a
-# CLOUDFLARE_ACCOUNT_ID variable. Production deploys also need the repository
-# variable CF_PRODUCTION_ENABLED = true, and only reach jfeffect.com once
+# CLOUDFLARE_ACCOUNT_ID variable. Staging deploys and PR previews also need the
+# repository variable CF_STAGING_ENABLED = true (set once staging is behind
+# Cloudflare Access). Production deploys need CF_PRODUCTION_ENABLED = true,
+# and only reach jfeffect.com once
 # CF_ATTACH_DOMAINS = true (that flip is the cutover; see
 # docs/runbooks/deploy-and-rollback.md).
 
@@ -46,6 +48,7 @@ jobs:
           HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           PROD_ON: ${{ vars.CF_PRODUCTION_ENABLED }}
+          STAGING_ON: ${{ vars.CF_STAGING_ENABLED }}
           EVENT: ${{ github.event_name }}
           INPUT_TARGET: ${{ inputs.target }}
           INPUT_ROLLBACK: ${{ inputs.rollback }}
@@ -57,6 +60,10 @@ jobs:
           if [ "$HAS_TOKEN" != "true" ] || [ -z "$ACCOUNT" ]; then
             enabled=false
             echo "::notice::Cloudflare deploy skipped: add the CLOUDFLARE_API_TOKEN secret and CLOUDFLARE_ACCOUNT_ID variable."
+          fi
+          if [ "$target" = "staging" ] && [ "$STAGING_ON" != "true" ]; then
+            enabled=false
+            echo "::notice::Staging deploy skipped: CF_STAGING_ENABLED is not true."
           fi
           if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ]; then
             enabled=false
