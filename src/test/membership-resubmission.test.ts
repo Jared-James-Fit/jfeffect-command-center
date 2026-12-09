@@ -14,7 +14,7 @@ const submitted = {
 };
 const original = { ...submitted, id: "one", status: "pending", instagram: "@old", contact_consent_at: "2026-12-08T22:00:00.000Z" };
 
-function database(initial: any, options: { collide?: boolean; failWrite?: boolean; noMatch?: boolean; corrupt?: boolean } = {}) {
+function database(initial: any, options: { collide?: boolean; failWrite?: boolean; noMatch?: boolean; corrupt?: boolean; corruptPhone?: boolean } = {}) {
   let row = initial;
   let collide = !!options.collide;
   const history: any[] = [];
@@ -38,13 +38,13 @@ function database(initial: any, options: { collide?: boolean; failWrite?: boolea
             if (options.noMatch) { row = { ...row, status: "approved" }; return { data: null, error: null }; }
             row = { ...row, ...patch };
           }
-          return { data: operation === "update" && options.corrupt ? { ...row, instagram: "@stale" } : { ...row }, error: null };
+          return { data: operation === "update" && options.corrupt ? { ...row, instagram: "@stale" } : operation === "update" && options.corruptPhone ? { ...row, phone: null } : { ...row }, error: null };
         },
         single: async () => {
           if (collide) { collide = false; row = { ...original }; return { data: null, error: { code: "23505" } }; }
           if (options.failWrite) return { data: null, error: { code: "test" } };
           row = { ...patch, id: "one", status: "pending" };
-          return { data: { ...row }, error: null };
+          return { data: options.corruptPhone ? { ...row, phone: null } : { ...row }, error: null };
         },
       };
       return query;
@@ -57,7 +57,15 @@ describe("persisted membership application resubmissions", () => {
   it("creates and confirms one new application", async () => {
     const db = database(null);
     expect(await savePendingMemberApplication(db.sb, submitted)).toEqual({ id: "one", status: "received" });
-    expect(db.row().instagram).toBe("@corrected");
+    expect(db.row()).toMatchObject({ instagram: "@corrected", phone: submitted.phone, contact_method: "instagram" });
+  });
+  it("keeps phone optional for email applicants and saves it when supplied", async () => {
+    const noPhone = database(null);
+    await expect(savePendingMemberApplication(noPhone.sb, { ...submitted, contact_method: "email", phone: null, instagram: null })).resolves.toMatchObject({ status: "received" });
+    expect(noPhone.row()).toMatchObject({ phone: null, instagram: null, contact_method: "email" });
+    const backup = database(null);
+    await expect(savePendingMemberApplication(backup.sb, { ...submitted, contact_method: "email" })).resolves.toMatchObject({ status: "received" });
+    expect(backup.row().phone).toBe(submitted.phone);
   });
   it("saves corrected contact details on the existing application and audits the previous values", async () => {
     const db = database({ ...original });
@@ -74,6 +82,9 @@ describe("persisted membership application resubmissions", () => {
   it("never confirms a failed write or a mismatched database receipt", async () => {
     await expect(savePendingMemberApplication(database({ ...original }, { failWrite: true }).sb, submitted)).rejects.toThrow("tap Send again");
     await expect(savePendingMemberApplication(database({ ...original }, { corrupt: true }).sb, submitted)).rejects.toThrow("tap Send again");
+    await expect(savePendingMemberApplication(database(null, { failWrite: true }).sb, submitted)).rejects.toThrow("tap Send again");
+    await expect(savePendingMemberApplication(database(null, { corruptPhone: true }).sb, submitted)).rejects.toThrow("tap Send again");
+    await expect(savePendingMemberApplication(database({ ...original }, { corruptPhone: true }).sb, submitted)).rejects.toThrow("tap Send again");
   });
   it("doesn't overwrite a concurrent approval or create a duplicate", async () => {
     const db = database({ ...original }, { noMatch: true });
