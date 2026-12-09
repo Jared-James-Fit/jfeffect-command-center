@@ -1,0 +1,45 @@
+name: DNS capture (temporary, migration)
+
+# Read-only snapshot of jfeffect.com's public DNS and registration, so every
+# record can be recreated before the zone moves to Cloudflare. Remove after use.
+on:
+  push:
+    branches: [claude/compassionate-cerf-maitzk]
+    paths: [.github/workflows/dns-capture.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get install -y -qq dnsutils whois >/dev/null
+      - name: Records
+        run: |
+          ns=$(dig +short NS jfeffect.com | head -1)
+          echo "Authoritative: $ns"
+          q() { printf '%-45s %-6s ' "$1" "$2"; dig +short @"$ns" "$1" "$2" | tr '\n' ' '; echo; }
+          for t in SOA NS A AAAA CNAME MX TXT CAA HTTPS; do q jfeffect.com $t; done
+          for h in www _dmarc _lovable _cf-custom-hostname _domainkey notify send mail email bounce em links app api m _acme-challenge _github-pages-challenge-jared-james-fit; do
+            for t in A AAAA CNAME MX TXT NS; do
+              out=$(dig +short @"$ns" "$h.jfeffect.com" $t)
+              [ -n "$out" ] && printf '%-45s %-6s %s\n' "$h.jfeffect.com" "$t" "$(echo $out)"
+            done
+          done
+          for s in google resend lovable default selector1 selector2 k1 k2 s1 s2 mail dkim smtp mx sendgrid mandrill postmark pm amazonses; do
+            for t in TXT CNAME; do
+              for base in jfeffect.com notify.jfeffect.com send.jfeffect.com; do
+                out=$(dig +short @"$ns" "$s._domainkey.$base" $t)
+                [ -n "$out" ] && printf '%-45s %-6s %s\n' "$s._domainkey.$base" "$t" "$(echo $out | cut -c1-120)"
+              done
+            done
+          done
+          for sub in notify send; do
+            for t in NS MX TXT CNAME A; do
+              out=$(dig +short "$sub.jfeffect.com" $t)
+              [ -n "$out" ] && printf '%-45s %-6s %s (public resolver)\n' "$sub.jfeffect.com" "$t" "$(echo $out)"
+            done
+          done
+      - name: Registration
+        run: whois jfeffect.com | grep -iE "registrar:|registrar url|expiry|expiration|status|name server|dnssec" | sort -u | head -30
