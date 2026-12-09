@@ -4,7 +4,7 @@
 // default way the week reads (the horizontal calendar), with `WeekNav` above it
 // holding the arrows, the week's done count and the calendar / list toggle.
 import { addDays, format, isSameDay, isSameMonth, startOfWeek } from "date-fns";
-import { CalendarRange, ChevronLeft, ChevronRight, List } from "lucide-react";
+import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, List } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { feedback } from "@/lib/feedback";
@@ -40,9 +40,12 @@ export function WeekNav({
   progress,
   layout,
   onLayout,
+  onOpenMonth,
 }: {
   selectedDate: Date;
   onSelectDate: (d: Date) => void;
+  /** The dates open the month (the training calendar) when given: one calendar way in, never a second icon. */
+  onOpenMonth?: () => void;
   /** this week's program workouts and how many are done (optional ones never count) */
   progress?: { done: number; planned: number } | null;
   layout?: WeekLayout;
@@ -56,14 +59,35 @@ export function WeekNav({
       <button type="button" onClick={() => step(-1)} aria-label="Previous week" className={NAV_ARROW}>
         <ChevronLeft className="h-4 w-4" />
       </button>
-      <div className="min-w-0 px-0.5 text-center leading-tight" aria-live="polite">
-        <div className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-foreground">{weekRangeLabel(weekStart)}</div>
-        {progress && progress.planned > 0 && (
-          <div className="whitespace-nowrap text-[11px] tabular-nums text-muted-foreground" data-week-progress>
-            {progress.done} of {progress.planned} done
-          </div>
-        )}
-      </div>
+      {(() => {
+        const label = (
+          <>
+            <div className="flex items-center justify-center gap-0.5 whitespace-nowrap text-[13px] font-semibold tabular-nums text-foreground">
+              {weekRangeLabel(weekStart)}
+              {onOpenMonth && <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />}
+            </div>
+            {progress && progress.planned > 0 && (
+              <div className="whitespace-nowrap text-[11px] tabular-nums text-muted-foreground" data-week-progress>
+                {progress.done} of {progress.planned} done
+              </div>
+            )}
+          </>
+        );
+        return onOpenMonth ? (
+          <button
+            type="button"
+            onClick={onOpenMonth}
+            aria-label={`${weekRangeLabel(weekStart)}. Open the training calendar`}
+            className="min-h-10 min-w-0 rounded-lg px-1.5 text-center leading-tight transition-colors hover:bg-secondary active:scale-[0.98]"
+            aria-live="polite"
+            data-open-month
+          >
+            {label}
+          </button>
+        ) : (
+          <div className="min-w-0 px-0.5 text-center leading-tight" aria-live="polite">{label}</div>
+        );
+      })()}
       <button type="button" onClick={() => step(1)} aria-label="Next week" className={NAV_ARROW}>
         <ChevronRight className="h-4 w-4" />
       </button>

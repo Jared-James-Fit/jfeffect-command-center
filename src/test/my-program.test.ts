@@ -344,7 +344,7 @@ describe("the screens: one Programs page, every program says where it's from, an
     expect(workouts).toContain(
       'const noProgram = mode === "self" && isSelfServe && noScheduledDays && visibleBlocks !== undefined',
     );
-    expect(workouts).toContain('{mode === "self" && !compactMember && !noProgram && (');
+    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !compactMember && !noProgram');
     // a coaching client's past blocks are the Training plan's Training history (apart from
     // today's program); a member's past programs are Program history (in the ⋯), never listed twice
     const page = readFileSync("src/routes/_authenticated/portal/workouts.index.tsx", "utf8");
@@ -470,10 +470,11 @@ describe("the membership screens stay calm and never dead-end", () => {
 
 describe("Workouts reads today first, and every page under it has a way back", () => {
   const workouts = readFileSync("src/components/workouts/WorkoutsExperience.tsx", "utf8");
-  it("no Week · Month · Block switch: the page is the week, the month a full-screen page behind the calendar icon", () => {
+  it("no Week · Month · Block switch: the page is the week, the month a full-screen page behind the week's dates", () => {
     expect(workouts).not.toContain("ScheduleViewSwitch");
     expect(workouts).not.toContain('aria-label="Schedule view"');
-    expect(workouts).toContain('onClick={() => openLayer("month")}');
+    // one way in: the week's dates (a chevron says they open), never a second calendar icon
+    expect(workouts).toContain('onOpenMonth={showCalendar ? () => openLayer("month") : undefined}');
     expect(workouts).toContain('<FullScreenPage open={layer === "month"}');
   });
 

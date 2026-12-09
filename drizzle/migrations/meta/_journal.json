@@ -344,6 +344,13 @@
       "when": 1796669214561,
       "tag": "0048_hooks_follow_site_domain",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796848775780,
+      "tag": "0049_managed_release_marker_0042_0048",
+      "breakpoints": true
     }
   ]
 }
