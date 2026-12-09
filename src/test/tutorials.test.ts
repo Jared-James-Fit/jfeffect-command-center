@@ -11,7 +11,7 @@ describe("tutorials", () => {
       expect(t.steps(tier).length, t.id).toBeLessThanOrEqual(4);
       for (const s of t.steps(tier)) expect(s.body.length, t.id).toBeLessThan(200);
     }
-    expect(tutorialsFor("coaching").map((t) => t.id)).not.toContain("programs");
+    expect(tutorialsFor("coaching").map((t) => t.id)).toContain("programs");
     expect(tutorialsFor("self_serve").map((t) => t.id)).toContain("programs");
     // a member's Messages tutorial never mentions a coach chat they don't have
     const member = TUTORIALS.find((t) => t.id === "messages")!.steps("self_serve");
