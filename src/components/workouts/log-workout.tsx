@@ -33,8 +33,7 @@ export function LogWorkoutButton({
   clientId: string;
   date?: Date;
   className?: string;
-  /** "row": a section of the day, laid out like the rest day's row (a + in a circle, what
-   *  it is, why), so it reads as part of the day instead of a floating button. */
+  /** "row": one quiet line of the day, under its workout (like the cardio line), never a section of its own. */
   variant?: "outline" | "ghost" | "default" | "row";
 }) {
   const navigate = useNavigate();
@@ -61,20 +60,16 @@ export function LogWorkoutButton({
         disabled={pending}
         aria-busy={pending || undefined}
         className={cn(
-          "flex min-h-[60px] w-full items-center gap-3 rounded-2xl border border-dashed border-border px-4 py-3 text-left transition active:bg-muted/40 disabled:opacity-70",
+          "-mt-1 flex min-h-11 w-full items-center gap-2.5 rounded-lg text-left text-[14px] text-muted-foreground transition hover:text-foreground active:opacity-70 disabled:opacity-70",
           className,
         )}
         data-log-workout
-        data-section
       >
-        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-foreground" aria-hidden>
-          {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+        {pending ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden /> : <Plus className="h-4 w-4 shrink-0" aria-hidden />}
+        <span className="min-w-0 flex-1 truncate">
+          <span className="font-medium text-foreground">Log a workout</span> · off your program
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-semibold leading-snug">Log a workout</span>
-          <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">Trained off your program? Add it here</span>
-        </span>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
       </button>
     );
   }

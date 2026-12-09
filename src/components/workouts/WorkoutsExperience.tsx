@@ -17,12 +17,12 @@ import {
 import {
   Calendar as CalendarIcon, CalendarCheck, ChevronLeft, ChevronRight, ClipboardList, Clock,
   History, Loader2, Move, MoreVertical, Play, Pencil, Activity, Download,
-  RotateCcw, MessageSquare, Trophy, ChevronDown, CircleDot, Check, Archive, BarChart3, ListChecks,
-  CalendarDays, LayoutGrid,
+  RotateCcw, MessageSquare, Trophy, ChevronDown, CircleDot, Check, Archive, ListChecks,
+  CalendarRange, LayoutGrid, List,
 } from "lucide-react";
 import { FullScreenPage, useFullScreenLayer } from "@/components/full-screen-page";
 import { DeferRender } from "@/components/defer-render";
-import { RecoveryLogActions } from "@/components/workouts/recovery-log-actions";
+import { RecoveryLogActions, RecoveryLogMenu } from "@/components/workouts/recovery-log-actions";
 import { TrainingPlanPage } from "@/components/workouts/training-plan-page";
 import type { PlanEntry } from "@/lib/workouts/training-plan";
 import { supabase } from "@/integrations/supabase/client";
@@ -390,7 +390,10 @@ export function WorkoutsExperience({
   // Logging stays usable while the deferred analytics module loads.
   const recoveryFallback = (
     <div className="space-y-2 rounded-2xl border border-border bg-card p-4" data-section>
-      <RecoveryLogActions {...logActions} />
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[15px] font-semibold">Body analytics</span>
+        <RecoveryLogMenu {...logActions} />
+      </div>
       <div className="h-[320px] rounded-xl bg-muted/30 jf-skeleton" aria-hidden />
     </div>
   );
@@ -470,33 +473,10 @@ export function WorkoutsExperience({
         // the name isn't cut). Today lives by the week / month arrows, only once
         // you've moved off today; analytics is the month card's and this ⋮.
         actionsInline={mode === "self"}
+        // help lives in the More menu (☰ · Help for this page): the header is the title and one ⋯
+        help={mode !== "self"}
         actions={
           <div className="flex items-center gap-1">
-            {/* The month (history and adherence) is a full-screen page; the page itself is the week. */}
-            {showCalendar && (
-              <button
-                type="button"
-                onClick={() => openLayer("month")}
-                aria-label="Training calendar"
-                title="Training calendar"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-foreground transition hover:bg-muted active:scale-[0.96]"
-                data-open-month
-              >
-                <CalendarDays className="h-5 w-5" aria-hidden />
-              </button>
-            )}
-            {/* On the compact page, Training analytics has one entry in More actions. */}
-            {mode === "self" && !compactMember && !noProgram && (
-              <Link
-                to="/portal/workouts/analytics"
-                aria-label="Training analytics"
-                title="Training analytics"
-                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg text-foreground transition hover:bg-muted active:scale-[0.96] min-[370px]:inline-flex"
-                data-header-analytics
-              >
-                <BarChart3 className="h-5 w-5" aria-hidden />
-              </Link>
-            )}
             {/* A bottom sheet on a phone (within a thumb's reach), a dropdown elsewhere. */}
             <CardMenu
               name="Workouts"
@@ -509,6 +489,13 @@ export function WorkoutsExperience({
               {showAnalyticsEntry && (
                 <CardMenuItem onSelect={() => navigate({ to: "/portal/workouts/analytics" as any })}>
                   <Activity className="mr-2 h-4 w-4" /> Training analytics
+                </CardMenuItem>
+              )}
+              {/* The week as a calendar strip (default) or a list: a setting, so it lives here, not on the page. */}
+              {!noProgram && (
+                <CardMenuItem onSelect={() => changeWeekLayout(weekLayout === "list" ? "calendar" : "list")} data-week-layout-switch>
+                  {weekLayout === "list" ? <CalendarRange className="mr-2 h-4 w-4" /> : <List className="mr-2 h-4 w-4" />}
+                  {weekLayout === "list" ? "Show week as calendar" : "Show week as list"}
                 </CardMenuItem>
               )}
               {/* Programs (explore, build, import, crew, my programs): a secondary place, also at the Training plan's end. */}
@@ -614,8 +601,7 @@ export function WorkoutsExperience({
                     selectedDate={selectedDate}
                     onSelectDate={setSelectedDate}
                     progress={split.week}
-                    layout={weekLayout}
-                    onLayout={changeWeekLayout}
+                    onOpenMonth={showCalendar ? () => openLayer("month") : undefined}
                   />
                   <div key={weekLayout} className={cn(layoutSwitched && "jf-arrive", weekLayout === "list" && "mt-1.5")}>
                     {weekLayout === "list" ? (

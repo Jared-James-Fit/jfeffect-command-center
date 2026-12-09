@@ -1,4 +1,5 @@
 import { Activity, Plus } from "lucide-react";
+import { CardMenu, CardMenuItem } from "@/components/workout-day/card-menu";
 
 /** One quiet row for logging, also available when no analytics card is shown. */
 export function RecoveryLogActions({
@@ -27,5 +28,38 @@ export function RecoveryLogActions({
         </button>
       )}
     </div>
+  );
+}
+
+/** The same two logs as one + in a section's header (Body analytics), so they never take a row of their own. */
+export function RecoveryLogMenu({
+  onLogActivity,
+  onReportSymptom,
+}: {
+  onLogActivity?: () => void;
+  onReportSymptom?: () => void;
+}) {
+  if (!onLogActivity && !onReportSymptom) return null;
+  return (
+    <CardMenu
+      name="Log"
+      ariaLabel="Log activity or report a symptom"
+      description="Log activity outside your plan, or report a symptom"
+      align="end"
+      icon={Plus}
+      iconClassName="h-5 w-5"
+      buttonClassName="h-11 w-11 p-0 text-muted-foreground hover:text-foreground"
+    >
+      {onLogActivity && (
+        <CardMenuItem onSelect={onLogActivity} data-log-activity>
+          <Activity className="mr-2 h-4 w-4" /> Log activity
+        </CardMenuItem>
+      )}
+      {onReportSymptom && (
+        <CardMenuItem onSelect={onReportSymptom} data-report-symptom>
+          <Plus className="mr-2 h-4 w-4" /> Report a symptom
+        </CardMenuItem>
+      )}
+    </CardMenu>
   );
 }

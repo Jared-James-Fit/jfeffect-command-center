@@ -39,7 +39,7 @@ import { resultsToLoadSets } from "@/lib/analytics/training-load.queries";
 import { buildMuscleRead } from "@/lib/analytics/muscle-read";
 import { InfoTip } from "@/components/analytics/info-tip";
 import { MuscleActivityContributions } from "@/components/analytics/muscle-activity-contributions";
-import { RecoveryLogActions } from "@/components/workouts/recovery-log-actions";
+import { RecoveryLogMenu } from "@/components/workouts/recovery-log-actions";
 import { BodyView, MuscleMap, useDark, useSupportCredit } from "@/components/analytics/muscle-map";
 import { MARK_COLORS, type BodyMark } from "@/lib/body3d/paint";
 import { classLabel } from "@/lib/pain/symptoms";
@@ -316,7 +316,8 @@ export function RecoveryPerformanceSection({
   return (
     <section className="space-y-2 rounded-2xl border border-border bg-card px-4 pb-2 pt-1" data-section aria-labelledby="recovery-performance-title" data-recovery-performance={loading ? "loading" : ""}>
       <div className="-mb-1 flex items-center justify-between gap-2">
-        <h2 id="recovery-performance-title" className="min-w-0 text-[15px] font-semibold">Body analytics</h2>
+        <h2 id="recovery-performance-title" className="min-w-0 flex-1 text-[15px] font-semibold">Body analytics</h2>
+        <RecoveryLogMenu onLogActivity={onLogActivity} onReportSymptom={onReportSymptom} />
         {analyticsClientId ? (
           <Link to="/admin/client-programs/$clientId/analytics" params={{ clientId: analyticsClientId }} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-view-analytics>
             Full analytics <ChevronRight className="h-3.5 w-3.5" aria-hidden />
@@ -327,7 +328,6 @@ export function RecoveryPerformanceSection({
           </Link>
         )}
       </div>
-      <RecoveryLogActions onLogActivity={onLogActivity} onReportSymptom={onReportSymptom} />
       {loading ? <div className="h-[320px] rounded-xl bg-muted/30 jf-skeleton" aria-hidden /> : <MuscleMap
         compact read={read} coached={false} credit={credit}
         regionalResults={results ?? []} regionalClientId={clientId} start={start} end={today}
