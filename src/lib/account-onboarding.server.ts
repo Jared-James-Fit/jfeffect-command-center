@@ -71,6 +71,14 @@ export function contactValues(data: Contact) {
   };
 }
 
+// The business owner's own coach record is every client's default coach.
+async function defaultCoachId(): Promise<string | null> {
+  const { data: owner } = await supabaseAdmin.from("business_owners").select("user_id").order("created_at", { ascending: true, nullsFirst: false }).limit(1).maybeSingle();
+  if (!owner?.user_id) return null;
+  const { data } = await supabaseAdmin.from("coaches").select("id").eq("user_id", owner.user_id).eq("archived", false).eq("status", "Active").limit(1).maybeSingle();
+  return (data?.id as string | undefined) ?? null;
+}
+
 async function activeCoachId(id: string) {
   const { data } = await supabaseAdmin.from("coaches").select("id").eq("id", id).eq("archived", false).eq("status", "Active").maybeSingle();
   if (!data?.id) throw new Error("That coach is not available.");
@@ -81,7 +89,7 @@ export async function listAssignableCoaches(context: DbContext) {
   const scope = await clientSetupScope(context);
   const { data, error } = await supabaseAdmin.from("coaches").select("id, full_name").eq("archived", false).eq("status", "Active").order("full_name");
   if (error) throw new Error("Could not load coaches.");
-  const defaultId = (await supabaseAdmin.rpc("default_coach_id")).data as string | null;
+  const defaultId = await defaultCoachId();
   return { coaches: (data ?? []).map(c => ({ id: c.id as string, full_name: (c.full_name as string) ?? "Coach" })), selfId: scope.admin ? null : scope.coachId, defaultId };
 }
 
@@ -97,7 +105,7 @@ export async function prepare(
   let coachId: string | null;
   if (scope.admin) {
     if (requested) coachId = await activeCoachId(requested);
-    else coachId = (await supabaseAdmin.rpc("default_coach_id")).data as string | null;
+    else coachId = await defaultCoachId();
   } else {
     coachId = requested && requested !== scope.coachId ? await activeCoachId(requested) : scope.coachId;
   }

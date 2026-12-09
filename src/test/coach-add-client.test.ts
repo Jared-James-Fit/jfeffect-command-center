@@ -66,10 +66,11 @@ describe("coach adds and invites their own clients",()=>{
   });
   it("defaults an admin's new client to the default coach",async()=>{
     const {ctx}=fixture("admin");
-    adminRpc.mockImplementation(async(fn:string)=>fn==="default_coach_id"?{data:"own-roster",error:null}:{data:{kind:"client",id:"n",existing:false},error:null});
+    const db=new FakeDb({business_owners:[{user_id:actor,created_at:"2026-01-01"}],coaches:[{id:"own-roster",user_id:actor,status:"Active",archived:false}]});
+    adminFrom.mockImplementation(t=>db.from(t));
+    adminRpc.mockResolvedValue({data:{kind:"client",id:"n",existing:false},error:null});
     await prepare(ctx,{kind:"client",id:"n",name:"A"});
-    const call=adminRpc.mock.calls.find(c=>c[0]==="prepare_account");
-    expect(call![1]._fields.coachId).toBe("own-roster");
+    expect(adminRpc.mock.calls[0][1]._fields.coachId).toBe("own-roster");
   });
   it("preserves the admin path",async()=>{
     const {ctx}=fixture("admin");
