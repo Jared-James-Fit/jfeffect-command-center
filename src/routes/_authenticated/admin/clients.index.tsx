@@ -56,6 +56,8 @@ const searchSchema = z.object({
   match:         fallback(z.enum(["any","all"]).optional(),                                 undefined as any),
   coachingType:  fallback(z.string(),                                                       "all").default("all"),
   coachId:       fallback(z.string().uuid().optional(),                                     undefined as any),
+  // An admin who is also a coach opens on their own clients; scope=all lists every coach's.
+  scope:         fallback(z.enum(["all"]).optional(),                                       undefined as any),
   sort:          fallback(z.enum(["attention","recent","name","ending","activity"]),       "name").default("name"),
   page:          fallback(z.number().int().min(1),                                          1).default(1),
   size:          fallback(z.union([z.literal(15), z.literal(25), z.literal(50)]),           15).default(15),
@@ -143,6 +145,17 @@ function ClientsDirectoryPage() {
     try { setNutritionOpen(window.localStorage.getItem("jf:nutrition-directory-open") !== "false"); } catch { /* optional */ }
   }, []);
 
+  const { data: coachRows, isSuccess: coachesLoaded } = useQuery({
+    queryKey: ["admin-coaches-mini", "with-login"],
+    enabled: isAdmin,
+    queryFn: async () => (await supabase.from("coaches").select("id, full_name, user_id").eq("archived", false).eq("status", "Active").order("full_name", { ascending: true })).data ?? [],
+  });
+  const coaches = coachRows ?? [];
+  // The admin's own coach record: their clients are "My clients"; everyone else's is one tap away.
+  const ownCoachId = isAdmin && !viewOnly && !coachPov ? coaches.find((c) => c.user_id === user?.id)?.id ?? null : null;
+  const effCoachId: string | null = search.coachId ?? (ownCoachId && search.scope !== "all" ? ownCoachId : null);
+  const scopeReady = !isAdmin || viewOnly || !!coachPov || coachesLoaded;
+
   const lifecycle = search.lifecycle ?? "active";
   const flags = useMemo(
     () => filtersFromSearch({ status: search.status, flags: search.flags }),
@@ -155,7 +168,7 @@ function ClientsDirectoryPage() {
     flags,
     match,
     coachingType: search.coachingType,
-    coachId: search.coachId ?? null,
+    coachId: effCoachId,
     sort: search.sort,
     lifecycle,
     service,
@@ -163,18 +176,18 @@ function ClientsDirectoryPage() {
     separateNutrition: !starredMode,
   };
   const paged = useQuery({
-    queryKey: ["clients-directory", user?.id, coachPov?.id, clientSearch],
-    enabled: !starredMode,
+    queryKey: ["clients-directory", user?.id, coachPov?.id, clientSearch, effCoachId],
+    enabled: !starredMode && scopeReady,
     queryFn: () => listFn({ data: { ...listInput, page: search.page, size: search.size } }),
     // Never show another coach’s previous results while entering a scoped roster.
-    placeholderData: (prev, previous) => !search.coachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
+    placeholderData: (prev, previous) => !effCoachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
     staleTime: 10_000,
   });
   // Starred: the whole list for these filters (one call for a coaching business), then only or first, paged here.
   const { page: _page, size: _size, ...wholeKey } = clientSearch;
   const whole = useQuery({
-    queryKey: ["clients-directory", "whole", user?.id, coachPov?.id, wholeKey],
-    enabled: !!starredMode,
+    queryKey: ["clients-directory", "whole", user?.id, coachPov?.id, wholeKey, effCoachId],
+    enabled: !!starredMode && scopeReady,
     queryFn: async () => {
       let handlingRows: DirectoryRow[] = [];
       const whole = await readWholeDirectory(async (page, size) => {
@@ -184,7 +197,7 @@ function ClientsDirectoryPage() {
       });
       return { ...whole, handlingRows };
     },
-    placeholderData: (prev, previous) => !search.coachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
+    placeholderData: (prev, previous) => !effCoachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
     staleTime: 10_000,
   });
   const data = useMemo(() => {
@@ -268,12 +281,6 @@ function ClientsDirectoryPage() {
     return () => window.clearTimeout(t);
   }, [kind, role]);
 
-  const { data: coaches = [] } = useQuery({
-    queryKey: ["admin-coaches-mini"],
-    enabled: isAdmin,
-    queryFn: async () => (await supabase.from("coaches").select("id, full_name").eq("archived", false).order("full_name", { ascending: true })).data ?? [],
-  });
-
   const counts = data?.counts;
   const total = data?.total ?? 0;
   const rows = data?.rows ?? [];
@@ -283,7 +290,7 @@ function ClientsDirectoryPage() {
   const visibleTotal = data?.matchingTotal ?? total + nutritionRows.length + handlingCount;
   // A row names the client's coach only when there's more than one coach to tell apart.
   const showCoach = isAdmin && (coaches as unknown[]).length > 1;
-  const rosterCoach = isAdmin && !viewOnly && search.coachId ? coaches.find(c => c.id === search.coachId) : undefined;
+  const rosterCoach = isAdmin && !viewOnly && search.coachId && search.coachId !== ownCoachId ? coaches.find(c => c.id === search.coachId) : undefined;
 
   // Only surface a count next to the controls when the result set is
   // narrowed — the page heading already shows the active-client total.
@@ -291,7 +298,7 @@ function ClientsDirectoryPage() {
     search.search ||
     flags.length > 0 ||
     search.coachingType !== "all" ||
-    search.coachId ||
+    (search.coachId && search.coachId !== ownCoachId) ||
     service !== "all"
   );
   const hasActiveFilters = hasOtherFilters || starredMode === "only";
@@ -361,6 +368,20 @@ function ClientsDirectoryPage() {
         <StaffPage embedded hideDirectoryAdd />
       ) : (
       <div className="space-y-3 p-3 sm:p-4 md:p-6">
+        {isAdmin && !viewOnly && !coachPov && coaches.length > 1 && (
+          <div data-coach-scope className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Whose clients">
+            {[
+              ...(ownCoachId ? [{ key: "mine", label: "My clients", on: effCoachId === ownCoachId, go: { coachId: undefined, scope: undefined } }] : []),
+              { key: "all", label: "All coaches", on: !effCoachId, go: { coachId: undefined, scope: "all" as const } },
+              ...coaches.filter((c) => c.id !== ownCoachId).map((c) => ({ key: c.id, label: c.full_name || "Coach", on: effCoachId === c.id, go: { coachId: c.id, scope: undefined } })),
+            ].map((o) => (
+              <Button key={o.key} type="button" size="sm" variant={o.on ? "secondary" : "outline"} aria-pressed={o.on}
+                className="h-9 shrink-0 rounded-full" onClick={() => void navigate({ search: (prev: any) => ({ ...prev, ...o.go, page: 1 }) })}>
+                {o.label}
+              </Button>
+            ))}
+          </div>
+        )}
         {rosterCoach && (
           <div data-coach-roster-view className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2.5">
             <div className="min-w-0">
@@ -381,7 +402,7 @@ function ClientsDirectoryPage() {
           service={service}
           onServicePreference={rememberService}
           onClear={clearFilters}
-          coachId={(search.coachId as string | undefined) ?? null}
+          coachId={effCoachId}
           coaches={coaches as { id: string; full_name: string | null }[]}
           sort={search.sort}
           isAdmin={isAdmin}
