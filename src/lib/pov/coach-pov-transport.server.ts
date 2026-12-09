@@ -56,6 +56,21 @@ export async function scopedCoachRead(
   // Errors may be emitted before the database pre-request hook; preserve only
   // a sanitized diagnostic, never a potentially unscoped response body.
   if (response.headers.get(COACH_POV_PROOF) !== grantId) {
+    // A deployment without the old service-organization table can return 404
+    // before PostgREST runs the scope hook. The directory already treats this
+    // optional legacy relation as absent (canonical settings live in activity
+    // events). Preserve only a synthetic missing-table error, never its body.
+    // All successful reads, wrong proofs and other errors still fail closed.
+    if (response.status === 404 && !response.headers.has(COACH_POV_PROOF) &&
+        request.method === "GET" &&
+        request.path.split("?")[0] === "/rest/v1/client_service_organization") {
+      return {
+        status: 404,
+        headers: {"content-type":"application/json","cache-control":"private, no-store"},
+        body: JSON.stringify({code:"PGRST205",message:"Optional legacy service organization table unavailable"}),
+        failure:"upstream", upstreamStatus:404,
+      };
+    }
     return reject(response.ok ? "scope_proof" : "upstream",response.status);
   }
   const out: Record<string,string> = {"cache-control":"private, no-store"};
