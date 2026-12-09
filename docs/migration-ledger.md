@@ -186,7 +186,8 @@ Founder-only steps: superseded by §16.
 
 - Lovable has **24** of the 47 listed names. The other 23 are not set on Lovable at all, so there is nothing to copy. Every link and invite signer (`SETUP_/BOOKING_/HANDLING_INVITE_SECRET`, `INTEL_LINK_SECRET`) falls back to `SUPABASE_SERVICE_ROLE_KEY` when unset, which is how live links are signed today, so that key is the one that must be identical. `GOOGLE_OAUTH_STATE_SECRET` and `WEARABLES_OAUTH_STATE_SECRET` are unset on Lovable too, so those connect flows don't work there today either; parity, not a regression.
 - Cloudflare answered random writes with HTTP 500 / code 10013 (each write deploys a Worker version; rapid writes collide). After two runs every staging secret had landed at least once; `jfeffect` still lacked `TWILIO_API_KEY`, `VAPID_SUBJECT`, `SIGNNOW_WEBHOOK_SECRET`. Fix: paced writes with retry (PR #1643), then a third run.
-- **Run 48410610684 (after publishing #1643, deployment `f886ee38…`): `jfeffect-staging` 24 copied, 0 failed; `jfeffect` 24 copied, 0 failed.** Step 7 done. Next: step 8 needs the founder to set GitHub variables (`CF_STAGING_ENABLED=true`, `CF_STAGING_URL`) and the `CF_ACCESS_*` secrets; the Actions variables/secrets API is blocked from this sandbox.
+- **Run 48410610684 (after publishing #1643, deployment `f886ee38…`): `jfeffect-staging` 24 copied, 0 failed; `jfeffect` 24 copied, 0 failed.** Step 7 done. Step 8: founder set `CF_STAGING_ENABLED=true`; `CF_STAGING_URL` stays the workers.dev URL until jfeffect.com DNS is on Cloudflare; `CF_ACCESS_*` secrets pending (the Actions variables/secrets API is blocked from this sandbox).
+- Runbook DNS table completed 2026-12-09 from the authoritative nameserver (`ns-cloud-a1.googledomains.com`, temporary capture run 48412581280): added `_lovable.www` TXT, `_lovable-email` TXT, `rsend` CNAME `rsend.forge.rmta.net` (DNS only).
 
 ### Unrelated work that landed on `main` during step 5
 

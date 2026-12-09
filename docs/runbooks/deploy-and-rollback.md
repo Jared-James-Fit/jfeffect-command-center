@@ -21,7 +21,7 @@ Builds run on GitHub (16 GB runner). Cloudflare's own builders (8 GB) can't buil
 1. **Cloudflare account** → Workers & Pages → subscribe to **Workers Paid** (US$5/month). Send Claude the **Account ID** (right sidebar; not a secret): it goes into `CLOUDFLARE_ACCOUNT_ID` in `src/lib/secret-transfer.ts`, the only account the copy tool may write to.
 2. **Create both Workers in the dashboard** (Workers & Pages → Create → Start with Hello World), named exactly `jfeffect-staging` and `jfeffect`. On `jfeffect`: Settings → Domains & Routes → turn **off** workers.dev and Preview URLs. On `jfeffect-staging`: workers.dev → **Enable Cloudflare Access** (your email only). Secrets set on a Worker stay when later deploys replace its code.
 3. **Copy the secrets server to server** (after the release that ships the hook is published): Actions → "Copy secrets to Cloudflare (one-off)" → Run workflow → `copy`. Lovable's server reads its own secrets and writes them to both Workers with the repository's `CLOUDFLARE_API_TOKEN`; the hook answers only that workflow, hand-started on main (GitHub OIDC). The log shows names and counts only. After staging is deployed: run it again with `verify` (keyed fingerprints compared inside the job; prints VERIFIED or the names that differ). Fallback only: `npx wrangler@4 secret bulk .env.cloudflare --name <worker>` from `deploy/cloudflare/secrets.env.example`.
-4. **GitHub** → repo Settings → Secrets and variables → Actions: secret `CLOUDFLARE_API_TOKEN` (a separate deploy token: Edit Cloudflare Workers template), variable `CLOUDFLARE_ACCOUNT_ID`, variable `CF_STAGING_URL`, secrets `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` (an Access service token, for the health check).
+4. **GitHub** → repo Settings → Secrets and variables → Actions: secret `CLOUDFLARE_API_TOKEN` (a separate deploy token: Edit Cloudflare Workers template), variable `CLOUDFLARE_ACCOUNT_ID`, variable `CF_STAGING_URL` (the `jfeffect-staging` workers.dev URL until jfeffect.com DNS is on Cloudflare, then `https://staging.jfeffect.com`), secrets `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` (an Access service token, for the health check).
 5. Once staging is behind Access: variable `CF_STAGING_ENABLED=true` (also turns on PR previews), then Actions → Deploy to Cloudflare → Run workflow → `staging` (the workflow file must be on `main`). Then run the secret-transfer workflow with `verify`.
 6. Variable `CF_PRODUCTION_ENABLED=true`, run the workflow with `production`. Safe before cutover: `jfeffect` has no workers.dev and no domain; only `CF_ATTACH_DOMAINS=true` connects jfeffect.com.
 7. Test on staging with test logins only (reserved test domains, e.g. `@example.com`). **Staging talks to the live database in Phase 1**: no real client accounts, no live Stripe checkouts. Every non-jfeffect.com host sends `X-Robots-Tag: noindex, nofollow`.
@@ -41,8 +41,11 @@ Today: registrar **Squarespace Domains**, DNS on Google Cloud DNS (`ns-cloud-a1.
    | `jfeffect.com` | TXT | `v=spf1 include:spf.improvmx.com ~all` | — |
    | `_dmarc` | TXT | `v=DMARC1; p=none; pct=100; rua=mailto:dmarcreports@lovable.dev` | — |
    | `_lovable` | TXT | `lovable_verify=b7985c6a36c399bcb4893076e6f9d8d6e75a9c1d737b18e880d3034f44b54085` | — |
+   | `_lovable.www` | TXT | `lovable_verify=10e25cde3c75003ddce5ef250bf065d66188f31ffce7f4e07063fdc1a99d160f` | — |
+   | `_lovable-email` | TXT | `lovable_email_verify=f7689e3a2be2f7be00b01b394788f9f5cdd5e4f558cdca737244bed6f3cda34c` | — |
    | `resend._domainkey` | TXT | `p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC3wE03rF399WkNnjS03XulUaS139+Qe9WlGwU5Qsu627vsos376fCyE70jRr/Xp6AfT8ioGDqezGsH0izSu0c/u/T6yV7YzoWtOQLW1WYRMYMYm2irFhA2Z4JF9zQjgXLFlAtTuMS+Rks71mF/E3w1w0dHNthG1Lo2m1p1ONSS5QIDAQAB` | — |
    | `send` | CNAME | `send.forge.rmta.net` | **DNS only** |
+   | `rsend` | CNAME | `rsend.forge.rmta.net` | **DNS only** |
    | `notify` | NS | `ns3.lovable.cloud` | — |
    | `notify` | NS | `ns4.lovable.cloud` | — |
 
