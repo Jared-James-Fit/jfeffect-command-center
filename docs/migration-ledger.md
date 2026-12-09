@@ -62,7 +62,7 @@ No secrets or personal data in this file. Update it after every milestone.
 
 - Live (queried 2026-12-09): **40 pg_cron jobs (39 active) + 16 functions** (14 hook callers plus `email_queue_dispatch` / `email_queue_wake`, which call `/lovable/email/queue/process`) call **`https://project--5f1f340c-…lovable.app/…`** with `x-hook-secret` from Vault; 1 job already calls `jfeffect.com` and succeeds; 29 jobs are SQL-only. Every hook response in the last 24 h was 200.
 - After a hosting cutover these still run on **Lovable's deployment** of the app, not ours. Same database, so no data split, but: (a) jobs break the moment Lovable stops serving that host; (b) jobs run whatever build Lovable last published.
-- **Done (code):** `drizzle/migrations/0048_hooks_follow_site_domain.sql` (renumbered from 0043; runs last so it also repoints the job 0047 creates) repoints all of them to `jfeffect.com`, backing up old definitions in `hook_host_repoint_backup`. Tested on local Postgres 16 with real definitions: repointed, idempotent, owner/grants/SECURITY DEFINER/search_path/schedules kept. Safe to apply now (jfeffect.com serves the same app today), so hooks follow the domain at cutover. **Not yet applied**: goes through the recorded Lovable migration runner (docs/PRODUCTION_RELEASE.md).
+- **Done (code):** `drizzle/migrations/0048_hooks_follow_site_domain.sql` (renumbered from 0043; runs last so it also repoints the job 0047 creates) repoints all of them to `jfeffect.com`, backing up old definitions in `hook_host_repoint_backup`. Tested on local Postgres 16 with real definitions: repointed, idempotent, owner/grants/SECURITY DEFINER/search_path/schedules kept. Safe to apply now (jfeffect.com serves the same app today), so hooks follow the domain at cutover. **Applied 2026-12-09 20:39 UTC** (step 5, below): no job or function calls Lovable's host any more; 41 jobs + 16 functions backed up.
 
 ## 7. DNS, TLS, domain (read-only; via the repo's `site-health` workflow log, run 48239932583)
 
@@ -129,6 +129,7 @@ Vercel Pro ($20/user + usage) and Railway were considered: both would need the N
 | Date | Gate | Decision |
 |---|---|---|
 | 2026-12-09 | Gate 1 | Approved by founder ("do this all for me", "always allow for everything"): Cloudflare Workers Paid (US$5/mo), read-only DB size checks, Phase 1 preparation |
+| 2026-12-09 | Step 5 | Approved by founder ("Approved for step 5", "you do it"): migrations 0042–0048 applied through Lovable's managed runner with the required `0049` `SELECT 1;` marker (6.7 Lovable credits) |
 | — | Gate 2 (production cutover) | pending: needs founder's Cloudflare and Squarespace logins |
 
 ## 14. Deferred optional improvements (not part of migration)
@@ -166,6 +167,29 @@ Founder-only steps: superseded by §16.
 - **Published state, 2026-12-09:** live `jf-release-revision` = `2df8b9a` = tip of `main` (#1636, #1637 published after f2c62aa). Nothing on `main` is unpublished. The unmigrated features are already live code and fail safe (Cleo Control Center falls back to recommended settings; Activity says unavailable; Calls & Meetings is off by `CALLS_MEETINGS_RELEASED = false`) except two staff-only actions that error today: an admin starting a direct message with a registered account that has no client record (the 3-argument `chat_staff_direct_start(uuid,text,uuid)`, 0045; the 2-argument version for messaging a client exists and works) and a coach adding a client in coach view (`coach_pov_prepare_client`, 0042). No client screen depends on the missing objects.
 - Cloudflare: account `e10958b17e19c8651d2257cab987c666`; both Workers created in the dashboard (2026-12-09); `jfeffect` workers.dev and Preview URLs off; GitHub has `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; staging Access and `CF_ACCESS_*` pending.
 
+### Step 5 result (2026-12-09, verified read-only)
+
+- Lovable applied 0042–0048 in one transaction through its managed runner. The runner can only run a pending queue by adding a `SELECT 1;` marker migration, so it committed `0049_managed_release_marker_0042_0048` + snapshot + journal entry + regenerated `types.ts` (commit `b69d508`), same as `0041` did for `0040`. Ledger: **51 rows**, 44–50 = the seven journal hashes in order, 51 = marker `1796848775780`.
+- `verify-step5.sql` (ledger count adjusted to 51): **all 23 checks ok**: every feature's objects exist; 0 jobs and 0 functions contain `lovable.app`; backup 41 cron + 16 function rows, unreadable by `authenticated`; velocity functions unchanged.
+- Per-object comparison with `hook-repoint-before-2026-12-09.json`: **56/56 match** (schedule, active, owner, database; function owner, SECURITY DEFINER, config, ACL; and the exact expected new body). Extras at `jfeffect.com`: the new `meeting-suggestions-tick` (0047), plus `community-daily-visuals` and three functions that already used it.
+- First minutes after the switch: 21 hook jobs ran against `jfeffect.com`, 57 cron runs all `succeeded`, HTTP responses all 200.
+- The future-migration rule: Lovable's runner always adds a marker entry, so expect ledger = journal entries + markers.
+
+### Step 6 result (2026-12-09 ~20:56 UTC)
+
+- Published `main` @ `9be0dc1` from Lovable (deployment `45516584…`), after its "Build production web app" check passed. Shipped #1638 (copy hook, headers), #1639, #1640, #1642 and the coach add-client hand-off.
+- Live check: `x-deployment-id` is the new deployment; `POST /api/public/hooks/secret-transfer` returns 401 without a workflow token (a `GET` gets the page shell, the hook never runs); `jfeffect-command-center.lovable.app` 301-redirects.
+- `jf-release-revision` reads `unknown` on Lovable's builds (Lovable doesn't stamp it); use `x-deployment-id` or a route fingerprint to confirm a Lovable publish.
+
+### Step 7 result (copy runs 48405450042, 48405695433)
+
+- Lovable has **24** of the 47 listed names. The other 23 are not set on Lovable at all, so there is nothing to copy. Every link and invite signer (`SETUP_/BOOKING_/HANDLING_INVITE_SECRET`, `INTEL_LINK_SECRET`) falls back to `SUPABASE_SERVICE_ROLE_KEY` when unset, which is how live links are signed today, so that key is the one that must be identical. `GOOGLE_OAUTH_STATE_SECRET` and `WEARABLES_OAUTH_STATE_SECRET` are unset on Lovable too, so those connect flows don't work there today either; parity, not a regression.
+- Cloudflare answered random writes with HTTP 500 / code 10013 (each write deploys a Worker version; rapid writes collide). After two runs every staging secret had landed at least once; `jfeffect` still lacked `TWILIO_API_KEY`, `VAPID_SUBJECT`, `SIGNNOW_WEBHOOK_SECRET`. Fix: paced writes with retry (PR #1643), then a third run.
+
+### Unrelated work that landed on `main` during step 5
+
+- `claude/elegant-ride-rjoqyz` (another session) merged straight into `main`: coach add-client hand-off. It first called a missing `default_coach_id()` RPC (typecheck failed on `b69d508`); `03481ea` replaced it with app code and deleted the unapplied `supabase/migrations/20271217090000_assign_clients_to_default_coach.sql` (which would have reassigned every coaching client's coach). Behaviour change: an admin adding a client without picking a coach now gets the owner's coach record, not "Unassigned".
+
 ### Order
 
 | # | Who | Step | Check |
@@ -174,7 +198,7 @@ Founder-only steps: superseded by §16.
 | 2 | Claude | Put the Account ID in `CLOUDFLARE_ACCOUNT_ID` (src/lib/secret-transfer.ts), push. | unit tests |
 | 3 | Founder | Dashboard: create `jfeffect-staging` and `jfeffect` (Hello World). `jfeffect`: workers.dev and Preview URLs off. Staging: Access on. | Claude confirms both exist via the API check inside the tool |
 | 4 | Founder | Merge the PR to `main`. Nothing publishes; the deploy workflow stays inert (no token yet). | GitHub CI |
-| 5 | Founder | **Apply migrations 0042–0048** through Lovable's recorded runner (one Lovable request; spends credits, needs your OK). Must come before any publish: the app on `main` needs these tables. | Claude: `docs/migration/verify-step5.sql` all ok (ledger 50 rows ending `…214561` with the journal hashes, every feature's objects, nothing on the Lovable host, backup 41 jobs + 16 functions = 57 rows, velocity unchanged) and each repointed object matches `docs/migration/hook-repoint-before-2026-12-09.json` |
+| 5 | Founder | **Apply migrations 0042–0048** through Lovable's recorded runner (one Lovable request; spends credits, needs your OK). Must come before any publish: the app on `main` needs these tables. | Claude: `docs/migration/verify-step5.sql` all ok (ledger 50 rows ending `…214561` with the journal hashes (51 with the runner's marker) ✅ done 2026-12-09, every feature's objects, nothing on the Lovable host, backup 41 jobs + 16 functions = 57 rows, velocity unchanged) and each repointed object matches `docs/migration/hook-repoint-before-2026-12-09.json` |
 | 6 | Founder | **Publish** in Lovable. Meetings, Activity, Cleo Control Center and staff messages go live with their tables; the copy tool goes live. | Claude: live `jf-release-revision` = merged commit; smoke-check those screens |
 | 7 | Claude or founder | Actions → "Copy secrets to Cloudflare (one-off)" → `copy` (GitHub OIDC; uses the repo's `CLOUDFLARE_API_TOKEN`; no human sees a value). | Log: copied counts per Worker, failures named, names Lovable doesn't have |
 | 8 | Founder | GitHub secret/variables (runbook setup step 4). Run workflow → `staging`. | health check: staging serves the commit and `/sw.js` |

@@ -11,6 +11,7 @@ import {
   putSecretRequest,
   scriptCheckRequest,
   tokenProblem,
+  withRetry,
 } from "@/lib/secret-transfer";
 
 const NONCE = "k3Vq9Zt7Lp2Wx8Rb5Nc1Hd6Fg4Js0MaY";
@@ -92,6 +93,47 @@ describe("secret transfer to Cloudflare", () => {
       HOME: "/root",
     });
     expect(got).toEqual([{ name: "OPENAI_API_KEY", value: "k" }]);
+  });
+});
+
+describe("secret transfer retries", () => {
+  const respond = (statuses: number[]) => {
+    let i = 0;
+    return () =>
+      Promise.resolve(new Response(null, { status: statuses[Math.min(i++, statuses.length - 1)] }));
+  };
+  const noSleep = () => Promise.resolve();
+
+  it("retries Cloudflare's transient 500 until a write succeeds", async () => {
+    const attempt = respond([500, 500, 200]);
+    const res = await withRetry(attempt, { sleep: noSleep });
+    expect(res.status).toBe(200);
+  });
+
+  it("gives up after the allowed tries and returns the last failure", async () => {
+    let calls = 0;
+    const res = await withRetry(
+      () => {
+        calls++;
+        return Promise.resolve(new Response(null, { status: 500 }));
+      },
+      { tries: 3, sleep: noSleep },
+    );
+    expect(res.status).toBe(500);
+    expect(calls).toBe(3);
+  });
+
+  it("never retries a definite refusal", async () => {
+    let calls = 0;
+    const res = await withRetry(
+      () => {
+        calls++;
+        return Promise.resolve(new Response(null, { status: 403 }));
+      },
+      { sleep: noSleep },
+    );
+    expect(res.status).toBe(403);
+    expect(calls).toBe(1);
   });
 });
 
