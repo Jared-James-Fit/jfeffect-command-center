@@ -29,7 +29,7 @@ describe("Workouts: the week, today, Recovery & Performance, the program", () =>
   const wo = read("src/components/workouts/WorkoutsExperience.tsx");
   const route = read("src/routes/_authenticated/portal/workouts.index.tsx");
   it("the month, the Training plan and recovery are full-screen pages kept in the address", () => {
-    expect(wo).toContain('export const WORKOUTS_LAYERS = ["month", "plan", "recovery"] as const;');
+    expect(wo).toContain('export const WORKOUTS_LAYERS = ["month", "plan", "recovery", "preview"] as const;');
     expect(wo).toContain('<FullScreenPage open={layer === "month"}');
     expect(wo).toContain('open={layer === "plan"}');
     expect(wo).toContain('<FullScreenPage open={layer === "recovery"}');

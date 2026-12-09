@@ -19,7 +19,6 @@ export const WORKOUT_DATA_KEYS: readonly string[] = [
   "hub-next-workout",
   "scheduled-workouts",
   "missed-workouts",
-  "day-preview-exercises",
   "inline-workout-preview-results",
   "client-training-pattern",
   // the workout itself: its completion, recap, records, points and versions

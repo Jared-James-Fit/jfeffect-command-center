@@ -17,7 +17,6 @@ export const EXERCISE_LIBRARY_QUERY_PREFIXES = [
   "exercise-search-pool-lite",  // inline workout editor search pool
   "quick-swap-suggestions",     // ranked swap suggestions (server-filtered)
   "pl-maxes-exercise-library",  // block maxes picker
-  "day-preview-exercises",      // workout day preview rows
 ] as const;
 
 export function isExerciseLibraryQueryKey(queryKey: readonly unknown[]): boolean {
