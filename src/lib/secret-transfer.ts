@@ -167,3 +167,26 @@ export function presentSecrets(
   }
   return out;
 }
+
+/**
+ * Cloudflare answers some secret writes with a transient 5xx (code 10013): each
+ * write deploys a new Worker version and back-to-back deploys collide. Retry
+ * 429/5xx with backoff; any other status is final.
+ */
+export async function withRetry(
+  attempt: () => Promise<Response>,
+  opts: { tries?: number; baseMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<Response> {
+  const tries = opts.tries ?? 5;
+  const baseMs = opts.baseMs ?? 500;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let res = await attempt();
+  for (let i = 1; i < tries && (res.status === 429 || res.status >= 500); i++) {
+    await sleep(baseMs * 2 ** (i - 1));
+    res = await attempt();
+  }
+  return res;
+}
+
+/** Pause between secret writes so successive Worker deploys don't collide. */
+export const WRITE_SPACING_MS = 300;

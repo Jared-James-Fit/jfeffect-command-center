@@ -8,6 +8,8 @@ import {
   presentSecrets,
   putSecretRequest,
   scriptCheckRequest,
+  withRetry,
+  WRITE_SPACING_MS,
 } from "@/lib/secret-transfer";
 
 function serverEnv(): Record<string, string | undefined> {
@@ -62,7 +64,8 @@ export async function copySecrets(token: string) {
     const failed: Array<{ name: string; error: string }> = [];
     for (const { name, value } of present) {
       const { url, init } = putSecretRequest(script, token, name, value);
-      const res = await fetch(url, init);
+      const res = await withRetry(() => fetch(url, init));
+      await new Promise((r) => setTimeout(r, WRITE_SPACING_MS));
       if (res.ok) copied.push(name);
       else failed.push({ name, error: await cloudflareError(res) });
     }
