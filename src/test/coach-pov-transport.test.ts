@@ -23,6 +23,20 @@ describe("coach POV read transport",()=>{
    expect(result.status).toBe(403);expect(result.body).not.toContain("admin data");
   }
  });
+ it("keeps the optional legacy service table missing without exposing unproved data",async()=>{
+  const req={path:"/rest/v1/client_service_organization?select=client_id,settings",method:"GET" as const,headers:{}};
+  const result=await scopedCoachRead("Bearer admin",id,req,vi.fn(async()=>new Response("private-error",{status:404})));
+  expect(result.status).toBe(404);
+  expect(JSON.parse(result.body!).code).toBe("PGRST205");
+  expect(result.body).not.toContain("private-error");
+  for(const [status,proof] of [[200,undefined],[401,undefined],[403,undefined],[404,"different"]] as const){
+   const refused=await scopedCoachRead("Bearer admin",id,req,vi.fn(async()=>new Response("private-data",{status,headers:proof?{[COACH_POV_PROOF]:proof}:{}})));
+   expect(refused.status).toBe(403);
+   expect(refused.body).not.toContain("private-data");
+  }
+  const other=await scopedCoachRead("Bearer admin",id,{...req,path:"/rest/v1/clients"},vi.fn(async()=>new Response("private-error",{status:404})));
+  expect(other.status).toBe(403);
+ });
  it("returns only the response proved by the same grant",async()=>{
   const send=vi.fn(async()=>new Response('[{"name":"Coach client"}]',{headers:{[COACH_POV_PROOF]:id,"content-type":"application/json","content-range":"0-0/1"}}));
   const result=await scopedCoachRead("Bearer admin",id,{path:"/rest/v1/clients",method:"GET",headers:{}},send);
