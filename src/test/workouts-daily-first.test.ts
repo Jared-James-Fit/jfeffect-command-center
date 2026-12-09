@@ -14,10 +14,12 @@ describe("the day is the page's card", () => {
     expect(page).toContain("const cardio = useDayCardio(clientId, date);");
     expect(page).toContain("const dayCardio = cardio.target && !cardio.inWorkout ? cardio.target : null;");
     // a day off: the cardio card is primary and carries the next workout under it
-    expect(page).toMatch(/dayOff && \(dayCardio \? \([\s\S]{0,400}emphasis="primary"[\s\S]{0,120}footer=\{nextRow\}/);
+    expect(page).toMatch(/dayOff && \(dayCardio \? \([\s\S]{0,400}emphasis="primary"[\s\S]{0,120}footer=\{<>\{logRow\}\{nextRow\}<\/>\}/);
+    // Log a workout is the last row of the day's own card (rest day, cardio day, the workout)
+    expect(page).toContain("footer={index === 0 && primaryItems.length > 0 ? logRow : null}");
     // loading never flashes "Rest day" before the cardio arrives
     expect(page).toContain(": cardio.isLoading ? (\n        <WorkoutCardSkeleton />");
-    expect(page).toContain("<RestDayCard dayText={dayText} next={next} onSelectDate={onSelectDate} />");
+    expect(page).toContain("<RestDayCard dayText={dayText} next={next} onSelectDate={onSelectDate} footer={logRow} />");
     // a training day whose workout doesn't hold the plan's cardio: under it, secondary
     expect(page).toMatch(/!dayOff && dayCardio && \([\s\S]{0,300}emphasis="secondary"/);
     // never a cardio section at the bottom of the page again
