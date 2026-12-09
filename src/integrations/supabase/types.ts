@@ -7763,6 +7763,114 @@ export type Database = {
           },
         ]
       }
+      client_coaching_period_audit: {
+        Row: {
+          actor_user_id: string
+          changed_at: string
+          client_id: string
+          end_on: string | null
+          id: string
+          new_start_on: string
+          period_id: string
+          prior_source: string | null
+          prior_start_on: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          actor_user_id: string
+          changed_at?: string
+          client_id: string
+          end_on?: string | null
+          id?: string
+          new_start_on: string
+          period_id: string
+          prior_source?: string | null
+          prior_start_on?: string | null
+        }
+        Update: {
+          actor_user_id?: string
+          changed_at?: string
+          client_id?: string
+          end_on?: string | null
+          id?: string
+          new_start_on?: string
+          period_id?: string
+          prior_source?: string | null
+          prior_start_on?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_coaching_period_audit_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_coaching_period_audit_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "coaching_agreement_client_status"
+            referencedColumns: ["client_id"]
+          },
+          {
+            foreignKeyName: "client_coaching_period_audit_period_id_fkey"
+            columns: ["period_id"]
+            isOneToOne: false
+            referencedRelation: "client_coaching_periods"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      client_coaching_periods: {
+        Row: {
+          client_id: string
+          coach_id: string
+          coach_name: string | null
+          end_on: string | null
+          id: string
+          recorded_at: string
+          source: string
+          start_on: string
+        }
+        ComputedFields: never
+        Insert: {
+          client_id: string
+          coach_id: string
+          coach_name?: string | null
+          end_on?: string | null
+          id?: string
+          recorded_at?: string
+          source: string
+          start_on: string
+        }
+        Update: {
+          client_id?: string
+          coach_id?: string
+          coach_name?: string | null
+          end_on?: string | null
+          id?: string
+          recorded_at?: string
+          source?: string
+          start_on?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_coaching_periods_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_coaching_periods_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "coaching_agreement_client_status"
+            referencedColumns: ["client_id"]
+          },
+        ]
+      }
       client_coaching_recommendations: {
         Row: {
           checkin_id: string | null
@@ -9674,8 +9782,9 @@ export type Database = {
           weight_unit_confirmed_at: string | null
           workout_scheduling_permission: string
           youtube: string | null
+          _client_coaching_active: boolean | null
         }
-        ComputedFields: never
+        ComputedFields: "_client_coaching_active"
         Insert: {
           account_created_at?: string | null
           account_status?: string
@@ -38951,6 +39060,15 @@ export type Database = {
         Args: { _message_id: string; _path: string; _set_video: Json }
         Returns: undefined
       }
+      _client_coaching_active: {
+        Args: {
+          c: Omit<
+            Database["public"]["Tables"]["clients"]["Row"],
+            Database["public"]["Tables"]["clients"]["ComputedFields"]
+          >
+        }
+        Returns: boolean
+      }
       _coach_pov_actor_ok: {
         Args: Record<PropertyKey, never>
         Returns: boolean
@@ -39800,6 +39918,15 @@ export type Database = {
       admin_pov_touch: {
         Args: { _events?: Json; _session: string }
         Returns: Json
+      }
+      admin_save_coaching_period: {
+        Args: {
+          _client_id: string
+          _end_on?: string
+          _period_id: string
+          _start_on: string
+        }
+        Returns: string
       }
       admin_virtual_account_clear_likes: {
         Args: { _uid: string }
@@ -42155,6 +42282,15 @@ export type Database = {
         Args: { _context?: string; _limit?: number }
         Returns: Json
       }
+      community_tagged_feed: {
+        Args: {
+          _author_user_id?: string
+          _before_at?: string
+          _before_id?: string
+          _limit?: number
+        }
+        Returns: Json
+      }
       community_update_note: {
         Args: { _body: string; _post_id: string }
         Returns: undefined
@@ -43527,6 +43663,10 @@ export type Database = {
         Args: { _audience: string; _client: string }
         Returns: boolean
       }
+      league_in_audience_for_viewer: {
+        Args: { _audience: string; _client: string; _viewer: string }
+        Returns: boolean
+      }
       league_is_staff: { Args: Record<PropertyKey, never>; Returns: boolean }
       league_min_prescribed: {
         Args: Record<PropertyKey, never>
@@ -43659,6 +43799,33 @@ export type Database = {
       league_tz: { Args: Record<PropertyKey, never>; Returns: string }
       league_week_audience_rows: {
         Args: { _audience: string; _week: string }
+        Returns: {
+          atpr_lifts: number
+          avatar_url: string | null
+          bodyweight_logs: number
+          client_id: string
+          community_posts: number
+          display_name: string | null
+          fully_logged: number
+          month_start: string
+          qualified: boolean
+          rank: number | null
+          record_lifts: number
+          taken_at: string
+          total_points: number
+          user_id: string | null
+          week_start: string
+          workouts_completed: number
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "league_week_snapshots"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      league_week_audience_rows_for_viewer: {
+        Args: { _audience: string; _viewer: string; _week: string }
         Returns: {
           atpr_lifts: number
           avatar_url: string | null
