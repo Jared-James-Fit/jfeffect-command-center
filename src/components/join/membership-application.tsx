@@ -155,7 +155,12 @@ export function MembershipApplication() {
     (key === "contact" ? emailRef.current : fieldRef.current)?.focus({ preventScroll: true });
   }, [step, key]);
 
-  if (result) return <JoinResult result={result} answers={answers} />;
+  if (result) return <JoinResult result={result} answers={answers} onEditContact={() => {
+    setResult(null);
+    setStep(total - 1);
+    setDir(-1);
+    setError(null);
+  }} />;
 
   const begin = () => {
     if (started.current) return;
@@ -197,6 +202,7 @@ export function MembershipApplication() {
   };
 
   const send = async () => {
+    if (sending) return;
     const missing = firstMemberProblem(answers);
     if (missing >= 0) {
       const missingKey = MEMBER_STEPS[missing]!;
@@ -574,7 +580,7 @@ const REACH: Record<string, (a: MemberAnswers) => string> = {
   email: () => "I might email you to say hi and hear about your goals.",
 };
 
-function JoinResult({ result, answers }: { result: ApplyResult; answers: MemberAnswers }) {
+function JoinResult({ result, answers, onEditContact }: { result: ApplyResult; answers: MemberAnswers; onEditContact: () => void }) {
   const first = result.firstName;
   if (result.status === "has_account") {
     return (
@@ -609,7 +615,7 @@ function JoinResult({ result, answers }: { result: ApplyResult; answers: MemberA
   }
   const coaching = result.coachingInterest === "yes" || result.coachingInterest === "maybe";
   const steps: Array<{ title: string; body: string; done?: boolean }> = [
-    { title: "Application sent", body: "Nothing to pay, no card.", done: true },
+    { title: result.status === "updated" ? "Application updated" : "Application sent", body: "Nothing to pay, no card.", done: true },
     {
       title: "I read it",
       body: `Usually within a day. ${(REACH[result.contactMethod] ?? REACH.email)(answers)}`,
@@ -620,9 +626,9 @@ function JoinResult({ result, answers }: { result: ApplyResult; answers: MemberA
     },
   ];
   return (
-    <ResultShell icon="check" title={`You're on the list${first ? `, ${first}` : ""}.`}>
+    <ResultShell icon="check" title={result.status === "updated" ? "Application updated." : `You're on the list${first ? `, ${first}` : ""}.`}>
       <p className="text-[16px] leading-relaxed text-muted-foreground">
-        Here's what happens next. You don't need to do anything else.
+        {result.status === "updated" ? "Your latest answers are saved. You don't need to apply again." : "Here's what happens next. You don't need to do anything else."}
       </p>
       <ol className="mt-6 space-y-4 text-left">
         {steps.map((s, i) => (
@@ -642,6 +648,8 @@ function JoinResult({ result, answers }: { result: ApplyResult; answers: MemberA
           </li>
         ))}
       </ol>
+
+      <button type="button" onClick={onEditContact} className="mt-5 text-sm font-medium text-muted-foreground underline underline-offset-4">Need to correct your contact details?</button>
 
       {/* the iPhone app offers no coaching call (a paid service; native-purchases.ts) */}
       {coaching && result.bookingUrl && !isNative() && (
