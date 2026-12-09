@@ -140,8 +140,8 @@ describe("group chat rows", () => {
   });
 });
 
-describe("the Messages badge counts group chats the Unread chip counts", () => {
-  it("adds coach-run groups with something new from someone else", () => {
+describe("group chats are counted for the Unread chip, and join the badge only when asked", () => {
+  it("counts coach-run groups with something new from someone else", () => {
     const memberships = [
       { group_id: "g1", last_read_at: "2026-11-25T10:00:00Z" },
       { group_id: "g2", last_read_at: "2026-11-25T10:00:00Z" },
@@ -155,6 +155,8 @@ describe("the Messages badge counts group chats the Unread chip counts", () => {
       { group_id: "g4", created_at: "2026-11-25T11:00:00Z", sender_id: "other" }, // not mine
     ];
     expect(unreadGroupCount(memberships, latest, "me")).toBe(2);
-    expect(messagesBadge([{ client_id: "c1", unread: true, archived: false }], [], 2)).toBe(3);
+    // Busy group chats keep the blue dot and the Unread chip; the badge is what needs you.
+    expect(messagesBadge([{ client_id: "c1", unread: true, archived: false }], [], 2)).toBe(1);
+    expect(messagesBadge([{ client_id: "c1", unread: true, archived: false }], [], 2, new Map(), { includeGroups: true })).toBe(3);
   });
 });

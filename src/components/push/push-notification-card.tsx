@@ -18,6 +18,8 @@ import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
+import { useAuth } from "@/lib/auth";
+import { audienceOf, categoriesFor, masterHelp } from "@/lib/push/notification-categories";
 import {
   detectPushSupport,
   currentPermission,
@@ -59,18 +61,6 @@ const SESSION_REMINDERS: Array<{ key: "day" | "hour" | "soon"; label: string; he
   { key: "day", label: "A day before", help: "Calls and sessions tomorrow (coaches: one summary at 6pm)" },
   { key: "hour", label: "An hour before", help: "Calls and training sessions" },
   { key: "soon", label: "Just before", help: "10 minutes before a call, with Join (coaches: 15 before a session)" },
-];
-
-const CATEGORY_LABELS: Array<{ key: BoolPref; label: string; help: string }> = [
-  { key: "messages", label: "Messages", help: "New coach or client messages" },
-  { key: "check_ins", label: "Check-Ins & Forms", help: "Check-in / nutrition requests, submissions, reviews and new plans" },
-  { key: "lift_reviews", label: "Lift Reviews", help: "New videos and coach feedback" },
-  { key: "workouts", label: "Workouts", help: "Assigned workouts and program updates" },
-  { key: "wins", label: "Wins & Milestones", help: "Your monthly recap and big moments" },
-  { key: "community", label: "Crew Activity", help: "Reactions, comments and replies on your posts" },
-  { key: "reminders", label: "Daily Reminder", help: "One morning nudge max — only if something's due" },
-  { key: "billing", label: "Billing", help: "Failed payments and subscription alerts" },
-  { key: "coaching_apps", label: "Coaching Applications", help: "Admin only — new applications" },
 ];
 
 /**
@@ -208,6 +198,8 @@ function PushNotificationControls({ showCoachingApps = false, bare = false }: { 
     hasPushSubscriptionLocally().then(setHasLocalSub);
   }, []);
 
+  const { role } = useAuth();
+  const audience = audienceOf(role);
   const prefsQ = useQuery({
     queryKey: ["push", "prefs"],
     queryFn: () => getPrefs(),
@@ -334,7 +326,7 @@ function PushNotificationControls({ showCoachingApps = false, bare = false }: { 
         <>
           <Header icon={<Bell className="h-4 w-4" />} title="Turn On Notifications" />
           <p className="text-sm text-muted-foreground">
-            Get workout updates, coach messages, check-in reminders, and billing alerts on your phone.
+            {masterHelp(audience)}
           </p>
           <Button onClick={onEnable} disabled={busy === "enable"} className="bg-primary font-semibold">
             {busy === "enable" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Bell className="mr-2 h-4 w-4" />}
@@ -383,9 +375,7 @@ function PushNotificationControls({ showCoachingApps = false, bare = false }: { 
         </div>
 
         <div className="rounded-md border border-border divide-y">
-          {CATEGORY_LABELS
-            .filter((c) => c.key !== "coaching_apps" || showCoachingApps)
-            .map((c) => (
+          {categoriesFor(audience).map((c) => (
               <div key={c.key} className="flex items-start justify-between gap-3 p-3">
                 <div className="min-w-0">
                   <div className="text-sm font-medium">{c.label}</div>

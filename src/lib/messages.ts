@@ -795,3 +795,14 @@ export function priorityTone(p?: string | null) {
     default: return "border-border text-muted-foreground";
   }
 }
+/**
+ * Clears MY unread dots on every coach chat I can see, in one call
+ * (`staff_mark_all_read`). Only my own read marker moves: no client sees a
+ * "Seen" receipt for a chat that wasn't opened, and workflow status is untouched.
+ * Returns how many chats were cleared.
+ */
+export async function markAllCoachChatsRead(): Promise<number> {
+  const { data, error } = await (db as any).rpc("staff_mark_all_read");
+  if (error) throw error;
+  return typeof data === "number" ? data : 0;
+}
