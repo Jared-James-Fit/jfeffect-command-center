@@ -89,6 +89,7 @@ import { CHAT_ROW_AVATAR, ChatListRow, UNREAD_DOT } from "@/components/messages/
 import { InboxGuideSheet, type GuideFilter } from "@/components/messages/inbox-guide";
 import { messagePreviewText } from "@/lib/message-preview";
 import { MemberSupportPane, SUPPORT_REFRESH_KEYS } from "@/components/support/member-support-pane";
+import { SupportInboxRow } from "@/components/support/support-workspace";
 import { useServerFn } from "@tanstack/react-start";
 import { updateMemberSupport } from "@/lib/member-support.functions";
 import {
@@ -1495,6 +1496,7 @@ export function MessagesInbox({
               !(showWork && (pinnedSystem || queueLink) && workspaceOpen) &&
                 "[&_[data-workspace-row]:not([data-workspace-urgent])]:hidden [&:not(:has([data-workspace-urgent]))]:hidden",
             )}>
+              <SupportInboxRow rows={supportRows} />
               <RecoveryInboxRow />
               <CompetitionsInboxRow />
               {role === "admin" && <LeadsInboxRow />}

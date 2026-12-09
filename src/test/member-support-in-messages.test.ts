@@ -26,17 +26,14 @@ describe("a member's Support chat is a row in the coach's 1:1 Chats", () => {
     expect(supportChat(row({ name: "  ", email: "only@x.com" })).name).toBe("only@x.com");
   });
 
-  it("sits in the Inbox while open, under Archived once Done, never in a form filter", () => {
+  it("lives in the Support workspace, never mixed into the Inbox, Archived or a form filter", () => {
     const open = supportChat(row({}));
     const done = supportChat(row({ status: "closed" }));
-    expect(supportInFilter(open, "Inbox")).toBe(true);
-    expect(supportInFilter(open, "Archived")).toBe(false);
-    expect(supportInFilter(done, "Inbox")).toBe(false);
-    expect(supportInFilter(done, "Archived")).toBe(true);
-    // Cleo's chats are under Support → Cleo Handling, never in the Inbox
-    expect(supportInFilter(supportChat(row({ handler: "cleo" })), "Inbox")).toBe(false);
+    for (const f of ["Inbox", "Archived", "Weekly", "Nutrition", "To Review", "Overdue", "Pain", "Media", "Sessions"]) {
+      expect(supportInFilter(open, f)).toBe(false);
+      expect(supportInFilter(done, f)).toBe(false);
+    }
     expect(supportChat(row({ last_body: "Try Account", last_sender_role: "cleo" })).preview).toBe("Cleo: Try Account");
-    for (const f of ["Weekly", "Nutrition", "To Review", "Overdue", "Pain", "Media", "Sessions"]) expect(supportInFilter(open, f)).toBe(false);
   });
 
   it("is found by name or email", () => {
@@ -187,5 +184,17 @@ describe("JF Effect Support in everyone's Messages", () => {
     const sql = read("supabase/migrations/20270527106000_support_conversation_for_everyone.sql");
     expect(sql).toContain("CHECK (member_id IS NOT NULL OR client_id IS NOT NULL)");
     expect(sql).toContain("USING (thread_id IN (SELECT public.support_own_thread_ids()))");
+  });
+});
+
+describe("Support workspace", () => {
+  it("is a row in the Coaching workspace that opens every support chat and can message anyone", () => {
+    const fs = require("node:fs") as typeof import("node:fs");
+    const page = fs.readFileSync("src/route-pages/_authenticated/admin/messages.tsx", "utf8");
+    const ws = fs.readFileSync("src/components/support/support-workspace.tsx", "utf8");
+    expect(page).toContain("<SupportInboxRow rows={supportRows} />");
+    expect(ws).toContain("MemberSupportPane");
+    expect(ws).toContain("data-support-new");
+    expect(ws).toContain("SUPPORT_QUEUE_FILTERS");
   });
 });
