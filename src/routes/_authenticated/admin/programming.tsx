@@ -17,7 +17,7 @@ type TabKey = "programs" | "exercises" | "cardio" | "warmups" | "recipes";
 const TABS: { value: TabKey; label: string }[] = [
   { value: "programs", label: "Programs" },
   { value: "exercises", label: "Exercises" },
-  { value: "cardio", label: "Cardio" },
+  { value: "cardio", label: "Cardio plans" },
   { value: "warmups", label: "Warm-Ups" },
   { value: "recipes", label: "Recipes" },
 ];
@@ -61,7 +61,7 @@ function ProgrammingWorkspace() {
   const setTab = (n: TabKey) => navigate({ to: "/admin/programming", search: { tab: n } as any });
   return (
     <>
-      <PageHeader title="Programming" />
+      <PageHeader title={TABS.find((t) => t.value === tab)?.label ?? "Coaching"} />
       <div className="border-b border-border bg-background/50">
         <div className="-mb-px flex gap-1 overflow-x-auto px-2 md:px-4">
           {TABS.map((t) => {

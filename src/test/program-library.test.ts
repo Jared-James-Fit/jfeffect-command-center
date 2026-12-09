@@ -158,7 +158,7 @@ describe("one library, one way in", () => {
   it("the menu has Programs once; the membership library is only a search shortcut", () => {
     const menu = buildInternalNavCollapsed("admin").flatMap((i) => [i, ...(i.children ?? [])]);
     const listed = menu.filter((i) => !i.searchOnly).map((i) => i.to);
-    expect(listed).toContain("/admin/programming");
+    expect(listed).toContain("/admin/programming?tab=programs");
     expect(listed).not.toContain("/admin/member-plans");
     expect(listed).not.toContain("/admin/membership/programs");
     const plans = buildInternalNav("admin").find((i) => i.to === "/admin/member-plans");

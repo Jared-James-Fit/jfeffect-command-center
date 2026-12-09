@@ -56,7 +56,8 @@ import {
   toLibraryPrograms, usageByTemplate,
   type LibraryProgram, type ListingRow, type UsageBlock,
 } from "@/lib/programs/library-view";
-import { AUDIENCES, audienceCopy, mayEditProgram, mayManageProgram, programAudience, type ProgramAudience, type ProgramVisibility } from "@/lib/programs/audience";
+import { AUDIENCES, audienceCopy, creatorLine, mayEditProgram, mayManageProgram, mayRequestEdit, programAudience, shareTargetsFor, type ProgramAudience, type ProgramVisibility } from "@/lib/programs/audience";
+import { decideEditRequest, loadCreators, loadPendingRequests, requestEditAccess, useEditAccess, withdrawEditRequest, type Creator, type EditRequest } from "@/lib/programs/edit-access";
 
 /**
  * Old addresses (/admin/program-library) land on Programming → Programs;
@@ -178,6 +179,16 @@ export function ProgramLibrary({
   const browsingCoachMembership = isCoach && scope === "membership";
 
   const byId = useMemo(() => new Map((templates as any[]).map((t) => [t.id as string, t])), [templates]);
+  const editAccess = useEditAccess();
+  const granted = editAccess.data?.granted ?? new Set<string>();
+  const myRequests = editAccess.data?.mine ?? new Map<string, EditRequest>();
+  const ownerIds = useMemo(() => (templates as any[]).map((t) => t.owner_user_id as string).filter(Boolean), [templates]);
+  const { data: creators = new Map<string, Creator>() } = useQuery({
+    queryKey: ["pl-creators", [...new Set(ownerIds)].sort().join(",")],
+    queryFn: () => loadCreators(ownerIds),
+    enabled: ownerIds.length > 0,
+    staleTime: 5 * 60_000,
+  });
   const programs = useMemo(() => {
     const revisions = new Map((templates as any[]).map((t) => [t.id as string, (t.payload_revision ?? null) as number | null]));
     return toLibraryPrograms(
@@ -208,6 +219,8 @@ export function ProgramLibrary({
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["pl-templates"] });
     qc.invalidateQueries({ queryKey: ["admin-library-membership"] });
+    qc.invalidateQueries({ queryKey: ["pl-edit-access"] });
+    qc.invalidateQueries({ queryKey: ["pl-edit-requests"] });
   };
 
   const copyMembership = async (tpl: CoachMembershipTemplate, assign: boolean) => {
@@ -220,7 +233,7 @@ export function ProgramLibrary({
       setCoachMembershipPreview(null);
       setQ("");
       setScope("personal");
-      toast.success("Added to Personal");
+      toast.success("Added to My programs");
       if (assign) setAssignTpl(copy);
     } catch (e: any) {
       toast.error(e?.message ?? "Couldn't copy this program");
@@ -283,6 +296,10 @@ export function ProgramLibrary({
           })}
         </div>
 
+        <p className="px-1 text-[13px] text-muted-foreground" data-library-scope-help>{SCOPE_HELP[scope]}</p>
+
+        {isAdmin && !viewOnly && <EditRequestsPanel templates={byId} creators={creators} onChanged={invalidate} />}
+
         {(browsingCoachMembership ? coachMembership.isError : isError) ? (
           <div className="rounded-2xl border border-border p-8 text-center">
             <p className="text-sm font-semibold">Couldn't load programs</p>
@@ -325,6 +342,7 @@ export function ProgramLibrary({
                       <div className="flex items-start gap-1 py-3 pl-3.5 pr-1.5 sm:pl-4">
                         <button type="button" className="min-w-0 flex-1 py-0.5 text-left" onClick={() => setCoachMembershipPreview(coachMembershipById.get(p.id) ?? null)}>
                           <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
+                          <div className="mt-0.5 text-[12px] font-medium text-muted-foreground" data-library-creator>By JF Effect · Official</div>
                           {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
                         </button>
                         <DropdownMenu>
@@ -332,14 +350,15 @@ export function ProgramLibrary({
                           <DropdownMenuContent align="end" className="w-60">
                             <DropdownMenuItem onSelect={() => setCoachMembershipPreview(coachMembershipById.get(p.id) ?? null)}><Eye className="mr-2 h-4 w-4" /> Preview</DropdownMenuItem>
                             {!viewOnly && <>
-                              <DropdownMenuItem disabled={copyingMembership} onSelect={() => { const t = coachMembershipById.get(p.id); if (t) void copyMembership(t, false); }}><Copy className="mr-2 h-4 w-4" /> Add to Personal</DropdownMenuItem>
+                              <DropdownMenuItem disabled={copyingMembership} onSelect={() => { const t = coachMembershipById.get(p.id); if (t) void copyMembership(t, false); }}><Copy className="mr-2 h-4 w-4" /> Add to My programs</DropdownMenuItem>
                               <DropdownMenuItem disabled={copyingMembership} onSelect={() => { const t = coachMembershipById.get(p.id); if (t) void copyMembership(t, true); }}><UserPlus className="mr-2 h-4 w-4" /> Assign to a client</DropdownMenuItem>
                             </>}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
                       <div className="flex items-center gap-1.5 px-3.5 pb-3 sm:px-4">
-                        <span className={cn(CHIP, "bg-secondary text-foreground")}><Smartphone className="h-3.5 w-3.5 text-muted-foreground" /> Membership app</span>
+                        <span className={cn(CHIP, "bg-secondary text-foreground")}><Smartphone className="h-3.5 w-3.5 text-muted-foreground" /> JF Effect</span>
+                        <span className={cn(CHIP, "bg-secondary text-muted-foreground")}><Eye className="h-3.5 w-3.5" /> View only</span>
                       </div>
                     </li>
                   ) : (
@@ -348,6 +367,9 @@ export function ProgramLibrary({
                       program={p}
                       tpl={byId.get(p.id)}
                       isAdmin={isAdmin}
+                      creator={creators.get(byId.get(p.id)?.owner_user_id)}
+                      granted={granted.has(p.id)}
+                      myRequest={myRequests.get(p.id)}
                       onPreview={() => setPreviewId(p.id)}
                       onAssign={() => { if (!viewOnly) setAssignTpl(byId.get(p.id)); }}
                       onMembership={() => setMembershipTpl(byId.get(p.id) ?? null)}
@@ -373,7 +395,7 @@ export function ProgramLibrary({
           <DialogFooter>
             <Button variant="outline" onClick={() => setCoachMembershipPreview(null)}>Close</Button>
             {!viewOnly && coachMembershipPreview && <>
-              <Button variant="outline" disabled={copyingMembership} onClick={() => void copyMembership(coachMembershipPreview, false)}><Copy className="mr-1 h-4 w-4" /> Add to Personal</Button>
+              <Button variant="outline" disabled={copyingMembership} onClick={() => void copyMembership(coachMembershipPreview, false)}><Copy className="mr-1 h-4 w-4" /> Add to My programs</Button>
               <Button disabled={copyingMembership} onClick={() => void copyMembership(coachMembershipPreview, true)}><UserPlus className="mr-1 h-4 w-4" /> Assign to a client</Button>
             </>}
           </DialogFooter>
@@ -394,30 +416,36 @@ export function ProgramLibrary({
 const CHIP = "inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium";
 
 function LibraryRow({
-  program: p, tpl, isAdmin, onPreview, onAssign, onMembership, onChanged,
+  program: p, tpl, isAdmin, creator, granted, myRequest, onPreview, onAssign, onMembership, onChanged,
 }: {
   program: LibraryProgram;
   tpl: any;
   isAdmin: boolean;
+  creator?: Creator;
+  granted: boolean;
+  myRequest?: EditRequest;
   onPreview: () => void;
   onAssign: () => void;
   onMembership: () => void;
   onChanged: () => void;
 }) {
   const { user, viewOnly } = useAuth();
-  const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly);
+  const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly, granted);
   const showMembership = isAdmin && p.membership.kind !== "off";
+  const asking = myRequest?.status === "pending";
   return (
     <li className="rounded-2xl border border-border bg-card" data-library-row={p.id}>
       <div className="flex items-start gap-1 py-3 pl-3.5 pr-1.5 sm:pl-4">
         {editable ? (
           <Link to="/admin/program-library/$templateId" params={{ templateId: p.id }} className="min-w-0 flex-1 py-0.5">
             <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
+            <div className="mt-0.5 text-[12px] font-medium text-muted-foreground" data-library-creator>{creatorLine(tpl ?? {}, user?.id, creator)}</div>
             {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
           </Link>
         ) : (
           <button type="button" onClick={onPreview} className="min-w-0 flex-1 py-0.5 text-left">
             <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
+            <div className="mt-0.5 text-[12px] font-medium text-muted-foreground" data-library-creator>{creatorLine(tpl ?? {}, user?.id, creator)}</div>
             {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
           </button>
         )}
@@ -425,6 +453,8 @@ function LibraryRow({
           program={p}
           tpl={tpl}
           isAdmin={isAdmin}
+          granted={granted}
+          myRequest={myRequest}
           onPreview={onPreview}
           onAssign={onAssign}
           onMembership={onMembership}
@@ -454,27 +484,39 @@ function LibraryRow({
             <Smartphone className="h-3.5 w-3.5" /> Not in the app
           </button>
         )}
+        {!editable && !p.archived && !viewOnly && !isAdmin && (
+          <span className={cn(CHIP, asking ? "bg-warning/10 text-warning" : "bg-secondary text-muted-foreground")} data-library-view-only>
+            <Eye className="h-3.5 w-3.5" /> {asking ? "Edit request sent" : "View only"}
+          </span>
+        )}
+        {granted && !p.archived && <span className={cn(CHIP, "bg-success/10 text-success")}><Pencil className="h-3.5 w-3.5" /> You can edit</span>}
         {p.archived && <span className={cn(CHIP, "bg-secondary text-muted-foreground")}>Archived</span>}
-        {tpl && !p.archived && <ProgramStatusBadge template={tpl} quiet />}
+        {tpl && !p.archived && editable && <ProgramStatusBadge template={tpl} quiet />}
       </div>
     </li>
   );
 }
 
 function RowMenu({
-  program: p, tpl, isAdmin, onPreview, onAssign, onMembership, onChanged,
+  program: p, tpl, isAdmin, granted, myRequest, onPreview, onAssign, onMembership, onChanged,
 }: {
   program: LibraryProgram;
   tpl: any;
   isAdmin: boolean;
+  granted: boolean;
+  myRequest?: EditRequest;
   onPreview: () => void;
   onAssign: () => void;
   onMembership: () => void;
   onChanged: () => void;
 }) {
   const { user, viewOnly } = useAuth();
-  const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly);
+  const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly, granted);
   const manageable = mayManageProgram(tpl, user?.id, isAdmin, viewOnly);
+  const canAsk = mayRequestEdit(tpl, user?.id, isAdmin, viewOnly, granted);
+  const asking = myRequest?.status === "pending";
+  const [asked, setAsked] = useState(false);
+  const targets = shareTargetsFor(isAdmin);
   const [access, setAccess] = useState<ProgramVisibility | null>(null);
   const [sharing, setSharing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -519,17 +561,27 @@ function RowMenu({
               {p.membership.kind === "off" ? "Add to membership app" : "Membership app…"}
             </DropdownMenuItem>
           )}
+          {canAsk && !asking && (
+            <DropdownMenuItem onSelect={() => setAsked(true)} data-menu-request-edit>
+              <Pencil className="mr-2 h-4 w-4" /> Ask the admin to let me edit
+            </DropdownMenuItem>
+          )}
+          {canAsk && asking && myRequest && (
+            <DropdownMenuItem onSelect={() => run(() => withdrawEditRequest(myRequest.id), "Request withdrawn")}>
+              <XIcon className="mr-2 h-4 w-4" /> Withdraw my edit request
+            </DropdownMenuItem>
+          )}
           {!viewOnly && <DropdownMenuSeparator />}
           {editable && <DropdownMenuItem onSelect={() => setDetailsOpen(true)}>
             <Settings2 className="mr-2 h-4 w-4" /> Name and details
           </DropdownMenuItem>}
-          {!viewOnly && <DropdownMenuItem onSelect={() => run(() => duplicateTemplate(p.id), "Copied to Personal")}>
+          {!viewOnly && <DropdownMenuItem onSelect={() => run(() => duplicateTemplate(p.id), "Copied to My programs")}>
             <Copy className="mr-2 h-4 w-4" /> Make a private copy
           </DropdownMenuItem>}
           {manageable && !p.archived && !p.membersOnly && <>
             {tpl?.visibility !== "private" && <DropdownMenuItem onSelect={() => setAccess("private")}>Move to Personal</DropdownMenuItem>}
-            {tpl?.visibility !== "team" && <DropdownMenuItem onSelect={() => setAccess("team")}>Share with team</DropdownMenuItem>}
-            {isAdmin && tpl?.visibility !== "community" && <DropdownMenuItem onSelect={() => setAccess("community")}>Share with community</DropdownMenuItem>}
+            {targets.includes("team") && tpl?.visibility !== "team" && <DropdownMenuItem onSelect={() => setAccess("team")}>Share with verified coaches</DropdownMenuItem>}
+            {targets.includes("community") && tpl?.visibility !== "community" && <DropdownMenuItem onSelect={() => setAccess("community")}>Publish to Community</DropdownMenuItem>}
           </>}
           {manageable && (p.archived ? (
             <DropdownMenuItem onSelect={() => run(() => setTemplateArchived(p.id, false), "Restored")}>
@@ -551,9 +603,9 @@ function RowMenu({
       <AlertDialog open={access !== null} onOpenChange={open => { if (!open && !sharing) setAccess(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{access === "private" ? "Move to Personal?" : access === "team" ? "Share with the team?" : "Share with the community?"}</AlertDialogTitle>
+            <AlertDialogTitle>{access === "private" ? "Move to My programs?" : access === "team" ? "Share with verified coaches?" : "Publish to Community?"}</AlertDialogTitle>
             <AlertDialogDescription>
-              {access === "private" ? "Other coaches will lose access to this library template. Existing client copies stay unchanged." : access === "team" ? "Active coaches can view and edit this shared program. Remove any client names, private notes or other identifying information before sharing." : "Active coaches can preview and use this reusable program for their clients, but cannot edit your original. Remove client names and private information before sharing."}
+              {access === "private" ? "Other coaches will lose access to this program. Existing client copies stay unchanged." : access === "team" ? "Verified coaches can open this program, see that you made it and use it with their clients. Only you and the admin can edit it; anyone else has to ask. Remove client names and private notes before sharing." : "Everyone in the Community section can open and use this program and sees who made it. Only its creator and the admin can edit it. Remove client names and private information before sharing."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -563,7 +615,7 @@ function RowMenu({
               setSharing(true);
               try {
                 await updateTemplate(p.id, { visibility: access });
-                toast.success(access === "private" ? "Moved to Personal" : access === "team" ? "Shared with team" : "Shared with community");
+                toast.success(access === "private" ? "Moved to My programs" : access === "team" ? "Shared with verified coaches" : "Published to Community");
                 setAccess(null);
                 onChanged();
               } catch (e: any) { toast.error(e?.message ?? "Couldn't update access"); }
@@ -573,6 +625,8 @@ function RowMenu({
         </AlertDialogContent>
       </AlertDialog>
       <EditTemplateDetailsDialog templateId={p.id} open={detailsOpen} onOpenChange={setDetailsOpen} onSaved={onChanged} />
+      <RequestEditDialog open={asked} programName={p.name} onClose={() => setAsked(false)}
+        onSend={async (message) => { await requestEditAccess(p.id, message); toast.success("Sent to the admin"); setAsked(false); onChanged(); }} />
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
@@ -889,6 +943,7 @@ function PreviewDialog({ templateId, onClose, onAssign }: { templateId: string |
     enabled: !!templateId,
     queryFn: async () => (await (supabase as any).from("pl_templates").select("*").eq("id", templateId).maybeSingle()).data,
   });
+  const previewGranted = useEditAccess().data?.granted ?? new Set<string>();
   if (!templateId) return null;
   return (
     <Dialog open={!!templateId} onOpenChange={(o) => !o && onClose()}>
@@ -910,7 +965,7 @@ function PreviewDialog({ templateId, onClose, onAssign }: { templateId: string |
           <Button variant="outline" onClick={onClose}>Close</Button>
           {tpl && (
             <>
-              {mayEditProgram(tpl, user?.id, role === "admin", viewOnly) && <Button variant="outline" asChild>
+              {mayEditProgram(tpl, user?.id, role === "admin", viewOnly, previewGranted.has(tpl.id)) && <Button variant="outline" asChild>
                 <Link to="/admin/program-library/$templateId" params={{ templateId: tpl.id }}>
                   <Pencil className="mr-1 h-3 w-3" /> Edit
                 </Link>
@@ -1672,5 +1727,84 @@ function MaxesGate({
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+const SCOPE_HELP: Record<ProgramAudience, string> = {
+  personal: "Programs you made. Only you and the admin can edit them. Share one with the verified coaches when it's ready.",
+  team: "Programs shared by verified coaches. Open one to use it with your clients. The creator edits it; ask the admin if you want to.",
+  community: "Programs the admin approved for everyone. Open and use them. Each one shows who made it.",
+  membership: "Official JF Effect programs, the ones members follow in the app. Open and use them; only the admin edits them.",
+  archived: "Programs put away. Restore one to bring it back.",
+};
+
+function RequestEditDialog({ open, programName, onClose, onSend }: { open: boolean; programName: string; onClose: () => void; onSend: (message: string) => Promise<void> }) {
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) setMessage(""); }, [open]);
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v && !busy) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>Ask to edit {programName}</DialogTitle></DialogHeader>
+        <p className="text-sm text-muted-foreground">
+          The admin gets your request. If it's approved you can edit this program yourself; it stays the creator's, and everything you change is saved on it.
+          To change it just for your clients, use Make a private copy instead.
+        </p>
+        <Textarea value={message} onChange={(e) => setMessage(e.target.value)} maxLength={1000} rows={3} placeholder="What do you want to change, and why? (optional)" aria-label="What you want to change" />
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { await onSend(message); } catch (e: any) { toast.error(e?.message ?? "Couldn't send the request"); } finally { setBusy(false); }
+          }}>{busy ? "Sending…" : "Send request"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The admin's queue: coaches asking to edit a program they didn't make. */
+function EditRequestsPanel({ templates, creators, onChanged }: { templates: Map<string, any>; creators: Map<string, Creator>; onChanged: () => void }) {
+  const { user } = useAuth();
+  const { data: pending = [] } = useQuery({ queryKey: ["pl-edit-requests", user?.id], queryFn: loadPendingRequests, staleTime: 15_000 });
+  const askers = useMemo(() => pending.map((r) => r.requested_by), [pending]);
+  const { data: names = new Map<string, Creator>() } = useQuery({
+    queryKey: ["pl-creators", "askers", [...new Set(askers)].sort().join(",")],
+    queryFn: () => loadCreators(askers),
+    enabled: askers.length > 0,
+  });
+  const [busy, setBusy] = useState<string | null>(null);
+  if (pending.length === 0) return null;
+  const answer = async (r: EditRequest, approve: boolean) => {
+    setBusy(r.id);
+    try {
+      await decideEditRequest(r.id, approve);
+      toast.success(approve ? "They can edit it now" : "Declined");
+      onChanged();
+    } catch (e: any) { toast.error(e?.message ?? "Couldn't save your answer"); } finally { setBusy(null); }
+  };
+  return (
+    <section className="rounded-2xl border border-warning/40 bg-warning/5 p-3.5" data-edit-requests>
+      <h2 className="text-[15px] font-semibold">Edit requests <span className="font-normal text-muted-foreground tabular-nums">{pending.length}</span></h2>
+      <ul className="mt-2 divide-y divide-border">
+        {pending.map((r) => {
+          const t = templates.get(r.template_id);
+          return (
+            <li key={r.id} className="flex flex-wrap items-center gap-2 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium">
+                  {names.get(r.requested_by)?.name ?? "A coach"} wants to edit {t?.name ?? "a program"}
+                </div>
+                <div className="text-[12px] text-muted-foreground">
+                  {t ? creatorLine(t, user?.id, creators.get(t.owner_user_id)) : ""}{r.message ? ` · “${r.message}”` : ""}
+                </div>
+              </div>
+              <Button size="sm" variant="outline" disabled={busy === r.id} onClick={() => answer(r, false)}>Decline</Button>
+              <Button size="sm" disabled={busy === r.id} onClick={() => answer(r, true)}>Allow editing</Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

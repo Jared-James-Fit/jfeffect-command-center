@@ -135,9 +135,21 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "coach", "sales"], keywords: ["google calendar", "booking links", "sync", "availability"] },
 
   // ── COACHING ─────────────────────────────────────────────────────────
-  { to: "/admin/programming", label: "Programs", icon: BookOpen, group: "Coaching",
+  // The row opens a flyout that names each library, so the sidebar says which page a click opens
+  // (each one is a tab of the same Coaching library page and lands on that tab).
+  { to: "/admin/programming?tab=programs", label: "Programs", icon: BookOpen, group: "Coaching",
     visibleTo: COACHING_STAFF,
-    keywords: ["programming", "program library", "templates", "membership programs", "exercises", "cardio", "warm-ups", "recipes"] },
+    keywords: ["programming", "program library", "templates", "membership programs", "jf effect programs", "verified coaches", "community programs", "my programs", "edit request"] },
+  { to: "/admin/programming?tab=exercises", label: "Exercises", icon: Dumbbell, group: "Coaching",
+    visibleTo: COACHING_STAFF, keywords: ["exercise library", "movements", "videos", "demos"] },
+  { to: "/admin/programming?tab=cardio", label: "Cardio plans", icon: Heart, group: "Coaching",
+    visibleTo: COACHING_STAFF, keywords: ["cardio targets", "treadmill", "conditioning"] },
+  { to: "/admin/programming?tab=warmups", label: "Warm-ups", icon: Flame, group: "Coaching",
+    visibleTo: COACHING_STAFF, keywords: ["warm-up protocols", "warmup", "mobility"] },
+  { to: "/admin/programming?tab=recipes", label: "Recipes", icon: ChefHat, group: "Coaching",
+    visibleTo: COACHING_STAFF, keywords: ["recipe library", "cookbook", "nutrition"] },
+  { to: "/admin/programming", label: "Coaching library", icon: Library, group: "Coaching", searchOnly: true,
+    visibleTo: COACHING_STAFF },
   { to: "/admin/program-library", label: "Program Library", icon: Library, group: "Coaching", searchOnly: true,
     visibleTo: COACHING_STAFF },
   { to: "/admin/exercises", label: "Exercise Library", icon: Dumbbell, group: "Coaching", searchOnly: true,
@@ -500,6 +512,7 @@ function primaryChildLabel(workspace: WorkspaceKey, rowLabel: string, pageLabel:
     case "Crew": return "Feed";
     case "Sales": return "Sales & payments";
     case "Calendar": return "Schedule";
+    case "Coaching": return "Programs";
     default: return "Overview";
   }
 }

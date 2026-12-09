@@ -128,6 +128,7 @@ import { ProgramStatusBadge } from "@/components/programs/program-status-badge";
 import { MembershipListingSheet } from "@/components/programs/membership-listing-sheet";
 import { useAuth } from "@/lib/auth";
 import { mayEditProgram } from "@/lib/programs/audience";
+import { useEditAccess } from "@/lib/programs/edit-access";
 import { AddExtraDayDialog } from "@/components/add-extra-day-dialog";
 import { takeBlockEditorWeek } from "@/lib/block-editor-focus";
 import { getRouteApi as __getRouteApi } from "@tanstack/react-router";
@@ -683,7 +684,8 @@ export function TemplateEditor() {
     enabled: !!user?.id,
   });
   const { data: tpl, isLoading } = tplQ;
-  const canEdit = mayEditProgram(tpl, user?.id, isAdminViewer, viewOnly);
+  const editAccess = useEditAccess();
+  const canEdit = mayEditProgram(tpl, user?.id, isAdminViewer, viewOnly, !!tpl && !!editAccess.data?.granted.has(tpl.id));
   const savedVersion = useRef<string | null>(null);
   const { data: exercises = [] } = useBuilderExerciseLibrary();
 

@@ -82,7 +82,9 @@ describe("one menu row per page", () => {
     const coachCalendar = buildInternalNavCollapsed("coach").find((i) => i.label === "Calendar")!;
     expect(listed(coachCalendar).map((c) => c.to)).toEqual(["/admin/calendar", "/admin/meetings"]);
     expect(listed(row("Crew")).map((c) => c.to)).toEqual(["/admin/community", "/admin/league", "/admin/athlete-records", "/admin/challenges", "/admin/virtual-accounts"]);
-    expect(row("Coaching").to).toBe("/admin/programming");
+    // the Coaching flyout names each library, so a click says which page it opens
+    expect(row("Coaching").to).toBe("/admin/programming?tab=programs");
+    expect(listed(row("Coaching")).map((c) => c.label)).toEqual(["Programs", "Exercises", "Cardio plans", "Warm-ups", "Recipes"]);
     expect(row("Forms & Workflows").to).toBe("/admin/forms");
     expect(listed(row("Forms & Workflows"))).toEqual([]);
     expect(row("Forms & Workflows").children?.map((c) => c.to)).toContain("/admin/automations");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { coachMembershipTemplate, coachMembershipCopyInput } from "@/lib/programs/coach-membership-library";
 import { isMembersProgram } from "@/lib/programs/library-view";
-import { mayEditProgram, mayManageProgram, programAudience } from "@/lib/programs/audience";
+import { creatorLine, mayEditProgram, mayManageProgram, mayRequestEdit, programAudience, shareTargetsFor } from "@/lib/programs/audience";
 describe("coach program access", () => {
   const privateProgram = { owner_user_id: "jared", visibility: "private", archived: false };
   it("keeps personal programs private in the owner's library", () => {
@@ -9,11 +9,33 @@ describe("coach program access", () => {
     expect(programAudience(privateProgram, "other-admin", true, false)).toBeNull();
     expect(mayEditProgram(privateProgram, "jarrett", false, false)).toBe(false);
   });
-  it("allows team content collaboration without giving away ownership", () => {
+  it("shares with verified coaches without giving away editing or ownership", () => {
     const team = { ...privateProgram, visibility: "team" };
     expect(programAudience(team, "jarrett", false, false)).toBe("team");
-    expect(mayEditProgram(team, "jarrett", false, false)).toBe(true);
+    expect(mayEditProgram(team, "jarrett", false, false)).toBe(false);
     expect(mayManageProgram(team, "jarrett", false, false)).toBe(false);
+    expect(mayRequestEdit(team, "jarrett", false, false)).toBe(true);
+  });
+  it("an approved request lets that coach edit, still never manage", () => {
+    const team = { ...privateProgram, visibility: "team" };
+    expect(mayEditProgram(team, "jarrett", false, false, true)).toBe(true);
+    expect(mayRequestEdit(team, "jarrett", false, false, true)).toBe(false);
+    expect(mayManageProgram(team, "jarrett", false, false)).toBe(false);
+  });
+  it("the creator and the admin edit without asking", () => {
+    expect(mayEditProgram(privateProgram, "jared", false, false)).toBe(true);
+    expect(mayRequestEdit(privateProgram, "jared", false, false)).toBe(false);
+    expect(mayEditProgram(privateProgram, "admin", true, false)).toBe(true);
+    expect(mayRequestEdit(privateProgram, "admin", true, false)).toBe(false);
+  });
+  it("only the admin publishes beyond verified coaches", () => {
+    expect(shareTargetsFor(false)).toEqual(["private", "team"]);
+    expect(shareTargetsFor(true)).toContain("community");
+  });
+  it("says who made a program", () => {
+    expect(creatorLine({ owner_user_id: "jared" }, "jared", undefined)).toBe("By you");
+    expect(creatorLine({ owner_user_id: "dana" }, "jared", { name: "Dana Lee", isAdmin: false })).toBe("By Dana Lee · Verified coach");
+    expect(creatorLine({ owner_user_id: "x", owner_role: "admin" }, "jared", undefined)).toBe("By JF Effect");
   });
   it("community is reusable but not editable by another coach", () => {
     const community = { ...privateProgram, visibility: "community" };
@@ -23,7 +45,7 @@ describe("coach program access", () => {
   it("keeps private membership masters out of ordinary coach scopes and POV view-only", () => {
     expect(programAudience(privateProgram, "jared", true, true)).toBe("membership");
     expect(programAudience(privateProgram, "jarrett", false, true)).toBeNull();
-    expect(mayEditProgram({ ...privateProgram, visibility: "team" }, "jarrett", false, true)).toBe(false);
+    expect(mayEditProgram({ ...privateProgram, visibility: "team" }, "jarrett", false, true, true)).toBe(false);
   });
 });
 
