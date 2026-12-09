@@ -87,14 +87,11 @@ export function supportChat(r: SupportThreadRow): SupportChat {
 }
 
 /**
- * Which inbox filters show a support chat: the Inbox while it's open and a
- * person has it (Cleo's chats are only under Support → Cleo Handling, so they
- * never clutter the Inbox), Archived once it's done. The Support filter has
- * its own chips (support-cleo/queue.ts).
+ * Support chats live in the Support workspace (Coaching workspace in Messages,
+ * `SupportInboxRow`, Dec 9 2026) and the Filter menu's Support queue, never mixed
+ * into the Inbox or Archived lists of coach chats.
  */
-export function supportInFilter(c: SupportChat, filter: string): boolean {
-  if (filter === "Archived") return c.done;
-  if (filter === "Inbox") return !c.done && c.handler !== "cleo";
+export function supportInFilter(_c: SupportChat, _filter: string): boolean {
   return false;
 }
 

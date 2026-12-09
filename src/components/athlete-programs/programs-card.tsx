@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, Compass, Hammer, LayoutGrid, Upload, Users } from "lucide-react";
+import { ChevronRight, CircleHelp, Compass, Hammer, LayoutGrid, Upload, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useMyDrafts } from "@/lib/program-history-queries";
 import { useViewingAsClient } from "@/lib/client-impersonation";
 import { useOpenImports } from "@/lib/program-import/queries";
+import { openTutorial } from "@/lib/tutorials/open";
 
 export type ProgramsAction = "explore" | "build" | "import" | "crew";
 
@@ -73,6 +74,16 @@ export function ProgramsCard({
         <h2 id="programs-card-title" className="text-[16px] font-semibold">
           Programs
         </h2>
+        <button
+          type="button"
+          onClick={() => openTutorial("programs")}
+          aria-label="How to add a program"
+          title="How it works"
+          className="-ml-1 grid h-9 w-9 place-items-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
+          data-add-program-how
+        >
+          <CircleHelp className="h-4 w-4" aria-hidden />
+        </button>
         <Link
           to="/portal/programs"
           search={{ tab: "mine" }}

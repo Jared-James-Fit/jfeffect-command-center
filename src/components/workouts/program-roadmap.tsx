@@ -185,7 +185,7 @@ export function ProgramRoadmapCard({
   // Upcoming phases and every week's notes are the full plan's, one tap away.
   const phase = current && !allDone ? blockTitle(current) : null;
   return (
-    <Card className="overflow-hidden p-0" aria-label="Your training program">
+    <Card className="overflow-hidden p-0" aria-label="Your training program" data-section>
       <div className="px-4 pb-3.5 pt-3.5">
         <ActiveProgramHeader
           name={name}

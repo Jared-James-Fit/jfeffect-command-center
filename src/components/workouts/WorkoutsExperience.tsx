@@ -87,7 +87,8 @@ import {
   getAtHomeBackupSessionState,
   removeEmptyAtHomeBackupSession,
 } from "@/lib/at-home-backup.functions";
-import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isPrimaryProgramBlock } from "@/lib/at-home-backup";
+import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isLoggedWorkout, isPrimaryProgramBlock } from "@/lib/at-home-backup";
+import { LogWorkoutButton, canLogWorkoutOn } from "@/components/workouts/log-workout";
 import { activeCalendarBlockIds, filterCalendarItemsWithHistory, historicalAnchorDate } from "@/lib/active-calendar";
 import { canDragRescheduleItem, moveTargetFromItem, workoutsAlreadyOn, type MoveTarget } from "@/lib/workout-move";
 import { useMoveWithUndo } from "@/lib/use-move-workout";
@@ -388,7 +389,7 @@ export function WorkoutsExperience({
   };
   // Logging stays usable while the deferred analytics module loads.
   const recoveryFallback = (
-    <div className="space-y-2 rounded-2xl border border-border bg-card p-3 sm:p-4">
+    <div className="space-y-2 rounded-2xl border border-border bg-card p-4" data-section>
       <RecoveryLogActions {...logActions} />
       <div className="h-[320px] rounded-xl bg-muted/30 jf-skeleton" aria-hidden />
     </div>
@@ -569,7 +570,7 @@ export function WorkoutsExperience({
         }
       />
 
-      <div className="space-y-4 p-4 pb-32 md:p-6">
+      <div className="space-y-4 p-4 pb-32 md:p-6" data-flat-sections>
 
         {/* Training days: only while they still have to be set (or read-only for a coach); the athlete's are in ⋯. */}
         {showDaysChip && !noProgram && <TrainingScheduleChip client={client as any} editable={mode === "self"} className="min-w-0" />}
@@ -593,7 +594,7 @@ export function WorkoutsExperience({
                     <PausedProgramCard entry={paused} />
                   ) : noProgram ? (
                     <>
-                      <SelfEmptyState />
+                      <SelfEmptyState clientId={clientId} />
                       {ownLogs && <OpenImports className="mt-4" />}
                     </>
                   ) : (
@@ -601,7 +602,7 @@ export function WorkoutsExperience({
                   )}
                 </QueryState>
               ) : (
-                <CoachedEmptyState />
+                <CoachedEmptyState clientId={mode === "self" ? clientId : null} />
               )
             ) : (
               <div className={cn("space-y-4", arrived)}>
@@ -1070,7 +1071,9 @@ function SelectedDayList({
   // A backup is an optional, secondary session. Primary cards always render
   // first, and the chooser is available only while no backup exists that day.
   const primaryItems = items.filter((item) => !isAtHomeBackupSessionBlock(item.block));
+  // Sessions: at-home backups and workouts logged off-program, after the program's.
   const backupItems = items.filter((item) => isAtHomeBackupSessionBlock(item.block));
+  const realBackups = backupItems.filter((item) => !isLoggedWorkout(item.block, item.day));
   const dayOff = primaryItems.length === 0 && backupItems.length === 0;
   // The day's cardio plan session. On a training day it's the workout's last exercise
   // (its own row on the workout card); on a day off it's the day's card, logged right here.
@@ -1122,7 +1125,7 @@ function SelectedDayList({
           emphasis="secondary"
         />
       )}
-      {backupEnabled && mode === "self" && backupItems.length === 0 && (
+      {backupEnabled && mode === "self" && realBackups.length === 0 && (
         <AtHomeBackupCard
           clientId={clientId}
           date={date}
@@ -1131,6 +1134,10 @@ function SelectedDayList({
         />
       )}
       {backupItems.map((item, index) => card(item, primaryItems.length + index))}
+      {/* A workout that isn't on the program: today or a day that's passed, quietly, under the day's own. */}
+      {mode === "self" && !readonly && canLogWorkoutOn(date) && (
+        <LogWorkoutButton clientId={clientId} date={date} variant="row" />
+      )}
       {sessions.length > 0 && <DaySessionsCard sessions={sessions} date={date} clientId={clientId} />}
     </div>
   );
@@ -1170,7 +1177,7 @@ function RestDayCard({ dayText, next, onSelectDate }: { dayText: string; next: N
     </>
   );
   return (
-    <Card className="p-0" data-rest-day>
+    <Card className="p-0" data-rest-day data-section>
       {next && onSelectDate ? (
         <button type="button" onClick={() => onSelectDate(next.date)} className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-4 py-3 text-left transition active:bg-muted/40">
           {body}
@@ -1192,7 +1199,7 @@ function DaySessionsCard({ sessions, date, clientId }: { sessions: CalendarItem[
   // A session opens its quick view here (details, Change time, Can't make it); an appointment opens the Calendar.
   const [openSession, setOpenSession] = useState<ClientSession | null>(null);
   return (
-    <Card className="px-3.5 pb-1.5 pt-3">
+    <Card className="px-4 pb-1.5 pt-3" data-section>
       <div className="mb-1 flex items-center justify-between gap-2 px-0.5">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
           <CalendarIcon className="h-4 w-4 text-foreground" />
@@ -1310,6 +1317,8 @@ function SelectedDayCard({
 
   const dayId = item?.day?.id;
   const isBackupSession = !!item && isAtHomeBackupSessionBlock(item.block);
+  // a workout logged off-program (same sessions block, no backup key): no backup words on it
+  const isLogged = !!item && isLoggedWorkout(item.block, item.day);
   const isRealClient = mode === "self" && !isImpersonating;
   const canManageBackupLifecycle = isBackupSession && isRealClient && !readonly;
   const { data: backupState } = useQuery({
@@ -1342,7 +1351,7 @@ function SelectedDayCard({
     try {
       if (backupAction === "remove") {
         await removeBackup({ data: { clientId, dayId } });
-        toast.success("Backup removed");
+        toast.success(isLogged ? "Workout removed" : "Backup removed");
       } else {
         await cancelBackup({ data: { clientId, dayId } });
         toast.success("Backup cancelled — your logged data was kept");
@@ -1457,7 +1466,7 @@ function SelectedDayCard({
 
   return (
     <>
-      <Card className="p-4 md:p-5">
+      <Card className="p-4 md:p-5" data-section>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="line-clamp-2 text-lg font-semibold leading-snug">{title}</div>
@@ -1469,7 +1478,7 @@ function SelectedDayCard({
               )}
               <span>{dayText}</span>
               {/* an optional session (a recovery day, an extra easy run): skipping it is never a miss */}
-              {item.day?.is_optional && !isCompleted && (
+              {item.day?.is_optional && !isCompleted && !isLogged && (
                 <>
                   <span aria-hidden>·</span>
                   <span data-testid="workout-optional">Optional</span>
@@ -1507,7 +1516,7 @@ function SelectedDayCard({
                   </span>
                 </>
               )}
-              {isAtHomeBackupSessionBlock(item.block) && (
+              {isAtHomeBackupSessionBlock(item.block) && !isLogged && (
                 <>
                   <span aria-hidden>·</span>
                   <span className="font-medium text-foreground/80">{AT_HOME_BACKUP_BADGE}</span>
@@ -1553,10 +1562,10 @@ function SelectedDayCard({
                 )}
                 {canManageBackupLifecycle && backupState?.lifecycle === "empty" && (
                   <CardMenuItem className="text-destructive focus:text-destructive" onSelect={() => setBackupAction("remove")}>
-                    <RotateCcw className="mr-2 h-4 w-4" /> Remove Backup
+                    <RotateCcw className="mr-2 h-4 w-4" /> {isLogged ? "Remove workout" : "Remove Backup"}
                   </CardMenuItem>
                 )}
-                {canManageBackupLifecycle && backupState?.lifecycle === "in_progress" && (
+                {canManageBackupLifecycle && !isLogged && backupState?.lifecycle === "in_progress" && (
                   <CardMenuItem className="text-destructive focus:text-destructive" onSelect={() => setBackupAction("cancel")}>
                     <RotateCcw className="mr-2 h-4 w-4" /> Cancel Backup
                   </CardMenuItem>
@@ -1827,7 +1836,7 @@ function SelectedDayCard({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {backupAction === "remove" ? "Remove this backup workout?" : "Cancel this backup workout?"}
+              {backupAction === "remove" ? (isLogged ? "Remove this workout?" : "Remove this backup workout?") : "Cancel this backup workout?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {backupAction === "remove"
@@ -2088,7 +2097,7 @@ function BlockViewTab({
 /* Empty state                                                            */
 /* ---------------------------------------------------------------------- */
 
-function CoachedEmptyState() {
+function CoachedEmptyState({ clientId }: { clientId: string | null }) {
   return (
     <Card className="p-10 text-center">
       <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-muted">
@@ -2097,17 +2106,22 @@ function CoachedEmptyState() {
       <p className="mt-3 text-sm text-muted-foreground">
         No workouts assigned yet. Your coach will publish your block soon.
       </p>
+      {clientId && <LogWorkoutButton clientId={clientId} className="mx-auto mt-4 max-w-xs" />}
     </Card>
   );
 }
 
 /** A free member can browse both program libraries or start directly in a creation tool. */
-function SelfEmptyState() {
+function SelfEmptyState({ clientId }: { clientId: string }) {
   return (
     <Card className="p-4 sm:p-5" data-self-empty>
       <h2 className="text-lg font-semibold">Choose a program</h2>
       <p className="mt-1 text-sm text-muted-foreground">Train with a JF Effect or Crew program, or bring your own.</p>
       <ProgramStartOptions className="mt-4" />
+      <div className="mt-3 border-t pt-3">
+        <p className="mb-2 text-xs text-muted-foreground">Training without a program today?</p>
+        <LogWorkoutButton clientId={clientId} />
+      </div>
     </Card>
   );
 }

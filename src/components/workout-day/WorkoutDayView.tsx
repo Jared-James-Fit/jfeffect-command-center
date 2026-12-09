@@ -74,6 +74,7 @@ import {
 import { isNoteEdited, noteDay } from "@/lib/exercise-note-versions";
 import { EditedToggle, NoteVersions } from "@/components/workout/shared/note-edit-history";
 import { WorkoutEmptyCard } from "@/components/workout-empty-state";
+import { isLoggedWorkout } from "@/lib/at-home-backup";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useEntitlement, useServiceTier } from "@/lib/service-tier";
@@ -708,6 +709,9 @@ function WorkoutDay({
     : null;
   const block = (weekWithBlock as any)?.pl_blocks ?? null;
   const blockId = (block as any)?.id ?? (weekWithBlock as any)?.block_id ?? null;
+  // A workout logged off-program: no program around it, so it starts empty and
+  // its header says what it is instead of a block and week.
+  const loggedWorkout = isLoggedWorkout(block, day);
 
   // The same workout's notes last week, so notes that haven't changed fold to
   // one line and a new sentence leads (DayCoachNotes, coach-notes.ts). Only
@@ -2586,11 +2590,13 @@ function WorkoutDay({
   // Before the first paint, so the list never flashes up first.
   useLayoutEffect(() => {
     if (storyAutoDayRef.current === dayId || storyOpen || savedView !== "story") return;
+    // A logged workout is built as it goes (Add exercise is the list's): it stays the list.
+    if (loggedWorkout) { storyAutoDayRef.current = dayId; return; }
     if (!rowsLoaded || storyRowIds.length === 0 || (client?.id && completionPending)) return;
     storyAutoDayRef.current = dayId;
     if (completion?.completed_at || search.focus || search.review === 1 || search.recap === 1 || search.edit === 1) return;
     openStory(false);
-  }, [dayId, savedView, rowsLoaded, storyRowIds.length, client?.id, completionPending, completion?.completed_at, search.focus, search.review, search.recap, search.edit, storyOpen, openStory]);
+  }, [dayId, savedView, rowsLoaded, storyRowIds.length, client?.id, completionPending, completion?.completed_at, search.focus, search.review, search.recap, search.edit, storyOpen, openStory, loggedWorkout]);
 
   // Their own unfinished workout, the first time since "Fastest way to log"
   // shipped: it opens by itself once (never over another sheet, never for a
@@ -2849,7 +2855,7 @@ function WorkoutDay({
           // Where it sits (never the date: that's on the outside card), and,
           // opened on another day, one quiet line saying when it was planned.
           <>
-            <span className="block">{loggerMeta(day, block, week)}</span>
+            <span className="block">{loggedWorkout ? "Logged workout · not on your program" : loggerMeta(day, block, week)}</span>
             {!readonly && isOutsideScheduledDay && !completion?.completed_at && scheduledDate && (
               <ScheduledDayLine scheduled={scheduledDate} today={today} />
             )}
@@ -3025,7 +3031,7 @@ function WorkoutDay({
                 error={(rowsError as Error) ?? null}
                 onRetry={() => { void (refetchRows as any)(); }}
               />
-            ) : authReady && rowsLoaded && !rowsFetching && (rows as any[]).length === 0 ? (
+            ) : authReady && rowsLoaded && !rowsFetching && (rows as any[]).length === 0 && !(loggedWorkout && canEditWorkoutStructure && !readonly) ? (
               <WorkoutEmptyCard
                 clientId={client?.id ?? null}
                 clientName={(client as any)?.full_name ?? null}

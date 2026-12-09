@@ -403,6 +403,40 @@ html[data-keyboard-open="true"] [data-hide-on-keyboard] {
    the shell keeps 140px under every page for floating buttons a form never has. */
 .form-page-end { @variant max-md { margin-bottom: calc(var(--bottom-nav-clearance, 0px) - 140px - env(safe-area-inset-bottom)); } }
 
+/* Flat sections: on a phone a page's sections ([data-section] inside [data-flat-sections])
+   run the full width of the screen, no box, rounded corners or fill, divided by one
+   hairline centred in the gap before each. The page's 16px padding is given back so the
+   section's own padding lines its content up with the rest of the page. Tablets and
+   computers keep their cards. data-flat-sections="auto" does it for every outermost card
+   (.rounded-2xl.border) in the page, for pages whose cards live in many components. */
+[data-flat-sections] [data-section],
+[data-flat-sections="auto"] .rounded-2xl.border:not(.rounded-2xl.border .rounded-2xl.border) {
+  @variant max-md {
+    position: relative;
+    margin-inline: calc(-1 * var(--flat-bleed, 1rem));
+    width: calc(100% + 2 * var(--flat-bleed, 1rem));
+    max-width: none;
+    /* no rounded corners left to clip, and the divider sits just outside the box */
+    overflow: visible;
+    border-width: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+}
+[data-flat-sections] [data-section]::before,
+[data-flat-sections="auto"] .rounded-2xl.border:not(.rounded-2xl.border .rounded-2xl.border)::before {
+  @variant max-md {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: calc(-1 * var(--flat-gap, 0.5rem));
+    height: 1px;
+    background: var(--border);
+    pointer-events: none;
+  }
+}
+
 /* The phone's tab bar (MobileBottomBar), TikTok's / Instagram's: edge to edge
    and flush with the bottom, a 50px row of tabs over the home indicator's room
    (the full safe area, 34pt on Face ID iPhones). Its top edge from the bottom of
