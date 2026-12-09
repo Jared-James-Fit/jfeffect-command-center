@@ -26,9 +26,11 @@ export function useMemberApplications() {
     queryKey: MEMBER_APPLICATIONS_KEY,
     queryFn: () => list(),
     enabled: role === "admin",
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
-    refetchInterval: 60_000,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    refetchInterval: 10_000,
   });
   const all = sortForReview(query.data?.applications ?? []);
   const facts = query.data?.facts ?? {};
