@@ -3,6 +3,8 @@ import { Link, redirect, useNavigate, useSearch } from "@tanstack/react-router";
 import { ErrorState, ListSkeleton, OfflineState } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
 import { LeadsInboxRow } from "@/components/leads/leads-inbox-row";
+import { CoachInquiriesInbox } from "@/components/messages/coach-inquiries-inbox";
+import { useCoachInquiries } from "@/lib/crew-preferences.queries";
 import { RecoveryInboxRow } from "@/components/recovery/recovery-queue";
 import { CompetitionsInboxRow } from "@/components/competition/competitions-card";
 import { MemberApplicationsInboxRow } from "@/components/applications/member-applications-entry";
@@ -338,6 +340,9 @@ export function MessagesInbox({
   // Inbox organization is not a permission to compose as the administrator.
   const showInboxTabs = (accountRole === "admin" || accountRole === "coach") && !clientPov.isImpersonating;
   const privatePreview = !!coachPov;
+  const inquiriesQ = useCoachInquiries(canEditInbox && !privatePreview);
+  const inquiryRows = inquiriesQ.data ?? [];
+  const inquiryGroups = useMemo(() => new Set(inquiryRows.map(x => x.group_id).filter(Boolean)), [inquiryRows]);
   const senderLabel = canCompose && user?.email ? `Sending as ${user.email}` : undefined;
   const inboxKey = showInboxTabs && user?.id ? `messages-inbox:${privatePreview ? "preview:" : ""}${user.id}` : null;
   const [inboxChoice, setInboxChoice] = useState<{ key: string; inbox: Inbox }>();
@@ -885,8 +890,8 @@ export function MessagesInbox({
   const supportInbox = useCallback((id: string) => conversationInbox(prefs, `support:${id}`, "Personal"), [prefs]);
   const groupInbox = useCallback((id: string) => conversationInbox(prefs, id, accountRole === "coach" ? "Work" : "Personal"), [prefs, accountRole]);
   const directInbox = useCallback((t: DirectThread) =>
-    conversationInbox(prefs, contactInboxKey(t.other.user_id), coachByLogin.has(t.other.user_id) ? "Work" : "Personal"),
-    [prefs, coachByLogin]);
+    conversationInbox(prefs, contactInboxKey(t.other.user_id), (coachByLogin.has(t.other.user_id) || inquiryGroups.has(t.group_id)) ? "Work" : "Personal"),
+    [prefs, coachByLogin, inquiryGroups]);
   const selected = clients.find((c) => c.id === selectedId);
   const selectedIsMember = !!selected && !hasInboxCoachChat(selected);
   const selectedPeer = recipientId ?? (selectedIsMember ? selected.user_id : null);
@@ -1493,6 +1498,7 @@ export function MessagesInbox({
               <RecoveryInboxRow />
               <CompetitionsInboxRow />
               {role === "admin" && <LeadsInboxRow />}
+              {canEditInbox && !privatePreview && <CoachInquiriesInbox inquiries={inquiryRows} onOpenDirect={selectDirect} onOpenClient={selectClient} />}
             </div>
           </section>
           {role === "admin" && pinnedSystem && showWork && <MemberApplicationsInboxRow />}

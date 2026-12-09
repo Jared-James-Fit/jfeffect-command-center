@@ -6,6 +6,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { BIO_MAX } from "@/lib/community";
+import { ChoiceChips } from "@/components/community/crew-preferences-sheet";
+import { LEGACY_CREW_TOPICS } from "@/lib/crew-preferences";
+import { useCrewPreferencesReady } from "@/lib/crew-preferences.queries";
 import { useMyCommunitySettings, useSetBio } from "@/lib/community.queries";
 import {
   DISCIPLINES, MAX_DISCIPLINES, isValidUsername, useGymNames, useSetTraining, useSetUsername, useUsernameCheck,
@@ -19,6 +22,7 @@ export function ProfileEditSheet({ open, onOpenChange, userId, bio: bioNow }: {
   bio: string | null;
 }) {
   const { data: settings } = useMyCommunitySettings(open);
+  const preferencesReady = useCrewPreferencesReady(open);
   const [username, setUsername] = useState("");
   const [bio, setBio] = useState("");
   const [disc, setDisc] = useState<string[]>([]);
@@ -120,28 +124,7 @@ export function ProfileEditSheet({ open, onOpenChange, userId, bio: bioNow }: {
               </Field>
 
               <Field label="What you train" hint={`Up to ${MAX_DISCIPLINES}. People who train the same way see you in their suggestions.`}>
-                <div className="flex flex-wrap gap-1.5" role="group" aria-label="What you train">
-                  {DISCIPLINES.map((d) => {
-                    const on = disc.includes(d.key);
-                    const full = !on && disc.length >= MAX_DISCIPLINES;
-                    return (
-                      <button
-                        key={d.key}
-                        type="button"
-                        aria-pressed={on}
-                        disabled={full}
-                        onClick={() => setDisc((cur) => (on ? cur.filter((k) => k !== d.key) : [...cur, d.key]))}
-                        className={cn(
-                          "h-9 rounded-full border px-3.5 text-[13px] font-bold transition-colors disabled:opacity-40",
-                          on ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-foreground active:bg-muted",
-                        )}
-                        data-discipline={d.key}
-                      >
-                        {d.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <ChoiceChips choices={preferencesReady ? DISCIPLINES : LEGACY_CREW_TOPICS} value={disc} onChange={setDisc} max={MAX_DISCIPLINES} initial={5} />
               </Field>
 
               <Field label="Home gym" hint="Optional. People who train there see you first.">
