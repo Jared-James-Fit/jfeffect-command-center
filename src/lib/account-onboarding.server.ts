@@ -71,6 +71,20 @@ export function contactValues(data: Contact) {
   };
 }
 
+async function activeCoachId(id: string) {
+  const { data } = await supabaseAdmin.from("coaches").select("id").eq("id", id).eq("archived", false).eq("status", "Active").maybeSingle();
+  if (!data?.id) throw new Error("That coach is not available.");
+  return data.id as string;
+}
+
+export async function listAssignableCoaches(context: DbContext) {
+  const scope = await clientSetupScope(context);
+  const { data, error } = await supabaseAdmin.from("coaches").select("id, full_name").eq("archived", false).eq("status", "Active").order("full_name");
+  if (error) throw new Error("Could not load coaches.");
+  const defaultId = (await supabaseAdmin.rpc("default_coach_id")).data as string | null;
+  return { coaches: (data ?? []).map(c => ({ id: c.id as string, full_name: (c.full_name as string) ?? "Coach" })), selfId: scope.admin ? null : scope.coachId, defaultId };
+}
+
 export async function prepare(
   context: DbContext,
   input: AccountRef &
@@ -79,10 +93,19 @@ export async function prepare(
   const scope = await clientSetupScope(context);
   const { kind, ...fields } = input;
   if (!scope.admin && kind !== "client") throw new Error("Only an administrator can create team or membership accounts.");
-  const prepared = scope.admin ? fields : {
+  const requested = typeof fields.coachId === "string" ? fields.coachId : null;
+  let coachId: string | null;
+  if (scope.admin) {
+    if (requested) coachId = await activeCoachId(requested);
+    else coachId = (await supabaseAdmin.rpc("default_coach_id")).data as string | null;
+  } else {
+    coachId = requested && requested !== scope.coachId ? await activeCoachId(requested) : scope.coachId;
+  }
+  const handedOff = !scope.admin && coachId !== scope.coachId;
+  const prepared = scope.admin ? { ...fields, coachId: coachId ?? undefined } : {
     id: input.id, name: input.name, firstName: input.firstName, lastName: input.lastName,
     coachingType: typeof fields.coachingType === "string" ? fields.coachingType : "Online Coaching",
-    coachId: scope.coachId, callAccess: false,
+    coachId, callAccess: false,
   };
   const { data, error } = await supabaseAdmin.rpc("prepare_account", {
     _kind: kind,
@@ -94,8 +117,12 @@ export async function prepare(
   if (!scope.admin) {
     // Never disclose a duplicate login or record outside the coach's roster.
     if (result.kind !== "client") throw new Error("These details may belong to an existing account. Ask your team admin.");
-    try { await requireOwnClientSetup(context, result.id, scope.coachId); }
-    catch { throw new Error("These details may belong to an existing account. Ask your team admin."); }
+    // A client handed to another coach is theirs now; only a brand-new record may be handed off.
+    if (handedOff) { if (result.existing) throw new Error("These details may belong to an existing account. Ask your team admin."); }
+    else {
+      try { await requireOwnClientSetup(context, result.id, scope.coachId); }
+      catch { throw new Error("These details may belong to an existing account. Ask your team admin."); }
+    }
   }
   return result;
 }

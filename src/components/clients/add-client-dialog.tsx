@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useServerFn } from "@tanstack/react-start";
-import { prepareAccount } from '@/lib/account-onboarding.functions';
+import { prepareAccount, listAssignableCoachesFn } from '@/lib/account-onboarding.functions';
 import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL, type AccountKind } from '@/lib/account-onboarding';
 import { cleanInviteEmail } from '@/lib/setup-invite';
 import { SendInvitationToggle, invitationContactError, useOpenPreparedAccount, useSendAfterCreation } from '@/components/account/account-onboarding';
@@ -57,7 +57,10 @@ export function AddClientDialog({
   const coachingType = offerCoachingType ?? customCoachingType;
   const [sendNow, setSendNow] = useState(false);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
-  const [coachId, setCoachId] = useState("none");
+  const [coachId, setCoachId] = useState("auto");
+  const listCoaches = useServerFn(listAssignableCoachesFn);
+  const coachList = useQuery({ queryKey: ["assignable-coaches"], queryFn: () => listCoaches(), enabled: open && !coachPov && !contactOnly, staleTime: 60_000 });
+  const handedOff = coachCreating && coachId !== "auto" && coachId !== coachList.data?.selfId;
   const [callAccess, setCallAccess] = useState(true);
   const [localPackageId, setPackageId] = useState("");
   const packageId = offerPackageId ?? localPackageId;
@@ -79,7 +82,7 @@ export function AddClientDialog({
   function finish() {
     onOpenChange(false);
     setName(""); setEmail(""); setPhone(""); setPackageId(""); setSendNow(false); resetConflict();
-    setCoachId("none"); setCallAccess(true); setRequestId(crypto.randomUUID());
+    setCoachId("auto"); setCallAccess(true); setRequestId(crypto.randomUUID());
     onCreated?.();
   }
 
@@ -100,7 +103,7 @@ export function AddClientDialog({
       }
       const result = await createAccount({ data: {
         kind: "client", id: requestId, name, email, phone, coachingType: contactOnly ? undefined : coachingType,
-        coachId: coachCreating || coachId === "none" ? undefined : coachId,
+        coachId: coachId === "auto" || coachId === coachList.data?.selfId ? undefined : coachId,
         callAccess: !coachCreating && coaches ? callAccess : undefined,
       } });
       if (result.existing) {
@@ -122,7 +125,13 @@ export function AddClientDialog({
             toast.warning(error instanceof Error ? error.message : "The package could not be set. Review it in account management.");
           }
         }
-        await sendInvitation({ kind: "client", id: result.id }, sendNow && configured);
+        if (handedOff) {
+          const name = coachList.data?.coaches.find((c) => c.id === coachId)?.full_name ?? "that coach";
+          toast.success(`Client added and assigned to ${name}.`);
+          finish();
+          return;
+        }
+        await sendInvitation({ kind: "client", id: result.id }, sendNow && configured && !handedOff);
       }
       finish();
       void openAccount(result);
@@ -182,20 +191,19 @@ export function AddClientDialog({
             <p className="text-xs text-muted-foreground">Setting a package does not charge the client. Billing is confirmed separately.</p>
           </div>}
           </>}
-          {!coachCreating && coaches && <>
-            <div>
-              <Label>Assigned coach</Label>
-              <Select value={coachId} onValueChange={setCoachId}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Unassigned</SelectItem>
-                  {coaches.map((coach) => <SelectItem key={coach.id} value={coach.id}>{coach.full_name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <Label className="flex items-center gap-2"><Switch checked={callAccess} onCheckedChange={setCallAccess} />Enable call access</Label>
-          </>}
-          {!inCoachPov && <SendInvitationToggle checked={sendNow} onChange={setSendNow} />}
+          {!inCoachPov && !contactOnly && coachList.data && <div>
+            <Label>Assigned coach</Label>
+            <Select value={coachId} onValueChange={setCoachId}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">{coachCreating ? "Me" : `${coachList.data.coaches.find((c) => c.id === coachList.data!.defaultId)?.full_name ?? "Default coach"} (default)`}</SelectItem>
+                {coachList.data.coaches.filter((c) => c.id !== (coachCreating ? coachList.data!.selfId : coachList.data!.defaultId)).map((coach) => <SelectItem key={coach.id} value={coach.id}>{coach.full_name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {handedOff && <p className="mt-1 text-xs text-muted-foreground">They will own this client. You will not see it in your roster.</p>}
+          </div>}
+          {!coachCreating && coaches && <Label className="flex items-center gap-2"><Switch checked={callAccess} onCheckedChange={setCallAccess} />Enable call access</Label>}
+          {!inCoachPov && !handedOff && <SendInvitationToggle checked={sendNow} onChange={setSendNow} />}
           {match && !contactOnly && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
             <p className="font-medium">{teamMatch ? "A team account uses these contact details" : match.kind === "member" ? "A membership already exists" : "A client profile already exists"}</p>
             <p className="text-xs text-muted-foreground">{teamMatch

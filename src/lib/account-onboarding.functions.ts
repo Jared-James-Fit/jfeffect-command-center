@@ -85,3 +85,7 @@ export const endTeamLoginTest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(teamRef.extend({ invite: z.boolean(), testUserId: z.string().uuid() }))
   .handler(async ({ data, context }) => (await server()).endTeamTest(context, data, data.invite, data.testUserId));
+
+export const listAssignableCoachesFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => (await server()).listAssignableCoaches(context));

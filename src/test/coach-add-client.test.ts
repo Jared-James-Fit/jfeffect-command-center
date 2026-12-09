@@ -10,7 +10,7 @@ const own = "own-client", other = "other-client", actor = "coach-login";
 function fixture(role = "coach", status = "Active", verified = true) {
   const db = new FakeDb({
     user_roles:[{user_id: actor,role}],
-    coaches:[{id:"own-roster",user_id:actor,status,archived:false}],
+    coaches:[{id:"own-roster",user_id:actor,status,archived:false},{id:"other-roster",user_id:"other-login",status:"Active",archived:false},{id:"gone",user_id:null,status:"Archived",archived:true}],
     clients:[
       {id:own,assigned_coach_id:"own-roster",status:"Active",service_tier:"coaching",archived:false,prepared_member_id:null,email:"client@example.test",phone:null,user_id:null,onboarding:{}},
       {id:other,assigned_coach_id:"other-roster",status:"Active",service_tier:"coaching",archived:false,prepared_member_id:null},
@@ -24,10 +24,10 @@ function fixture(role = "coach", status = "Active", verified = true) {
 }
 beforeEach(()=>vi.resetAllMocks());
 describe("coach adds and invites their own clients",()=>{
-  it("verifies the active real coach and ignores any requested assignment",async()=>{
+  it("keeps the coach's own roster by default and ignores callAccess/handling",async()=>{
     const {ctx}=fixture();
     adminRpc.mockResolvedValue({data:{kind:"client",id:own,existing:false},error:null});
-    await expect(prepare(ctx,{kind:"client",id:own,name:"New client",coachId:"other-roster",callAccess:true,handling:true})).resolves.toMatchObject({id:own});
+    await expect(prepare(ctx,{kind:"client",id:own,name:"New client",callAccess:true,handling:true})).resolves.toMatchObject({id:own});
     expect(adminRpc).toHaveBeenCalledWith("prepare_account",expect.objectContaining({_kind:"client",_actor:actor,_fields:expect.objectContaining({coachId:"own-roster",callAccess:false})}));
     expect(adminRpc.mock.calls[0][1]._fields.handling).toBeUndefined();
   });
@@ -54,6 +54,22 @@ describe("coach adds and invites their own clients",()=>{
       await expect(manageInvitation(ctx,{kind:"client",id},"copy")).rejects.toThrow();
     }
     await expect(readOnboarding(ctx,{kind:"member",id:own})).rejects.toThrow();
+  });
+  it("lets a coach hand a brand-new client to another active coach, never an unavailable one",async()=>{
+    const {ctx}=fixture();
+    adminRpc.mockResolvedValue({data:{kind:"client",id:"fresh",existing:false},error:null});
+    await expect(prepare(ctx,{kind:"client",id:"fresh",name:"C",coachId:"other-roster"})).resolves.toMatchObject({id:"fresh"});
+    expect(adminRpc.mock.calls[0][1]._fields.coachId).toBe("other-roster");
+    await expect(prepare(ctx,{kind:"client",id:"x",name:"C",coachId:"gone"})).rejects.toThrow("not available");
+    adminRpc.mockResolvedValue({data:{kind:"client",id:own,existing:true},error:null});
+    await expect(prepare(ctx,{kind:"client",id:"y",name:"C",coachId:"other-roster"})).rejects.toThrow("existing account");
+  });
+  it("defaults an admin's new client to the default coach",async()=>{
+    const {ctx}=fixture("admin");
+    adminRpc.mockImplementation(async(fn:string)=>fn==="default_coach_id"?{data:"own-roster",error:null}:{data:{kind:"client",id:"n",existing:false},error:null});
+    await prepare(ctx,{kind:"client",id:"n",name:"A"});
+    const call=adminRpc.mock.calls.find(c=>c[0]==="prepare_account");
+    expect(call![1]._fields.coachId).toBe("own-roster");
   });
   it("preserves the admin path",async()=>{
     const {ctx}=fixture("admin");
