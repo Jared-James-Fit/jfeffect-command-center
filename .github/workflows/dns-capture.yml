@@ -21,7 +21,7 @@ jobs:
           echo "Authoritative: $ns"
           q() { printf '%-45s %-6s ' "$1" "$2"; dig +short @"$ns" "$1" "$2" | tr '\n' ' '; echo; }
           for t in SOA NS A AAAA CNAME MX TXT CAA HTTPS; do q jfeffect.com $t; done
-          for h in www _dmarc _lovable _cf-custom-hostname _domainkey notify send mail email bounce em links app api m _acme-challenge _github-pages-challenge-jared-james-fit; do
+          for h in resend._domainkey www _dmarc _lovable _cf-custom-hostname _domainkey notify send mail email bounce em links app api m _acme-challenge _github-pages-challenge-jared-james-fit; do
             for t in A AAAA CNAME MX TXT NS; do
               out=$(dig +short @"$ns" "$h.jfeffect.com" $t)
               [ -n "$out" ] && printf '%-45s %-6s %s\n' "$h.jfeffect.com" "$t" "$(echo $out)"
@@ -31,7 +31,7 @@ jobs:
             for t in TXT CNAME; do
               for base in jfeffect.com notify.jfeffect.com send.jfeffect.com; do
                 out=$(dig +short @"$ns" "$s._domainkey.$base" $t)
-                [ -n "$out" ] && printf '%-45s %-6s %s\n' "$s._domainkey.$base" "$t" "$(echo $out | cut -c1-120)"
+                [ -n "$out" ] && printf '%-45s %-6s %s\n' "$s._domainkey.$base" "$t" "$(echo $out)"
               done
             done
           done
