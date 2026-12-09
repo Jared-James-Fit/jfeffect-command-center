@@ -389,7 +389,7 @@ export function WorkoutsExperience({
   };
   // Logging stays usable while the deferred analytics module loads.
   const recoveryFallback = (
-    <div className="space-y-2 rounded-2xl border border-border bg-card p-3 sm:p-4">
+    <div className="space-y-2 rounded-2xl border border-border bg-card p-4" data-section>
       <RecoveryLogActions {...logActions} />
       <div className="h-[320px] rounded-xl bg-muted/30 jf-skeleton" aria-hidden />
     </div>
@@ -570,7 +570,7 @@ export function WorkoutsExperience({
         }
       />
 
-      <div className="space-y-4 p-4 pb-32 md:p-6">
+      <div className="space-y-4 p-4 pb-32 md:p-6" data-flat-sections>
 
         {/* Training days: only while they still have to be set (or read-only for a coach); the athlete's are in ⋯. */}
         {showDaysChip && !noProgram && <TrainingScheduleChip client={client as any} editable={mode === "self"} className="min-w-0" />}
@@ -1136,7 +1136,7 @@ function SelectedDayList({
       {backupItems.map((item, index) => card(item, primaryItems.length + index))}
       {/* A workout that isn't on the program: today or a day that's passed, quietly, under the day's own. */}
       {mode === "self" && !readonly && canLogWorkoutOn(date) && (
-        <LogWorkoutButton clientId={clientId} date={date} variant="ghost" className="text-muted-foreground" />
+        <LogWorkoutButton clientId={clientId} date={date} variant="row" />
       )}
       {sessions.length > 0 && <DaySessionsCard sessions={sessions} date={date} clientId={clientId} />}
     </div>
@@ -1177,7 +1177,7 @@ function RestDayCard({ dayText, next, onSelectDate }: { dayText: string; next: N
     </>
   );
   return (
-    <Card className="p-0" data-rest-day>
+    <Card className="p-0" data-rest-day data-section>
       {next && onSelectDate ? (
         <button type="button" onClick={() => onSelectDate(next.date)} className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-4 py-3 text-left transition active:bg-muted/40">
           {body}
@@ -1199,7 +1199,7 @@ function DaySessionsCard({ sessions, date, clientId }: { sessions: CalendarItem[
   // A session opens its quick view here (details, Change time, Can't make it); an appointment opens the Calendar.
   const [openSession, setOpenSession] = useState<ClientSession | null>(null);
   return (
-    <Card className="px-3.5 pb-1.5 pt-3">
+    <Card className="px-4 pb-1.5 pt-3" data-section>
       <div className="mb-1 flex items-center justify-between gap-2 px-0.5">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
           <CalendarIcon className="h-4 w-4 text-foreground" />
@@ -1466,7 +1466,7 @@ function SelectedDayCard({
 
   return (
     <>
-      <Card className="p-4 md:p-5">
+      <Card className="p-4 md:p-5" data-section>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="line-clamp-2 text-lg font-semibold leading-snug">{title}</div>
