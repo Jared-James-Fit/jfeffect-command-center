@@ -36,6 +36,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import {
   Sheet,
   SheetClose,
@@ -74,6 +75,7 @@ import {
   hiMessage,
   instagramProfileUrl,
   needsFirstReply,
+  resubmittedAt,
   type ContactStatus,
   type MemberApplication,
 } from "@/lib/membership-apply";
@@ -131,6 +133,7 @@ function StageChip({ app, facts = NO_FACTS }: { app: MemberApplication; facts?: 
 
 function ApplicationRow({ app, onOpen, facts }: { app: MemberApplication; onOpen: () => void; facts?: ApplicantFacts }) {
   const coaching = app.coaching_interest === "yes" || app.coaching_interest === "maybe";
+  const resubmitted = resubmittedAt(app);
   return (
     <button
       type="button"
@@ -158,7 +161,7 @@ function ApplicationRow({ app, onOpen, facts }: { app: MemberApplication; onOpen
         <span className="mt-0.5 flex items-center gap-1.5 truncate text-[13px] text-muted-foreground">
           <span>{contactLabelOf(app.contact_method)}</span>
           <span aria-hidden>·</span>
-          <span>{chatAge(app.created_at)}</span>
+          <span>{resubmitted ? "Updated " : ""}{chatAge(resubmitted ?? app.created_at)}</span>
           {coaching && (
             <>
               <span aria-hidden>·</span>
@@ -196,7 +199,7 @@ function Section({
 }
 
 export function MemberApplicationsPanel({ focusId }: { focusId?: string }) {
-  const { isLoading, enabled, pending, invited, starting, done, all, factsFor } = useMemberApplications();
+  const { isLoading, isError, isFetching, refetch, enabled, pending, invited, starting, done, all, factsFor } = useMemberApplications();
   const [openId, setOpenId] = useState<string | null>(focusId ?? null);
   const [showEarlier, setShowEarlier] = useState(false);
   useEffect(() => {
@@ -208,6 +211,12 @@ export function MemberApplicationsPanel({ focusId }: { focusId?: string }) {
     return <p className="text-sm text-muted-foreground">Applications are for the admin login.</p>;
   return (
     <div className="space-y-6" data-member-applications>
+      <div className="flex items-center justify-end gap-2">
+        {isError && <span role="alert" className="text-sm text-muted-foreground">Couldn't refresh applications.</span>}
+        <Button variant="ghost" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+          {isFetching ? "Refreshing…" : "Refresh"}
+        </Button>
+      </div>
       {isLoading ? (
         <div className="space-y-3">
           <Skeleton className="h-20 w-full rounded-2xl" />
@@ -316,7 +325,7 @@ function useApplicationActions(id: string) {
   };
   return {
     patch: (
-      p: { admin_notes?: string | null; contact_status?: ContactStatus; flagged?: boolean },
+      p: { admin_notes?: string | null; contact_status?: ContactStatus; flagged?: boolean; instagram?: string | null; phone?: string | null },
       done?: string,
     ) => run(() => update({ data: { id, ...p } }), done),
     approve: () => run(() => approve({ data: { id } })),
@@ -485,6 +494,27 @@ function ApplicationSheet({
   const [savedNotes, setSavedNotes] = useState(app.admin_notes ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [emailProblem, setEmailProblem] = useState<string | null>(null);
+  const [editingContact, setEditingContact] = useState(false);
+  const [instagram, setInstagram] = useState(app.instagram ?? "");
+  const [phone, setPhone] = useState(app.phone ?? "");
+  const [contactSaving, setContactSaving] = useState(false);
+  const beginContactEdit = () => {
+    setInstagram(app.instagram ?? "");
+    setPhone(app.phone ?? "");
+    setEditingContact(true);
+  };
+  const saveContact = async () => {
+    if (contactSaving) return;
+    const patch: { instagram?: string | null; phone?: string | null } = {};
+    if (instagram.trim() !== (app.instagram ?? "")) patch.instagram = instagram.trim() || null;
+    if (phone.trim() !== (app.phone ?? "")) patch.phone = phone.trim() || null;
+    if (!Object.keys(patch).length) { setEditingContact(false); return; }
+    setContactSaving(true);
+    try {
+      const result = await actions.patch(patch, "Contact details saved");
+      if (result) setEditingContact(false);
+    } finally { setContactSaving(false); }
+  };
 
   const saveNotes = async (value: string) => {
     if (value === savedNotes) return;
@@ -550,7 +580,7 @@ function ApplicationSheet({
                 <StageChip app={app} facts={facts} />
               </SheetTitle>
               <SheetDescription className="text-[13px]">
-                Applied {ago(app.created_at)}
+                Applied {ago(app.created_at)}{resubmittedAt(app) ? ` · Updated ${ago(resubmittedAt(app)!)}` : ""}
               </SheetDescription>
             </div>
             <SheetClose
@@ -630,8 +660,25 @@ function ApplicationSheet({
 
           {/* Every way to reach them */}
           <div className="space-y-2">
-            <h3 className="text-[13px] font-semibold text-muted-foreground">Contact</h3>
-            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[13px] font-semibold text-muted-foreground">Contact</h3>
+              {pending && !editingContact && <Button variant="ghost" size="sm" onClick={beginContactEdit}>Edit</Button>}
+            </div>
+            {editingContact && pending ? (
+              <div className="space-y-3 rounded-2xl border border-border p-4">
+                <p className="text-[13px] text-muted-foreground">Only enter details the applicant has confirmed. Email stays linked to their application.</p>
+                <label className="block space-y-1 text-sm font-medium">Instagram
+                  <Input value={instagram} onChange={(e) => setInstagram(e.target.value)} placeholder="@username or profile link" maxLength={120} autoCapitalize="none" autoCorrect="off" disabled={contactSaving} />
+                </label>
+                <label className="block space-y-1 text-sm font-medium">Phone
+                  <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone number" maxLength={40} disabled={contactSaving} />
+                </label>
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" onClick={() => setEditingContact(false)} disabled={contactSaving}>Cancel</Button>
+                  <Button onClick={() => void saveContact()} disabled={contactSaving}>{contactSaving ? "Saving…" : "Save"}</Button>
+                </div>
+              </div>
+            ) : <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
               {app.instagram && (
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
                   <span className="flex min-w-0 items-center gap-2 text-[15px]">
@@ -688,7 +735,7 @@ function ApplicationSheet({
                   )}
                 </div>
               )}
-            </div>
+            </div>}
           </div>
 
           {app.activated_at && (
