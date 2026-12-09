@@ -1,0 +1,36 @@
+name: DNS compare (temporary, read-only)
+on:
+  push:
+    branches: [claude/compassionate-cerf-maitzk]
+    paths: [.github/workflows/dns-compare-tmp.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          sudo apt-get install -y -qq dnsutils >/dev/null 2>&1 || true
+          G=ns-cloud-a1.googledomains.com; C=sky.ns.cloudflare.com
+          echo "Google NS set: $(dig +short NS jfeffect.com @$G | sort | tr '\n' ' ')"
+          names="@ www _dmarc _lovable _lovable.www _lovable-email resend._domainkey send rsend notify staging mail email smtp imap pop webmail autodiscover autoconfig ftp blog shop app api admin m cdn status docs help support go links em bounce click track _domainkey google._domainkey default._domainkey selector1._domainkey selector2._domainkey k1._domainkey s1._domainkey s2._domainkey dkim._domainkey mailo._domainkey _acme-challenge _cf-custom-hostname _github-pages-challenge-jared-james-fit _github-challenge-jared-james-fit _vercel _mta-sts mta-sts _smtp._tls _bimi default._bimi _sip._tls _sipfederationtls._tcp _autodiscover._tcp _caldav._tcp _carddav._tcp lovable _lovable.staging _lovable.app"
+          types="A AAAA CNAME MX TXT NS CAA SRV HTTPS"
+          same=0; diff=0
+          for n in $names; do
+            fq=$([ "$n" = "@" ] && echo jfeffect.com || echo "$n.jfeffect.com")
+            for t in $types; do
+              [ "$fq" = jfeffect.com ] && [ "$t" = NS ] && continue
+              g=$(dig +norecurse +short "$fq" $t @$G | sort | tr '\n' ' ' | sed 's/ $//')
+              c=$(dig +norecurse +short "$fq" $t @$C | sort | tr '\n' ' ' | sed 's/ $//')
+              [ -z "$g$c" ] && continue
+              if [ "$g" = "$c" ]; then same=$((same+1)); printf 'SAME  %-34s %-5s %s\n' "$fq" "$t" "$g"
+              else diff=$((diff+1)); printf 'DIFF  %-34s %-5s google=[%s] cloudflare=[%s]\n' "$fq" "$t" "$g" "$c"; fi
+            done
+          done
+          echo "--- notify delegation (referral, not +short)"
+          for s in $G $C; do echo "$s:"; dig +norecurse notify.jfeffect.com NS @$s | grep -E "IN\s+NS" ; done
+          echo "--- TTLs at Google (for planning)"
+          for n in jfeffect.com www.jfeffect.com; do dig +norecurse +noall +answer $n A @$G; done
+          echo "--- DNSSEC at registrar (DS)"; dig +short DS jfeffect.com @a.gtld-servers.net || true
+          echo "RESULT same=$same diff=$diff"
