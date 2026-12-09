@@ -175,6 +175,17 @@ Founder-only steps: superseded by §16.
 - First minutes after the switch: 21 hook jobs ran against `jfeffect.com`, 57 cron runs all `succeeded`, HTTP responses all 200.
 - The future-migration rule: Lovable's runner always adds a marker entry, so expect ledger = journal entries + markers.
 
+### Step 6 result (2026-12-09 ~20:56 UTC)
+
+- Published `main` @ `9be0dc1` from Lovable (deployment `45516584…`), after its "Build production web app" check passed. Shipped #1638 (copy hook, headers), #1639, #1640, #1642 and the coach add-client hand-off.
+- Live check: `x-deployment-id` is the new deployment; `POST /api/public/hooks/secret-transfer` returns 401 without a workflow token (a `GET` gets the page shell, the hook never runs); `jfeffect-command-center.lovable.app` 301-redirects.
+- `jf-release-revision` reads `unknown` on Lovable's builds (Lovable doesn't stamp it); use `x-deployment-id` or a route fingerprint to confirm a Lovable publish.
+
+### Step 7 result (copy runs 48405450042, 48405695433)
+
+- Lovable has **24** of the 47 listed names. The other 23 are not set on Lovable at all, so there is nothing to copy. Every link and invite signer (`SETUP_/BOOKING_/HANDLING_INVITE_SECRET`, `INTEL_LINK_SECRET`) falls back to `SUPABASE_SERVICE_ROLE_KEY` when unset, which is how live links are signed today, so that key is the one that must be identical. `GOOGLE_OAUTH_STATE_SECRET` and `WEARABLES_OAUTH_STATE_SECRET` are unset on Lovable too, so those connect flows don't work there today either; parity, not a regression.
+- Cloudflare answered random writes with HTTP 500 / code 10013 (each write deploys a Worker version; rapid writes collide). After two runs every staging secret had landed at least once; `jfeffect` still lacked `TWILIO_API_KEY`, `VAPID_SUBJECT`, `SIGNNOW_WEBHOOK_SECRET`. Fix: paced writes with retry (PR #1643), then a third run.
+
 ### Unrelated work that landed on `main` during step 5
 
 - `claude/elegant-ride-rjoqyz` (another session) merged straight into `main`: coach add-client hand-off. It first called a missing `default_coach_id()` RPC (typecheck failed on `b69d508`); `03481ea` replaced it with app code and deleted the unapplied `supabase/migrations/20271217090000_assign_clients_to_default_coach.sql` (which would have reassigned every coaching client's coach). Behaviour change: an admin adding a client without picking a coach now gets the owner's coach record, not "Unassigned".
