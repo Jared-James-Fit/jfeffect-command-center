@@ -1,0 +1,81 @@
+# Deploy, cutover and rollback (Cloudflare Workers)
+
+How jfeffect.com is built, deployed, moved off Lovable hosting, and rolled back.
+Status of each step: docs/migration-ledger.md.
+
+## Everyday deploys (after setup)
+
+| What | How |
+|---|---|
+| Verify locally | `npx vitest run src/test/deploy-prepare-wrangler.test.ts` then `npm run build` (needs ~12 GB RAM) |
+| Preview a PR | open a PR: `Deploy to Cloudflare` uploads a preview version of `jfeffect-staging` (alias `pr-<number>`) |
+| Deploy production | merge to `main` (needs repo variable `CF_PRODUCTION_ENABLED=true`) |
+| Deploy by hand | Actions → Deploy to Cloudflare → Run workflow → target |
+| Roll back | Actions → Deploy to Cloudflare → Run workflow → target `production`, rollback ✓ (runs `wrangler rollback --name jfeffect`) |
+| Roll back from a laptop | `npx wrangler@4 rollback --name jfeffect` |
+
+Builds run on GitHub (16 GB runner). Cloudflare's own builders (8 GB) can't build this app.
+
+## One-time setup (founder, ~30 min)
+
+1. **Cloudflare account** → Workers & Pages → subscribe to **Workers Paid** (US$5/month).
+2. **API token**: My Profile → API Tokens → Create Token → template "Edit Cloudflare Workers". Add the zone permission `Zone → Workers Routes → Edit` for jfeffect.com once the zone exists.
+3. **GitHub** → repo Settings → Secrets and variables → Actions:
+   - Secret `CLOUDFLARE_API_TOKEN`
+   - Variable `CLOUDFLARE_ACCOUNT_ID` (Cloudflare dashboard, right sidebar)
+   - Variable `CF_STAGING_URL` = `https://jfeffect-staging.<your-subdomain>.workers.dev` (after the first staging deploy)
+   - Leave `CF_PRODUCTION_ENABLED` and `CF_ATTACH_DOMAINS` unset for now.
+4. **Secrets into both Workers.** Copy `deploy/cloudflare/secrets.env.example` to `.env.cloudflare` (gitignored), fill values from Lovable → Cloud → Secrets, delete empty lines, then:
+   ```bash
+   npx wrangler@4 secret bulk .env.cloudflare --name jfeffect-staging
+   ```
+   ```bash
+   npx wrangler@4 secret bulk .env.cloudflare --name jfeffect
+   ```
+   then delete `.env.cloudflare`. Values marked "MUST BE IDENTICAL" in the template must be exact copies.
+5. **Lock staging**: Workers & Pages → `jfeffect-staging` → Settings → Domains & Routes → workers.dev → **Enable Cloudflare Access** (allow your email only). Create an Access service token and save it as GitHub secrets `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` for the health check. Every non-jfeffect.com host also sends `X-Robots-Tag: noindex, nofollow`.
+6. Run the workflow with target `staging`. Test on staging with test logins only (reserved test domains, e.g. `@example.com`). **Staging talks to the live database in Phase 1**: no real client accounts, no live Stripe checkouts.
+
+## Cutover, step A: DNS to Cloudflare (no change for users)
+
+Today: registrar **Squarespace Domains**, DNS on Google Cloud DNS (`ns-cloud-a1..a4.googledomains.com`). Registration expires **2027-01-14**: turn on auto-renew in Squarespace first.
+
+1. Cloudflare → Add a domain → `jfeffect.com` → Free plan. Delete whatever the import guessed and create exactly these (captured 2026-12-09 from the authoritative servers):
+
+   | Name | Type | Value | Proxy |
+   |---|---|---|---|
+   | `jfeffect.com` | A | `185.158.133.1` | **DNS only** |
+   | `www` | A | `185.158.133.1` | **DNS only** |
+   | `jfeffect.com` | MX 10 | `mx1.improvmx.com` | — |
+   | `jfeffect.com` | MX 20 | `mx2.improvmx.com` | — |
+   | `jfeffect.com` | TXT | `v=spf1 include:spf.improvmx.com ~all` | — |
+   | `_dmarc` | TXT | `v=DMARC1; p=none; pct=100; rua=mailto:dmarcreports@lovable.dev` | — |
+   | `_lovable` | TXT | `lovable_verify=b7985c6a36c399bcb4893076e6f9d8d6e75a9c1d737b18e880d3034f44b54085` | — |
+   | `resend._domainkey` | TXT | `p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC3wE03rF399WkNnjS03XulUaS139+Qe9WlGwU5Qsu627vsos376fCyE70jRr/Xp6AfT8ioGDqezGsH0izSu0c/u/T6yV7YzoWtOQLW1WYRMYMYm2irFhA2Z4JF9zQjgXLFlAtTuMS+Rks71mF/E3w1w0dHNthG1Lo2m1p1ONSS5QIDAQAB` | — |
+   | `send` | CNAME | `send.forge.rmta.net` | **DNS only** |
+   | `notify` | NS | `ns3.lovable.cloud` | — |
+   | `notify` | NS | `ns4.lovable.cloud` | — |
+
+   `notify` is Lovable Email's sending domain (auth emails). Its NS delegation must be copied or password-reset emails stop.
+2. Compare against Squarespace's own DNS page (Domains → jfeffect.com → DNS) in case a record exists that the capture didn't probe. Add anything missing.
+3. Squarespace → Domains → jfeffect.com → DNS → Nameservers → **Use custom nameservers** → the two Cloudflare gives you.
+4. Wait until `dig NS jfeffect.com` shows only Cloudflare on several resolvers (up to 48 h). Both providers serve the same records meanwhile, so nothing changes for users.
+5. Cloudflare → SSL/TLS: mode **Full (strict)**; Edge Certificates → HSTS on (max-age 1 year, include subdomains), matching what's served today.
+
+Rollback of step A: set Squarespace nameservers back to the Google ones (Google's zone is untouched).
+
+## Cutover, step B: point jfeffect.com at the Worker (the real switch)
+
+Before: staging verified; secrets in `jfeffect`; migration `0043_hooks_follow_site_domain` applied (database hooks call jfeffect.com, so they follow automatically); Stripe webhook endpoint confirmed as `https://jfeffect.com/api/public/stripe-webhook`.
+
+**Rehearse first** on a name nobody uses: attach `staging.jfeffect.com` to `jfeffect-staging` exactly as below (create `A staging 185.158.133.1` DNS-only, then swap it to a Custom Domain). Time the swap and the rollback and record both in the ledger.
+
+1. GitHub variables: `CF_PRODUCTION_ENABLED=true` (leave `CF_ATTACH_DOMAINS` unset). Run the workflow with target `production`: the `jfeffect` Worker is uploaded with every secret, unreachable (no workers.dev, no domain). Nothing changes for users.
+2. The switch, back to back in the Cloudflare dashboard (zone already active, so Universal SSL already covers `jfeffect.com` and `www`):
+   1. DNS → delete `A jfeffect.com 185.158.133.1` → Workers & Pages → `jfeffect` → Settings → Domains & Routes → Add → Custom Domain → `jfeffect.com`.
+   2. Same for `www`.
+3. GitHub variables: `CF_ATTACH_DOMAINS=true`, `CF_PRODUCTION_URL=https://jfeffect.com` so every later deploy keeps the domains. Re-run the workflow once to get the health check.
+4. Verify by hand: `curl -sI https://jfeffect.com/` (no `x-deployment-id: psr2…` header = Cloudflare Worker, not Lovable), sign in, open a workout, send a message, upload a set video, Stripe → Webhooks → recent deliveries 200, cron jobs: `select status, count(*) from cron.job_run_details where start_time > now() - interval '15 min' group by 1`.
+5. Leave the domain attached in Lovable until Phase 3: it is the rollback target.
+
+**Rollback of step B** (tested in rehearsal before cutover; record measured time in the ledger): Workers & Pages → `jfeffect` → Settings → Domains & Routes → remove both custom domains → DNS → re-add `A jfeffect.com 185.158.133.1` and `A www 185.158.133.1`, DNS only. Set `CF_ATTACH_DOMAINS` back to unset so the next deploy doesn't re-attach. Traffic returns to Lovable, which still has the domain verified.

@@ -3,8 +3,8 @@
 No secrets or personal data in this file. Update it after every milestone.
 
 - **Branch:** `claude/compassionate-cerf-maitzk` (the session's assigned branch; stands in for `migration/off-lovable`).
-- **Status:** Phase 0 done (2026-12-09). Waiting on **Gate 1**.
-- **Next action:** founder answers the Gate 1 questions at the bottom.
+- **Status (2026-12-09):** Phase 0 done. Gate 1 approved. Phase 1 code and runbooks ready on the branch; nothing deployed, no production change made.
+- **Next action (founder, needs your logins):** see §15.
 
 ## 1. Parity: live vs GitHub vs Lovable (verified 2026-12-09)
 
@@ -49,7 +49,7 @@ No secrets or personal data in this file. Update it after every milestone.
 |---|---|---|
 | Hosting of `jfeffect.com` (Cloudflare-for-SaaS on Lovable's zone, `185.158.133.1`) | Serves the app | **Replace** (Phase 1) |
 | Lovable Cloud Supabase | DB, Auth, Storage, Realtime | **Replace** (Phase 2) |
-| `SUPABASE_SERVICE_ROLE_KEY` | Injected by Lovable; repo docs say Lovable Cloud does not surface it | **Blocker for Phase 1** unless retrievable |
+| `SUPABASE_SERVICE_ROLE_KEY` | Injected by Lovable | **Resolved:** a copy is in the DB's Vault (`email_queue_service_role_key`); its public claims checked: `ref ojrsinmwkqfuukfmtryx`, `role service_role`, expires 2036. Value never read into chat or Git |
 | `LOVABLE_API_KEY` | Auth + transactional email, connector gateway, AI gateway fallback | Needed by any host until replaced |
 | Lovable Email (`@lovable.dev/email-js` → `api.lovable.dev`; routes `/lovable/email/*`, Supabase auth email hook) | **Sign-up, password reset, magic-link emails** and the transactional queue | **Replace** (Phase 2) with own provider; keep routes until then |
 | `@lovable.dev/webhooks-js` | Verifies Lovable's signed email-suppression webhook | Goes with Lovable Email |
@@ -60,17 +60,18 @@ No secrets or personal data in this file. Update it after every milestone.
 
 ## 6. Database → Lovable host coupling (critical)
 
-- **35 distinct hook endpoints** are called by the database (pg_cron + queue triggers via `pg_net`) at **`https://project--5f1f340c-…lovable.app/api/public/hooks/…`**, with `x-hook-secret` from Vault. Only one migration (`20271213100100`) targets `jfeffect.com`.
+- Live (queried 2026-12-09): **40 pg_cron jobs (39 active) + 14 functions** call **`https://project--5f1f340c-…lovable.app/api/public/hooks/…`** with `x-hook-secret` from Vault; 1 job already calls `jfeffect.com` and succeeds; 29 jobs are SQL-only. Every hook response in the last 24 h was 200.
 - After a hosting cutover these still run on **Lovable's deployment** of the app, not ours. Same database, so no data split, but: (a) jobs break the moment Lovable stops serving that host; (b) jobs run whatever build Lovable last published.
-- **Required:** repoint every job/function to `jfeffect.com` (one migration) right after hosting cutover, inside Gate 2's runbook.
+- **Done (code):** `drizzle/migrations/0043_hooks_follow_site_domain.sql` repoints all of them to `jfeffect.com`, backing up old definitions in `hook_host_repoint_backup`. Tested on local Postgres 16 with real definitions: repointed, idempotent, owner/grants/SECURITY DEFINER/search_path/schedules kept. Safe to apply now (jfeffect.com serves the same app today), so hooks follow the domain at cutover. **Not yet applied**: goes through the recorded Lovable migration runner (docs/PRODUCTION_RELEASE.md).
 
 ## 7. DNS, TLS, domain (read-only; via the repo's `site-health` workflow log, run 48239932583)
 
 - Nameservers: **Google Cloud DNS** (`ns-cloud-a1..a4.googledomains.com`), not Cloudflare.
 - Apex and `www` → `185.158.133.1` (Lovable). Cert: Google Trust Services WE1, valid to 2027-02-25.
 - **Domain registration expires 2027-01-14 (36 days).** Confirm auto-renew before any DNS work.
-- MX / SPF / DKIM / DMARC / `_lovable` / `_cf-custom-hostname` records: **not captured** (DNS lookups are blocked from this sandbox). Must be exported from the DNS provider before any change.
-- Implication: a Workers Custom Domain needs the zone on Cloudflare. Plan = add `jfeffect.com` as a Cloudflare zone (Free plan is enough), recreate every record, then switch nameservers. Whether Lovable's SaaS custom hostname must be removed first (Error 1014/1001 risk) is **unverified**; to be tested on a staging hostname before Gate 2.
+- Registrar **Squarespace Domains** (`clientTransferProhibited`, DNSSEC unsigned).
+- Full record set captured from the authoritative servers by a temporary GitHub workflow (since removed); table in docs/runbooks/deploy-and-rollback.md. Inbound mail: **ImprovMX** (MX + SPF). Auth emails: `notify.jfeffect.com` **delegated to `ns3/ns4.lovable.cloud`** (Mailgun EU). `send` → CNAME `send.forge.rmta.net`. `resend._domainkey` DKIM. DMARC `p=none`, reports to `lovable.dev`. No `_cf-custom-hostname` record.
+- Plan (docs/runbooks/deploy-and-rollback.md): **step A** moves DNS to a free Cloudflare zone with identical records still pointing at Lovable (no user-visible change, reversible at Squarespace). **Step B** pre-deploys the Worker, then swaps the two A records for Workers Custom Domains (seconds; rehearsed first on `staging.jfeffect.com`). Lovable keeps the domain verified, so **rollback = remove the custom domains and restore the A records**, never reconnecting Lovable. Whether Lovable's SaaS hostname interferes is checked in that rehearsal.
 
 ## 8. PWA, stale clients, Capacitor
 
@@ -85,9 +86,18 @@ No secrets or personal data in this file. Update it after every milestone.
 - Backend swap: duplicates are prevented only if exactly one backend has pg_cron/triggers enabled. Rehearsal staging must have `pg_cron` and outbound `pg_net` hooks disabled.
 - Stripe dashboard endpoint URL not verified (Stripe connector not authorized in this session).
 
+## 9b. More hidden Lovable couplings found while building the pipeline
+
+- **The service worker is not in Nitro's output.** VitePWA writes `sw.js` + `workbox-*.js` to `dist/`; Lovable's publish step merges them into the served assets. A self-host without that loses `/sw.js` (push notifications). `scripts/deploy/prepare-wrangler.mjs` copies them; deploy health check fetches `/sw.js`.
+- **`bun.lock` resolves 960 packages from Lovable's private npm mirror.** CI already rewrites them to the public registry (same integrity hashes); the deploy workflow does the same.
+
 ## 10. Traffic (Lovable analytics, 2026-11-09 → 12-09)
 
 3,111 visitors, 13,913 page views, 96% Canada, 77% mobile. Plus ~30 HTTP cron jobs (several every minute). Estimated Worker requests well under 10 M/month.
+
+## 10b. Database and storage (read-only, 2026-12-09)
+
+PostgreSQL 17.6. 1.44 GB total, **1.23 GB of it `cron.job_run_details`** (old cron logs), ~210 MB real data. 52 logins (email/password; 1 MFA). **12.4 GB of files**, 1,481 objects, 28 buckets (message-attachments 6.1 GB, lift-videos 4.0 GB, progress-media 1.1 GB; largest file 369 MB). Only **9 stored absolute backend URLs** (messages.attachments 7, chat_sounds.media_url 2). Lovable workspace plan: Pro. Details and the rehearsal plan: docs/runbooks/backup-and-restore.md.
 
 ## 11. Cost model (monthly, USD unless noted; ranges until usage numbers come in)
 
@@ -96,7 +106,7 @@ No secrets or personal data in this file. Update it after every milestone.
 | Cloudflare Workers Paid | $5 | $5 |
 | Cloudflare DNS zone (Free) | $0 | $0 |
 | GitHub Actions build/deploy (public repo) | $0 | $0 |
-| Supabase Pro + compute | (still Lovable) | $25 + $0–25 compute; disk/storage/egress overage **unknown until sizes are read** |
+| Supabase Pro + compute | (still Lovable) | $25 + $0–15 compute. 0.2 GB DB and 12.4 GB files sit inside Pro's 8 GB disk / 100 GB storage |
 | PITR (optional) | — | ~$100+ (price not verified) |
 | Email (auth + transactional) | Lovable | Resend free tier or ~$20 |
 | SMS, Google APIs, OpenAI, Mux, ElevenLabs | already usage-billed to founder's accounts or via connectors; unchanged | same, billed directly |
@@ -106,9 +116,9 @@ Vercel Pro ($20/user + usage) and Railway were considered: both would need the N
 
 ## 12. Risks
 
-1. Service-role key / `LOVABLE_API_KEY` may not be retrievable → Phase 1 can't run alone.
+1. `LOVABLE_API_KEY` must be copied from Lovable → Cloud → Secrets for Phase 1 (auth emails, SMS, Google). If it can't be, Phase 2's email/connector replacements must land before hosting cutover. (Service-role key: resolved.)
 2. Domain expiry 2027-01-14.
-3. Worker size headroom ~15 MB.
+3. Worker size: wrangler dry run **47.5 MiB** uncompressed / 10.8 MiB gzip of 64 MiB. ~16 MiB headroom.
 4. 35 DB→Lovable-host hooks.
 5. Auth emails depend on Lovable Email until Phase 2.
 6. Everyone signs out on backend switch.
@@ -118,7 +128,8 @@ Vercel Pro ($20/user + usage) and Railway were considered: both would need the N
 
 | Date | Gate | Decision |
 |---|---|---|
-| — | Gate 1 | pending |
+| 2026-12-09 | Gate 1 | Approved by founder ("do this all for me", "always allow for everything"): Cloudflare Workers Paid (US$5/mo), read-only DB size checks, Phase 1 preparation |
+| — | Gate 2 (production cutover) | pending: needs founder's Cloudflare and Squarespace logins |
 
 ## 14. Deferred optional improvements (not part of migration)
 
@@ -128,3 +139,22 @@ Vercel Pro ($20/user + usage) and Railway were considered: both would need the N
 - Supabase custom domain (e.g. `api.jfeffect.com`) on the new project to avoid future backend-URL lock-in.
 - Bump GitHub Actions off Node 20 actions.
 - Reconsider the repo being public (not a migration blocker).
+
+## 15. Done on 2026-12-09 and what's left
+
+Done (branch `claude/compassionate-cerf-maitzk`):
+- `docs/migration-ledger.md` (this), `docs/runbooks/deploy-and-rollback.md`, `docs/runbooks/backup-and-restore.md`.
+- `.github/workflows/deploy-cloudflare.yml`: build on GitHub, deploy staging/production with wrangler, PR previews, health check, one-click rollback. Inert until Cloudflare credentials exist; production also needs `CF_PRODUCTION_ENABLED=true`.
+- `deploy/cloudflare/worker-settings.json`, `deploy/cloudflare/_headers`, `deploy/cloudflare/secrets.env.example` (names only), `scripts/deploy/prepare-wrangler.mjs` + `src/test/deploy-prepare-wrangler.test.ts`.
+- `src/lib/security-headers.ts`: HSTS on jfeffect.com pages; `X-Robots-Tag: noindex, nofollow` everywhere except jfeffect.com/www.
+- `drizzle/migrations/0043_hooks_follow_site_domain.sql` (not applied).
+- Verified: unit tests, whole-project `tsc`, wrangler dry run with the production config.
+
+Founder-only steps, in order (each in the runbook):
+1. Squarespace: turn on auto-renew for jfeffect.com (expires 2027-01-14).
+2. Merge this branch to main (the deploy workflow stays inert), then apply migration 0043 through Lovable's migration runner.
+3. Cloudflare: create account, Workers Paid, API token; add GitHub secret/variables.
+4. Copy secrets from Lovable → Cloud → Secrets into `.env.cloudflare`, `wrangler secret bulk` to both Workers.
+5. Deploy staging, lock it with Cloudflare Access, test with test logins.
+6. Step A (DNS to Cloudflare), wait for propagation.
+7. Rehearse step B on staging.jfeffect.com, record timings; then step B for jfeffect.com.

@@ -27,6 +27,12 @@ export function isProductionHost(hostname: string): boolean {
   return h === "jfeffect.com" || h.endsWith(".jfeffect.com");
 }
 
+/** Only the public site itself is indexed; staging.jfeffect.com and every other host never are. */
+export function isIndexableHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "jfeffect.com" || h === "www.jfeffect.com";
+}
+
 export function frameAncestorsFor(hostname: string): string {
   return ["'self'", ...(isProductionHost(hostname) ? [] : LOVABLE_EDITOR_ORIGINS)].join(" ");
 }
@@ -41,11 +47,16 @@ export function pageSecurityHeaders(requestUrl: string): Record<string, string> 
   } catch {
     /* an unparseable URL gets the strictest answer below */
   }
+  const production = isProductionHost(hostname);
   return {
     "Content-Security-Policy": `frame-ancestors ${frameAncestorsFor(hostname)}`,
     "Permissions-Policy": PERMISSIONS_POLICY,
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
+    // jfeffect.com is HTTPS only (the host may already send this; its own wins).
+    ...(production ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" } : {}),
+    // Staging, previews and any other host are never indexed (docs/migration-ledger.md).
+    ...(isIndexableHost(hostname) ? {} : { "X-Robots-Tag": "noindex, nofollow" }),
   };
 }
 

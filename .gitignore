@@ -30,3 +30,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Cloudflare secrets for wrangler secret bulk (never commit)
+.env.cloudflare*

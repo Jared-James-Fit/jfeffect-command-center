@@ -1,0 +1,163 @@
+name: Deploy to Cloudflare
+
+# Builds on GitHub's 16 GB runner (the build needs ~7-12 GB; Cloudflare's own
+# builders have 8 GB) and deploys the Worker with wrangler.
+#
+# Nothing happens until the repository has a CLOUDFLARE_API_TOKEN secret and a
+# CLOUDFLARE_ACCOUNT_ID variable. Production deploys also need the repository
+# variable CF_PRODUCTION_ENABLED = true, and only reach jfeffect.com once
+# CF_ATTACH_DOMAINS = true (that flip is the cutover; see
+# docs/runbooks/deploy-and-rollback.md).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "staging or production"
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      rollback:
+        description: "Roll production back to the previous version instead of deploying"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-cloudflare-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.p.outputs.enabled }}
+      target: ${{ steps.p.outputs.target }}
+      rollback: ${{ steps.p.outputs.rollback }}
+    steps:
+      - id: p
+        env:
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PROD_ON: ${{ vars.CF_PRODUCTION_ENABLED }}
+          EVENT: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_ROLLBACK: ${{ inputs.rollback }}
+        run: |
+          target=staging
+          if [ "$EVENT" = "push" ]; then target=production; fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then target="$INPUT_TARGET"; fi
+          enabled=true
+          if [ "$HAS_TOKEN" != "true" ] || [ -z "$ACCOUNT" ]; then
+            enabled=false
+            echo "::notice::Cloudflare deploy skipped: add the CLOUDFLARE_API_TOKEN secret and CLOUDFLARE_ACCOUNT_ID variable."
+          fi
+          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ]; then
+            enabled=false
+            echo "::notice::Production deploy skipped: CF_PRODUCTION_ENABLED is not true."
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "rollback=${INPUT_ROLLBACK:-false}" >> "$GITHUB_OUTPUT"
+
+  rollback:
+    needs: plan
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback == 'true' && needs.plan.outputs.target == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Roll back to the previous version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 rollback --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback != 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.target }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      # Same install as web-build-check.yml: bun.lock's tarballs point at
+      # Lovable's private npm mirror; the identical files (same integrity
+      # hashes) are on the public registry.
+      - name: Install dependencies (exactly as locked)
+        run: |
+          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
+          bun install --frozen-lockfile --ignore-scripts
+
+      - name: Unit tests for the deploy config
+        run: npx vitest run src/test/deploy-prepare-wrangler.test.ts src/test/security-hardening.test.ts
+
+      - name: Build
+        env:
+          NODE_ENV: production
+          APP_RELEASE_REVISION: ${{ github.sha }}
+        run: npm run build
+
+      - name: Prepare the Worker config
+        env:
+          ATTACH: ${{ vars.CF_ATTACH_DOMAINS }}
+          TARGET: ${{ needs.plan.outputs.target }}
+        run: |
+          if [ "$TARGET" = "production" ] && [ "$ATTACH" = "true" ]; then
+            node scripts/deploy/prepare-wrangler.mjs production --attach-domains
+          else
+            node scripts/deploy/prepare-wrangler.mjs "$TARGET"
+          fi
+
+      - name: Deploy
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ needs.plan.outputs.target }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            # A preview version of staging, never promoted to live traffic.
+            npx --yes wrangler@4 versions upload --config .output/server/wrangler.json \
+              --preview-alias "pr-${{ github.event.number }}" --message "PR #${{ github.event.number }} ${{ github.sha }}"
+          else
+            npx --yes wrangler@4 deploy --config .output/server/wrangler.json --message "${{ github.sha }}"
+          fi
+
+      - name: Health check
+        if: github.event_name != 'pull_request'
+        env:
+          URL: ${{ needs.plan.outputs.target == 'production' && vars.CF_PRODUCTION_URL || vars.CF_STAGING_URL }}
+          ACCESS_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          ACCESS_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ -z "$URL" ]; then echo "::notice::No health-check URL variable set; skipped."; exit 0; fi
+          for i in 1 2 3 4 5 6; do
+            html=$(curl -fsS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+            if echo "$html" | grep -q "name=\"jf-release-revision\" content=\"$SHA\""; then
+              echo "Healthy: $URL serves $SHA"
+              curl -fsS -o /dev/null --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/sw.js"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$URL does not serve $SHA. Roll back: run this workflow with target=production, rollback=true."
+          exit 1
