@@ -92,9 +92,16 @@ describe("the toggle and the shared navigation", () => {
     );
     expect(off).toContain("data-week-today");
     expect(off).not.toContain("data-week-layout-toggle");
+    // the dates open the training calendar when the page gives it
+    const month = renderToStaticMarkup(createElement(WeekNav, { selectedDate: localStartOfToday(), onSelectDate: () => {}, onOpenMonth: () => {} }));
+    expect(month).toContain("data-open-month");
   });
   it("the page draws the nav once, the calendar without its own arrows, the card right under", () => {
-    expect(page).toMatch(/<WeekNav[\s\S]{0,300}layout=\{weekLayout\}[\s\S]{0,60}onLayout=\{changeWeekLayout\}/);
+    // the layout switch is a setting in the header's ⋯; the dates open the month
+    expect(page).toMatch(/<WeekNav[\s\S]{0,300}onOpenMonth=/);
+    expect(page).toContain("data-week-layout-switch");
+    expect(page).toMatch(/changeWeekLayout\(weekLayout === "list" \? "calendar" : "list"\)/);
+    expect(page).not.toContain("data-header-analytics");
     expect(page).toMatch(/<WeekStrip[\s\S]{0,300}nav=\{false\}/);
     expect(page).toContain("onSelectDate={pickFromList}");
     expect(page).toMatch(/<div ref=\{dayCardRef\}[^>]*data-workouts-day>\s*<SelectedDayList/);

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { MoreHorizontal, MoreVertical } from "lucide-react";
+import { MoreHorizontal, MoreVertical, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -84,6 +84,7 @@ export function CardMenu({
   align = "start",
   description = "Options for this exercise",
   iconClassName = "h-4 w-4",
+  icon,
 }: {
   name: string;
   buttonClassName: string;
@@ -94,10 +95,12 @@ export function CardMenu({
   align?: "start" | "end";
   description?: string;
   iconClassName?: string;
+  /** the button's icon in place of ⋯ / ⋮ (e.g. a + for "add something") */
+  icon?: LucideIcon;
 }) {
   const phone = useIsMobile();
   const [open, setOpen] = useState(false);
-  const Icon = vertical ? MoreVertical : MoreHorizontal;
+  const Icon = icon ?? (vertical ? MoreVertical : MoreHorizontal);
   const button = (props: Record<string, unknown> = {}) => (
     <Button type="button" size="sm" variant="ghost" data-no-swipe className={buttonClassName} aria-label={ariaLabel ?? `More options for ${name}`} {...props}>
       <Icon className={iconClassName} />

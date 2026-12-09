@@ -2040,6 +2040,7 @@ export function PageHeader({
   onBack,
   breadcrumbs,
   actionsInline = false,
+  help = true,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -2050,6 +2051,8 @@ export function PageHeader({
    * with no back button and a few small actions (Workouts).
    */
   actionsInline?: boolean;
+  /** The ? beside the title (default). Off where the page keeps its header to the title and one ⋯; the guide stays in the More menu. */
+  help?: boolean;
   /** Parent route fallback if no in-app history is available. */
   backTo?: string;
   /** Label shown on the back button. Defaults to "Back". */
@@ -2066,7 +2069,7 @@ export function PageHeader({
         <div className="flex min-h-10 items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <h1 className="min-w-0 truncate text-lg font-bold leading-tight tracking-tight md:text-xl xl:text-2xl">{title}</h1>
-            <PageHelpButton />
+            {help && <PageHelpButton />}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {actions}
@@ -2100,7 +2103,7 @@ export function PageHeader({
       <div className={cn("col-span-2 min-w-0 md:col-span-1 md:col-start-1", (showBack || actions) ? "row-start-2" : "row-start-1", !showBack && "md:row-start-1")}>
         <div className="flex min-w-0 items-center gap-1">
           <h1 className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-lg font-bold leading-tight tracking-tight md:text-xl xl:text-2xl break-words">{title}</h1>
-          <PageHelpButton />
+          {help && <PageHelpButton />}
         </div>
         {subtitle ? <p className="mt-0.5 text-xs text-muted-foreground xl:text-sm break-words">{subtitle}</p> : null}
       </div>
