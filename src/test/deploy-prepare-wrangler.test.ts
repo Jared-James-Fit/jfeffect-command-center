@@ -52,16 +52,16 @@ describe("Cloudflare deploy config", () => {
     expect(names).not.toMatch(/SECRET|SERVICE_ROLE|API_KEY|PASSWORD|TOKEN/);
   });
 
-  it("attaches jfeffect.com only when asked, and only for production", () => {
+  it("routes jfeffect.com and www to the Worker only when asked, and only for production", () => {
     expect(buildWranglerConfig(nitro, settings, "production", dotenv).routes).toBeUndefined();
     expect(
-      buildWranglerConfig(nitro, settings, "production", dotenv, { attachDomains: true }).routes,
+      buildWranglerConfig(nitro, settings, "production", dotenv, { attachRoutes: true }).routes,
     ).toEqual([
-      { pattern: "jfeffect.com", custom_domain: true },
-      { pattern: "www.jfeffect.com", custom_domain: true },
+      { pattern: "jfeffect.com/*", zone_name: "jfeffect.com" },
+      { pattern: "www.jfeffect.com/*", zone_name: "jfeffect.com" },
     ]);
     expect(() =>
-      buildWranglerConfig(nitro, settings, "staging", dotenv, { attachDomains: true }),
+      buildWranglerConfig(nitro, settings, "staging", dotenv, { attachRoutes: true }),
     ).toThrow();
   });
 

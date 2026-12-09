@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Turns the wrangler.json Nitro writes into the one we deploy to Cloudflare.
 //
-//   node scripts/deploy/prepare-wrangler.mjs staging|production [--attach-domains]
+//   node scripts/deploy/prepare-wrangler.mjs staging|production [--attach-routes]
 //
 // - Applies deploy/cloudflare/worker-settings.json (common + the environment).
 // - Fills "from-.env" vars from the committed .env (public values only).
@@ -9,8 +9,11 @@
 //   into the static assets, as Lovable's publish step does; without it
 //   installed apps lose /sw.js and with it push notifications.
 // - Copies deploy/cloudflare/_headers into the static assets.
-// - Adds jfeffect.com / www as Custom Domains only with --attach-domains: that
-//   flag IS the production cutover (docs/runbooks/deploy-and-rollback.md).
+// - Adds zone routes jfeffect.com/* and www.jfeffect.com/* only with
+//   --attach-routes. A route does nothing while its DNS record is DNS-only;
+//   the cutover is turning the proxy on for the existing A record, and the
+//   rollback is turning it off: no record is deleted, so resolvers never see
+//   a gap to cache (docs/runbooks/deploy-and-rollback.md, step B).
 // Secrets are never written here: they live in Cloudflare.
 import fs from "node:fs";
 import path from "node:path";
@@ -37,7 +40,7 @@ export function buildWranglerConfig(
   settings,
   envName,
   dotenv,
-  { attachDomains = false } = {},
+  { attachRoutes = false } = {},
 ) {
   if (!["staging", "production"].includes(envName))
     throw new Error(`unknown environment: ${envName}`);
@@ -62,10 +65,13 @@ export function buildWranglerConfig(
     vars: { ...(nitroConfig.vars ?? {}), ...vars },
   };
   delete config.routes;
-  if (attachDomains) {
-    if (envName !== "production") throw new Error("--attach-domains is for production only");
+  if (attachRoutes) {
+    if (envName !== "production") throw new Error("--attach-routes is for production only");
     if (!domains.length) throw new Error("no domains configured for production");
-    config.routes = domains.map((pattern) => ({ pattern, custom_domain: true }));
+    config.routes = domains.map((host) => ({
+      pattern: `${host}/*`,
+      zone_name: host.split(".").slice(-2).join("."),
+    }));
   }
   return config;
 }
@@ -86,7 +92,7 @@ export function copyServiceWorker(distDir, publicDir) {
 
 function main() {
   const [envName, ...flags] = process.argv.slice(2);
-  const attachDomains = flags.includes("--attach-domains");
+  const attachRoutes = flags.includes("--attach-routes");
   const out = path.join(ROOT, ".output");
   const wranglerPath = path.join(out, "server", "wrangler.json");
   if (!fs.existsSync(wranglerPath))
@@ -99,7 +105,7 @@ function main() {
     fs.readFileSync(path.join(ROOT, "deploy/cloudflare/worker-settings.json"), "utf8"),
   );
   const dotenv = parseDotenv(fs.readFileSync(path.join(ROOT, ".env"), "utf8"));
-  const config = buildWranglerConfig(nitroConfig, settings, envName, dotenv, { attachDomains });
+  const config = buildWranglerConfig(nitroConfig, settings, envName, dotenv, { attachRoutes });
   fs.writeFileSync(wranglerPath, JSON.stringify(config, null, 2) + "\n");
   fs.copyFileSync(
     path.join(ROOT, "deploy/cloudflare/_headers"),
@@ -107,7 +113,7 @@ function main() {
   );
   console.log(`copied from dist: ${copied.join(", ") || "nothing"}`);
   console.log(
-    `prepared ${config.name} (${envName})${attachDomains ? ` with domains ${config.routes.map((r) => r.pattern).join(", ")}` : ""}`,
+    `prepared ${config.name} (${envName})${attachRoutes ? ` with routes ${config.routes.map((r) => r.pattern).join(", ")}` : ""}`,
   );
 }
 
