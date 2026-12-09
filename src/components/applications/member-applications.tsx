@@ -325,7 +325,7 @@ function useApplicationActions(id: string) {
   };
   return {
     patch: (
-      p: { admin_notes?: string | null; contact_status?: ContactStatus; flagged?: boolean; instagram?: string | null; phone?: string | null },
+      p: { admin_notes?: string | null; contact_status?: ContactStatus; flagged?: boolean; instagram?: string | null; phone?: string | null; expected_contact_version?: string },
       done?: string,
     ) => run(() => update({ data: { id, ...p } }), done),
     approve: () => run(() => approve({ data: { id } })),
@@ -498,9 +498,11 @@ function ApplicationSheet({
   const [instagram, setInstagram] = useState(app.instagram ?? "");
   const [phone, setPhone] = useState(app.phone ?? "");
   const [contactSaving, setContactSaving] = useState(false);
+  const [contactVersion, setContactVersion] = useState("");
   const beginContactEdit = () => {
     setInstagram(app.instagram ?? "");
     setPhone(app.phone ?? "");
+    setContactVersion(app.updated_at ?? "");
     setEditingContact(true);
   };
   const saveContact = async () => {
@@ -511,7 +513,7 @@ function ApplicationSheet({
     if (!Object.keys(patch).length) { setEditingContact(false); return; }
     setContactSaving(true);
     try {
-      const result = await actions.patch(patch, "Contact details saved");
+      const result = await actions.patch({ ...patch, expected_contact_version: contactVersion }, "Contact details saved");
       if (result) setEditingContact(false);
     } finally { setContactSaving(false); }
   };
