@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, MapPin, MessageCircle, Plus, X } from "lucide-react";
+import { ChevronRight, MapPin, MessageCircle, Plus, X, BadgeCheck } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ export function CoachSnapshotEditRow({ userId, bio, specialties }: { userId:stri
   const [open,setOpen] = useState(false);
   const {isImpersonating}=useClientImpersonation();
   if(isImpersonating) return null;
-  return <><button type="button" className="flex min-h-12 w-full items-center gap-2 rounded-xl border px-3 text-left" onClick={()=>setOpen(true)}><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Coach Snapshot</span><span className="block text-xs text-muted-foreground">About, locations, services & inquiries</span></span><ChevronRight className="h-4 w-4 text-muted-foreground"/></button>{open&&<CoachSnapshotSheet userId={userId} open={open} onOpenChange={setOpen} editFirst initialBio={bio} initialSpecialties={specialties}/>}</>;
+  return <><button type="button" className="flex min-h-[48px] w-full items-center gap-3 px-3 py-2 text-left active:bg-muted" onClick={()=>setOpen(true)}><BadgeCheck className="h-4 w-4 text-primary"/><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Coach Snapshot</span><span className="block text-xs text-muted-foreground">About, locations, services & inquiries</span></span><ChevronRight className="h-4 w-4 text-muted-foreground"/></button>{open&&<CoachSnapshotSheet userId={userId} open={open} onOpenChange={setOpen} editFirst initialBio={bio} initialSpecialties={specialties}/>}</>;
 }
 export function CoachSnapshotSheet({ userId, open, onOpenChange, editFirst=false, initialBio, initialSpecialties }: {userId:string;open:boolean;onOpenChange:(v:boolean)=>void;editFirst?:boolean;initialBio?:string|null;initialSpecialties?:string[]}) {
   const q=useCoachSnapshot(userId,open);

@@ -66,7 +66,7 @@ export function CrewPreferencesRow() {
   const [open, setOpen] = useState(false);
   const { isImpersonating } = useClientImpersonation();
   if (isImpersonating) return null;
-  return <><button type="button" className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border px-3 text-left" onClick={() => setOpen(true)}><SlidersHorizontal className="h-4 w-4 text-primary" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Content preferences</span><span className="block text-xs text-muted-foreground">What you want to see more of</span></span><ChevronRight className="h-4 w-4 text-muted-foreground" /></button>{open && <CrewPreferencesSheet open={open} onOpenChange={setOpen} />}</>;
+  return <><button type="button" className="flex min-h-[48px] w-full items-center gap-3 px-3 py-2 text-left active:bg-muted" onClick={() => setOpen(true)}><SlidersHorizontal className="h-4 w-4 text-primary" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Content preferences</span><span className="block text-xs text-muted-foreground">What you want to see more of</span></span><ChevronRight className="h-4 w-4 text-muted-foreground" /></button>{open && <CrewPreferencesSheet open={open} onOpenChange={setOpen} />}</>;
 }
 export function CrewPreferencesPrompt({ eligible }: { eligible: boolean }) {
   const q = useCrewPreferences(eligible);

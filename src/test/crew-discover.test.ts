@@ -114,19 +114,25 @@ describe("privacy in the database", () => {
 });
 
 describe("follow from anywhere", () => {
-  it("finds people from Activity (its search), the people-to-follow row and the caught-up card; the bar's spot is Rankings'", () => {
+  it("finds people directly from the Crew and Rankings bar, Activity and the existing suggestion links", () => {
     const screen = read("src/components/community/community-screen.tsx");
-    expect(screen).not.toContain("data-discover-open");
+    expect(screen).toContain('label="Find people" onClick={() => openDiscover(scope.kind === "rankings" ? "rankings" : "feed")} data-discover-open');
+    expect(screen).toContain('discoveryControls={coach ? "staff" : "member"}');
+    const header = read("src/components/community/crew-header.tsx");
+    expect(header).toContain('discoveryControls === "staff"');
+    expect(header).toContain('data-crew-bar-button');
     expect(screen).toContain('<BarButton label="Find people" onClick={() => openDiscover("activity", true)}>');
     expect(screen).toContain('onSeeAll={() => openDiscover("feed")}');
     expect(screen).toContain('data-caught-up-discover');
     expect(screen).toContain('onFindPeople={() => openDiscover("activity", true)}');
     expect(screen).toContain("window.addEventListener(OPEN_DISCOVER_EVENT, open);");
-    // the coach's Crew page keeps one row (+, tabs, heart, photo): Find athletes is in the feed's suggestions and caught-up card
+    // Staff use the shared header; no duplicate control in the admin shell.
     expect(read("src/components/community/admin-community-hub.tsx")).not.toContain("openCommunityDiscover");
     const page = read("src/components/community/discover.tsx");
     expect(page).toContain('placeholder="Search name or @username"');
     expect(page).toContain("<SuggestedList onOpen={onOpen} />");
+    expect(page).toContain("const shown = more ? people : people.slice(0, 3)");
+    expect(page).toContain('{more ? "Show less" : "See all"}');
   });
 
   it("puts Follow on posts, stories, comments and the reactions list", () => {
@@ -154,10 +160,10 @@ describe("follow from anywhere", () => {
     expect(profile).toContain("<ProfileFacts disciplines={profile.disciplines} gym={profile.home_gym} />");
     expect(profile).toContain("data-edit-profile");
     expect(profile).toContain("{!viewerIsStaff && !isImpersonating && !profile.author.is_coach && <ProfileMore author={profile.author} />}");
-    const edit = read("src/components/community/profile-edit.tsx");
-    expect(edit).toContain("Suggest my account");
-    expect(edit).toContain("Blocked accounts");
-    expect(edit).toContain("lazyWithRetry");
+    const settings = read("src/components/community/crew-settings.tsx");
+    expect(settings).toContain("Suggest my account");
+    expect(settings).toContain("Blocked accounts");
+    expect(settings).toContain("lazyWithRetry");
   });
 });
 

@@ -1,3 +1,4 @@
+import { feedback } from "@/lib/feedback";
 import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { Fragment, Suspense, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CrewPromoScreen, useCrewPromos } from "@/components/community/crew-promo";
@@ -5,7 +6,7 @@ import { feedPostMounted } from "@/lib/feed-window";
 import { useOpenedOnce } from "@/hooks/use-opened-once";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { ArrowLeft, ChartNoAxesColumn, Dumbbell, Menu, Search, SquarePlus, Trophy } from "lucide-react";
+import { ArrowLeft, ChartNoAxesColumn, Dumbbell, Settings, Search, SquarePlus, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,7 +33,7 @@ import { ActivityHeart } from "@/components/community/activity-heart";
 import { OPEN_ACTIVITY_EVENT } from "@/lib/crew-activity";
 import { BarBack, BarButton, BarTitle, CrewBar, CrewFeedTabs, useBarHidden, type CrewFeedTab, type CrewTab } from "@/components/community/crew-header";
 import { DualAccountSwitcher } from "@/components/dual-account-switcher";
-import { openAppMore } from "@/lib/shell-events";
+import { CrewPrivatePage, isCrewPrivateSection, type CrewPrivateSection } from "@/components/community/crew-settings";
 import { bubbleFold, ease, FIRST_POST_RADIUS, FIRST_UNDER_MIN, setFeedPaging, storiesProgress, watchFeedViewport } from "@/lib/feed-paging";
 import { rankingsFromHash } from "@/lib/rankings-hash";
 import { useLeagueRecapReminder } from "@/lib/use-league-recap-reminder";
@@ -43,6 +44,10 @@ import { rememberCarouselPlace } from "@/lib/carousel-places";
 import { caughtUpAt, inFeed, inFollowingFeed, isAutoPost, postSlides, storiesNeedMore, uniquePosts, type CommunityAuthor, type CommunityPost, type ReactionKey } from "@/lib/community";
 import { SuggestedAthletes } from "@/components/community/suggested-athletes";
 import { useFollowState } from "@/lib/community-social";
+import { useUserReposts } from "@/lib/community-saves";
+import { gridPostIds, nextGridPostId, type ProfilePostGrid, type GridDirection } from "@/lib/profile-post-navigation";
+import { useProfilePostSwipe } from "@/hooks/use-profile-post-swipe";
+import { useSwipeSnapSound } from "@/hooks/use-swipe-snap-sound";
 import { cn } from "@/lib/utils";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { preloadWhenIdle } from "@/lib/idle";
@@ -62,12 +67,12 @@ import { CrewPreferencesPrompt } from "@/components/community/crew-preferences-s
 
 /**
  * Crew opens on the feed, under one slim bar (TikTok's / Instagram's): + to
- * post on the left, Crew · Following · Rankings in the middle (three tabs,
- * the same bar on each), Activity (the heart, with its bubble; Find athletes is
- * its search) and your photo (your profile) on the right. Activity and your
+ * post and Find people on the left, Crew · Following · Rankings in the middle
+ * (three tabs, the same bar on each), Activity (the heart, with its bubble)
+ * and your photo (your profile) on the right. Activity and your
  * profile open as pages with ‹ back, and back lands where you were in the feed.
  */
-type Tab = "feed" | "rankings" | "you" | "members" | "activity" | "manage";
+type Tab = "feed" | "rankings" | "you" | "members" | "activity" | "manage" | CrewPrivateSection;
 /** A tab, or someone else's profile opened from one. */
 type PageScope = { kind: Tab } | { kind: "author"; author: CommunityAuthor; from: Tab };
 /**
@@ -76,11 +81,11 @@ type PageScope = { kind: Tab } | { kind: "author"; author: CommunityAuthor; from
  * the coach's Manage. The page it was opened from stays mounted under it
  * (hidden), and ‹ back lands on it where it was (`y`).
  */
-type Scope = PageScope | { kind: "post"; open: PostOpen; back: PageScope; y: number };
-const TAB_LABEL: Record<Tab, string> = { feed: "Feed", rankings: "Rankings", you: "You", members: "Find athletes", activity: "Activity", manage: "Manage" };
+type Scope = PageScope | { kind: "post"; open: PostOpen; back: PageScope; y: number; grid?: ProfilePostGrid };
+const TAB_LABEL: Record<Tab, string> = { feed: "Feed", rankings: "Rankings", you: "You", members: "Find athletes", activity: "Activity", manage: "Manage", "crew-settings": "Crew settings", "crew-privacy": "Account privacy", saved: "Saved", archived: "Archive" };
 /** Pages opened from another one, and where their back arrow goes. */
 /** (Find athletes goes back to wherever it was opened from: the feed, Activity, a tab.) */
-const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed" };
+const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed", "crew-settings": "you", "crew-privacy": "crew-settings", saved: "crew-settings", archived: "crew-settings" };
 
 /** `#post=<id>`: the finance login's card feed opens a post's page straight away (everyone else: postOpenFromHash). */
 function postFromHash(): string | null {
@@ -210,6 +215,12 @@ export function CommunityScreen({
   // what's under a post's screen (or on screen, with none): the page ‹ back from the post lands on
   const view: PageScope = scope.kind === "post" ? scope.back : scope;
   const postOpen = scope.kind === "post" ? scope.open : null;
+  const postGrid = scope.kind === "post" ? scope.grid : undefined;
+  // Same authorized queries and exact ordering as the profile's grid, including subsequent pages.
+  const profileFeed = useCommunityFeed(postGrid?.kind === "posts" ? postGrid.userId : null, postGrid?.kind === "posts");
+  const profileReposts = useUserReposts(postGrid?.kind === "reposts" ? postGrid.userId : null, postGrid?.kind === "reposts");
+  const profileTagged = useCommunityFeed(postGrid?.kind === "tagged" ? postGrid.userId : null, postGrid?.kind === "tagged", "tagged");
+  const gridPager = postGrid?.kind === "posts" ? profileFeed : postGrid?.kind === "tagged" ? profileTagged : postGrid?.kind === "reposts" ? profileReposts : null;
   const tab: Tab = view.kind === "author" ? view.from : view.kind;
   // Find athletes: where its back arrow goes, and whether the search box takes the keyboard straight away
   const [discoverBack, setDiscoverBack] = useState<Tab>("feed");
@@ -344,7 +355,7 @@ export function CommunityScreen({
     const onRetap = (e: Event) => {
       if ((e as CustomEvent).detail !== window.location.pathname) return;
       // out of someone's profile first, out of yours to the feed; on the feed, back to the top and fresh
-      setScope((sc) => (sc.kind === "author" ? { kind: sc.from } : sc.kind === "you" || sc.kind === "members" || sc.kind === "activity" || sc.kind === "manage" || sc.kind === "post" ? { kind: "feed" } : sc));
+      setScope((sc) => (sc.kind === "author" ? { kind: sc.from } : sc.kind === "you" || sc.kind === "members" || sc.kind === "activity" || sc.kind === "manage" || sc.kind === "post" || isCrewPrivateSection(sc.kind) ? { kind: "feed" } : sc));
       if (scopeRef.current.kind === "feed") showNew.current();
     };
     window.addEventListener("nav-retap", onRetap);
@@ -380,7 +391,7 @@ export function CommunityScreen({
     else if (coachPage && manageTabFromHash(`#${routeHash}`)) setScope({ kind: "manage" });
     else if (youFromHash(`#${routeHash}`)) setScope({ kind: "you" });
     // no hash (Crew's own button) or #feed (after posting): back on the feed
-    else if (!routeHash || routeHash === "feed") setScope((sc) => (sc.kind === "rankings" || sc.kind === "you" || sc.kind === "manage" ? { kind: "feed" } : sc));
+    else if (!routeHash || routeHash === "feed") setScope((sc) => (sc.kind === "rankings" || sc.kind === "you" || sc.kind === "manage" || isCrewPrivateSection(sc.kind) ? { kind: "feed" } : sc));
   }, [routeHash, hideTabs, previewOnly, coachPage]);
   const parent = scope.kind === "members" ? discoverBack : PARENT[scope.kind as Tab];
   // Crew draws its own bar (the shell's steps aside), the clients' and the coach's alike; only the finance login's look at the crew (hideTabs) doesn't.
@@ -463,7 +474,7 @@ export function CommunityScreen({
    * cards has no screens: its post's page.
    */
   const showPost = useCallback(
-    (target: string | PostOpen) => {
+    (target: string | PostOpen, grid?: ProfilePostGrid) => {
       const open = toPostOpen(target);
       if (!open) return;
       if (hideTabs) return setDetailId(open.id);
@@ -474,19 +485,61 @@ export function CommunityScreen({
       setSheet(null);
       setCommentsFor(null);
       setReel(null);
-      setScope((cur) => (cur.kind === "post" ? { ...cur, open } : { kind: "post", open, back: cur, y: window.scrollY }));
+      setScope((cur) => (cur.kind === "post" ? { ...cur, open, grid } : { kind: "post", open, back: cur, y: window.scrollY, grid }));
     },
     [hideTabs],
   );
   showPostRef.current = showPost;
   // a profile's grid: the post on its own screen (the profile under it)
   const openPost = useCallback(
-    (post: CommunityPost) => {
+    (post: CommunityPost, grid?: ProfilePostGrid) => {
       if (post.kind !== "note") markHint(OPEN_HINT);
-      showPost(post.id);
+      showPost(post.id, grid);
     },
     [markHint, showPost],
   );
+  // Move by ID (not by a possibly shifted index), keep the original back page and its scroll position.
+  const gridMoving = useRef(false);
+  const moveGridPost = async (direction: GridDirection, source?: "swipe") => {
+    const sc = scopeRef.current;
+    if (sc.kind !== "post" || !sc.grid || gridMoving.current || sheet || commentsFor || reel) return;
+    gridMoving.current = true;
+    try {
+      const grid = sc.grid;
+      const idsFrom = (pages: readonly { posts: CommunityPost[] }[] | undefined) => {
+        const live = pages ? gridPostIds(pages.flatMap((page) => page.posts), grid.kind, grid.kind === "posts" ? grid.userId : undefined) : [];
+        return live.includes(sc.open.id) ? live : grid.ids;
+      };
+      let ids = idsFrom(gridPager?.data?.pages);
+      let next = nextGridPostId(ids, sc.open.id, direction);
+      let more = !!gridPager?.hasNextPage;
+      let pageCount = gridPager?.data?.pages.length ?? 0;
+      // If the last loaded tile was reached, continue reading the same profile, never the Crew feed.
+      // A page can contain only story/workout-card entries, so keep going until there is a visible tile.
+      while (!next && direction === 1 && gridPager && more && scopeRef.current === sc) {
+        const result = await gridPager.fetchNextPage({ cancelRefetch: false });
+        if (scopeRef.current !== sc) return;
+        if (result.isError) {
+          toast.error("Couldn't load more posts. Swipe again to retry.");
+          return;
+        }
+        ids = idsFrom(result.data?.pages);
+        next = nextGridPostId(ids, sc.open.id, direction);
+        const count = result.data?.pages.length ?? 0;
+        more = !!result.hasNextPage && count > pageCount;
+        pageCount = count;
+      }
+      if (!next || scopeRef.current !== sc) return;
+      if (source === "swipe") feedback("swipe");
+      setScreenPost(null);
+      setScope((cur) => cur === sc ? { ...cur, open: { id: next }, grid: { ...grid, ids } } : cur);
+    } catch {
+      if (scopeRef.current === sc) toast.error("Couldn't load more posts. Swipe again to retry.");
+    } finally {
+      gridMoving.current = false;
+    }
+  };
+  useProfilePostSwipe(rootRef, !!postGrid && !sheet && !commentsFor && !reel, moveGridPost);
   /** ‹ back from a post's screen: the page it was opened from, where it was. */
   const leavePost = () => {
     const sc = scopeRef.current;
@@ -538,6 +591,7 @@ export function CommunityScreen({
     // (back to Rankings or your profile from someone's page keeps its hash, or the hash effect would bounce it to the feed)
     if (k === "feed" && /^#(rankings|league|you|tab=)/.test(window.location.hash)) void navigate({ to: ".", hash: "", replace: true, resetScroll: false });
   };
+  const openCrewSettings = () => go({ kind: "crew-settings" });
   const openMe = () => {
     go({ kind: "you" });
     void navigate({ to: ".", hash: "you", replace: true, resetScroll: false });
@@ -749,6 +803,7 @@ export function CommunityScreen({
       hidden={barHidden}
       overlay={paging}
       allowCenterOverflow={pendingRecap && scope.kind === "feed"}
+      discoveryControls={coach ? "staff" : "member"}
       left={
         <>
           {/* the coach's + : a post to the crew from the coach's composer */}
@@ -770,9 +825,11 @@ export function CommunityScreen({
               )}
             />
           )}
-          {/* Rankings is the third tab in the middle (Find athletes is Activity's search, the people-to-follow
-              row and the caught-up card); the coach's Manage keeps its spot: what's waiting on them, Posts and
-              Insights, a dot while something waits */}
+          {/* Find people: one permanent entry point; suggestions stay in Discover, not another feed row. */}
+          <BarButton label="Find people" onClick={() => openDiscover(scope.kind === "rankings" ? "rankings" : "feed")} data-discover-open>
+            <Search className="h-[23px] w-[23px]" strokeWidth={2} aria-hidden />
+          </BarButton>
+          {/* Rankings keeps its third tab; the coach's Manage keeps its spot. */}
           {coach && (
             <BarButton label={coach.waiting ? "Manage Crew, something's waiting on you" : "Manage Crew"} onClick={openManage} data-crew-manage>
               <ChartNoAxesColumn className="h-[24px] w-[24px]" strokeWidth={2} />
@@ -826,13 +883,16 @@ export function CommunityScreen({
      
       left={<BarBack label="Back to the feed" onClick={leaveAuthor} />}
       center={<ProfileBarTitle userId={portalUserId} />}
-      // the app's menu (settings, account, everything else), where Instagram keeps it: your profile's ☰
+      // The gear is Crew-only settings; general app navigation stays on the app shell.
       right={
-        <BarButton label="More" onClick={openAppMore} data-crew-more>
-          <Menu className="h-[25px] w-[25px]" strokeWidth={1.9} />
+        <BarButton label="Crew settings" onClick={openCrewSettings} data-crew-more>
+          <Settings className="h-[24px] w-[24px]" strokeWidth={1.9} />
+          {!previewOnly && !!follows?.requests.length && <span className="absolute right-[6px] top-[6px] h-2 w-2 rounded-full bg-primary ring-2 ring-background" aria-label="Pending follow requests" />}
         </BarButton>
       }
     />
+  ) : isCrewPrivateSection(scope.kind) ? (
+    <CrewBar label={TAB_LABEL[scope.kind]} left={<BarBack label={`Back to ${TAB_LABEL[parent ?? "you"]}`} onClick={() => goBack(parent ?? "you")} />} center={<BarTitle>{TAB_LABEL[scope.kind]}</BarTitle>} />
   ) : scope.kind === "author" ? (
     <CrewBar
       label="Profile"
@@ -917,6 +977,8 @@ export function CommunityScreen({
         </Suspense>
       ) : view.kind === "members" ? (
         <DiscoverPage onBack={() => goBack(discoverBack)} onOpen={openAuthor} onOpenMe={() => go({ kind: "you" })} autoFocus={discoverFocus} canInvite={!previewOnly} />
+      ) : isCrewPrivateSection(view.kind) ? (
+        portalUserId ? <CrewPrivatePage key={`${portalUserId}:${view.kind}`} userId={portalUserId} section={view.kind} unit={unit} previewOnly={previewOnly} onNavigate={(section) => go({ kind: section })} onOpenPost={openPost} onOpenPerson={openAuthor} /> : null
       ) : view.kind === "you" && portalUserId ? (
         <ProfileView userId={portalUserId} unit={unit} onOpenPost={openPost} onOpenPerson={openAuthor} />
       ) : view.kind === "author" ? (
@@ -1234,6 +1296,15 @@ function FeedPager({
       </div>
     );
   const firstKey = pages[0]?.post ? pages[0].key : null;
+  useSwipeSnapSound(pager, "y", (el) => {
+    const screens = Array.from(el.querySelectorAll<HTMLElement>(":scope > [data-feed-first], :scope > .feed-page"));
+    let nearest = -1, distance = Infinity;
+    screens.forEach((page, i) => {
+      const top = page.getBoundingClientRect().top - (parseFloat(getComputedStyle(page).scrollMarginTop) || 0);
+      if (Math.abs(top) < distance) { nearest = i; distance = Math.abs(top); }
+    });
+    return nearest;
+  }, true);
   useStoriesSwipe(pager, firstScreen, firstKey);
   useStoriesMotion(pager, firstScreen, fold, firstKey);
   return (

@@ -36,8 +36,8 @@ describe("a profile's grid, Instagram's way", () => {
     expect(grid).toContain("Couldn't load more. Tap to try again");
     // no Show more buttons left on any grid
     for (const f of ["profile-view", "saved-view"]) expect(read(`src/components/community/${f}.tsx`)).not.toContain('"Show more"');
-    expect(read("src/components/community/profile-view.tsx")).toContain("pager={showArchived || blocked ? undefined : feed}");
-    expect(read("src/components/community/saved-view.tsx")).toContain('<PostGrid posts={posts} urls={urls} unit={unit} onTap={onOpenPost} mark="repost" pager={q} />');
+    expect(read("src/components/community/profile-view.tsx")).toContain('const pager = !canOpenGrid ? undefined : gridQ;');
+    expect(read("src/components/community/saved-view.tsx")).toContain('onTap={(post) => onOpenPost(post, { userId, kind: "reposts", ids: gridPostIds(posts, "reposts") })} mark="repost" pager={q}');
   });
 
   it("a card without a picture (a coach post, a workout, a lock in) sits centred in its tile, its mark (PR, Poll, Live) alone in the corner", () => {

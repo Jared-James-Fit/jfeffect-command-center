@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, Search, Plus, Loader2, Eye } from "lucide-react";
+import { ChevronDown, Plus, Loader2, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -16,7 +16,7 @@ import { onboardingSummary, type PreparedAccount } from "@/lib/account-onboardin
 import { inviteCoach, getCoachSetupLink } from "@/lib/coaches.functions";
 import type { TeamMember, TeamInvite } from "@/lib/staff-invites.functions";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { AccountAddButton, AccountDirectoryToolbar } from "@/components/accounts/directory-controls";
 import { UserAvatar } from "@/components/user-avatar";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { TeamLifecycleMenu, type TeamTarget } from "./team-lifecycle-menu";
@@ -43,6 +43,8 @@ export function TeamDirectory({
   members,
   invites,
   onAdd,
+  showAdd = true,
+  onAddKindChange,
   openDraft,
   loading,
   failed,
@@ -51,6 +53,8 @@ export function TeamDirectory({
   members: TeamMember[];
   invites: TeamInvite[];
   onAdd: (kind: "coach" | "staff") => void;
+  showAdd?: boolean;
+  onAddKindChange?: (kind: "coach" | "staff") => void;
   openDraft: (id: string) => void;
   loading: boolean;
   failed: boolean;
@@ -405,27 +409,17 @@ export function TeamDirectory({
   const error = isInactive ? inactive.isError : failed || (canManage && coaches.isError);
   return (
     <section className="space-y-3" aria-label="Team directory">
-      <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
-            aria-label="Search team"
-            type="search"
-            placeholder="Search team"
-            className="h-10 pl-9"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </div>
+      <AccountDirectoryToolbar search={search} onSearch={setSearch} searchLabel="Search team">
         <div className="relative">
           <select
             aria-label="Filter team"
             value={filter}
-            onChange={(event) => setFilter(event.target.value as Filters)}
-            className="h-10 appearance-none rounded-md border border-input bg-background pl-2.5 pr-6 text-sm font-medium"
+            onChange={(event) => {
+              const next = event.target.value as Filters;
+              setFilter(next);
+              onAddKindChange?.(next === "staff" ? "staff" : "coach");
+            }}
+            className="h-11 min-w-28 appearance-none rounded-lg border border-input bg-background pl-3 pr-8 text-sm font-medium"
           >
             <option value="all">All</option>
             <option value="coaches">Coaches</option>
@@ -433,24 +427,17 @@ export function TeamDirectory({
             {canManage && <option value="inactive">Inactive</option>}
           </select>
           <ChevronDown
-            className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+            className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
             aria-hidden
           />
         </div>
-        {canManage && (
-          <Button
-            size="sm"
-            className="h-10 gap-1 px-3"
-            onClick={() => onAdd(filter === "staff" ? "staff" : "coach")}
-            aria-label="Add person"
-          >
+        {canManage && showAdd && (
+          <AccountAddButton onClick={() => onAdd(filter === "staff" ? "staff" : "coach")} aria-label="Add person">
             <Plus aria-hidden className="h-4 w-4" />
-            <span>
-              Add<span className="hidden sm:inline"> person</span>
-            </span>
-          </Button>
+            <span>Add person</span>
+          </AccountAddButton>
         )}
-      </div>
+      </AccountDirectoryToolbar>
       {error ? (
         <div className="rounded-2xl border p-4 text-center text-sm">
           Couldn’t load the team.{" "}

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Search, Star, X } from "lucide-react";
+import { ChevronRight, Search, Star, UserPlus, X } from "lucide-react";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { UserAvatar } from "@/components/user-avatar";
 import { StoryAvatar } from "@/components/community/story-ring";
@@ -311,19 +311,28 @@ function FollowListSheet({ userId, name, isMe, counts, kind, onKind, onOpen }: {
 }
 
 /** Your own profile, private account: people asking to follow you. Confirm or Delete (silent). */
-export function FollowRequestsButton({ onOpen, className }: { onOpen?: (a: CommunityAuthor) => void; className?: string }) {
+export function FollowRequestsButton({ onOpen, className, variant = "compact" }: { onOpen?: (a: CommunityAuthor) => void; className?: string; variant?: "compact" | "menu" }) {
   const { data: state } = useFollowState();
   const [open, setOpen] = useState(false);
   const { data: members = [], isLoading: membersLoading } = useCommunityMembers(open);
   const respond = useRespondToFollow();
   const ids = state?.requests ?? [];
-  if (!ids.length && !open) return null;
+  if (variant === "compact" && !ids.length && !open) return null;
   const people = ids.map((id) => members.find((m) => m.author.user_id === id)?.author).filter((a): a is CommunityAuthor => !!a);
   return (
     <>
-      <button type="button" data-follow-requests onClick={() => setOpen(true)} className={cn("inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary/10 px-3 text-[12px] font-bold text-primary", className)}>
-        Requests <span className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] text-primary-foreground tabular-nums">{ids.length}</span>
-      </button>
+      {variant === "menu" ? (
+        <button type="button" data-follow-requests onClick={() => setOpen(true)} className={cn("flex min-h-[48px] w-full items-center gap-3 px-3 py-2 text-left text-[14px] font-medium active:bg-muted", className)}>
+          <UserPlus className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="flex-1">Follow requests</span>
+          {ids.length > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-bold text-primary-foreground tabular-nums">{ids.length}</span>}
+          <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+        </button>
+      ) : (
+        <button type="button" data-follow-requests onClick={() => setOpen(true)} className={cn("inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary/10 px-3 text-[12px] font-bold text-primary", className)}>
+          Requests <span className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] text-primary-foreground tabular-nums">{ids.length}</span>
+        </button>
+      )}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="bottom" hideCloseButton className={SHEET}>
           <SheetTop title="Follow requests" sub="Deleting a request is silent. They can ask again later." />
@@ -382,7 +391,7 @@ export function FollowRequestBanner({ userId, name }: { userId: string; name: st
  * Your Close Friends: who gets your Close Friends posts and stories (green
  * ring). Nobody is told they were added or taken off.
  */
-export function CloseFriendsButton({ className }: { className?: string }) {
+export function CloseFriendsButton({ className, variant = "compact" }: { className?: string; variant?: "compact" | "menu" }) {
   const { data: state } = useFollowState();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -402,9 +411,17 @@ export function CloseFriendsButton({ className }: { className?: string }) {
   }, [members, ids, q, state]);
   return (
     <>
-      <button type="button" data-close-friends onClick={() => setOpen(true)} className={cn("inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500/15 px-3 text-[12px] font-bold text-emerald-700 dark:text-emerald-300", className)}>
-        <Star className="h-3.5 w-3.5 fill-current" /> Close friends <span className="tabular-nums opacity-70">· {ids.length}</span>
-      </button>
+      {variant === "menu" ? (
+        <button type="button" data-close-friends onClick={() => setOpen(true)} className={cn("flex min-h-[48px] w-full items-center gap-3 px-3 py-2 text-left text-[14px] font-medium active:bg-muted", className)}>
+          <Star className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="flex-1">Close friends</span>
+          <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+        </button>
+      ) : (
+        <button type="button" data-close-friends onClick={() => setOpen(true)} className={cn("inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500/15 px-3 text-[12px] font-bold text-emerald-700 dark:text-emerald-300", className)}>
+          <Star className="h-3.5 w-3.5 fill-current" /> Close friends <span className="tabular-nums opacity-70">· {ids.length}</span>
+        </button>
+      )}
       <Sheet open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQ(""); }}>
         <SheetContent side="bottom" hideCloseButton className={SHEET}>
           <SheetTop title="Close friends" sub="Pick Close friends when you post and only these people see it, with a green ring on your story. Nobody is told they're on it." />

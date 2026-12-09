@@ -33,7 +33,8 @@ export const listAccountDirectoryFn = createServerFn({ method: "GET" })
       workouts_30d: Number(r.workouts_30d ?? 0),
       issues: Array.isArray(r.issues) ? r.issues : [],
     })) as AccountRow[];
-    return { rows };
+    const { fillStaffAvatars } = await import("@/lib/staff-avatar-fallback.server");
+    return { rows: await fillStaffAvatars(db, rows) };
   });
 
 /** The last check (what the sync status shows when nothing's been run on this visit). */

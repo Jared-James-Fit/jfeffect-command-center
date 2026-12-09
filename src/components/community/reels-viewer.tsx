@@ -1,4 +1,5 @@
 import { appAudioForeground, subscribeAppAudioForeground } from "@/lib/app-sounds";
+import { useSwipeSnapSound } from "@/hooks/use-swipe-snap-sound";
 import { crewWorkoutSoundtrack, usePostMusic, useWorkoutVideoMusic, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { previewText } from "@/lib/caption-preview";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -118,6 +119,7 @@ function Reels({
     items.findIndex((it) => it.key === activeKey),
   );
   const scroller = useRef<HTMLDivElement | null>(null);
+  useSwipeSnapSound(scroller, "y", (el) => reelIndexAt(el.scrollTop, el.clientHeight, items.length));
   // Keep the Crew speaker preference when moving into and out of Reels.
   const sound = useFeedSound();
   const current = items[active];

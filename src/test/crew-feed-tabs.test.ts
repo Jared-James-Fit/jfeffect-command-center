@@ -27,7 +27,8 @@ describe("Crew · Following tabs", () => {
     expect(bar).toContain('on ? "scale-x-100 opacity-100" : "scale-x-0 opacity-0"');
     // both bold, so picking one never shifts the other
     expect(bar).toContain("relative h-10 px-0.5 font-bold");
-    expect(bar).toContain('"text-[16px] max-[389px]:text-[15px] max-[359px]:text-[13.5px]"');
+    expect(bar).toContain('"text-[16px] max-[389px]:text-[15px] max-[359px]:text-[12px]"');
+    expect(bar).toContain('"text-[15px] max-[389px]:text-[13.5px] max-[359px]:text-[11px]"');
     // neutral, never the brand red
     expect(bar).not.toMatch(/data-crew-feed-tab[\s\S]{0,400}text-primary/);
     // over the paged feed's posts they get the icons' soft shadow

@@ -8,7 +8,7 @@ import {
   FlaskConical,
   Loader2,
   MoreHorizontal,
-  Search,
+  Plus,
   Star,
   UserCheck,
   UserPlus,
@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { AccountAddButton, AccountDirectoryToolbar } from "@/components/accounts/directory-controls";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
@@ -131,27 +131,14 @@ export function MembersDirectory({ onQuickView, onQuickViewIntent }: { onQuickVi
 
   return (
     <div className="space-y-3" data-members-directory>
-      {isAdmin && !viewOnly && <AccountSyncCard />}
-
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative min-w-0 flex-1">
-          <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" aria-hidden />
-          <Input
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setLimit(PAGE);
-            }}
-            placeholder="Search name, email, phone or @username"
-            className="h-10 pl-9"
-            aria-label="Search members"
-          />
-        </div>
-        <div className="flex gap-2">
+      <AccountDirectoryToolbar search={query} onSearch={(value) => {
+        setQuery(value);
+        setLimit(PAGE);
+      }} searchLabel="Search members">
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value as MemberSort)}
-            className="h-10 min-w-0 flex-1 rounded-lg border bg-background px-3 text-sm sm:flex-none"
+            className="h-11 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm sm:flex-none"
             aria-label="Sort"
           >
             {(Object.keys(SORT_LABEL) as MemberSort[]).map((k) => (
@@ -163,7 +150,7 @@ export function MembersDirectory({ onQuickView, onQuickViewIntent }: { onQuickVi
           {stars.canStar && (
             <Button
               variant="outline"
-              className="h-10 shrink-0 gap-1.5 px-3"
+              className="h-11 shrink-0 gap-1.5 px-3"
               aria-pressed={starredFirst}
               onClick={() => setStarredFirst((v) => !v)}
               data-members-starred
@@ -172,8 +159,7 @@ export function MembersDirectory({ onQuickView, onQuickViewIntent }: { onQuickVi
               <span className="text-sm">Starred first</span>
             </Button>
           )}
-        </div>
-      </div>
+      </AccountDirectoryToolbar>
 
       <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-swipe-ignore>
         {MEMBER_FILTERS.filter((f) => f === "active" || f === filter || counts[f] > 0).map((f) => (
@@ -195,6 +181,8 @@ export function MembersDirectory({ onQuickView, onQuickViewIntent }: { onQuickVi
           </button>
         ))}
       </div>
+
+      {isAdmin && !viewOnly && <AccountSyncCard />}
 
       {training.isError && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span>Training details unavailable.</span><Button size="sm" variant="ghost" onClick={() => training.refetch()}>Retry</Button></div>}
       {isLoading ? (
@@ -545,12 +533,11 @@ function AccountDetails({ r, isAdmin, onClose }: { r: AccountRow; isAdmin: boole
 /** Header button for adding a member, kept with the list it adds to. */
 export function NewMemberButton() {
   return (
-    <Button asChild size="sm" className="h-9">
-      <Link to="/admin/members/new">
-        <UserPlus className="mr-1.5 h-4 w-4" />
-        <span className="hidden sm:inline">New member</span>
-        <span className="sm:hidden">Add</span>
+    <AccountAddButton asChild>
+      <Link to="/admin/members/new" aria-label="Add member">
+        <Plus className="h-4 w-4" aria-hidden />
+        <span>Add member</span>
       </Link>
-    </Button>
+    </AccountAddButton>
   );
 }

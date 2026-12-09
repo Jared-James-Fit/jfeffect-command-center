@@ -90,22 +90,23 @@ export const MEMBER_STEPS: readonly MemberStepKey[] = [
 ];
 
 /** Words the consent line says, stored with the application. Bump when they change. */
-export const CONSENT_VERSION = "v1";
-export function consentText(method: string): string {
+export const CONSENT_VERSION = "v2";
+export function consentText(method: string, hasBackupPhone = false): string {
   const how = method === "text" ? "text" : method === "email" ? "email" : "Instagram DM";
-  return `I'm OK with Jared from JF Effect contacting me about my application by ${how} and email.`;
+  const backup = method !== "text" && hasBackupPhone ? " I'm also OK with a text if needed." : "";
+  return `I'm OK with Jared from JF Effect contacting me about my application by ${how} and email.${backup}`;
 }
 
 const inList = (list: ReadonlyArray<{ v: string }>, v: string) => list.some((x) => x.v === v);
 
-/** Instagram is the coach's favourite way in: always asked, required only when it's how they want to be reached. */
+/** Always offer a backup number, without making free membership harder to join. */
 export function contactNeeds(method: string): {
   instagram: "required" | "optional";
-  phone: "required" | "hidden";
+  phone: "required" | "optional";
 } {
   return {
     instagram: method === "instagram" ? "required" : "optional",
-    phone: method === "text" ? "required" : "hidden",
+    phone: method === "text" ? "required" : "optional",
   };
 }
 
@@ -150,13 +151,14 @@ export function memberStepProblem(step: MemberStepKey, a: MemberAnswers): FieldP
       const ig = a.instagram.trim();
       if (needs.instagram === "required" && !ig)
         return { field: "instagram", message: "Add your Instagram so I can DM you." };
-      if (ig && !instagramHandle(ig))
+      if (ig && !memberInstagramHandle(ig))
         return {
           field: "instagram",
-          message: "That handle doesn't look right (letters, numbers, dots and underscores).",
+          message: "Add your @username or Instagram profile link, not a post or reel link.",
         };
-      if (needs.phone === "required" && !phoneOk(a.phone))
-        return { field: "phone", message: "Add your number with the area code." };
+      const phone = a.phone.trim();
+      if ((needs.phone === "required" || phone) && (!phoneOk(phone) || !/^\+?[\d\s().-]+$/.test(phone)))
+        return { field: "phone", message: "Add your number with the area code (and country code if outside Canada/US)." };
       return null;
     }
   }
@@ -167,7 +169,7 @@ export function firstMemberProblem(a: MemberAnswers): number {
   return MEMBER_STEPS.findIndex((s) => memberStepProblem(s, a) !== null);
 }
 
-/** The answers as they're stored: trimmed, the handle cleaned, the phone only when texting is how. */
+/** The answers as they're stored: trimmed, profile handle cleaned, optional backup phone kept. */
 export function cleanMemberAnswers(a: MemberAnswers) {
   const method = a.contact_method as ContactMethod;
   return {
@@ -177,8 +179,8 @@ export function cleanMemberAnswers(a: MemberAnswers) {
     full_name: a.full_name.trim().replace(/\s+/g, " "),
     contact_method: method,
     email: a.email.trim().toLowerCase(),
-    instagram: a.instagram.trim() ? instagramHandle(a.instagram) : null,
-    phone: contactNeeds(method).phone === "required" ? a.phone.trim() : null,
+    instagram: a.instagram.trim() ? memberInstagramHandle(a.instagram) : null,
+    phone: a.phone.trim() || null,
   };
 }
 
@@ -302,9 +304,20 @@ export function applicationLine(a: Pick<MemberApplication, "goal" | "experience"
   return [goalLabelOf(a.goal), experienceLabelOf(a.experience)].filter(Boolean).join(" · ");
 }
 
+/** Profile links only: sharing a post/reel/story must not become a username. */
+function memberInstagramHandle(raw: string): string | null {
+  const s = raw.trim();
+  const link = /^(?:https?:\/\/)?(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\//i;
+  if (link.test(s)) {
+    if (!/^(?:https?:\/\/)?(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/+[A-Za-z0-9._]{1,30}\/?(?:[?#][^\s]*)?$/i.test(s)) return null;
+    if (/\/+?(?:p|reel|reels|stories|explore|accounts|direct|tv|share)(?:[/?#]|$)/i.test(s.replace(link, "/"))) return null;
+  }
+  return instagramHandle(s);
+}
+
 /** Instagram profile in the app (a tap opens it), from "@handle". */
 export function instagramProfileUrl(handle: string | null | undefined): string | null {
-  const h = instagramHandle(String(handle ?? ""));
+  const h = memberInstagramHandle(String(handle ?? ""));
   return h ? `https://instagram.com/${h.slice(1)}` : null;
 }
 

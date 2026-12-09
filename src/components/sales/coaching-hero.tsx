@@ -4,8 +4,8 @@ import { srcSetFor } from "./phone-shot-sources";
 
 /**
  * A real screenshot of the app in a plain phone frame. The screenshots are
- * whole iPhone screens (390×844 at 2x, status bar included), so the frame only
- * adds the bezel and the island; nothing in the picture is drawn by hand.
+ * whole demo iPhone screens (390×844 at 2x). Marketing reveals only a
+ * selected portion, never the whole interface; the bottom falls into the frame.
  */
 export function PhoneShot({
   src,
@@ -29,7 +29,7 @@ export function PhoneShot({
   return (
     <div
       className={cn(
-        "relative mx-auto aspect-[390/844] w-full rounded-[2.4rem] bg-[#0d0d0f] p-[6px] ring-1 ring-black/15 shadow-[0_28px_56px_-28px_rgba(0,0,0,0.5)] dark:ring-white/15",
+        "relative mx-auto aspect-[390/555] w-full overflow-hidden rounded-[2rem] bg-[#0d0d0f] p-[6px] ring-1 ring-black/15 shadow-[0_28px_56px_-28px_rgba(0,0,0,0.5)] dark:ring-white/15",
         className,
       )}
     >
@@ -43,9 +43,10 @@ export function PhoneShot({
         loading={priority || eager ? "eager" : "lazy"}
         decoding="async"
         fetchPriority={priority ? "high" : "auto"}
-        className="h-full w-full rounded-[2.05rem] object-cover"
+        className="absolute left-[6px] top-[6px] h-auto w-[calc(100%-12px)] rounded-t-[1.65rem]"
       />
-      <span aria-hidden className="absolute left-1/2 top-[2.2%] h-[4.4%] w-[31%] -translate-x-1/2 rounded-full bg-black" />
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[23%] bg-gradient-to-t from-[#0d0d0f] via-[#0d0d0f]/70 to-transparent" />
+      <span aria-hidden className="absolute left-1/2 top-[3.4%] h-[6.7%] w-[31%] -translate-x-1/2 rounded-full bg-black" />
     </div>
   );
 }

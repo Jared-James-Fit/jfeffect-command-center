@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { feedback } from "@/lib/feedback";
 import { ArrowLeft, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, HelpCircle, Loader2, LogOut, MessageCircle, RectangleVertical, Rows3 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { focusPlaceLabel } from "@/lib/workouts/workout-cardio";
@@ -393,6 +394,7 @@ export function StoryChrome({
         return true;
       }
       // a swipe: straight there, and the card comes in from where the finger went
+      feedback("swipe");
       jump(to, { instant: true });
       const card = el.querySelectorAll<HTMLElement>("[data-story-slide]")[to]?.firstElementChild as HTMLElement | null;
       if (card && !reducedMotion()) {

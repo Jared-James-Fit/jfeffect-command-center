@@ -107,6 +107,7 @@ import { useCardHistory, type CardHistoryAction } from "@/components/workout-day
 import { LoadSuggestionCard, PlannedLoadCell, LoadSuggestionsChip, LoadSuggestionsDone, LoadSuggestionsDoneNote, LoadSuggestionsNudge, REF_BAR, REF_CELL, REF_DIVIDER, REF_LABEL, REF_TAP, REF_VALUE } from "@/components/workout-day/load-suggestion-card";
 import { lastTimeLoad, ymdMs } from "@/lib/workouts/exercise-history";
 import { effortRange, loggedRpe, setGuidance } from "@/lib/workouts/plan-vs-actual";
+import { useFormulaLabObservation } from "@/lib/formula-lab-observation";
 import { dismissSuggestionsNudgeForNow, suggestionsNudgeDismissed, useShowLoadSuggestions, LOAD_SUGGESTIONS_TRIED_KEY } from "@/lib/load-suggestion-visibility";
 import { TypedValueInput } from "@/components/workout-day/typed-value-input";
 import { EffortScaleHeader } from "@/components/workout-day/effort-scale-help";
@@ -4097,7 +4098,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
 
   // A finished workout reads its maxes as they stood when it was done, so a max
   // changed since never re-prices what was prescribed (maxesAsOf).
-  const { user: authUser, loading: authLoading } = useAuth();
+  const { user: authUser, loading: authLoading, role: formulaRole } = useAuth();
   const { data: maxes = [], isPending: maxesLoading } = useQuery({
     // the open workout's key is the coach's quick view's too (load-guides.ts), so it reads from cache
     queryKey: maxesAt ? ["pl-client-maxes", clientId, blockId ?? null, maxesAt] : ["pl-client-maxes", clientId, blockId ?? null],
@@ -4460,6 +4461,18 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
   }, [existingResults, activeUnit]);
   const openSetCount = Array.from({ length: setCount }, (_, i) => i + 1)
     .filter((i) => !existingResults.find((x: any) => x.set_index === i && x.completed_at)).length;
+  // Observe actual visible opportunities, without changing the calculation or logging flow.
+  const formulaNextIndex = Array.from({length:setCount},(_,i)=>i+1).find(i=>!existingResults.some((r:any)=>r.set_index===i&&r.completed_at)) ?? null;
+  const formulaObservation = useFormulaLabObservation({
+    enabled: !!authUser && (formulaRole==="client"||formulaRole==="member") && !viewingAsClient && !readonly && resultsReady && canSuggest && !plannedView,
+    scope: setScope ?? clockScope,
+    rowId:String(row.id),exerciseKey:String(exerciseId??name),name,equipment:exercise?.equipment??null,
+    show:showSuggestionCard,hint:loadModel?.status==="calibrating"?null:loadHint,plan:loadPlan,
+    effortPrescribed:rpeTarget!=null||rirTarget!=null,nextIndex:formulaNextIndex,picks:loadPicks,
+    outcomes:existingResults.filter((r:any)=>r.completed_at&&resolveLoadType(r.load_type,r.is_bodyweight)==="external").map((r:any)=>({
+      index:Number(r.set_index),kg:Number(displayLoadInUnit(r,"kg")),reps:Number(r.actual_reps),rpe:loggedRpe(r)
+    })).filter(x=>Number.isFinite(x.kg)&&x.kg>0&&Number.isInteger(x.reps)&&x.reps>0),
+  });
   // The latest set against its prescription, said only when it changes the
   // next set or the back-offs (plan-vs-actual.ts); normal sets say nothing.
   const timedRow = row.tracking_type === "time" || row.measurement_type === "time";
@@ -5125,6 +5138,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
 
   return (
     <Card
+      ref={formulaObservation.ref}
       data-workout-exercise
       data-workout-row={row?.id}
       className={cn(
@@ -5216,7 +5230,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
           : showSuggestionCard && loadModel && loadPlan
             ? done
               ? <LoadSuggestionsDone next={nextTimeHint} plan={nextTimeHint?.progression ? null : loadPlan} />
-              : <LoadSuggestionCard hint={loadHint} model={loadModel} plan={loadPlan} warmupReads={warmupTunes} fromName={dayRead?.fromName ?? null} picks={loadPicks} showPlan={!rxSaysPlan} onApply={!readonly && clientId && openSetCount > 0 ? logOpenSetsAt : null} />
+              : <LoadSuggestionCard hint={loadHint} model={loadModel} plan={loadPlan} warmupReads={warmupTunes} fromName={dayRead?.fromName ?? null} picks={loadPicks} showPlan={!rxSaysPlan} onApply={!readonly && clientId && openSetCount > 0 ? async (load) => { const count=await logOpenSetsAt(load); if(count>0) formulaObservation.markApplied(formulaNextIndex); return count; } : null} />
             : null;
         return (
           <>

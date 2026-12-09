@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { FormulaLab } from "@/components/admin/formula-lab";
 import { FocusUsageCard } from "@/components/admin/focus-usage-card";
 import { PhotoReminderSettingsCard } from "@/components/headshots/headshot-admin";
 import { useAuth } from "@/lib/auth";
@@ -118,6 +119,7 @@ function SettingsPage() {
         <JfMembershipSettingsCard />
         {/* Is the workout logger's Focus view worth keeping? (admins; moved here from Training Intel) */}
         {isAdmin && <FocusUsageCard />}
+        {isAdmin && <FormulaLab />}
         {/* how often account headshot and Crew picture reminders come (admins) */}
         {isAdmin && <PhotoReminderSettingsCard />}
 

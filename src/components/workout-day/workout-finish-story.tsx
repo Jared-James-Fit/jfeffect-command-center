@@ -1,3 +1,4 @@
+import { feedback } from "@/lib/feedback";
 import { holdFeedVideos } from "@/components/community/inline-video";
 import {
   Suspense,
@@ -13,6 +14,7 @@ import {
 } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { OverlayLayerContext } from "@/lib/overlay-layer";
+import { SHEET_SETTLE, useSwipeDownToClose } from "@/hooks/use-swipe-down-to-close";
 import {
   ArrowLeft,
   ArrowRight,
@@ -107,26 +109,57 @@ function QuickView({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const closing = useRef(false);
+  const exitTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(exitTimer.current), []);
+
+  // Keep the recap paused and this sheet mounted until the exit finishes.
+  // The shared swipe handler leaves the transform at the finger's release
+  // position, so the same transition completes a swipe, X, backdrop or Esc.
+  const close = () => {
+    if (closing.current) return;
+    closing.current = true;
+    if (!node || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      onClose();
+      return;
+    }
+    node.style.transition = SHEET_SETTLE;
+    node.style.transform = "translate3d(0, 100%, 0)";
+    setLeaving(true);
+    exitTimer.current = window.setTimeout(onClose, 220);
+  };
+  useSwipeDownToClose(node, !leaving, close);
+
   return (
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[109] bg-black/70" />
+        <Dialog.Overlay className="fixed inset-0 z-[109] bg-black/70 motion-safe:transition-opacity motion-safe:duration-200" style={{ opacity: leaving ? 0 : 1 }} />
         <Dialog.Content
+          ref={setNode}
           aria-describedby={undefined}
-          className="fixed inset-x-0 bottom-0 z-[110] mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl border border-white/15 dark bg-[#17171b] px-5 pt-4 text-white outline-none pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+          data-recap-quick-view
+          className="fixed inset-x-0 bottom-0 z-[110] mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-white/15 dark bg-[#17171b] text-white outline-none"
         >
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <Dialog.Title className="text-lg font-bold">{title}</Dialog.Title>
-            <Dialog.Close className={iconButton} aria-label={`Close ${title}`}>
-              <X size={19} />
-            </Dialog.Close>
+          <div className="shrink-0 px-5 pb-4 pt-2">
+            <span aria-hidden className="mx-auto mb-2 block h-1 w-9 rounded-full bg-white/30" data-sheet-handle />
+            <div className="flex items-center justify-between gap-3">
+              <Dialog.Title className="text-lg font-bold">{title}</Dialog.Title>
+              <Dialog.Close className={iconButton} aria-label={`Close ${title}`}>
+                <X size={19} />
+              </Dialog.Close>
+            </div>
           </div>
-          <OverlayLayerContext.Provider value={110}>{children}</OverlayLayerContext.Provider>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            <OverlayLayerContext.Provider value={110}>{children}</OverlayLayerContext.Provider>
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -490,6 +523,7 @@ export function WorkoutFinishStory({
       const distance = Math.max(0, event.clientY - start.y);
       const velocity = performance.now() - start.lastT < 100 ? start.velocity : 0;
       if (tap && finishStoryGesture(event.clientX - start.x, distance, performance.now() - start.time, start.canDismiss, velocity) === "dismiss") {
+        feedback("swipe");
         closing.current = true;
         setLeaving(true);
         exit();

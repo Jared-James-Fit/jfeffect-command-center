@@ -187,12 +187,9 @@ describe("the database: private saves, albums, reposts", () => {
 });
 
 describe("the account's side", () => {
-  it("profile tabs: Saved only on yours, Reposts once there are some, Archived while it has something", () => {
-    expect(profileTabs({ isMe: true, reposts: 0, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "saved"]);
-    expect(profileTabs({ isMe: false, reposts: 0, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts"]);
-    expect(profileTabs({ isMe: false, reposts: 2, archived: 0, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts"]);
-    expect(profileTabs({ isMe: true, reposts: 0, archived: 3, current: "posts", blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "saved", "archived"]);
-    expect(profileTabs({ isMe: false, reposts: 5, archived: 0, current: "posts", blocked: true }).map((t) => t.key)).toEqual(["posts"]);
+  it("profile tabs are identical for everyone; private collections are in Crew settings", () => {
+    expect(profileTabs({ blocked: false }).map((t) => t.key)).toEqual(["posts", "reposts", "tagged"]);
+    expect(profileTabs({ blocked: true }).map((t) => t.key)).toEqual(["posts"]);
   });
 
   it("Activity, the bubble and the lockscreen say who reposted (the note only in the app)", () => {

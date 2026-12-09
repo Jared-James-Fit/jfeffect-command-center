@@ -478,3 +478,49 @@ export const getClientMemberLinkFn = createServerFn({ method: "GET" })
     const { isMemberAccessActive } = await import("@/lib/memberAccess");
     return { id: member.data.id, type: member.data.account_type, status: member.data.status, subscription: member.data.subscription_status, accessActive: isMemberAccessActive(member.data), missing: member.data.is_admin_sandbox || member.data.account_type !== "jf_member" ? [] : setupMissing(member.data), applies: member.data.account_type === "jf_member" && !member.data.is_admin_sandbox };
   });
+
+/** Coaching-relevant setup only, and only for a verified staff/client relationship.
+ * No credentials, raw onboarding blobs, payment details or unlinked member records.
+ */
+export const getStaffClientIntakeFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i: unknown) => z.object({ clientId: z.string().uuid() }).parse(i))
+  .handler(async ({ data, context: actorContext }) => {
+    const { coachPovReadContext } = await import("@/lib/pov/coach-pov-read-context.server");
+    const { context, grant } = await coachPovReadContext(actorContext);
+    const db = context.supabase;
+    if (!grant) {
+      const { data: roles, error } = await db.from("user_roles").select("role").eq("user_id", context.userId);
+      if (error) throw error;
+      if (!roles?.some(r => r.role === "admin")) {
+        if (!roles?.some(r => r.role === "coach")) throw new Error("Staff access required.");
+        const { data: ids, error: scopeError } = await db.rpc("coached_client_ids");
+        if (scopeError || !Array.isArray(ids) || !ids.includes(data.clientId)) throw new Error("This client is not on your roster.");
+      }
+    }
+    // The caller's RLS / POV scope must authorize the exact client on every read.
+    const { data: client, error } = await db.from("clients")
+      .select("id,user_id,prepared_member_id,profile_picture_url").eq("id", data.clientId).maybeSingle();
+    if (error || !client) throw new Error("Could not verify this client.");
+    let avatarUrl = client.profile_picture_url;
+    if (!client.user_id && !client.prepared_member_id) return { avatarUrl, answers: null, setup: null };
+    const fields = "id,full_name,account_type,is_admin_sandbox,subscription_status,stripe_subscription_id,avatar_url,phone,sms_opt_out,sms_consent_at,date_of_birth,address_line1,address_city,address_state,address_zip,address_country,emergency_contact_name,emergency_contact_phone,goals,goals_tags,experience_level,training_background,committed_training_days,committed_training_frequency,height_cm,biological_sex,activity_level,dietary_preferences,food_restrictions,units_preference,setup_completed_at";
+    // A normal staff login has already passed role + roster + client RLS checks.
+    // POV never uses the service role: retain the grant-bound database proof.
+    const memberDb = grant ? db : (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+    const query = memberDb.from("app_members").select(fields);
+    const { data: member, error: memberError } = await (client.user_id
+      ? query.eq("user_id", client.user_id)
+      : query.eq("id", client.prepared_member_id!)).maybeSingle();
+    if (memberError) throw new Error("Could not load saved intake.");
+    const { fillStaffAvatars } = await import("@/lib/staff-avatar-fallback.server");
+    const [identity] = await fillStaffAvatars(db, [{ client_id: client.id, user_id: client.user_id, member_id: client.prepared_member_id, avatar_url: avatarUrl || member?.avatar_url || null }]);
+    avatarUrl = identity.avatar_url;
+    if (!member) return { avatarUrl, answers: null, setup: null };
+    const { memberSetupSummary } = await import("@/lib/member-setup-steps");
+    const setup = memberSetupSummary(member);
+    // Explicit projection: the Stripe subscription ID is used only for the
+    // existing free/paid setup rule and is never returned to the coach.
+    const { id, account_type, is_admin_sandbox, subscription_status, stripe_subscription_id, avatar_url, ...answers } = member;
+    return { avatarUrl, answers, setup };
+  });

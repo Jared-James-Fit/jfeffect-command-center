@@ -78,9 +78,9 @@ export function DiscoverPage({ onBack, onOpen, onOpenMe, autoFocus = false, canI
 
       {searching ? <SearchResults term={term || searchTerm(q)} onOpen={onOpen} /> : (
         <>
-          {canInvite && <InviteRow />}
           <FollowBackList onOpen={onOpen} />
           <SuggestedList onOpen={onOpen} />
+          {canInvite && <InviteRow />}
           <CrewList onOpen={onOpen} onOpenMe={onOpenMe} />
         </>
       )}
@@ -197,21 +197,23 @@ function SuggestedList({ onOpen }: { onOpen: (a: CommunityAuthor) => void }) {
   if (isLoading) return <RowSkeletons n={2} />;
   const people = (data ?? []).filter((p) => !back.has(p.user_id));
   if (!people.length) return null;
-  const shown = more ? people : people.slice(0, 5);
+  const shown = more ? people : people.slice(0, 3);
   return (
     <section aria-label="Suggested for you" data-discover-suggested>
-      <h2 className="mb-1.5 px-1 text-[15px] font-bold">Suggested for you</h2>
+      <div className="mb-1.5 flex items-baseline justify-between px-1">
+        <h2 className="text-[15px] font-bold">Suggested for you</h2>
+        {people.length > 3 && (
+          <button type="button" onClick={() => setMore((v) => !v)} className="text-[13px] font-bold text-primary active:opacity-70">
+            {more ? "Show less" : "See all"}
+          </button>
+        )}
+      </div>
       <div className="overflow-hidden rounded-2xl border border-border/70 bg-card">
         <div className="divide-y divide-border/60">
           {shown.map((p) => (
             <PersonRow key={p.user_id} p={p} sub={reasonLabel(p.reason)} faces={p.reason?.kind === "followed_by" ? p.mutuals : undefined} onOpen={onOpen} onHide={() => hide.mutate(p.user_id)} />
           ))}
         </div>
-        {people.length > shown.length && (
-          <button type="button" onClick={() => setMore(true)} className="h-11 w-full border-t border-border/60 text-[13px] font-bold text-primary active:bg-muted">
-            Show {people.length - shown.length} more
-          </button>
-        )}
       </div>
     </section>
   );

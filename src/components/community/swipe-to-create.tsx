@@ -235,6 +235,7 @@ export function useSwipeToCreate({ enabled, onOpen }: { enabled: boolean; onOpen
       e.preventDefault();
       try {
         openRef.current();
+        feedback("swipe");
       } catch {
         /* the + button still works */
       }

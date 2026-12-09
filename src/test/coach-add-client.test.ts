@@ -63,7 +63,7 @@ describe("coach adds and invites their own clients",()=>{
   });
   it("exposes Add client and the same invitation setup on the real coach screens",()=>{
     const read=(p:string)=>readFileSync(p,"utf8");
-    expect(read("src/routes/_authenticated/admin/clients.index.tsx")).toContain('(isAdmin || role === "coach") && !viewOnly && kind === "clients"');
+    expect(read("src/routes/_authenticated/admin/clients.index.tsx")).toContain('(isAdmin || role === "coach") && (!viewOnly || canEditCoachPov(coachPov))');
     expect(read("src/components/clients/add-client-dialog.tsx")).toContain('const coachCreating = role === "coach"');
     expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain('loginRole === "coach" && !form.prepared_member_id');
   });
