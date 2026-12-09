@@ -1,0 +1,41 @@
+name: DNS verify via public resolvers (temporary, read-only)
+on:
+  push:
+    branches: [claude/compassionate-cerf-maitzk]
+    paths: [.github/workflows/dns-verify-tmp.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - run: |
+          sudo apt-get install -y -qq dnsutils >/dev/null 2>&1 || true
+          declare -A want=(
+            ["jfeffect.com A"]="185.158.133.1"
+            ["jfeffect.com MX"]="10 mx1.improvmx.com. 20 mx2.improvmx.com."
+            ["jfeffect.com TXT"]='"v=spf1 include:spf.improvmx.com ~all"'
+            ["www.jfeffect.com A"]="185.158.133.1"
+            ["_dmarc.jfeffect.com TXT"]='"v=DMARC1; p=none; pct=100; rua=mailto:dmarcreports@lovable.dev"'
+            ["_lovable.jfeffect.com TXT"]='"lovable_verify=b7985c6a36c399bcb4893076e6f9d8d6e75a9c1d737b18e880d3034f44b54085"'
+            ["_lovable.www.jfeffect.com TXT"]='"lovable_verify=10e25cde3c75003ddce5ef250bf065d66188f31ffce7f4e07063fdc1a99d160f"'
+            ["_lovable-email.jfeffect.com TXT"]='"lovable_email_verify=f7689e3a2be2f7be00b01b394788f9f5cdd5e4f558cdca737244bed6f3cda34c"'
+            ["resend._domainkey.jfeffect.com TXT"]='"p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC3wE03rF399WkNnjS03XulUaS139+Qe9WlGwU5Qsu627vsos376fCyE70jRr/Xp6AfT8ioGDqezGsH0izSu0c/u/T6yV7YzoWtOQLW1WYRMYMYm2irFhA2Z4JF9zQjgXLFlAtTuMS+Rks71mF/E3w1w0dHNthG1Lo2m1p1ONSS5QIDAQAB"'
+            ["send.jfeffect.com CNAME"]="send.forge.rmta.net."
+            ["rsend.jfeffect.com CNAME"]="rsend.forge.rmta.net."
+            ["notify.jfeffect.com NS"]="ns3.lovable.cloud. ns4.lovable.cloud."
+            ["jfeffect.com NS"]="sky.ns.cloudflare.com. tosana.ns.cloudflare.com."
+          )
+          ok=0; bad=0
+          for r in 1.1.1.1 8.8.8.8 9.9.9.9; do
+            for q in "${!want[@]}"; do
+              got=$(dig +short $q @$r | sort | tr '\n' ' ' | sed 's/ $//')
+              exp=$(echo "${want[$q]}" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')
+              g2=$(echo "$got" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')
+              if [ "$g2" = "$exp" ]; then ok=$((ok+1)); else bad=$((bad+1)); echo "MISMATCH @$r $q: got [$got]"; fi
+            done
+          done
+          echo "staging.jfeffect.com A @1.1.1.1: [$(dig +short staging.jfeffect.com A @1.1.1.1)] (expect empty before the rehearsal)"
+          echo "apex HTTPS: $(curl -sI --max-time 15 https://jfeffect.com/ | grep -iE '^HTTP|x-deployment-id' | tr -d '\r' | tr '\n' ' ')"
+          echo "RESULT ok=$ok bad=$bad"
