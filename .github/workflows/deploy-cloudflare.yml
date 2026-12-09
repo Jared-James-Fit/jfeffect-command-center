@@ -7,9 +7,9 @@ name: Deploy to Cloudflare
 # CLOUDFLARE_ACCOUNT_ID variable. Staging deploys and PR previews also need the
 # repository variable CF_STAGING_ENABLED = true (set once staging is behind
 # Cloudflare Access). Production deploys need CF_PRODUCTION_ENABLED = true,
-# and only reach jfeffect.com once
-# CF_ATTACH_DOMAINS = true (that flip is the cutover; see
-# docs/runbooks/deploy-and-rollback.md).
+# CF_ATTACH_ROUTES = true adds the zone routes jfeffect.com/* and
+# www.jfeffect.com/*; they do nothing until the DNS record is proxied, and
+# turning the proxy on is the cutover (docs/runbooks/deploy-and-rollback.md).
 
 on:
   push:
@@ -123,11 +123,11 @@ jobs:
 
       - name: Prepare the Worker config
         env:
-          ATTACH: ${{ vars.CF_ATTACH_DOMAINS }}
+          ATTACH: ${{ vars.CF_ATTACH_ROUTES }}
           TARGET: ${{ needs.plan.outputs.target }}
         run: |
           if [ "$TARGET" = "production" ] && [ "$ATTACH" = "true" ]; then
-            node scripts/deploy/prepare-wrangler.mjs production --attach-domains
+            node scripts/deploy/prepare-wrangler.mjs production --attach-routes
           else
             node scripts/deploy/prepare-wrangler.mjs "$TARGET"
           fi

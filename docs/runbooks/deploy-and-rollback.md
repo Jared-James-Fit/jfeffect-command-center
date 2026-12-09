@@ -23,7 +23,7 @@ Builds run on GitHub (16 GB runner). Cloudflare's own builders (8 GB) can't buil
 3. **Copy the secrets server to server** (after the release that ships the hook is published): Actions → "Copy secrets to Cloudflare (one-off)" → Run workflow → `copy`. Lovable's server reads its own secrets and writes them to both Workers with the repository's `CLOUDFLARE_API_TOKEN`; the hook answers only that workflow, hand-started on main (GitHub OIDC). The log shows names and counts only. After staging is deployed: run it again with `verify` (keyed fingerprints compared inside the job; prints VERIFIED or the names that differ). Fallback only: `npx wrangler@4 secret bulk .env.cloudflare --name <worker>` from `deploy/cloudflare/secrets.env.example`.
 4. **GitHub** → repo Settings → Secrets and variables → Actions: secret `CLOUDFLARE_API_TOKEN` (a separate deploy token: Edit Cloudflare Workers template), variable `CLOUDFLARE_ACCOUNT_ID`, variable `CF_STAGING_URL` (the `jfeffect-staging` workers.dev URL until jfeffect.com DNS is on Cloudflare, then `https://staging.jfeffect.com`), secrets `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` (an Access service token, for the health check).
 5. Once staging is behind Access: variable `CF_STAGING_ENABLED=true` (also turns on PR previews), then Actions → Deploy to Cloudflare → Run workflow → `staging` (the workflow file must be on `main`). Then run the secret-transfer workflow with `verify`.
-6. Variable `CF_PRODUCTION_ENABLED=true`, run the workflow with `production`. Safe before cutover: `jfeffect` has no workers.dev and no domain; only `CF_ATTACH_DOMAINS=true` connects jfeffect.com.
+6. Variable `CF_PRODUCTION_ENABLED=true`, run the workflow with `production`. Safe before cutover: `jfeffect` has no workers.dev and no domain; `CF_ATTACH_ROUTES=true` adds zone routes, which still do nothing until the DNS record is proxied (step B).
 7. Test on staging with test logins only (reserved test domains, e.g. `@example.com`). **Staging talks to the live database in Phase 1**: no real client accounts, no live Stripe checkouts. Every non-jfeffect.com host sends `X-Robots-Tag: noindex, nofollow`.
 
 ## Cutover, step A: DNS to Cloudflare (no change for users)
@@ -61,14 +61,17 @@ Rollback of step A: set Squarespace nameservers back to the Google ones (Google'
 
 Before: staging verified; secrets in `jfeffect`; migration `0048_hooks_follow_site_domain` applied (database hooks call jfeffect.com, so they follow automatically); Stripe webhook endpoint confirmed as `https://jfeffect.com/api/public/stripe-webhook`.
 
-**Rehearse first** on a name nobody uses: attach `staging.jfeffect.com` to `jfeffect-staging` exactly as below (create `A staging 185.158.133.1` DNS-only, then swap it to a Custom Domain). Time the swap and the rollback and record both in the ledger.
+Why no Custom Domain: attaching one means deleting the A record first, and a resolver that asks during that gap caches "no address" for up to the SOA negative TTL (1800 s). The staging rehearsal (2026-12-09) showed negative caching in action. Here no record is ever deleted: the switch is the proxy toggle on the existing record, so every answer is either Lovable's IP or Cloudflare's.
 
-1. Confirm setup step 6 ran: the `jfeffect` Worker holds the current release and every secret, unreachable. Nothing changes for users.
-2. The switch, back to back in the Cloudflare dashboard (zone already active, so Universal SSL already covers `jfeffect.com` and `www`):
-   1. DNS → delete `A jfeffect.com 185.158.133.1` → Workers & Pages → `jfeffect` → Settings → Domains & Routes → Add → Custom Domain → `jfeffect.com`.
-   2. Same for `www`.
-3. GitHub variables: `CF_ATTACH_DOMAINS=true`, `CF_PRODUCTION_URL=https://jfeffect.com` so every later deploy keeps the domains. Re-run the workflow once to get the health check.
-4. Verify by hand: `curl -sI https://jfeffect.com/` (no `x-deployment-id: psr2…` header = Cloudflare Worker, not Lovable), sign in, open a workout, send a message, upload a set video, Stripe → Webhooks → recent deliveries 200, cron jobs: `select status, count(*) from cron.job_run_details where start_time > now() - interval '15 min' group by 1`.
-5. Leave the domain attached in Lovable until Phase 3: it is the rollback target.
+**Rehearse on `www` first.** It is a real Lovable custom hostname (Cloudflare for SaaS), which is what decides whether our zone's route wins over Lovable once proxied; `staging` cannot show that. Run the probe while doing it.
 
-**Rollback of step B** (tested in rehearsal before cutover; record measured time in the ledger): Workers & Pages → `jfeffect` → Settings → Domains & Routes → remove both custom domains → DNS → re-add `A jfeffect.com 185.158.133.1` and `A www 185.158.133.1`, DNS only. Set `CF_ATTACH_DOMAINS` back to unset so the next deploy doesn't re-attach. Traffic returns to Lovable, which still has the domain verified.
+0. SSL/TLS → Edge Certificates: Universal certificate **Active** (covers `jfeffect.com` and `*.jfeffect.com`).
+1. GitHub variable `CF_ATTACH_ROUTES=true`, then Actions → Deploy to Cloudflare → `production`. The log shows `with routes jfeffect.com/*, www.jfeffect.com/*`. Check nothing changed: `curl -sI https://jfeffect.com/` still has `x-deployment-id: psr2…` (Lovable).
+2. **The switch** (no deletes):
+   1. DNS → `www` A record → Edit → Proxy status **Proxied** → Save. Check `https://www.jfeffect.com/`: no `x-deployment-id`, `jf-release-revision` = the deployed commit.
+   2. Same for the `jfeffect.com` A record.
+3. GitHub variable `CF_PRODUCTION_URL=https://jfeffect.com`; re-run the workflow once to get the health check.
+4. Verify by hand: sign in, open a workout, send a message, upload a set video, Stripe → Webhooks → recent deliveries 200, cron jobs: `select status, count(*) from cron.job_run_details where start_time > now() - interval '15 min' group by 1`.
+5. Leave the domain connected in Lovable until Phase 3: it is the rollback target.
+
+**Rollback of step B:** DNS → each A record → Proxy status **DNS only** → Save. The authoritative answer flips back to `185.158.133.1` at once; resolvers holding Cloudflare's IPs (TTL 300 s) follow within 5 minutes, and both answers serve a working app meanwhile. The routes can stay (inert while DNS only).
