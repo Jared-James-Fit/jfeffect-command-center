@@ -1,0 +1,19 @@
+name: DNS NS check (temporary, read-only)
+on:
+  push:
+    branches: [claude/compassionate-cerf-maitzk]
+    paths: [.github/workflows/dns-ns-tmp.yml]
+permissions:
+  contents: read
+jobs:
+  ns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          sudo apt-get install -y -qq dnsutils >/dev/null 2>&1 || true
+          echo "--- .com registry delegation"
+          for g in a.gtld-servers.net b.gtld-servers.net m.gtld-servers.net; do echo "$g: $(dig +norecurse +noall +authority jfeffect.com NS @$g | awk '{print $NF, "ttl="$2}' | sort | tr '\n' ' ')"; done
+          echo "--- DS at registry: [$(dig +short DS jfeffect.com @a.gtld-servers.net)]"
+          echo "--- public resolvers (NS, apex A, MX)"
+          for r in 1.1.1.1 8.8.8.8 9.9.9.9; do echo "$r NS=[$(dig +short NS jfeffect.com @$r | sort | tr '\n' ' ')] A=[$(dig +short A jfeffect.com @$r)] MX=[$(dig +short MX jfeffect.com @$r | sort | tr '\n' ' ')]"; done
