@@ -1,0 +1,345 @@
+{
+ "taken": "2026-12-09",
+ "live_ledger_max_created_at": "1796669214554",
+ "note": "Before 0048_hooks_follow_site_domain. meta_md5 = md5(schedule|active|username|database) for jobs, md5(owner|secdef|config|acl) for functions; must be unchanged after. expected_after_md5 = md5 of the command/prosrc with the Lovable project host replaced by https://jfeffect.com/; the live value must equal it after. 0047 adds one more job (meeting-suggestions-tick), so the backup table should hold 41 jobs + 16 functions = 57 rows.",
+ "old_host": "https://project--5f1f340c-5afa-4262-90c8-1f9406568c6c.lovable.app/",
+ "new_host": "https://jfeffect.com/",
+ "rows": [
+  {
+   "kind": "cron",
+   "name": "access-expiry-scan",
+   "meta_md5": "34de29078213d14d6b9ec61f7d09f50d",
+   "expected_after_md5": "5d4fb4c21cc22e7f906417e42cb500cc"
+  },
+  {
+   "kind": "cron",
+   "name": "account-deletions-purge",
+   "meta_md5": "b8db1f467e308e9f9b1e22f0c6797ddd",
+   "expected_after_md5": "aea49d821eac5a08448d6b6f6541e62b"
+  },
+  {
+   "kind": "cron",
+   "name": "ai-health-tick",
+   "meta_md5": "efefef9eaf58a0867975e06c75fd4909",
+   "expected_after_md5": "4334919f79cb4200e012f1a11b3611ae"
+  },
+  {
+   "kind": "cron",
+   "name": "appointment-reminders-tick",
+   "meta_md5": "ef48bc38e0f9c1837b323a29a375c0a1",
+   "expected_after_md5": "c8e6ad0e094cdcef5b11f8af4ac23457"
+  },
+  {
+   "kind": "cron",
+   "name": "athlete-intel-tick",
+   "meta_md5": "cab77f2986775a9a9294603fbb0706aa",
+   "expected_after_md5": "01d42e62a61eb06386e0dc53666f6709"
+  },
+  {
+   "kind": "cron",
+   "name": "birthday-notifications-hourly",
+   "meta_md5": "95febee85e1ba0fed2a5bbdbed769f53",
+   "expected_after_md5": "2f7fa5ac2cccb268bb6b8fadd4b96100"
+  },
+  {
+   "kind": "cron",
+   "name": "cleo-attachments-sweep",
+   "meta_md5": "55ea4e786645ffe6502379e4413f7ad5",
+   "expected_after_md5": "1f8f7deaeb2a3a4cb136d523f68dd42e"
+  },
+  {
+   "kind": "cron",
+   "name": "cleo-autopilot-hourly",
+   "meta_md5": "9c277b1d63bf691720f45b8dcb0ee991",
+   "expected_after_md5": "6227819d9db72c10e1727d6797271945"
+  },
+  {
+   "kind": "cron",
+   "name": "client-google-calendars-tick",
+   "meta_md5": "cace27610c967979e7f90ef1a14c5f50",
+   "expected_after_md5": "e073863623d08a12c635e1808698b853"
+  },
+  {
+   "kind": "cron",
+   "name": "coach-automation-missed-scan",
+   "meta_md5": "c31c87ffac9839451edc03d0e7f1d91c",
+   "expected_after_md5": "861c2401fdc13124a598f8c155b9e024"
+  },
+  {
+   "kind": "cron",
+   "name": "coach-automation-tick",
+   "meta_md5": "65d04d4057de82759e37f99b81c3731d",
+   "expected_after_md5": "df07417e4214e7b4993636c58fb59b77"
+  },
+  {
+   "kind": "cron",
+   "name": "coaching-sessions-tick",
+   "meta_md5": "65d04d4057de82759e37f99b81c3731d",
+   "expected_after_md5": "34cacc5d94a24aa533c365b2a5f7cf39"
+  },
+  {
+   "kind": "cron",
+   "name": "competition-intel-daily",
+   "meta_md5": "bd421db3b1b3c1c9fd057b02702ba6df",
+   "expected_after_md5": "74c0713d610b8c741b700885d50e4be4"
+  },
+  {
+   "kind": "cron",
+   "name": "competition-intel-tick",
+   "meta_md5": "65d04d4057de82759e37f99b81c3731d",
+   "expected_after_md5": "486011bb9b5284268bda10a8acc4eb47"
+  },
+  {
+   "kind": "cron",
+   "name": "competition-prep-reminders",
+   "meta_md5": "93131b47394af3e9f103e4eca3060570",
+   "expected_after_md5": "c40e43962087748aac822cafadaad6b0"
+  },
+  {
+   "kind": "cron",
+   "name": "documents-purge",
+   "meta_md5": "55ea4e786645ffe6502379e4413f7ad5",
+   "expected_after_md5": "3c8c9270617a363943cc4318948e7932"
+  },
+  {
+   "kind": "cron",
+   "name": "feed-copies-tick",
+   "meta_md5": "65d04d4057de82759e37f99b81c3731d",
+   "expected_after_md5": "7f77ce4dbfd50c938b01ea25f9f2990f"
+  },
+  {
+   "kind": "cron",
+   "name": "forms-scheduled-send-worker",
+   "meta_md5": "f47ff2bd0c565a9e0e2ef834142db133",
+   "expected_after_md5": "2f66f9e5565c6677d5ed4841ff6e1095"
+  },
+  {
+   "kind": "cron",
+   "name": "goal-intel-tick",
+   "meta_md5": "93131b47394af3e9f103e4eca3060570",
+   "expected_after_md5": "9a941beca3171609d8b316aaef9a8ee2"
+  },
+  {
+   "kind": "cron",
+   "name": "jf-cleanup-pending-signups-hourly",
+   "meta_md5": "f6378efb43438d9762902c650de0ef18",
+   "expected_after_md5": "be931300561049b304dd8720048e690b"
+  },
+  {
+   "kind": "cron",
+   "name": "lead-replies-tick",
+   "meta_md5": "9426341a1145a38293dcde3c90d8033c",
+   "expected_after_md5": "5768eac7fdd20f0f2af3b846286cd8df"
+  },
+  {
+   "kind": "cron",
+   "name": "lift-archive-tick-2m",
+   "meta_md5": "ad40be442b43ebde9742c27fe97ece41",
+   "expected_after_md5": "755298f7bd077121a529427cf51611a5"
+  },
+  {
+   "kind": "cron",
+   "name": "media-archive-nightly",
+   "meta_md5": "bfce54659199a775269810e625384f32",
+   "expected_after_md5": "30a28dd7e8bc167849d63fbf467865f6"
+  },
+  {
+   "kind": "cron",
+   "name": "meet-checklist-reminders",
+   "meta_md5": "2894d42ca703cf353baa266c0c976b63",
+   "expected_after_md5": "4392ff70728f4293255367c98d3212da"
+  },
+  {
+   "kind": "cron",
+   "name": "nutrition-imports-tick",
+   "meta_md5": "d47c5e064f2e20788170f9444719c1a5",
+   "expected_after_md5": "9be9a78ec6e25b3a924c6c7314e4967b"
+  },
+  {
+   "kind": "cron",
+   "name": "nutrition-plans-tick",
+   "meta_md5": "9426341a1145a38293dcde3c90d8033c",
+   "expected_after_md5": "7240ad2840aa5f67908bd8a40f56e7f9"
+  },
+  {
+   "kind": "cron",
+   "name": "nutrition-roadmap-tick",
+   "meta_md5": "c09eb146c52371d7bb8fbea1afa90181",
+   "expected_after_md5": "77b083296c0b73887985450208880eed"
+  },
+  {
+   "kind": "cron",
+   "name": "nutrition-status-tick",
+   "meta_md5": "285d68d6a6eedbfe783ad5ffe98c4923",
+   "expected_after_md5": "497d920b43ebc03f1c048f2d4ac48b52"
+  },
+  {
+   "kind": "cron",
+   "name": "payment-reminder-sms",
+   "meta_md5": "d1366f70d3635a6b68d457c08358ad80",
+   "expected_after_md5": "a3ed8dac19aae7d5a7e548aab8dbcb45"
+  },
+  {
+   "kind": "cron",
+   "name": "pl-schedule-sync",
+   "meta_md5": "65d04d4057de82759e37f99b81c3731d",
+   "expected_after_md5": "4a240100ba46c1aad813f4236872bba8"
+  },
+  {
+   "kind": "cron",
+   "name": "plan-changes-tick",
+   "meta_md5": "36881f5c182dcbea86db71f5cc342879",
+   "expected_after_md5": "5a7c84a40c2d2f577e0064fe91b61ae6"
+  },
+  {
+   "kind": "cron",
+   "name": "post-pictures-tick",
+   "meta_md5": "36194f72056bf4510198abb1f9806d7c",
+   "expected_after_md5": "f5fd69bf4e5753b085df1a53ad051522"
+  },
+  {
+   "kind": "cron",
+   "name": "program-ai-tick",
+   "meta_md5": "9426341a1145a38293dcde3c90d8033c",
+   "expected_after_md5": "d9ab8cd5277ac5a1c263bde5ac7f51cd"
+  },
+  {
+   "kind": "cron",
+   "name": "program-gaps-tick",
+   "meta_md5": "b9d81bfc172ff16b063e1e8caf16a208",
+   "expected_after_md5": "4b6999ad1ed8c480cb41b8507995907c"
+  },
+  {
+   "kind": "cron",
+   "name": "program-imports-tick",
+   "meta_md5": "d47c5e064f2e20788170f9444719c1a5",
+   "expected_after_md5": "28891c59619c1a1db2662b48b434b16b"
+  },
+  {
+   "kind": "cron",
+   "name": "program-intel-tick",
+   "meta_md5": "65d04d4057de82759e37f99b81c3731d",
+   "expected_after_md5": "ffaf51903010b76bde1962fd9c79ad70"
+  },
+  {
+   "kind": "cron",
+   "name": "session-bookings-tick",
+   "meta_md5": "65d04d4057de82759e37f99b81c3731d",
+   "expected_after_md5": "e54c3e80266aebe9963afdc2aa360d22"
+  },
+  {
+   "kind": "cron",
+   "name": "sms-unread-reminders",
+   "meta_md5": "e8692aebf19c1f22e66b1246597efedc",
+   "expected_after_md5": "2bb105df94e4ac47ff4ad8ccdbdcf5c7"
+  },
+  {
+   "kind": "cron",
+   "name": "stripe-sync-daily",
+   "meta_md5": "55ea4e786645ffe6502379e4413f7ad5",
+   "expected_after_md5": "72b6d2aa05fadddc828334b73e6d9e5c"
+  },
+  {
+   "kind": "cron",
+   "name": "training-roadmap-tick",
+   "meta_md5": "93131b47394af3e9f103e4eca3060570",
+   "expected_after_md5": "88ae72a4b6987e91d1b88bcbd0ea9e07"
+  },
+  {
+   "kind": "function",
+   "name": "athlete_intel_queue_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "e5caecb37a5758d95736fcb9f09c5eaf"
+  },
+  {
+   "kind": "function",
+   "name": "cleo_turn_dispatch(uuid,text)",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "2d540de8d46a829aec7cedce9fe1e315"
+  },
+  {
+   "kind": "function",
+   "name": "coaching_lead_replies_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "a21d3d146414a80dbfb1e6ccb8e21e4b"
+  },
+  {
+   "kind": "function",
+   "name": "community_daily_visuals_kick(boolean)",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "3204abaf7215f64945e359b4bd281ce4"
+  },
+  {
+   "kind": "function",
+   "name": "community_post_decks_kick()",
+   "meta_md5": "65cd2ad6859d9687ea3854afeb05ebd9",
+   "expected_after_md5": "f7674389783a14a0479a9b0db6c3a88c"
+  },
+  {
+   "kind": "function",
+   "name": "email_queue_dispatch()",
+   "meta_md5": "3ed55a5bac2353ec14407f87a740a696",
+   "expected_after_md5": "57929b3a571fcf8d5026c3957330f4f5"
+  },
+  {
+   "kind": "function",
+   "name": "email_queue_wake()",
+   "meta_md5": "3ed55a5bac2353ec14407f87a740a696",
+   "expected_after_md5": "0e7d720d375e3736774f4cb8ac57f6af"
+  },
+  {
+   "kind": "function",
+   "name": "nutrition_ai_plans_queue_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "d11580b34ca1a93037e336fabd6f29a7"
+  },
+  {
+   "kind": "function",
+   "name": "nutrition_imports_queue_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "d9d5f7fad46eadd14b460a2963dd6c33"
+  },
+  {
+   "kind": "function",
+   "name": "nutrition_plan_edits_queue_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "34d7529c49e6da171b1fd00636c85002"
+  },
+  {
+   "kind": "function",
+   "name": "openipf_tick()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "6e585c476dcd522d75a4c00c7f962081"
+  },
+  {
+   "kind": "function",
+   "name": "program_ai_edits_queue_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "d5e16d21797b1e8370d44e5b34b1cd61"
+  },
+  {
+   "kind": "function",
+   "name": "program_imports_queue_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "1982483080064a507833fe0e9dd61d65"
+  },
+  {
+   "kind": "function",
+   "name": "program_intel_jobs_queue_run()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "7d8b45154c5b73568cb2621d48497984"
+  },
+  {
+   "kind": "function",
+   "name": "pt_sessions_booked_kick()",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "786fe15bf21438e002fea4d19062c4b6"
+  },
+  {
+   "kind": "function",
+   "name": "set_video_feed_jobs_kick(uuid)",
+   "meta_md5": "c9f14813165e2fad5c3680d2267bb90d",
+   "expected_after_md5": "9cca8d9f9658b00c5343bc305a7940d5"
+  }
+ ]
+}

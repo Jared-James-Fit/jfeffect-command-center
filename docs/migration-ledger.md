@@ -1,0 +1,186 @@
+# Migration ledger: jfeffect.com off Lovable
+
+No secrets or personal data in this file. Update it after every milestone.
+
+- **Branch:** `claude/compassionate-cerf-maitzk` (the session's assigned branch; stands in for `migration/off-lovable`).
+- **Status (2026-12-09):** Phase 0 done. Gate 1 approved. Phase 1 code and runbooks ready on the branch; nothing deployed, no production change made.
+- **Next action (founder, needs your logins):** see §15.
+
+## 1. Parity: live vs GitHub vs Lovable (verified 2026-12-09)
+
+| Source | Revision |
+|---|---|
+| Live `jfeffect.com` `<meta name="jf-release-revision">` | `f2c62aa54cc46d91f96c029fded04ac17078bf6b` |
+| `origin/main` and local HEAD | `f2c62aa…` |
+| Lovable project `latest_commit_sha` | `f2c62aa…` |
+| Live `jf-release-source` fingerprint vs `fingerprintWorkingSource()` locally | both `e670153b…1a3b03` |
+
+**No drift.** Workspace clean, no stashes, no unpushed work.
+
+## 2. What the stack actually is
+
+- TanStack Start 1.168 + Vite 7 + Nitro 3 (beta) with preset **`cloudflare-module`**. The build already emits a Cloudflare Worker (`.output/server/index.mjs`, `wrangler.json`, `nodejs_compat`, assets binding). Lovable hosting runs it on Cloudflare today (`server: cloudflare`, `x-deployment-id: psr2.…`).
+- `@lovable.dev/vite-tanstack-config` (devDependency) is **the build config**, not cosmetics: it wires tanstackStart, React, Tailwind, tsconfig paths, Nitro with the Cloudflare preset, `VITE_*` injection and the `@` alias. It builds fine outside Lovable (proven locally and in GitHub CI). **Keep as-is** for Phase 1; replacing it is optional.
+- Backend: **Lovable Cloud** (Lovable-managed Supabase project `ojrsinmwkqfuukfmtryx`; `get_database_status` = enabled/supabase). The founder does not hold the Supabase organization (docs/SECURITY_AUDIT_2026-11.md).
+- Capacitor iOS/Android load **`server.url: https://jfeffect.com`** remotely. A host swap reaches native apps with no app-store build, as long as the domain stays the same.
+- Repo is **public** (so GitHub's standard runner is 4 vCPU / 16 GB, free).
+
+## 3. Measured build (this container, 4 vCPU / 15 GB, Node 22)
+
+| Run | Result | Peak RSS (process tree, threads excluded) | Wall |
+|---|---|---|---|
+| `npm run build` (heap cap 12 GB) | pass | **12.4 GB** | **255 s** |
+| same, heap cap 6 GB | **OOM** (`Ineffective mark-compacts`) | 6.9 GB at death | 166 s |
+
+- Real need is between ~7 and ~12 GB. **Cloudflare Workers Builds (8 GB) is not viable as-is.** GitHub Actions `ubuntu-latest` on this public repo (16 GB) already builds it in `web-build-check.yml` (~8 min including tests).
+- Likely causes (not yet profiled, optional work): client + SSR + Nitro environments in one process, ~3,000 modules, a 2.2 MB SSR router chunk, 3,174 deprecation warnings logged per build.
+- Output: server **52 MB uncompressed** (~11.2 MB gzip), 2,019 server files; public 60 MB, 1,217 files, none over 25 MiB.
+
+## 4. Platform limits (checked 2026-12-09 via search of developers.cloudflare.com; the docs host itself is blocked from this sandbox, re-read before Gate 2)
+
+- Worker size: **64 MiB uncompressed, all plans** (changelog 2026-09-04; compressed limit removed). JF Effect: 52 MB. **Headroom ~15 MB. Real risk as the app grows.**
+- 128 MB memory per isolate; 1 s startup; CPU **30 s default, 5 min max on Paid** (set `limits.cpu_ms` if any hook needs more); 10,000 subrequests default on Paid.
+- Paid: US$5/month, 10 M requests and 30 M CPU-ms included; $0.30/M requests, $0.02/M CPU-ms over. Static-asset requests free.
+- Video uploads go **browser → Supabase Storage directly** (TUS `/storage/v1/upload/resumable`, `lift-video-storage-upload.ts`), so the Worker request-body limit does not apply to them.
+
+## 5. Lovable dependency inventory
+
+| Dependency | What it really does | Required action |
+|---|---|---|
+| Hosting of `jfeffect.com` (Cloudflare-for-SaaS on Lovable's zone, `185.158.133.1`) | Serves the app | **Replace** (Phase 1) |
+| Lovable Cloud Supabase | DB, Auth, Storage, Realtime | **Replace** (Phase 2) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Injected by Lovable | **Resolved:** a copy is in the DB's Vault (`email_queue_service_role_key`); its public claims checked: `ref ojrsinmwkqfuukfmtryx`, `role service_role`, expires 2036. Value never read into chat or Git |
+| `LOVABLE_API_KEY` | Auth + transactional email, connector gateway, AI gateway fallback | Needed by any host until replaced |
+| Lovable Email (`@lovable.dev/email-js` → `api.lovable.dev`; routes `/lovable/email/*`, Supabase auth email hook) | **Sign-up, password reset, magic-link emails** and the transactional queue | **Replace** (Phase 2) with own provider; keep routes until then |
+| `@lovable.dev/webhooks-js` | Verifies Lovable's signed email-suppression webhook | Goes with Lovable Email |
+| Connector gateway (`connector-gateway.lovable.dev`) | **Twilio SMS**, **Resend**, **Gmail**, **Google Drive** (lift/progress archives), **Google Calendar** (PT session sync, Meet) | **Replace** with direct API calls + founder-owned keys/OAuth |
+| AI gateway (`ai.gateway.lovable.dev`) | Fallback/override path in 9 files; defaults already on `OPENAI_API_KEY` | **Replace** or prove unused, then remove |
+| `@lovable.dev/vite-tanstack-config` | Build config (see §2) | **Keep** |
+| `lovable.app` / `lovableproject.com` allowlists (security-headers, plans return-URL check, sms link regex, SW preview guard, preview auth storage) | Allow Lovable editor/preview | Keep during overlap; remove after Gate 4 (optional) |
+
+## 6. Database → Lovable host coupling (critical)
+
+- Live (queried 2026-12-09): **40 pg_cron jobs (39 active) + 16 functions** (14 hook callers plus `email_queue_dispatch` / `email_queue_wake`, which call `/lovable/email/queue/process`) call **`https://project--5f1f340c-…lovable.app/…`** with `x-hook-secret` from Vault; 1 job already calls `jfeffect.com` and succeeds; 29 jobs are SQL-only. Every hook response in the last 24 h was 200.
+- After a hosting cutover these still run on **Lovable's deployment** of the app, not ours. Same database, so no data split, but: (a) jobs break the moment Lovable stops serving that host; (b) jobs run whatever build Lovable last published.
+- **Done (code):** `drizzle/migrations/0048_hooks_follow_site_domain.sql` (renumbered from 0043; runs last so it also repoints the job 0047 creates) repoints all of them to `jfeffect.com`, backing up old definitions in `hook_host_repoint_backup`. Tested on local Postgres 16 with real definitions: repointed, idempotent, owner/grants/SECURITY DEFINER/search_path/schedules kept. Safe to apply now (jfeffect.com serves the same app today), so hooks follow the domain at cutover. **Not yet applied**: goes through the recorded Lovable migration runner (docs/PRODUCTION_RELEASE.md).
+
+## 7. DNS, TLS, domain (read-only; via the repo's `site-health` workflow log, run 48239932583)
+
+- Nameservers: **Google Cloud DNS** (`ns-cloud-a1..a4.googledomains.com`), not Cloudflare.
+- Apex and `www` → `185.158.133.1` (Lovable). Cert: Google Trust Services WE1, valid to 2027-02-25.
+- **Domain registration expires 2027-01-14 (36 days).** Confirm auto-renew before any DNS work.
+- Registrar **Squarespace Domains** (`clientTransferProhibited`, DNSSEC unsigned).
+- Full record set captured from the authoritative servers by a temporary GitHub workflow (since removed); table in docs/runbooks/deploy-and-rollback.md. Inbound mail: **ImprovMX** (MX + SPF). Auth emails: `notify.jfeffect.com` **delegated to `ns3/ns4.lovable.cloud`** (Mailgun EU). `send` → CNAME `send.forge.rmta.net`. `resend._domainkey` DKIM. DMARC `p=none`, reports to `lovable.dev`. No `_cf-custom-hostname` record.
+- Plan (docs/runbooks/deploy-and-rollback.md): **step A** moves DNS to a free Cloudflare zone with identical records still pointing at Lovable (no user-visible change, reversible at Squarespace). **Step B** pre-deploys the Worker, then swaps the two A records for Workers Custom Domains (seconds; rehearsed first on `staging.jfeffect.com`). Lovable keeps the domain verified, so **rollback = remove the custom domains and restore the A records**, never reconnecting Lovable. Whether Lovable's SaaS hostname interferes is checked in that rehearsal.
+
+## 8. PWA, stale clients, Capacitor
+
+- SW (`sw.js`, Workbox `generateSW`) never answers navigations and never caches JS/CSS/HTML; only icons. `skipWaiting` + `clientsClaim`. Live headers: `sw.js` and `manifest.json` `no-cache`; `/assets/*` `immutable`. Manifest is `/manifest.json` (no `.webmanifest`; correct for this app).
+- Missing chunks after a deploy recover by one reload (`chunk-recovery.ts`, `app-freshness.ts`). **Hosting swap risk to stale clients: low.**
+- Supabase client uses the default storage key `sb-ojrsinmwkqfuukfmtryx-auth-token`. **A new Supabase project signs everyone out** (Lovable docs confirm: password hashes carry over, sessions don't). Offline workout queue (`workout-offline-queue.ts`, IndexedDB) must be tested to replay after re-login against the new project.
+
+## 9. Stripe and duplicate writes
+
+- Webhook `POST /api/public/stripe-webhook` on `jfeffect.com` (live returns 401 without signature: route reachable). Raw-body HMAC verification, `processed_stripe_events` dedupe with stale-claim reclaim. Idempotent.
+- Hosting swap: same URL, same secret, same DB → no Stripe change needed if the new Worker gets `STRIPE_WEBHOOK_SECRET`.
+- Backend swap: duplicates are prevented only if exactly one backend has pg_cron/triggers enabled. Rehearsal staging must have `pg_cron` and outbound `pg_net` hooks disabled.
+- Stripe dashboard endpoint URL not verified (Stripe connector not authorized in this session).
+
+## 9b. More hidden Lovable couplings found while building the pipeline
+
+- **The service worker is not in Nitro's output.** VitePWA writes `sw.js` + `workbox-*.js` to `dist/`; Lovable's publish step merges them into the served assets. A self-host without that loses `/sw.js` (push notifications). `scripts/deploy/prepare-wrangler.mjs` copies them; deploy health check fetches `/sw.js`.
+- **`bun.lock` resolves 960 packages from Lovable's private npm mirror.** CI already rewrites them to the public registry (same integrity hashes); the deploy workflow does the same.
+
+## 10. Traffic (Lovable analytics, 2026-11-09 → 12-09)
+
+3,111 visitors, 13,913 page views, 96% Canada, 77% mobile. Plus ~30 HTTP cron jobs (several every minute). Estimated Worker requests well under 10 M/month.
+
+## 10b. Database and storage (read-only, 2026-12-09)
+
+PostgreSQL 17.6. 1.44 GB total, **1.23 GB of it `cron.job_run_details`** (old cron logs), ~210 MB real data. 52 logins (email/password; 1 MFA). **12.4 GB of files**, 1,481 objects, 28 buckets (message-attachments 6.1 GB, lift-videos 4.0 GB, progress-media 1.1 GB; largest file 369 MB). Only **9 stored absolute backend URLs** (messages.attachments 7, chat_sounds.media_url 2). Lovable workspace plan: Pro. Details and the rehearsal plan: docs/runbooks/backup-and-restore.md.
+
+## 11. Cost model (monthly, USD unless noted; ranges until usage numbers come in)
+
+| Item | Phase 1 only (keep Lovable Cloud) | After Phase 2 (own Supabase) |
+|---|---|---|
+| Cloudflare Workers Paid | $5 | $5 |
+| Cloudflare DNS zone (Free) | $0 | $0 |
+| GitHub Actions build/deploy (public repo) | $0 | $0 |
+| Supabase Pro + compute | (still Lovable) | $25 + $0–15 compute. 0.2 GB DB and 12.4 GB files sit inside Pro's 8 GB disk / 100 GB storage |
+| PITR (optional) | — | ~$100+ (price not verified) |
+| Email (auth + transactional) | Lovable | Resend free tier or ~$20 |
+| SMS, Google APIs, OpenAI, Mux, ElevenLabs | already usage-billed to founder's accounts or via connectors; unchanged | same, billed directly |
+| Lovable plan during 14–30 day overlap | current plan (amount unknown to me) | current plan |
+
+Vercel Pro ($20/user + usage) and Railway were considered: both would need the Nitro preset changed and re-verified, with no benefit over Cloudflare for a build that already targets Workers. Fallback trigger: if the Worker exceeds 64 MiB or a hook needs >5 min CPU, move to a Node host (Railway/Fly) with `node-server` preset.
+
+## 12. Risks
+
+1. `LOVABLE_API_KEY` must be copied from Lovable → Cloud → Secrets for Phase 1 (auth emails, SMS, Google). If it can't be, Phase 2's email/connector replacements must land before hosting cutover. (Service-role key: resolved.)
+2. Domain expiry 2027-01-14.
+3. Worker size: wrangler dry run **47.5 MiB** uncompressed / 10.8 MiB gzip of 64 MiB. ~16 MiB headroom.
+4. 35 DB→Lovable-host hooks.
+5. Auth emails depend on Lovable Email until Phase 2.
+6. Everyone signs out on backend switch.
+7. Build memory ~12 GB; any CI runner change below 16 GB breaks deploys.
+
+## 13. Approval log
+
+| Date | Gate | Decision |
+|---|---|---|
+| 2026-12-09 | Gate 1 | Approved by founder ("do this all for me", "always allow for everything"): Cloudflare Workers Paid (US$5/mo), read-only DB size checks, Phase 1 preparation |
+| — | Gate 2 (production cutover) | pending: needs founder's Cloudflare and Squarespace logins |
+
+## 14. Deferred optional improvements (not part of migration)
+
+- Cut build memory (split SSR chunk, silence `inputValidator` deprecations, profile).
+- Replace `@lovable.dev/vite-tanstack-config` with an explicit Vite config.
+- Remove Lovable preview/editor allowlists after Gate 4.
+- Supabase custom domain (e.g. `api.jfeffect.com`) on the new project to avoid future backend-URL lock-in.
+- Bump GitHub Actions off Node 20 actions.
+- Reconsider the repo being public (not a migration blocker).
+
+## 15. Done on 2026-12-09 and what's left
+
+Done (branch `claude/compassionate-cerf-maitzk`):
+- `docs/migration-ledger.md` (this), `docs/runbooks/deploy-and-rollback.md`, `docs/runbooks/backup-and-restore.md`.
+- `.github/workflows/deploy-cloudflare.yml`: build on GitHub, deploy staging/production with wrangler, PR previews, health check, one-click rollback. Inert until Cloudflare credentials exist; production also needs `CF_PRODUCTION_ENABLED=true`.
+- `deploy/cloudflare/worker-settings.json`, `deploy/cloudflare/_headers`, `deploy/cloudflare/secrets.env.example` (names only), `scripts/deploy/prepare-wrangler.mjs` + `src/test/deploy-prepare-wrangler.test.ts`.
+- `src/lib/security-headers.ts`: HSTS on jfeffect.com pages; `X-Robots-Tag: noindex, nofollow` everywhere except jfeffect.com/www.
+- `drizzle/migrations/0043`–`0048` (not applied; see §16).
+- Verified: unit tests, whole-project `tsc`, wrangler dry run with the production config.
+
+Founder-only steps: superseded by §16.
+
+## 16. The one ordered sequence (2026-12-09)
+
+### Production migration state (live catalog + ledger, read-only)
+
+- Live Drizzle ledger: 43 records, newest timestamp `1796669214554` (= `0041`). **Not applied:** `0042_coach_pov_add_client` and four features that existed only as timestamped `supabase/migrations` files, which Lovable's runner never reads: `cleo_control_center`, `cleo_tasks_activity`, `staff_direct_registered_accounts`, `calls_and_meetings` (+ `_schedule`). Their key objects are absent in production (`cleo_config`, `activity_feed`, `chat_staff_recipient_ok`, `coaching_sessions.deck`, `tg_pt_sessions_host_guard`, the meeting-suggestions job). `external_activity_recovery` **is** applied (`0018`, table present).
+- Recorded as Drizzle entries the way `0018` was (byte-identical copies, verified with `cmp`): `0043_cleo_control_center`, `0044_cleo_tasks_activity`, `0045_staff_direct_registered_accounts`, `0046_calls_and_meetings`, `0047_calls_and_meetings_schedule`, then `0048_hooks_follow_site_domain`. Journal timestamps `…214555`–`…214561`, strictly after the live maximum, so the runner applies them in exactly this order. Order is by journal timestamp, not file name; the `supabase/migrations` timestamps play no part.
+- `node scripts/release/preflight.mjs` against the live ledger with `--expect-pending 0042…0048`: **0 problems**, 7 unapplied in that order. Known pre-existing notes unchanged (1 unmatched record `1790442574536`, 15 unjournaled historical files).
+- No statement in 0042–0048 refuses to run inside a transaction. Drizzle applies the pending set in one transaction: one failure rolls all back.
+- Two unmerged branches carry a *different* `0042` (`0042_league_adherence_crew`, `0042_reusable_linked_messaging`); they must be renumbered after 0048 if ever merged.
+
+- **Velocity (#1462 and its sibling), checked 2026-12-09:** `20271209110000_velocity_estimate_on_the_set` and `20271209111000_velocity_wait_for_logged_set` (the only migration in #1462) have no ledger entry, but their logic is live: `velocity_worker_claim` is byte-identical; `_apply_video_velocity` and `velocity_worker_watch` match exactly once comments and whitespace are removed (applied without comments); grants are service_role only as the files set; both one-time backfills have 0 rows left to change. **Not** recorded as Drizzle entries on purpose: replaying 111000 would requeue current set-velocity jobs. They stay applied-outside-the-ledger, verified by catalog.
+- **Published state, 2026-12-09:** live `jf-release-revision` = `2df8b9a` = tip of `main` (#1636, #1637 published after f2c62aa). Nothing on `main` is unpublished. The unmigrated features are already live code and fail safe (Cleo Control Center falls back to recommended settings; Activity says unavailable; Calls & Meetings is off by `CALLS_MEETINGS_RELEASED = false`) except two staff-only actions that error today: an admin starting a direct message with a registered account that has no client record (the 3-argument `chat_staff_direct_start(uuid,text,uuid)`, 0045; the 2-argument version for messaging a client exists and works) and a coach adding a client in coach view (`coach_pov_prepare_client`, 0042). No client screen depends on the missing objects.
+- Cloudflare: account `e10958b17e19c8651d2257cab987c666`; both Workers created in the dashboard (2026-12-09); `jfeffect` workers.dev and Preview URLs off; GitHub has `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; staging Access and `CF_ACCESS_*` pending.
+
+### Order
+
+| # | Who | Step | Check |
+|---|---|---|---|
+| 1 | Founder | Cloudflare account, Workers Paid. Send the Account ID. | — |
+| 2 | Claude | Put the Account ID in `CLOUDFLARE_ACCOUNT_ID` (src/lib/secret-transfer.ts), push. | unit tests |
+| 3 | Founder | Dashboard: create `jfeffect-staging` and `jfeffect` (Hello World). `jfeffect`: workers.dev and Preview URLs off. Staging: Access on. | Claude confirms both exist via the API check inside the tool |
+| 4 | Founder | Merge the PR to `main`. Nothing publishes; the deploy workflow stays inert (no token yet). | GitHub CI |
+| 5 | Founder | **Apply migrations 0042–0048** through Lovable's recorded runner (one Lovable request; spends credits, needs your OK). Must come before any publish: the app on `main` needs these tables. | Claude: `docs/migration/verify-step5.sql` all ok (ledger 50 rows ending `…214561` with the journal hashes, every feature's objects, nothing on the Lovable host, backup 41 jobs + 16 functions = 57 rows, velocity unchanged) and each repointed object matches `docs/migration/hook-repoint-before-2026-12-09.json` |
+| 6 | Founder | **Publish** in Lovable. Meetings, Activity, Cleo Control Center and staff messages go live with their tables; the copy tool goes live. | Claude: live `jf-release-revision` = merged commit; smoke-check those screens |
+| 7 | Claude or founder | Actions → "Copy secrets to Cloudflare (one-off)" → `copy` (GitHub OIDC; uses the repo's `CLOUDFLARE_API_TOKEN`; no human sees a value). | Log: copied counts per Worker, failures named, names Lovable doesn't have |
+| 8 | Founder | GitHub secret/variables (runbook setup step 4). Run workflow → `staging`. | health check: staging serves the commit and `/sw.js` |
+| 9 | Claude or founder | Same workflow → `verify`. | prints VERIFIED (every keyed fingerprint equal) |
+| 10 | Founder | `CF_PRODUCTION_ENABLED=true`, run workflow → `production` (unreachable: no domain). | workflow green |
+| 11 | Claude | PR deleting the copy hook, workflow and module (`src/lib/secret-transfer*.ts`, `src/routes/api/public/hooks/secret-transfer.ts`, `.github/workflows/secret-transfer.yml`, the test); ledger records VERIFIED. | — |
+| 12 | Both | DNS step A, rehearsal on `staging.jfeffect.com`, step B (runbook). | runbook checks |
+
+The `jfeffect` Worker can't be reached before step 12, so its secrets are confirmed by Cloudflare accepting each write in the same run that wrote staging's (same bytes from one loop), and by step 9 on staging. A fingerprint check on jfeffect.com after step B needs the tool back; if wanted, delay step 11 until after cutover.

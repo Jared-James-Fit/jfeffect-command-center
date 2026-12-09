@@ -248,6 +248,26 @@ describe("page security headers", () => {
     expect(withPageSecurityHeaders(json, "https://jfeffect.com/_server")).toBe(json);
   });
 
+  it("production pages are HTTPS-only and every other host is never indexed", () => {
+    const prod = pageSecurityHeaders("https://jfeffect.com/");
+    expect(prod["Strict-Transport-Security"]).toBe("max-age=31536000; includeSubDomains");
+    expect(prod["X-Robots-Tag"]).toBeUndefined();
+    expect(pageSecurityHeaders("https://www.jfeffect.com/")["X-Robots-Tag"]).toBeUndefined();
+    for (const host of [
+      "https://jfeffect-staging.example.workers.dev/",
+      "https://id-preview--abc.lovable.app/",
+      "https://evil-jfeffect.com/",
+    ]) {
+      const h = pageSecurityHeaders(host);
+      expect(h["X-Robots-Tag"]).toBe("noindex, nofollow");
+      expect(h["Strict-Transport-Security"]).toBeUndefined();
+    }
+    // Staging on our own domain: HTTPS-only like the rest of jfeffect.com, but never indexed.
+    const staging = pageSecurityHeaders("https://staging.jfeffect.com/");
+    expect(staging["X-Robots-Tag"]).toBe("noindex, nofollow");
+    expect(staging["Strict-Transport-Security"]).toBeDefined();
+  });
+
   it("never blocks the camera or microphone (set videos, voice memos, Fillout photos)", () => {
     const pp = pageSecurityHeaders("https://jfeffect.com/")["Permissions-Policy"];
     expect(pp).not.toMatch(/camera|microphone/);
