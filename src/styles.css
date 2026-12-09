@@ -436,6 +436,30 @@ html[data-keyboard-open="true"] [data-hide-on-keyboard] {
     pointer-events: none;
   }
 }
+/* A section's label (Home's "Progress") takes the divider above it; the first card under
+   the label draws none, so the line never runs through the label's text. */
+[data-flat-sections] [data-section-label] {
+  @variant max-md {
+    position: relative;
+  }
+}
+[data-flat-sections] [data-section-label]::before {
+  @variant max-md {
+    content: "";
+    position: absolute;
+    left: calc(-1 * var(--flat-bleed, 1rem));
+    right: calc(-1 * var(--flat-bleed, 1rem));
+    top: calc(-1 * var(--flat-label-gap, 0.75rem));
+    height: 1px;
+    background: var(--border);
+    pointer-events: none;
+  }
+}
+[data-flat-sections] :is([data-section-label] + [data-section], [data-section-label] + .rounded-2xl.border, [data-section-label] + * [data-section], [data-section-label] + * .rounded-2xl.border)::before {
+  @variant max-md {
+    display: none;
+  }
+}
 
 /* The phone's tab bar (MobileBottomBar), TikTok's / Instagram's: edge to edge
    and flush with the bottom, a 50px row of tabs over the home indicator's room
