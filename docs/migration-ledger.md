@@ -129,6 +129,7 @@ Vercel Pro ($20/user + usage) and Railway were considered: both would need the N
 | Date | Gate | Decision |
 |---|---|---|
 | 2026-12-09 | Gate 1 | Approved by founder ("do this all for me", "always allow for everything"): Cloudflare Workers Paid (US$5/mo), read-only DB size checks, Phase 1 preparation |
+| 2026-12-09 | Steps 6–7 | Founder said "continue" to: publish `main` from Lovable once its build passed; then Claude ran the secret copy (3 runs, last one complete) and published #1643 |
 | 2026-12-09 | Step 5 | Approved by founder ("Approved for step 5", "you do it"): migrations 0042–0048 applied through Lovable's managed runner with the required `0049` `SELECT 1;` marker (6.7 Lovable credits) |
 | — | Gate 2 (production cutover) | pending: needs founder's Cloudflare and Squarespace logins |
 
@@ -185,6 +186,9 @@ Founder-only steps: superseded by §16.
 
 - Lovable has **24** of the 47 listed names. The other 23 are not set on Lovable at all, so there is nothing to copy. Every link and invite signer (`SETUP_/BOOKING_/HANDLING_INVITE_SECRET`, `INTEL_LINK_SECRET`) falls back to `SUPABASE_SERVICE_ROLE_KEY` when unset, which is how live links are signed today, so that key is the one that must be identical. `GOOGLE_OAUTH_STATE_SECRET` and `WEARABLES_OAUTH_STATE_SECRET` are unset on Lovable too, so those connect flows don't work there today either; parity, not a regression.
 - Cloudflare answered random writes with HTTP 500 / code 10013 (each write deploys a Worker version; rapid writes collide). After two runs every staging secret had landed at least once; `jfeffect` still lacked `TWILIO_API_KEY`, `VAPID_SUBJECT`, `SIGNNOW_WEBHOOK_SECRET`. Fix: paced writes with retry (PR #1643), then a third run.
+- **Run 48410610684 (after publishing #1643, deployment `f886ee38…`): `jfeffect-staging` 24 copied, 0 failed; `jfeffect` 24 copied, 0 failed.** Step 7 done. Step 8: founder set `CF_STAGING_ENABLED=true`; `CF_STAGING_URL` stays the workers.dev URL until jfeffect.com DNS is on Cloudflare; `CF_ACCESS_*` secrets pending (the Actions variables/secrets API is blocked from this sandbox).
+- Runbook DNS table completed 2026-12-09 from the authoritative nameserver (`ns-cloud-a1.googledomains.com`, temporary capture run 48412581280): added `_lovable.www` TXT, `_lovable-email` TXT, `rsend` CNAME `rsend.forge.rmta.net` (DNS only).
+- **DNS step A pre-check (2026-12-09, runs 48416800164 + re-check):** founder built the Cloudflare zone (14 records, all DNS only; nameservers `sky.ns.cloudflare.com`, `tosana.ns.cloudflare.com`). Queried non-recursively against Google (`ns-cloud-a1/a2.googledomains.com`) and `sky`: **every record identical** (apex A, MX 10/20, SPF; www A; `_dmarc`, `_lovable`, `_lovable.www`, `_lovable-email`, `resend._domainkey` TXT; `send`, `rsend` CNAME; `notify` NS delegation to `ns3/ns4.lovable.cloud`). `tosana` identical to `sky` on all 12 checked names. A sweep of ~60 common names (mail, autodiscover, DKIM selectors, `_acme-challenge`, `_cf-custom-hostname`, `staging`, …) found nothing else on Google (one Google timeout on `click` re-checked: NXDOMAIN on both). No CAA anywhere; **no DS record at .com** (no DNSSEC to break). Google TTLs 14400 s; Cloudflare's `notify` NS TTL 300 s (harmless). Safe to change nameservers.
 
 ### Unrelated work that landed on `main` during step 5
 

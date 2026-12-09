@@ -151,12 +151,18 @@ jobs:
       - name: Health check
         if: github.event_name != 'pull_request'
         env:
-          URL: ${{ needs.plan.outputs.target == 'production' && vars.CF_PRODUCTION_URL || vars.CF_STAGING_URL }}
+          TARGET: ${{ needs.plan.outputs.target }}
+          PRODUCTION_URL: ${{ vars.CF_PRODUCTION_URL }}
+          STAGING_URL: ${{ vars.CF_STAGING_URL }}
           ACCESS_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           ACCESS_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           SHA: ${{ github.sha }}
         run: |
-          if [ -z "$URL" ]; then echo "::notice::No health-check URL variable set; skipped."; exit 0; fi
+          # Each target checks only its own URL. (`a && b || c` in an expression
+          # falls through to c when b is empty, which once checked staging for a
+          # production deploy.)
+          if [ "$TARGET" = production ]; then URL="$PRODUCTION_URL"; else URL="$STAGING_URL"; fi
+          if [ -z "$URL" ]; then echo "::notice::No health-check URL set for $TARGET; skipped."; exit 0; fi
           for i in 1 2 3 4 5 6; do
             html=$(curl -fsS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
             if echo "$html" | grep -q "name=\"jf-release-revision\" content=\"$SHA\""; then
@@ -166,5 +172,12 @@ jobs:
             fi
             sleep 10
           done
-          echo "::error::$URL does not serve $SHA. Roll back: run this workflow with target=production, rollback=true."
+          code=$(curl -s -o /dev/null -w '%{http_code} -> %{redirect_url}' --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+          echo "Last answer from $URL/: HTTP $code"
+          case "$code" in 302*cloudflareaccess*|403*) echo "::warning::Looks like Cloudflare Access refused the check: set CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET (a service token allowed on this app).";; esac
+          if [ "$TARGET" = production ]; then
+            echo "::error::$URL does not serve $SHA. Roll back: run this workflow with target=production, rollback=true."
+          else
+            echo "::error::$URL does not serve $SHA."
+          fi
           exit 1
