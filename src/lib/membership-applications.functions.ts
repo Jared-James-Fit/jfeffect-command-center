@@ -655,6 +655,7 @@ export const updateMemberApplication = createServerFn({ method: "POST" })
         flagged: z.boolean().optional(),
         instagram: z.string().max(120).nullable().optional(),
         phone: z.string().max(40).nullable().optional(),
+        expected_contact_version: z.string().max(80).optional(),
       })
       .parse(i),
   )
@@ -662,7 +663,7 @@ export const updateMemberApplication = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const { admin, recordMemberContactHistory } = await import("@/lib/membership-applications.server");
     const sb = await admin();
-    const { id, instagram, phone, ...rest } = data;
+    const { id, instagram, phone, expected_contact_version, ...rest } = data;
     const patch: Record<string, unknown> = { ...rest };
     if (rest.contact_status && rest.contact_status !== "not_contacted")
       patch.contacted_at = new Date().toISOString();
@@ -674,6 +675,7 @@ export const updateMemberApplication = createServerFn({ method: "POST" })
         .select(fields).eq("id", id).maybeSingle();
       if (readError || !before) throw new Error("Application not found.");
       if (before.status !== "pending") throw new Error("Only pending applications can have contact details corrected here.");
+      if (!expected_contact_version || Date.parse(expected_contact_version) !== Date.parse(before.updated_at)) throw new Error("This application changed. Cancel, reopen Edit, and try again.");
       if (instagram !== undefined) {
         const raw = instagram?.trim() ?? "";
         const handle = raw ? memberInstagramHandle(raw) : null;
