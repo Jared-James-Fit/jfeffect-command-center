@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, LifeBuoy, Search, SquarePen, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { ChatListRow, CHAT_ROW_AVATAR } from "@/components/messages/chat-list-row";
 import { ActionCount } from "@/components/messages/coaching-action-inbox";
-import { MemberSupportPane } from "@/components/support/member-support-pane";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { useVisualViewportBox } from "@/hooks/use-touch-viewport";
+import { ListSkeleton } from "@/components/loading";
 import { UserAvatar } from "@/components/user-avatar";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -16,6 +18,15 @@ import {
   SUPPORT_QUEUE_DEFAULT, SUPPORT_QUEUE_FILTERS, SUPPORT_QUEUE_HELP, inSupportQueue, supportQueueCounts, supportStateLine,
   type SupportQueueFilter,
 } from "@/lib/support-cleo/queue";
+
+// The conversation (reply box, uploads, Cleo hand-off card) loads on the first tap or hover, not with Messages.
+const MemberSupportPane = lazyWithRetry(() => import("@/components/support/member-support-pane").then((m) => ({ default: m.MemberSupportPane })));
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms]);
+  return v;
+}
 
 type Person = { id: string; full_name: string | null; email: string | null; profile_picture_url: string | null; service_tier: string | null };
 
@@ -55,11 +66,14 @@ export function SupportInboxRow({ rows }: { rows: SupportThreadRow[] }) {
   const chats = useMemo(() => sortSupportChats(rows.map(supportChat)), [rows]);
   const counts = useMemo(() => supportQueueCounts(chats), [chats]);
   const visible = useMemo(
-    () => chats.filter((c) => supportMatches(c, search) && (search.trim() ? true : inSupportQueue(c, queue))),
+    () => chats.filter((c) => (supportMatches(c, search) || c.preview.toLowerCase().includes(search.trim().toLowerCase()))
+      && (search.trim() ? true : inSupportQueue(c, queue))),
     [chats, search, queue],
   );
   const top = chats.find((c) => inSupportQueue(c, "needs_me"));
-  const people = usePeopleSearch(search, open && view.kind === "new");
+  const people = usePeopleSearch(useDebounced(search, 250), open && view.kind === "new");
+  const box = useVisualViewportBox(open);
+  const keyboard = !!box?.keyboard;
 
   const toList = () => { setView({ kind: "list" }); setSearch(""); };
   const change = (next: boolean) => { setOpen(next); if (!next) toList(); };
@@ -86,16 +100,19 @@ export function SupportInboxRow({ rows }: { rows: SupportThreadRow[] }) {
         unread={chats.some((c) => c.unread > 0 && !c.done)}
         unreadLabel="New support messages"
         after={<ActionCount count={counts.needs_me} />}
+        onPointerDown={() => void MemberSupportPane.preload()}
         onClick={() => setOpen(true)}
       />
       <Sheet open={open} onOpenChange={change}>
         <SheetContent side="bottom" hideCloseButton
-          className="mx-auto flex h-[min(90svh,48rem)] w-full max-w-xl flex-col gap-0 overflow-hidden rounded-t-3xl p-0"
+          className={cn("mx-auto flex w-full max-w-xl flex-col gap-0 overflow-hidden p-0", keyboard ? "rounded-none" : "h-[min(90svh,48rem)] rounded-t-3xl")}
+          style={keyboard && box ? { height: box.height, top: box.top, bottom: "auto" } : undefined}
           data-support-workspace>
           <SheetDescription className="sr-only">Support conversations</SheetDescription>
           {view.kind === "thread" || view.kind === "client" ? (
             <>
             <SheetTitle className="sr-only">Support chat</SheetTitle>
+            <Suspense fallback={<ListSkeleton rows={4} className="p-4" label="Loading conversation" />}>
             <MemberSupportPane
               key={view.kind === "thread" ? view.id : `client:${view.id}`}
               threadId={view.kind === "thread" ? view.id : undefined}
@@ -105,6 +122,7 @@ export function SupportInboxRow({ rows }: { rows: SupportThreadRow[] }) {
               onBack={toList}
               embedded
             />
+            </Suspense>
             </>
           ) : (
             <>
