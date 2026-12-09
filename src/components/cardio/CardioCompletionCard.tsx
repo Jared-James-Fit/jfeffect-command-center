@@ -16,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Activity, Check, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
+import { Activity, Check, ChevronDown, ChevronUp, Loader2, Pencil, RotateCcw } from "lucide-react";
+import { CardMenu, CardMenuItem } from "@/components/workout-day/card-menu";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { cardioStatus, formatCardioLogLine } from "@/lib/cardio-plan";
@@ -239,8 +240,9 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
   });
 
   const kph = view.isTreadmill ? formatSpeedRange(target.speed_min_mph, target.speed_max_mph, "kph") : null;
-  // The session in one line ("6% incline · 3.2–3.5 mph (5.1–5.6 km/h)"), the way it's done.
-  const settings = [inclineLabel ? `${inclineLabel} incline` : null, speedLabel ? `${speedLabel}${kph ? ` (${kph})` : ""}` : null]
+  // The session in one line, the way it's done: "5% incline · 2–3 mph · RPE 3–4".
+  // The km/h, what else counts and the coach's full note are one tap away (Details).
+  const settings = [inclineLabel ? `${inclineLabel} incline` : null, speedLabel || null, effort || null, hrZone || null]
     .filter(Boolean)
     .join(" · ");
   // The main target said big; anything else that also counts as done, under it
@@ -257,41 +259,48 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
   const coachNote = cardioNoteForAthlete(target.client_notes);
   const title = [view.activity, view.modeLabel].filter(Boolean).join(" · ");
   const logLine = isCompleted ? formatCardioLogLine(completion as any) : "";
-  const meta = [dayLabel, isCompleted || isSkipped ? (target.duration_minutes ? `${target.duration_minutes} min` : null) : null].filter(Boolean).join(" · ");
   const isPrimary = emphasis === "primary";
+  const hasDetails = !!(coachNote || finishLine || kph);
+  const settled = isCompleted || isSkipped;
+  // done or skipped: one quiet line ("Done · 30 min · RPE 4"); the strip above already says the day
+  const settledDetail = isCompleted ? (logLine || (target.duration_minutes ? `${target.duration_minutes} min` : "")) : "";
 
   return (
     <Card className="overflow-hidden" data-section data-cardio-card={status} data-cardio-emphasis={emphasis}>
       <div className={isPrimary ? "p-4 md:p-5" : "px-4 py-3.5"}>
         <div className="flex items-start gap-3">
+          {/* done: a filled green check where the pulse line was; skipped: a quiet pulse line */}
+          {settled && !expanded && (
+            <span
+              className={cn(
+                "mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full",
+                isCompleted ? "bg-success/15 text-success" : "bg-muted text-muted-foreground",
+              )}
+              aria-hidden
+            >
+              {isCompleted ? <Check className="h-4 w-4" strokeWidth={3} /> : <Activity className="h-4 w-4" />}
+            </span>
+          )}
           <div className="min-w-0 flex-1">
-            <div className={`flex items-center gap-1.5 font-semibold leading-snug ${isPrimary ? "text-lg" : "text-base"}`}>
+            <div className={`flex items-center gap-1.5 font-semibold leading-snug ${isPrimary && !settled ? "text-lg" : "text-base"}`}>
               {/* a pulse line, never a heart (a heart reads as a favourite) */}
-              <Activity className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              {(!settled || expanded) && <Activity className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
               <span className="min-w-0 truncate">{title}</span>
             </div>
-            {(meta || isCompleted || isSkipped) && (
-              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted-foreground" data-cardio-meta>
-                {meta && <span>{meta}</span>}
-                {isCompleted && (
-                  <>
-                    {meta && <span aria-hidden>·</span>}
-                    <span className="inline-flex items-center gap-1 font-medium text-success" data-cardio-done>
-                      <Check className="h-3.5 w-3.5" aria-hidden /> Done
-                    </span>
-                  </>
-                )}
-                {isSkipped && (
-                  <>
-                    {meta && <span aria-hidden>·</span>}
-                    <span className="font-medium text-foreground/80">Skipped</span>
-                  </>
-                )}
+            {!settled && dayLabel && (
+              <div className="mt-0.5 text-[13px] text-muted-foreground" data-cardio-meta>{dayLabel}</div>
+            )}
+            {settled && (
+              <div className="mt-0.5 truncate text-[13px] text-muted-foreground" data-cardio-meta>
+                <span className={cn("font-medium", isCompleted ? "text-success" : "text-foreground/80")} data-cardio-done={isCompleted ? "" : undefined}>
+                  {isCompleted ? "Done" : "Skipped"}
+                </span>
+                {settledDetail ? <span> · {settledDetail}</span> : null}
               </div>
             )}
           </div>
-          {/* the rare one sits up here, out of the way of Done: Skip, or Edit / Undo once it's logged */}
-          {!readonly && !isCompleted && !isSkipped && !expanded && (
+          {/* the rare one sits up here, out of the way of Done: Skip, or Edit / Undo in a ⋯ once it's logged */}
+          {!readonly && !settled && !expanded && (
             <Button
               size="sm"
               variant="ghost"
@@ -304,53 +313,64 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
               Skip
             </Button>
           )}
-          {!readonly && (isCompleted || isSkipped) && !expanded && (
-            <div className="-mr-1.5 -mt-1 flex shrink-0 items-center">
-              {isCompleted && (
-                <Button size="sm" variant="ghost" className="h-10 px-2.5 text-muted-foreground" onClick={() => setExpanded(true)} disabled={saving}>
-                  Edit
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" className="h-10 px-2.5 text-muted-foreground" onClick={toggleComplete} disabled={saving || isLoading} aria-label="Undo: mark cardio not started">
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Undo"}
-              </Button>
+          {!readonly && settled && !expanded && (
+            <div className="-mr-2 -mt-1.5 shrink-0">
+              <CardMenu name={title} ariaLabel="Cardio options" description="Change or undo this cardio" align="end" buttonClassName="h-10 w-10 p-0 text-muted-foreground">
+                {isCompleted && (
+                  <CardMenuItem onSelect={() => setExpanded(true)}>
+                    <Pencil className="mr-2 h-4 w-4" /> Edit details
+                  </CardMenuItem>
+                )}
+                <CardMenuItem onSelect={toggleComplete} disabled={saving || isLoading} aria-label="Undo: mark cardio not started">
+                  <RotateCcw className="mr-2 h-4 w-4" /> {isCompleted ? "Undo: not done yet" : "Undo skip"}
+                </CardMenuItem>
+              </CardMenu>
             </div>
           )}
         </div>
 
-        {/* What to do, said once: the target, the machine's settings, the effort, what else counts. */}
-        {!isCompleted && !isSkipped && targets.primary && (
+        {/* What to do, said once: the target big, then one line of how. */}
+        {!settled && targets.primary && (
           <div className={cn("mt-2 font-semibold tabular-nums tracking-tight", isPrimary ? "text-2xl" : "text-xl")} data-cardio-target>
             {targets.primary}
           </div>
         )}
-        {!isCompleted && (settings || effort || hrZone || finishLine) && (
-          <div className="mt-1 space-y-0.5 text-[14px] leading-snug" data-cardio-prescription>
-            {settings && <p className="text-foreground/90">{settings}</p>}
-            {(effort || hrZone) && <p className="text-[13px] text-muted-foreground">{[effort, hrZone].filter(Boolean).join(" · ")}</p>}
-            {finishLine && <p className="text-[13px] text-muted-foreground">{finishLine}</p>}
+        {!settled && settings && (
+          <div className="mt-0.5 text-[14px] leading-snug text-foreground/90" data-cardio-prescription>
+            {settings}
           </div>
         )}
 
-        {isCompleted && logLine && (
-          <p className="mt-2 text-[14px] text-foreground/90" data-cardio-logged>{logLine}</p>
-        )}
-        {isCompleted && completion?.notes && (
-          <p className="mt-1 text-[13px] italic text-muted-foreground">"{completion.notes}"</p>
+        {isCompleted && completion?.notes && !expanded && (
+          <p className="mt-1.5 pl-11 text-[13px] italic text-muted-foreground">"{completion.notes}"</p>
         )}
 
-        {coachNote && !isCompleted && (
+        {/* The coach's note (one line), and behind the same tap: km/h and what else counts. */}
+        {!settled && hasDetails && (
           <button
             type="button"
             onClick={() => setNoteOpen((v) => !v)}
-            className="mt-2 block w-full text-left text-[13px] leading-snug text-muted-foreground"
+            className="mt-2 flex w-full items-start gap-1 text-left text-[13px] leading-snug text-muted-foreground"
             aria-expanded={noteOpen}
             data-cardio-note
           >
-            <span className={noteOpen ? "whitespace-pre-wrap" : "line-clamp-2"}>
-              <span className="font-medium text-foreground/80">Coach: </span>
-              {coachNote}
+            <span className="min-w-0 flex-1">
+              {coachNote ? (
+                <span className={noteOpen ? "whitespace-pre-wrap" : "line-clamp-1"}>
+                  <span className="font-medium text-foreground/80">Coach: </span>
+                  {coachNote}
+                </span>
+              ) : (
+                !noteOpen && <span>Details</span>
+              )}
+              {noteOpen && (
+                <span className="mt-1 block space-y-0.5">
+                  {kph && <span className="block">Speed in km/h: {kph}</span>}
+                  {finishLine && <span className="block">{finishLine}</span>}
+                </span>
+              )}
             </span>
+            {noteOpen ? <ChevronUp className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> : <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />}
           </button>
         )}
 
