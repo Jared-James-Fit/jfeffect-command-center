@@ -87,3 +87,61 @@ export function headerCtaFor(pathname: string): CtaChoice | null {
 
 /** On the home page, the coaching section asks for the application. */
 export const HOME_CTA_ZONES: Record<string, CtaChoice> = { coaching: APPLY_CHOICE };
+
+/**
+ * Scrolling the home page lights the header link for what's being read
+ * (Free app through the app and its $0, Pricing through the plans, Home
+ * anywhere else), so the header always says where you are, not just where
+ * the last tap went. A region is a `data-nav-section` element's top and
+ * bottom on screen; the reading line sits a third of the way down, under the
+ * header.
+ */
+export type NavRegion = { key: PublicNavKey; top: number; bottom: number };
+
+/** Where the eye is: a third of the way down the screen, under the header. */
+export const READING_LINE = 0.35;
+
+export function sectionNavKey(regions: readonly NavRegion[], line: number): PublicNavKey {
+  for (const r of regions) if (r.top <= line && r.bottom > line) return r.key;
+  return "home";
+}
+
+/**
+ * How an in-page link moves the page (Pricing, Free app, Explore coaching,
+ * See plans and prices): a glide when the section is close, so the visitor
+ * sees which way they went; from far away, straight to a screen short of it
+ * and a glide the rest, so it never takes a long blur through the page to
+ * get there. Reduced motion: a jump.
+ */
+export function glidePlan(
+  from: number,
+  to: number,
+  viewport: number,
+  reduced: boolean,
+): { jumpTo: number | null; smooth: boolean } {
+  if (reduced) return { jumpTo: null, smooth: false };
+  const distance = to - from;
+  if (Math.abs(distance) <= viewport * 2.5) return { jumpTo: null, smooth: true };
+  return { jumpTo: to - Math.sign(distance) * viewport, smooth: true };
+}
+
+/**
+ * The section a link points at on the page you're already on (same address,
+ * same query, a #hash), or null when it goes somewhere else.
+ */
+export function inPageTarget(
+  href: string,
+  here: { href: string; origin: string; pathname: string; search: string },
+): string | null {
+  let url: URL;
+  try {
+    url = new URL(href, here.href);
+  } catch {
+    return null;
+  }
+  const path = (p: string) => p.replace(/\/+$/, "") || "/";
+  if (url.origin !== here.origin || path(url.pathname) !== path(here.pathname)) return null;
+  if (url.search !== here.search) return null;
+  const id = decodeURIComponent(url.hash.replace(/^#/, ""));
+  return id || null;
+}

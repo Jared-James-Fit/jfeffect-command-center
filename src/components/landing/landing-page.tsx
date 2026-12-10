@@ -656,30 +656,33 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
       </div>
       <MeetJared />
 
-      {/* The app: six screens in one swipe, then its price ($0) and the way in */}
-      <section id="app" className="scroll-mt-20" data-landing-app>
-        <div className="mx-auto max-w-6xl px-5 pb-8 pt-4 md:pt-8">
-          <Heading eyebrow="The JF Effect app" title="Your training, nutrition and progress. One app." />
-          <div
-            role="region"
-            aria-label="A glimpse inside the app"
-            tabIndex={0}
-            className="-mx-5 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-5 px-5 pb-3 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-x-8 md:gap-y-10 md:overflow-visible md:px-0 md:pb-0 lg:grid-cols-6 lg:gap-x-5 [&::-webkit-scrollbar]:hidden"
-            data-landing-own
-          >
-            {[...CHAPTERS, ...OWN].map((c) => (
-              <AppShot key={c.title} c={c} />
-            ))}
+      {/* The app: six screens in one swipe, then its price ($0) and the way in.
+          The header's Free app stays lit while any of it is being read. */}
+      <div data-nav-section="app">
+        <section id="app" className="scroll-mt-20" data-landing-app>
+          <div className="mx-auto max-w-6xl px-5 pb-8 pt-4 md:pt-8">
+            <Heading eyebrow="The JF Effect app" title="Your training, nutrition and progress. One app." />
+            <div
+              role="region"
+              aria-label="A glimpse inside the app"
+              tabIndex={0}
+              className="-mx-5 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-5 px-5 pb-3 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-x-8 md:gap-y-10 md:overflow-visible md:px-0 md:pb-0 lg:grid-cols-6 lg:gap-x-5 [&::-webkit-scrollbar]:hidden"
+              data-landing-own
+            >
+              {[...CHAPTERS, ...OWN].map((c) => (
+                <AppShot key={c.title} c={c} />
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
-      <WithPackages packages={packages}>
-        {(list) => {
-          const anchors = costAnchors(list);
-          return anchors ? <CostAnchorLine anchors={anchors} /> : null;
-        }}
-      </WithPackages>
-      <FreeBand />
+        </section>
+        <WithPackages packages={packages}>
+          {(list) => {
+            const anchors = costAnchors(list);
+            return anchors ? <CostAnchorLine anchors={anchors} /> : null;
+          }}
+        </WithPackages>
+        <FreeBand />
+      </div>
 
       {/* What a coach adds, then what it's done for people, then the prices */}
       <div data-cta-zone="coaching">
@@ -834,7 +837,7 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
         {/* Every way in, side by side: the free app and each coaching package,
             read from the packages on the site, never typed here. The hero's
             "See plans and prices" and the nav's Pricing land here. */}
-        <div ref={pricingRef} id="pricing" className="scroll-mt-20" data-landing-pricing>
+        <div ref={pricingRef} id="pricing" className="scroll-mt-20" data-landing-pricing data-nav-section="pricing">
           <WithPackages packages={packages}>
             {(list) =>
               paidPackages(listedPackages(list)).length ? (

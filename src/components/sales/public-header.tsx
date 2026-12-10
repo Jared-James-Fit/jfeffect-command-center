@@ -1,13 +1,16 @@
-import { Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   PUBLIC_NAV,
+  READING_LINE,
   activeNavKey,
   headerCtaFor,
   homeTapAction,
+  sectionNavKey,
   type PublicNavItem,
+  type PublicNavKey,
 } from "@/lib/public-nav";
 import type { CtaChoice } from "@/lib/sticky-cta";
 import { useCtaZone } from "@/components/sales/use-cta-zone";
@@ -15,6 +18,9 @@ import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { runWhenIdle } from "@/lib/idle";
 // 96 px, hashed (cached for a year): the 512 px /logo.png went out uncached for a 26–32 px mark
 import logoSmall from "@/assets/brand/logo-96.webp";
+
+// useLayoutEffect warns on the server; this one runs only in the browser.
+const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const PublicMenuSheet = lazyWithRetry(() => import("@/components/sales/public-menu"));
 
@@ -41,7 +47,12 @@ export function PublicHeader({
   const { pathname, hash } = useRouterState({
     select: (s) => ({ pathname: s.location.pathname, hash: s.location.hash }),
   });
-  const active = activeNavKey(pathname, hash);
+  const onHome = (pathname.replace(/\/+$/, "") || "/") === "/";
+  // on the home page the lit link follows what's being read (sectionNavKey);
+  // until it's measured (the server's render), the address says
+  const reading = useReadingSection(!focused && onHome);
+  const active = (onHome && reading) || activeNavKey(pathname, hash);
+  const scrolled = useScrolledPast(8);
   const zone = useCtaZone(!focused && !!ctaZones);
   const base = cta === undefined ? headerCtaFor(pathname) : cta;
   const choice = focused ? null : (zone && ctaZones?.[zone]) || base;
@@ -54,7 +65,15 @@ export function PublicHeader({
     <header
       className={cn(
         "fixed left-0 right-0 top-0 z-40 bg-background",
-        floating ? "px-3 pt-3" : "border-b border-border/70",
+        // a hairline once the page has moved under it, none at the very top
+        floating
+          ? "px-3 pt-3"
+          : cn(
+              "border-b transition-[border-color,box-shadow] duration-200",
+              scrolled
+                ? "border-border/70 shadow-[0_10px_24px_-22px_rgba(0,0,0,0.45)]"
+                : "border-transparent",
+            ),
       )}
       style={{
         paddingTop: floating
@@ -73,11 +92,7 @@ export function PublicHeader({
         <BrandLink />
 
         {!focused && (
-          <nav aria-label="Main" className="hidden items-center gap-1 lg:flex" data-public-nav data-web-only>
-            {PUBLIC_NAV.map((item) => (
-              <NavLink key={item.key} item={item} active={active === item.key} />
-            ))}
-          </nav>
+          <MainNav active={active} />
         )}
 
         <div className="col-start-3 flex items-center justify-end gap-1.5">
@@ -174,7 +189,109 @@ export function navTarget(item: PublicNavItem) {
   return item.hash ? { to: item.to, hash: item.hash, ...exact } : { to: item.to, ...exact };
 }
 
-function NavLink({ item, active }: { item: PublicNavItem; active: boolean }) {
+/**
+ * The computer's links, with one highlight behind the lit one that slides to
+ * the next as you move (a tap, or scrolling the home page past a section), so
+ * it's always clear which part of the site you're in. Until it's measured
+ * (the server's render) the lit link carries its own highlight.
+ */
+function MainNav({ active }: { active: PublicNavKey | null }) {
+  const navRef = useRef<HTMLElement | null>(null);
+  const pill = useNavPill(navRef, active);
+  return (
+    <nav
+      ref={navRef}
+      aria-label="Main"
+      className="relative hidden items-center gap-1 lg:flex"
+      data-public-nav data-web-only
+    >
+      {pill && (
+        <span
+          aria-hidden
+          className="absolute left-0 top-0 h-10 rounded-full bg-secondary transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          style={{ width: pill.w, transform: `translate3d(${pill.x}px, 0, 0)` }}
+          data-nav-pill
+        />
+      )}
+      {PUBLIC_NAV.map((item) => (
+        <NavLink key={item.key} item={item} active={active === item.key} pill={!!pill} />
+      ))}
+    </nav>
+  );
+}
+
+/** Where the highlight sits: the lit link's place and width in the nav, or null (nothing lit). */
+function useNavPill(navRef: RefObject<HTMLElement | null>, active: PublicNavKey | null) {
+  const [box, setBox] = useState<{ x: number; w: number } | null>(null);
+  useBrowserLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const measure = () => {
+      const link = active ? nav.querySelector<HTMLElement>(`[data-nav-link="${active}"]`) : null;
+      // hidden (a phone): offsetWidth 0, so no pill
+      const next = link && link.offsetWidth ? { x: link.offsetLeft, w: link.offsetWidth } : null;
+      setBox((prev) => (prev && next && prev.x === next.x && prev.w === next.w ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    // the font loading or the window resizing moves the links
+    const ro = new ResizeObserver(measure);
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [navRef, active]);
+  return box;
+}
+
+/**
+ * On the home page: which link the part being read lights (`data-nav-section`
+ * regions, sectionNavKey), or null before it's measured or anywhere else.
+ */
+function useReadingSection(enabled: boolean): PublicNavKey | null {
+  const [key, setKey] = useState<PublicNavKey | null>(null);
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") {
+      setKey(null);
+      return;
+    }
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const regions = Array.from(document.querySelectorAll<HTMLElement>("[data-nav-section]"), (el) => {
+        const r = el.getBoundingClientRect();
+        return { key: el.dataset.navSection as PublicNavKey, top: r.top, bottom: r.bottom };
+      });
+      const next = regions.length ? sectionNavKey(regions, (window.innerHeight || 800) * READING_LINE) : null;
+      setKey((prev) => (prev === next ? prev : next));
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(read);
+    };
+    read();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [enabled]);
+  return key;
+}
+
+/** Whether the page has scrolled more than `px` from its top. */
+function useScrolledPast(px: number): boolean {
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const read = () => setPast(window.scrollY > px);
+    read();
+    window.addEventListener("scroll", read, { passive: true });
+    return () => window.removeEventListener("scroll", read);
+  }, [px]);
+  return past;
+}
+
+function NavLink({ item, active, pill }: { item: PublicNavItem; active: boolean; pill: boolean }) {
   const homeTap = useHomeTap();
   return (
     <Link
@@ -184,8 +301,10 @@ function NavLink({ item, active }: { item: PublicNavItem; active: boolean }) {
       aria-current={active ? "page" : undefined}
       className={cn(
         // one line whatever font loads: a wider fallback font once wrapped words onto two lines
-        "inline-flex h-10 items-center whitespace-nowrap rounded-full px-3 text-[15px] font-medium transition-colors xl:px-3.5",
-        active ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
+        "relative inline-flex h-10 items-center whitespace-nowrap rounded-full px-3 text-[15px] font-medium transition-colors duration-200 xl:px-3.5",
+        active
+          ? cn("text-foreground", !pill && "bg-secondary")
+          : "text-muted-foreground hover:text-foreground",
       )}
       data-nav-link={item.key}
     >

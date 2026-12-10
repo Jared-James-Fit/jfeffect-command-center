@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type CSSP
 const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
+/** Short and early: a section is in place by the time it's read, never a blank gap on a fast scroll. */
+const DURATION = 520;
 
 /**
  * Reveal: a section fades and rises into place the first time it scrolls into
@@ -21,7 +23,7 @@ export function Reveal({
   children,
   delay = 0,
   stagger = 0,
-  y = 16,
+  y = 12,
   as: Tag = "div",
   className,
 }: {
@@ -50,7 +52,7 @@ export function Reveal({
           io.disconnect();
         }
       },
-      { rootMargin: "0px 0px -10% 0px", threshold: 0.08 },
+      { rootMargin: "0px 0px -4% 0px", threshold: 0.04 },
     );
     io.observe(el);
     return () => io.disconnect();
@@ -59,7 +61,7 @@ export function Reveal({
   // done rising: drop the transition and the GPU layer
   useEffect(() => {
     if (phase !== "rising") return;
-    const t = window.setTimeout(() => setPhase("still"), 700 + delay + stagger * 100 + 50);
+    const t = window.setTimeout(() => setPhase("still"), DURATION + delay + stagger * 100 + 50);
     return () => window.clearTimeout(t);
   }, [phase, delay, stagger]);
 
@@ -68,7 +70,7 @@ export function Reveal({
     phase === "still"
       ? undefined
       : {
-          transition: `opacity 700ms ${EASE}, transform 700ms ${EASE}`,
+          transition: `opacity ${DURATION}ms ${EASE}, transform ${DURATION}ms ${EASE}`,
           transitionDelay: `${effectiveDelay}ms`,
           opacity: phase === "rising" ? 1 : 0,
           transform: phase === "rising" ? "translate3d(0,0,0)" : `translate3d(0,${y}px,0)`,

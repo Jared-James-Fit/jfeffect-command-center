@@ -1,9 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { SocialLinks } from "@/components/sales/apple";
 import { PublicHeader } from "@/components/sales/public-header";
 import type { CtaChoice } from "@/lib/sticky-cta";
 import { blockMediaSave } from "@/lib/protect-media";
+import { useInPageGlide } from "@/components/sales/in-page-glide";
+
+/** Set once the first public page has shown: every page after it fades in (a move between pages). */
+let shellShown = false;
 
 /**
  * Every public page's frame: the one header (public-header.tsx, its links and
@@ -31,6 +35,14 @@ export function SalesPageShell({
   ctaZones?: Record<string, CtaChoice>;
 }) {
   const themeClass = theme === "light" ? "theme-light" : "";
+  const glide = useInPageGlide();
+  // the first page (the server's render, hydrated) shows as sent; a page
+  // opened from another one fades in (opacity only, so the bottom bar's
+  // position: fixed is never trapped), never under reduced motion (styles.css)
+  const [enter] = useState(() => typeof window !== "undefined" && shellShown);
+  useEffect(() => {
+    shellShown = true;
+  }, []);
   return (
     <div
       className={`min-h-screen bg-background text-foreground ${themeClass}`}
@@ -39,6 +51,7 @@ export function SalesPageShell({
       data-protect-media
       onContextMenu={blockMediaSave}
       onDragStart={blockMediaSave}
+      onClickCapture={glide}
     >
       <PublicHeader
         cta={cta}
@@ -47,6 +60,7 @@ export function SalesPageShell({
         floating={floatingHeader}
       />
       <main
+        data-page-enter={enter ? "" : undefined}
         style={{ paddingTop: floatingHeader ? "calc(env(safe-area-inset-top) + 5rem)" : "calc(env(safe-area-inset-top) + 3.5rem)" }}
       >
         {children}

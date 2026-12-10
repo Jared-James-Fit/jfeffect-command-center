@@ -2260,3 +2260,13 @@ html[data-holding] *:not(input):not(textarea):not([contenteditable="true"]) {
   border-radius: 0.75rem;
   transition: background-color 0.4s ease;
 }
+
+/* Public pages (SalesPageShell): a page opened from another one fades in.
+   Opacity only: a transform would trap the bottom bar's position: fixed. */
+@keyframes jf-page-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  main[data-page-enter] { animation: jf-page-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+}
