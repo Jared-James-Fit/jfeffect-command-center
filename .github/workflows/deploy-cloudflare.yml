@@ -24,9 +24,13 @@ on:
         type: choice
         options: [staging, production]
       rollback:
-        description: "Roll production back to the previous version instead of deploying"
+        description: "Roll production back instead of deploying (works even with CF_PRODUCTION_ENABLED off)"
         type: boolean
         default: false
+      version_id:
+        description: "Rollback only: the Worker version to go back to (default: the previous one)"
+        required: false
+        default: ""
 
 concurrency:
   group: deploy-cloudflare-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
@@ -65,7 +69,8 @@ jobs:
             enabled=false
             echo "::notice::Staging deploy skipped: CF_STAGING_ENABLED is not true."
           fi
-          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ]; then
+          # CF_PRODUCTION_ENABLED gates deploys only: a rollback must always work.
+          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ] && [ "$INPUT_ROLLBACK" != "true" ]; then
             enabled=false
             echo "::notice::Production deploy skipped: CF_PRODUCTION_ENABLED is not true."
           fi
@@ -83,7 +88,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 rollback --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+          VERSION_ID: ${{ inputs.version_id }}
+        run: |
+          if [ -n "$VERSION_ID" ] && ! echo "$VERSION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+            echo "::error::version_id must be a Worker version id (UUID)"; exit 1
+          fi
+          npx --yes wrangler@4 rollback $VERSION_ID --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+          npx --yes wrangler@4 deployments status --name jfeffect
 
   deploy:
     needs: plan
