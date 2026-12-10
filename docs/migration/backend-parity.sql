@@ -13,7 +13,7 @@
 --   diff old.tsv new.tsv && echo PARITY
 --
 -- Output files hold hashes and counts only, but keep them out of Git anyway.
--- Tested read-only against production 2026-12-10: 641 checks, 620 public
+-- Tested read-only against production 2026-12-10: 659 checks, 620 public
 -- tables, no nulls. Expected differences on the new project: none, except
 -- 'cron jobs' active= (kept 0 until cutover) and 'drizzle migrations' if a
 -- migration lands in between.
