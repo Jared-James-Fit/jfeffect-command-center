@@ -59,19 +59,17 @@ Rollback of step A: set Squarespace nameservers back to the Google ones (Google'
 
 ## Cutover, step B: point jfeffect.com at the Worker (the real switch)
 
-Before: staging verified; secrets in `jfeffect`; migration `0048_hooks_follow_site_domain` applied (database hooks call jfeffect.com, so they follow automatically); Stripe webhook endpoint confirmed as `https://jfeffect.com/api/public/stripe-webhook`.
+Before: staging verified in a browser (sign in, workout, message, video) and by `verify`; secrets in `jfeffect`; migration `0048_hooks_follow_site_domain` applied (database hooks call jfeffect.com, so they follow automatically); Stripe webhook endpoint confirmed as `https://jfeffect.com/api/public/stripe-webhook`; production Worker on the current `main` with routes `jfeffect.com/*` and `www.jfeffect.com/*` (`CF_ATTACH_ROUTES=true`).
 
-Why no Custom Domain: attaching one means deleting the A record first, and a resolver that asks during that gap caches "no address" for up to the SOA negative TTL (1800 s). The staging rehearsal (2026-12-09) showed negative caching in action. Here no record is ever deleted: the switch is the proxy toggle on the existing record, so every answer is either Lovable's IP or Cloudflare's.
+**What the `www` rehearsals proved (2026-12-10, ledger §16):** while Lovable's project has a domain, Cloudflare hands that hostname to Lovable's Cloudflare-for-SaaS custom hostname even when our record is proxied and our Worker route matches. So proxying alone changes nothing for users (safe), and **removing the domain from the Lovable project is the switch**. No record is ever deleted (no negative-cache gap).
 
-**Rehearse on `www` first.** It is a real Lovable custom hostname (Cloudflare for SaaS), which is what decides whether our zone's route wins over Lovable once proxied; `staging` cannot show that. Run the probe while doing it.
+0. SSL/TLS → Edge Certificates: Universal certificate **Active**.
+1. **Proxy both records (no user change):** DNS → `www` A → Proxied → Save; same for `jfeffect.com` A. Check: `https://jfeffect.com/` still answers with `x-deployment-id: psr2…` (Lovable).
+2. **Canary, `www`:** Lovable → Project settings → Domains → remove `www.jfeffect.com` only. Check `https://www.jfeffect.com/`: no `x-deployment-id`, `jf-release-revision` = the deployed commit, sign-in works.
+3. **The switch:** remove `jfeffect.com` in Lovable the same way. Check `https://jfeffect.com/` the same way, plus `/sw.js` and `/manifest.webmanifest`.
+4. GitHub variable `CF_PRODUCTION_URL=https://jfeffect.com`; re-run the workflow once to get the health check.
+5. Verify by hand: sign in, password reset email arrives and its link opens jfeffect.com, open a workout, send a message, upload a set video, Stripe → Webhooks → recent deliveries 200, cron jobs: `select status, count(*) from cron.job_run_details where start_time > now() - interval '15 min' group by 1`.
 
-0. SSL/TLS → Edge Certificates: Universal certificate **Active** (covers `jfeffect.com` and `*.jfeffect.com`).
-1. GitHub variable `CF_ATTACH_ROUTES=true`, then Actions → Deploy to Cloudflare → `production`. The log shows `with routes jfeffect.com/*, www.jfeffect.com/*`. Check nothing changed: `curl -sI https://jfeffect.com/` still has `x-deployment-id: psr2…` (Lovable).
-2. **The switch** (no deletes):
-   1. DNS → `www` A record → Edit → Proxy status **Proxied** → Save. Check `https://www.jfeffect.com/`: no `x-deployment-id`, `jf-release-revision` = the deployed commit.
-   2. Same for the `jfeffect.com` A record.
-3. GitHub variable `CF_PRODUCTION_URL=https://jfeffect.com`; re-run the workflow once to get the health check.
-4. Verify by hand: sign in, open a workout, send a message, upload a set video, Stripe → Webhooks → recent deliveries 200, cron jobs: `select status, count(*) from cron.job_run_details where start_time > now() - interval '15 min' group by 1`.
-5. Leave the domain connected in Lovable until Phase 3: it is the rollback target.
-
-**Rollback of step B:** DNS → each A record → Proxy status **DNS only** → Save → Cloudflare then shows a **Confirm Change** dialog (the record points to a service provider, Lovable's Cloudflare for SaaS) → **Confirm**. The change is not applied until you confirm (`www` rehearsal: Save 19:05:45, confirmed 19:05:52 ET). The authoritative answer flips back to `185.158.133.1` at once; resolvers holding Cloudflare's IPs (TTL 300 s) follow within 5 minutes, and both answers serve a working app meanwhile. The routes can stay (inert while DNS only).
+**Rollback of step B:**
+- **Bad release (anything the app does wrong):** Actions → Deploy to Cloudflare → `production`, rollback ticked. Measured 35 s dispatch-to-done (run 48440220713). Lovable plays no part.
+- **Worker or route broken outright (last resort, slow):** DNS → each A record → DNS only → Save → **Confirm Change** (shown because the record points to a service provider; nothing applies until you confirm). Then re-add the domain in the Lovable project and wait for it to verify and issue a certificate. Lovable's time for that is not measured; expect minutes to hours. This is why steps 2 and 3 are separate.
