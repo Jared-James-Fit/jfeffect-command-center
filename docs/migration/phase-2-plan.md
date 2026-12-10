@@ -1,0 +1,57 @@
+# Phase 2: off Lovable Cloud (plan, 2026-12-10)
+
+Goal: own Supabase project, own email/SMS/AI/Google accounts, `LOVABLE_API_KEY` unused, Lovable cancelled. Every account, user ID, workout record and file carried over unchanged. Evidence below is from read-only aggregate queries (no personal data read).
+
+## 1. Can the data move?
+
+| What | How it moves | Evidence |
+|---|---|---|
+| Tables, functions, RLS, triggers, realtime, `auth.users` **with password hashes**, MFA factors, identities | Lovable → Cloud → Database → Export (pg_dump custom format; one per 24 h, 5 GB cap) → `pg_restore` into the new project | Lovable's export docs (ledger §5, backup-and-restore.md). Size 1.44 GB, of which 1.23 GB is old cron logs (excluded); ~210 MB real data. Proven in the rehearsal: 52 logins, each with a hash, sign in with an existing password. |
+| Storage files (12.4 GB, 1,481 objects, 28 buckets) | Not in the export. Copied object by object with service-role keys of both projects (old key never leaves the servers: one-off OIDC-authenticated job, like the secret copy). Most of it copied before the window; only the delta during it. | Per-bucket count + bytes + checksum must match. |
+| Vault secrets (`cron_hook_secret`, `payment_reminder_hook_secret`, `email_queue_service_role_key`) | Not portable (encrypted per project). Recreated in the new Vault; values set server-side. | Cron hooks return 200 on the new project. |
+| Cron jobs (70) | Restored with the schema if the dump carries `cron.job`; otherwise recreated from `docs/migration/hook-repoint-before-2026-12-09.json` and migrations. Kept **inactive** until cutover. | Count and fingerprints equal. |
+| Edge function `sync-discount-code-to-stripe` | In Git; deploy with the Supabase CLI. | Invoked once in rehearsal. |
+| Auth settings (Site URL, redirect URLs, email templates/hook, SMTP) | Not exported; set on the new project. | Password reset email arrives, link opens jfeffect.com. |
+| Stored backend URLs | 9 rows (`messages.attachments` 7, `chat_sounds.media_url` 2) rewritten by one `UPDATE … replace()`. | 0 rows still name the old project. |
+
+**Sessions do not carry over**: the new project signs everyone out once (same password, same account, same history). Native apps load jfeffect.com remotely (`capacitor.config.ts` `server.url`), so they follow the web deploy and can never keep writing to the old backend.
+
+**Fallback if the export ever lacked hashes:** users are created with the **same UUIDs** through the admin API (`id` preserved), all their data restored as-is, and each gets a password-reset email. No account or history lost; only a new password needed.
+
+## 2. What runs through `LOVABLE_API_KEY` today
+
+| Feature | Lovable path | Usage (30 d unless noted) | Replacement | Already held |
+|---|---|---|---|---|
+| Coaching AI, Cleo, programs, nutrition (model-client) | `openai:` models direct | **1,063 calls, all `openai`, US$48.79**; 0 gateway calls | none needed | `OPENAI_API_KEY` ✅ |
+| Voice-note transcription | gateway chat completions | not logged | OpenAI transcription API | `OPENAI_API_KEY` ✅ |
+| Cleo admin assistant hearing/voice (`summer.server.ts`) | gateway (STT; Gemini voice presets) | not logged | OpenAI STT/TTS (OpenAI voices already in presets) | `OPENAI_API_KEY` ✅ |
+| Taxes & Books chat (`business-books.server.ts`) | gateway | not logged | model-client `openai:` | `OPENAI_API_KEY` ✅ |
+| Post pictures | OpenAI first, gateway fallback | — | drop the fallback | `OPENAI_API_KEY` ✅ |
+| **All email**: auth (signup, recovery, codes) + transactional (membership, invites, agreements, plan changes) | Lovable Email (`@lovable.dev/email-js`, pgmq queues, `notify.jfeffect.com`) | ~60 sent/30 d; 5 in dead-letter | Resend API in the same queue worker (auth emails already arrive through it); after the backend move, the new project's Send Email hook targets the same route | founder's Resend account (jfeffect.com verified): **needs an API key** |
+| SMS (session reminders, reminders, account texts, manual) | Twilio via Lovable connector gateway | 90 d: 148 sent, US$2.85 | Twilio REST API direct | none: **needs Twilio credentials** |
+| Owner's Google Calendar (booking availability, session events, import) | Google Calendar connector gateway | live | the app's existing per-coach Google OAuth (`google_calendar_connections`) | `GOOGLE_OAUTH_CLIENT_ID/SECRET` ✅ |
+| Lift/progress video archive to Google Drive (best-effort copy; originals stay in Storage) | Google Drive connector gateway | — | direct Drive OAuth with the same Google client, **or drop** | `GOOGLE_OAUTH_CLIENT_*` ✅ |
+| Gmail / Resend connector send paths | gateway | **not linked** (no keys) | removed with the email change | — |
+
+Not set anywhere, so unused: `ANTHROPIC_API_KEY`, `ELEVENLABS_*`, `OURA_*`, `KLIPY_API_KEY`, `SIGNNOW_USERNAME/PASSWORD`.
+
+## 3. SMS
+
+Used, small: session texts 61, reminders 67, account texts 15, manual 4, automation 1 (90 days, US$2.85). Two automations active. Account texts duplicate emails that also go out. Cutting SMS loses only these texts; nothing else depends on it.
+
+## Decisions (founder, 2026-12-10)
+
+- **SMS cut.** Session texts and reminders move to push + email first; then SMS sending is switched off (`sms_settings.enabled = false`, account texts off) and the Twilio connector path removed. `sms_log` history stays.
+- **Video backup → Cloudflare R2** (existing account) instead of Google Drive. The same bucket holds a mirror of every Storage object (Supabase keeps no file backups), the final Lovable export (encrypted with `age` before upload) and the final file copy, so both stay outside the new project. R2 S3-API keys go in as Worker secrets. Cost at 12.4 GB: about US$0.20/month (first 10 GB free).
+- **Email → Resend, right after the hosting switch** (revised 2026-12-10). Founder's Resend account already has **`jfeffect.com` Verified since 2026-11-23** (region us-east-1, Forge Ready): `resend._domainkey` TXT, `send` and `rsend` CNAMEs to `send/rsend.forge.rmta.net` are the founder's Resend records; leave them as they are. App email sends from **`support@jfeffect.com`** on that domain; no `notify` swap and nothing email-related in the backend window. Both auth emails (Lovable's auth hook → `/lovable/email/auth/webhook` → `enqueue_email`) and transactional emails already pass through one sender, `/lovable/email/queue/process`, so replacing `sendLovableEmail` there with the Resend API moves all app email at once, still on Lovable Cloud. The Resend API key goes in as a Worker secret (founder creates it). Once nothing sends through Lovable Email: delete the `notify` NS delegation (`ns3/ns4.lovable.cloud`) and move `_dmarc` `rua` (today `dmarcreports@lovable.dev`) to an address the founder owns. At the backend cutover the new project's Send Email hook points at the same route.
+- **Before cancelling Lovable:** final export and file copy kept in R2, outside the new project.
+- **Supabase:** founder creates Pro project `jfeffect`, `ca-central-1`.
+- **Hosting switch first.**
+
+## 4. Order (each step shipped and verified while still on Lovable Cloud, so the backend move is data only)
+
+1. **Accounts** (founder): Supabase org on **Pro** + project `jfeffect` in `ca-central-1`; Resend API key for the app (existing account, domain verified); R2 enabled on the Cloudflare account + bucket `jfeffect-backups` + an S3 API token scoped to it; a Supabase access token for GitHub Actions. No Twilio.
+2. **Decouple integrations in production on Lovable Cloud** (PRs, each verified live): AI gateway uses → OpenAI; session texts and reminders → push + email, then SMS off; owner calendar → own Google OAuth; Drive archive → R2, plus a Storage mirror to R2; all email → Resend from `support@jfeffect.com` (right after the hosting switch). Then `LOVABLE_API_KEY` has no callers, and the backend window moves data only.
+3. **Rehearsal** in a throwaway project in the same org (billed hourly, deleted after): export → encrypted → restore → storage copy → Vault + cron (inactive) → auth settings + email hook → Worker staging pointed at it. Checks: row counts per table; per-user counts of workouts, sets, nutrition logs, messages equal to the old project; 52 logins with hashes; existing password signs in; MFA user challenged; RLS tests; storage counts/bytes/checksums; URL rewrite; offline workout queue replays after re-login. Every step timed → the window.
+4. **Cutover window** (measured, expected well under an hour): freeze writes on the old database (read-only), cron off there; final export → restore → storage delta → Vault, cron on, auth hook → Worker secrets/`VITE_SUPABASE_*` → deploy → smoke test → writes on. Rollback until writes resume on the new project: Worker rollback (35 s) + unfreeze the old database.
+5. **Recovery window** 14–30 days: old project read-only, cron off, export kept encrypted offline. Then delete Lovable Cloud data and cancel Lovable.
