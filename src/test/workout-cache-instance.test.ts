@@ -12,7 +12,8 @@ describe("workout logger's offline cache", () => {
   });
 
   it("never passes a cached copy off as fresh: every cached query says how old it is", () => {
-    const seeded = view.match(/initialData: [^\n]*cachedInitialData/g) ?? [];
+    // every read of the phone's copy (inline or inside an initialData function)
+    const seeded = view.match(/cachedInitialData</g) ?? [];
     const aged = view.match(/initialDataUpdatedAt: /g) ?? [];
     expect(seeded.length).toBeGreaterThan(0);
     expect(aged.length).toBe(seeded.length);

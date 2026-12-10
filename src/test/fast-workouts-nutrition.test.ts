@@ -87,7 +87,8 @@ describe("loading looks like the page it opens into", () => {
     expect(skeleton).not.toContain("animate-pulse");
     const css = read("src/styles.css");
     expect(css).toContain("animation: jf-skeleton-sweep");
-    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.jf-skeleton::after \{ animation: none;/);
+    // other reduced-motion rules may sit in the same block
+    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{(?:\s*[^{}@]+\{[^}]*\})*?\s*\.jf-skeleton::after \{ animation: none;/);
   });
 
   it("content fades in only when it replaced a placeholder, by opacity alone", () => {
