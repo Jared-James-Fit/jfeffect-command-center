@@ -51,12 +51,23 @@ describe("the finished workout's card", () => {
     expect(clockRange("6:40 PM", "7:55 PM")).toBe("6:40–7:55 PM");
     expect(clockRange("11:40 AM", "12:55 PM")).toBe("11:40 AM – 12:55 PM");
   });
-  it("puts the session time beside Completed and the review and score side by side", () => {
+  it("puts the session time beside Completed; the recap and the review live in the ⋯ and Workout details", () => {
     const card = read("src/components/workout/shared/completed-workout-actions.tsx");
-    expect(card).toContain("{status ? status(label) : <div className=\"flex min-h-10 items-center\">{label}</div>}");
-    expect(card).toContain('hasReview && onOpenScore ? "grid grid-cols-2 gap-2" : "grid grid-cols-1"');
+    expect(card).toContain("const statusRow = status ? status(label) : <div className=\"flex min-h-10 items-center\">{label}</div>;");
+    // no View score on the page: the recap is one place (its score is on it)
+    expect(card).not.toContain("View score");
+    expect(card).toContain('onOpenRecap ? "grid grid-cols-2 gap-2" : "grid grid-cols-1"');
+    // the review on the card only while it's the step left
+    expect(card).toContain('{!hasReview && <div className="grid grid-cols-1">{reviewButton("default")}</div>}');
+    // editing: the banner alone; the brief is its own swipe-down sheet
+    expect(card).toMatch(/\{editing \? \([\s\S]{0,200}data-editing>[\s\S]{0,1600}\) : \(/);
+    expect(card).toContain('data-testid="workout-details-sheet"');
+    expect(card).toContain("swipeToClose");
     const day = read("src/components/workout-day/WorkoutDayView.tsx");
     expect(day).toContain("inCard lead={label} />");
+    expect(day).toContain('data-testid="logger-menu-recap"');
+    expect(day).toContain('data-testid="logger-menu-review"');
+    expect(day).toContain('data-testid="logger-menu-details"');
   });
 });
 
