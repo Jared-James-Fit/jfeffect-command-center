@@ -2,8 +2,9 @@
  * Calls & Meetings and Google Calendar (server only; Dec 2 2026).
  *
  *   * Whose Google a coach's calls go through. The workspace Google connection
- *     (the Lovable connector) IS the business owner's own account, so the
- *     owner's calls and Meets go through it. Any other coach meets through
+ *     IS the business owner's own account (their own sign-in from the app when
+ *     they've made one, else the Lovable connector; google-cal.server.ts
+ *     `calendarAccess`), so the owner's calls and Meets go through it. Any other coach meets through
  *     their own connected Google (their own sign-in, a refresh token on their
  *     google_calendar_connections row), or not through Google at all: a Meet
  *     for them is never silently made in the owner's account (methods.ts
@@ -58,6 +59,8 @@ export async function ownerCoachId(sb: Db): Promise<string | null> {
 export type CoachGoogle = {
   /** workspace: the owner, through the workspace connection; own: their own sign-in; none: not connected; off: the workspace isn't set up */
   kind: "workspace" | "own" | "none" | "off";
+  /** they signed in to Google from the app (a refresh token on their row); for the owner, the workspace calls use it */
+  signedIn: boolean;
   label: string;
   email: string | null;
   calendarName: string | null;
@@ -82,7 +85,7 @@ export function oauthConfigured(): boolean {
 }
 
 export async function workspaceReady(): Promise<boolean> {
-  return workspaceCalendarConfigured();
+  return await workspaceCalendarConfigured();
 }
 
 /** How a coach's calls reach Google, in words for their settings. */
@@ -91,25 +94,29 @@ export async function googleStatusFor(sb: Db, coachId: string, owners?: Set<stri
   const conn = await connectionOf(sb, coachId);
   if (isOwner) {
     const ready = await workspaceReady();
+    const signedIn = !!conn?.hasRefreshToken;
     return {
       kind: ready ? "workspace" : "off",
-      label: ready ? "Connected through the workspace" : "Google Calendar isn't set up",
+      label: !ready ? "Google Calendar isn't set up" : signedIn && conn?.email ? `Connected as ${conn.email}` : "Connected through the workspace",
+      signedIn,
       email: conn?.email ?? null,
       calendarName: conn?.row?.selected_calendar_name ?? null,
-      canConnect: false,
+      // the owner signs in to their own Google so the workspace calls stop needing the Lovable connector
+      canConnect: oauthConfigured(),
       lastError: conn?.row?.last_error ?? null,
     };
   }
   if (conn?.hasRefreshToken)
     return {
       kind: "own",
+      signedIn: true,
       label: conn.email ? `Connected as ${conn.email}` : "Connected",
       email: conn.email ?? null,
       calendarName: conn.row?.selected_calendar_name ?? null,
       canConnect: oauthConfigured(),
       lastError: conn.row?.last_error ?? null,
     };
-  return { kind: "none", label: "Not connected", email: null, calendarName: null, canConnect: oauthConfigured(), lastError: null };
+  return { kind: "none", label: "Not connected", signedIn: false, email: null, calendarName: null, canConnect: oauthConfigured(), lastError: null };
 }
 
 export type OwnGoogle = { coachId: string; calendarId: string; token: string };
@@ -136,17 +143,12 @@ export async function ownGoogleFor(sb: Db, coachId: string | null | undefined, o
   const calendarId = row.selected_calendar_id || "primary";
   const fresh = row.access_token && row.token_expires_at && Date.parse(row.token_expires_at) > Date.now() + 60_000;
   if (fresh) return { coachId, calendarId, token: row.access_token };
-  const { refreshAccessToken } = await import("@/lib/google-cal.server");
+  // refreshed and kept on the row (or the error kept there), the same way the workspace token is
+  const { refreshConnectionToken } = await import("@/lib/google-cal.server");
   try {
-    const t = await refreshAccessToken(row.refresh_token);
-    await sb
-      .from("google_calendar_connections")
-      .update({ access_token: t.access_token, token_expires_at: new Date(Date.now() + (t.expires_in - 30) * 1000).toISOString(), last_error: null })
-      .eq("coach_id", coachId);
-    return { coachId, calendarId, token: t.access_token };
-  } catch (e: any) {
-    const msg = String(e?.message ?? e).slice(0, 300);
-    await sb.from("google_calendar_connections").update({ last_error: msg }).eq("coach_id", coachId);
+    const t = await refreshConnectionToken(sb, coachId, row.refresh_token);
+    return { coachId, calendarId, token: t.token };
+  } catch {
     throw new Error("This coach's own Google needs connecting again before their calls can reach it.");
   }
 }
@@ -238,7 +240,7 @@ export async function googleCallCandidates(c: Caller, data: { from?: string | nu
   await assertCalendarAdmin(c);
   const sb = await admin();
   const { workspaceCalendarConfigured, gcalListCalendars, gcalListEvents } = await import("@/lib/google-cal.server");
-  if (!workspaceCalendarConfigured()) return { connected: false as const, candidates: [] as GoogleCallCandidate[], read: 0 };
+  if (!(await workspaceCalendarConfigured())) return { connected: false as const, candidates: [] as GoogleCallCandidate[], read: 0 };
   const now = Date.now();
   const from = data.from ? Date.parse(data.from) : now;
   const to = data.to ? Date.parse(data.to) : now + 14 * DAY;
@@ -361,22 +363,20 @@ export async function releaseTime(sb: Db, id: string | null) {
 
 /** Mark the Google event as this booking's copy (title, time, notes and guests untouched). */
 async function tagGoogleEvent(calendarId: string, eventId: string, ptSessionId: string): Promise<boolean> {
-  const { GATEWAY_BASE, gatewayHeaders } = await import("@/lib/google-cal.server");
+  const { workspaceApi } = await import("@/lib/google-cal.server");
   const { GCAL_PT_SESSION_KEY } = await import("@/lib/session-conflicts");
-  const res = await fetch(
-    `${GATEWAY_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=none`,
-    {
-      method: "PATCH",
-      headers: gatewayHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ extendedProperties: { private: { [GCAL_PT_SESSION_KEY]: ptSessionId } } }),
-    },
+  const res = await workspaceApi(
+    "PATCH",
+    `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=none`,
+    { extendedProperties: { private: { [GCAL_PT_SESSION_KEY]: ptSessionId } } },
   ).catch(() => null);
   return !!res?.ok;
 }
 
 async function readGoogleEvent(calendarId: string, eventId: string) {
-  const { GATEWAY_BASE, gatewayHeaders } = await import("@/lib/google-cal.server");
-  const res = await fetch(`${GATEWAY_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`, { headers: gatewayHeaders() });
+  const { requireCalendarAccess } = await import("@/lib/google-cal.server");
+  const access = await requireCalendarAccess();
+  const res = await fetch(`${access.base}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`, { headers: access.headers() });
   if (!res.ok) return null;
   return (await res.json().catch(() => null)) as any;
 }
@@ -394,7 +394,7 @@ export async function linkGoogleCall(c: Caller, data: { googleEventId: string; c
   await assertReach(c.supabase, c.userId, data.clientId);
   const sb = await admin();
   const { workspaceCalendarConfigured } = await import("@/lib/google-cal.server");
-  if (!workspaceCalendarConfigured()) throw new Error("Google Calendar isn't connected.");
+  if (!(await workspaceCalendarConfigured())) throw new Error("Google Calendar isn't connected.");
 
   const already = async () => {
     const { data: pts } = await sb

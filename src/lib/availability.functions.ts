@@ -167,7 +167,7 @@ export const listBlockingCalendars = createServerFn({ method: "POST" })
     const { data: mine } = await supabase.from("booking_availability").select("id").eq("id", true).maybeSingle();
     if (!mine) throw new Error("Only coaches can see availability.");
     const { gcalListCalendars, workspaceCalendarConfigured } = await import("@/lib/google-cal.server");
-    if (!workspaceCalendarConfigured()) return [];
+    if (!(await workspaceCalendarConfigured())) return [];
     try {
       const list = await gcalListCalendars();
       return list.map((c) => ({ id: c.id, name: c.summary, primary: !!c.primary }));

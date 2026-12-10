@@ -42,23 +42,36 @@ export const Route = createFileRoute("/api/public/google/oauth/callback")({
           return htmlRedirect("/admin/google-calendar?error=invalid_state");
         }
         try {
-          const tokens = await exchangeCode(code, origin);
+          // The same fixed address the sign-in started with (booking.ops.server.ts `connectGoogle`):
+          // Google requires an exact match, and only the site's own address is registered.
+          const { oauthOrigin } = await import("@/lib/client-gcal.server");
+          const tokens = await exchangeCode(code, oauthOrigin());
           const email = decodeIdTokenEmail(tokens.id_token);
           const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-          await supabaseAdmin.from("google_calendar_connections").upsert({
+          // Signing in again keeps the calendar the app writes to (the owner's row picked it
+          // on the Google Calendar card) and, if Google sends none this time, the refresh token.
+          const { data: before } = await supabaseAdmin
+            .from("google_calendar_connections")
+            .select("selected_calendar_id, selected_calendar_name, refresh_token")
+            .eq("coach_id", decoded.coach_id)
+            .maybeSingle();
+          const { error: saveError } = await supabaseAdmin.from("google_calendar_connections").upsert({
             coach_id: decoded.coach_id,
             user_id: decoded.user_id,
             access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token ?? null,
+            refresh_token: tokens.refresh_token ?? (before as any)?.refresh_token ?? null,
             token_expires_at: new Date(Date.now() + (tokens.expires_in - 30) * 1000).toISOString(),
             google_account_email: email,
-            selected_calendar_id: "primary",
-            selected_calendar_name: "Primary calendar",
+            selected_calendar_id: (before as any)?.selected_calendar_id || "primary",
+            selected_calendar_name: (before as any)?.selected_calendar_id ? ((before as any)?.selected_calendar_name ?? null) : "Primary calendar",
             scopes: tokens.scope ?? null,
             status: "connected",
             last_synced_at: new Date().toISOString(),
             last_error: null,
           }, { onConflict: "coach_id" });
+          if (saveError) throw new Error(saveError.message);
+          const { resetCalendarAccessCache } = await import("@/lib/google-cal.server");
+          resetCalendarAccessCache();
           return htmlRedirect("/admin/google-calendar?connected=1");
         } catch (e: any) {
           return htmlRedirect(`/admin/google-calendar?error=${encodeURIComponent(e?.message ?? "exchange_failed")}`);

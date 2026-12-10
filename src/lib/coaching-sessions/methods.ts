@@ -410,7 +410,7 @@ export function meetHostCheck(x: {
   hostCoachId: string | null | undefined;
   ownerCoachId: string | null | undefined;
   connection: HostConnection;
-  /** the workspace connector is set up (LOVABLE_API_KEY + GOOGLE_CALENDAR_API_KEY) */
+  /** the workspace Google can be reached: the owner's own sign-in from the app, or the Lovable connector (google-cal.server.ts `calendarAccess`) */
   workspace?: boolean;
   hostName?: string | null;
 }): MeetHost {

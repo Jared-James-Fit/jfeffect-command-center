@@ -291,7 +291,7 @@ async function googleBusy(
   extraCalendars: string[] = [],
 ): Promise<BusyInterval[]> {
   const { gcalListEvents, scheduleCalendarIds, workspaceCalendarConfigured } = await import("@/lib/google-cal.server");
-  if (!workspaceCalendarConfigured()) return [];
+  if (!(await workspaceCalendarConfigured())) return [];
   let events;
   try {
     // The app's calendar and his main one always; any others he ticked only add busy time.
