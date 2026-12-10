@@ -764,7 +764,12 @@ html, body { @variant max-md { overflow-x: hidden; } }
   15%, 40% { transform: translateX(-4px); }
 }
 .jf-recap-nudge { animation: jf-recap-nudge 1.6s ease-in-out 2; }
+/* Opening a workout: the logger fades in once as a page (WorkoutDayView). Opacity only and
+   `backwards` fill, so nothing is left on it afterwards: its fixed bars and sheets keep their own
+   layers and z-order once it's in (a held animation would make it their stacking context). */
+.jf-workout-enter { animation: jf-arrive 220ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 @media (prefers-reduced-motion: reduce) {
+  .jf-workout-enter { animation: none; }
   .jf-skeleton::after { animation: none; opacity: 0; }
   .jf-arrive { animation: none; }
   .jf-recap-nudge { animation: none; }

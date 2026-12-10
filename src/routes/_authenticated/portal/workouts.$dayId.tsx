@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { preloadPortalWorkoutDay } from "@/components/workout-day/load-portal-workout-day";
 
 export const Route = createFileRoute("/_authenticated/portal/workouts/$dayId")({
   // Preload the logger with the route even though the portal owns its mount.
-  loader: async () => { await import("@/components/workout-day/portal-workout-day"); },
+  loader: async () => { await preloadPortalWorkoutDay(); },
   validateSearch: (s: Record<string, unknown>): { readonly?: 1; edit?: 1; review?: 1; recap?: 1; instance?: string; focus?: string } => ({
     readonly: s.readonly === 1 || s.readonly === "1" || s.readonly === true ? 1 : undefined,
     // Coach- or client-initiated "open in edit mode" — auto-unlocks past workouts

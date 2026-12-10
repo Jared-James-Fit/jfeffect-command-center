@@ -6,7 +6,9 @@ import {
   AT_HOME_BACKUP_SESSIONS_BLOCK_NAME,
   AT_HOME_BACKUP_SESSIONS_KEY,
   AT_HOME_BACKUP_SUBTITLE,
+  LOGGED_WORKOUT_NAME_MAX,
   LOGGED_WORKOUT_TITLE,
+  normalizeLoggedWorkoutName,
   LOGGED_WORKOUTS_BLOCK_NAME,
   backupSessionDedupeKey,
   backupSessionTitle,
@@ -538,6 +540,41 @@ export const startLoggedWorkout = createServerFn({ method: "POST" })
       throw instErr;
     }
     return { dayId: newDay!.id as string, scheduledWorkoutId: instance!.id as string, reused: false };
+  });
+
+/**
+ * Name a workout logged off-program ("Upper Pump", "Hotel gym"). An empty name
+ * hands it back to the automatic one (its focus, e.g. "Push"). Only a logged
+ * workout of this client: a program's or an at-home backup's name is the coach's.
+ */
+export const renameLoggedWorkout = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        clientId: z.string().uuid(),
+        dayId: z.string().uuid(),
+        // generous here: the name is cleaned and capped below
+        name: z.string().max(LOGGED_WORKOUT_NAME_MAX * 4),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await authorize(context as any, data.clientId, { backup: false });
+    const db = await admin();
+    // ownership: a day in this client's sessions block
+    await loadBackupSessionSnapshot(db, data.clientId, data.dayId);
+    const { data: day, error: readErr } = await db
+      .from("pl_days")
+      .select("id, at_home_backup_session_key")
+      .eq("id", data.dayId)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message);
+    if (!day || day.at_home_backup_session_key) throw new Error("Only a workout you logged yourself can be renamed.");
+    const title = normalizeLoggedWorkoutName(data.name) || LOGGED_WORKOUT_TITLE;
+    const { error } = await db.from("pl_days").update({ title }).eq("id", data.dayId);
+    if (error) throw new Error(error.message);
+    return { ok: true as const, title };
   });
 
 /** Client-safe state for an instantiated backup. The server remains authoritative. */
