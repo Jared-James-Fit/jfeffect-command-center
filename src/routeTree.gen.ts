@@ -292,6 +292,7 @@ import { Route as ApiPublicHooksCompetitionIntelTickRouteImport } from './routes
 import { Route as ApiPublicHooksCompetitionSelfcheckRouteImport } from './routes/api/public/hooks/competition-selfcheck'
 import { Route as ApiPublicHooksDailyVisualsTickRouteImport } from './routes/api/public/hooks/daily-visuals-tick'
 import { Route as ApiPublicHooksDocumentsPurgeRouteImport } from './routes/api/public/hooks/documents-purge'
+import { Route as ApiPublicHooksDriveMirrorRouteImport } from './routes/api/public/hooks/drive-mirror'
 import { Route as ApiPublicHooksEmailCheckRouteImport } from './routes/api/public/hooks/email-check'
 import { Route as ApiPublicHooksFeedCopiesTickRouteImport } from './routes/api/public/hooks/feed-copies-tick'
 import { Route as ApiPublicHooksFilloutRouteImport } from './routes/api/public/hooks/fillout'
@@ -1983,6 +1984,12 @@ const ApiPublicHooksDocumentsPurgeRoute =
     path: '/api/public/hooks/documents-purge',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksDriveMirrorRoute =
+  ApiPublicHooksDriveMirrorRouteImport.update({
+    id: '/api/public/hooks/drive-mirror',
+    path: '/api/public/hooks/drive-mirror',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksEmailCheckRoute =
   ApiPublicHooksEmailCheckRouteImport.update({
     id: '/api/public/hooks/email-check',
@@ -2659,6 +2666,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
@@ -3008,6 +3016,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
@@ -3363,6 +3372,7 @@ export interface FileRoutesById {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
@@ -3718,6 +3728,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
@@ -4067,6 +4078,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
@@ -4421,6 +4433,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
@@ -4590,6 +4603,7 @@ export interface RootRouteChildren {
   ApiPublicHooksCompetitionSelfcheckRoute: typeof ApiPublicHooksCompetitionSelfcheckRoute
   ApiPublicHooksDailyVisualsTickRoute: typeof ApiPublicHooksDailyVisualsTickRoute
   ApiPublicHooksDocumentsPurgeRoute: typeof ApiPublicHooksDocumentsPurgeRoute
+  ApiPublicHooksDriveMirrorRoute: typeof ApiPublicHooksDriveMirrorRoute
   ApiPublicHooksEmailCheckRoute: typeof ApiPublicHooksEmailCheckRoute
   ApiPublicHooksFeedCopiesTickRoute: typeof ApiPublicHooksFeedCopiesTickRoute
   ApiPublicHooksFilloutRoute: typeof ApiPublicHooksFilloutRoute
@@ -6626,6 +6640,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksDocumentsPurgeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/drive-mirror': {
+      id: '/api/public/hooks/drive-mirror'
+      path: '/api/public/hooks/drive-mirror'
+      fullPath: '/api/public/hooks/drive-mirror'
+      preLoaderRoute: typeof ApiPublicHooksDriveMirrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/email-check': {
       id: '/api/public/hooks/email-check'
       path: '/api/public/hooks/email-check'
@@ -7904,6 +7925,7 @@ const rootRouteChildren: RootRouteChildren = {
     ApiPublicHooksCompetitionSelfcheckRoute,
   ApiPublicHooksDailyVisualsTickRoute: ApiPublicHooksDailyVisualsTickRoute,
   ApiPublicHooksDocumentsPurgeRoute: ApiPublicHooksDocumentsPurgeRoute,
+  ApiPublicHooksDriveMirrorRoute: ApiPublicHooksDriveMirrorRoute,
   ApiPublicHooksEmailCheckRoute: ApiPublicHooksEmailCheckRoute,
   ApiPublicHooksFeedCopiesTickRoute: ApiPublicHooksFeedCopiesTickRoute,
   ApiPublicHooksFilloutRoute: ApiPublicHooksFilloutRoute,
