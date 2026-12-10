@@ -119,8 +119,9 @@ describe("the plan's reps and RPE are filled in, ready to log with just a weight
 describe("swap: one tap, and logged sets never change exercise", () => {
   it("the server never moves a row that has sets on it", () => {
     const fn = read("src/lib/quick-swap.functions.ts");
-    expect(fn).toContain("if (todayLogged && data.scope === \"today\") throw new Error(SWAP_LOGGED_MESSAGE);");
-    expect(fn).toContain("const ids = todayLogged ? [] : [ctx.rowId];");
+    expect(fn).toContain("if (keptToday && data.scope === \"today\") throw new Error(SWAP_LOGGED_MESSAGE);");
+    // a row with logged sets (today's or a later one) is never written
+    expect(fn).toContain("if (blocked.has(row.id) || row.exercise_id === exercise.id) continue;");
     // upcoming workouts already started keep theirs too
     expect(fn).toContain("if (logged.has(r.id)) continue;");
   });
@@ -132,7 +133,7 @@ describe("swap: one tap, and logged sets never change exercise", () => {
     expect(sheet).not.toContain("RadioGroup");
     const wdv = read("src/components/workout-day/WorkoutDayView.tsx");
     expect(wdv).toContain("loggedSets={existingResults.length}");
-    expect(wdv).toContain("onAddAfter={canEditWorkoutStructure && !readonly ? (exercise) => addExerciseNow(exercise, rowIndex + 1) : undefined}");
+    expect(wdv).toContain("onAddAfter={canEditWorkoutStructure && !readonly ? (exercise) => addExerciseNow(exercise, Math.min(rowIndex + 1, liftRows)) : undefined}");
   });
 });
 

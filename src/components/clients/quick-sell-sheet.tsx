@@ -7,6 +7,7 @@
  * intents so retrying Quick Sell does not create duplicate sales.
  */
 
+import { PlusTax } from "@/components/billing/plus-tax";
 import { useRef, useState } from "react";
 import { ErrorState, OfflineState, ListSkeleton, useQueryView } from "@/components/loading";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -284,7 +285,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
                             <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
                               <span className="font-bold text-foreground">
                                 {formatPrice(p.price_cents, p.currency ?? "cad")}
-                                <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span>
+                                <PlusTax className="text-xs" />
                               </span>
                               {p.payment_structure && (
                                 <span>· {p.payment_structure}</span>

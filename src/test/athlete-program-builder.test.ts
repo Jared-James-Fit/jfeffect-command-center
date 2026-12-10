@@ -217,7 +217,9 @@ describe("coach builder: the phone layout", () => {
 
   it("a row's ⋯ never opens the card under it", () => {
     // (nor does its drag handle: onGrip)
-    expect(editor).toContain("if (collapsed && !inFloatingLayer(e.target) && !onGrip(e.target)) openCard();");
+    // A tap on the card toggles it, never one inside a floating layer (the ⋯ menu) or on the grip.
+    expect(editor).toContain("!(target instanceof Element) || inFloatingLayer(target) || onGrip(target) ||");
+    expect(editor).toContain("if (!e.currentTarget.contains(e.target as Node) || isCardControl(e.target) || !isCardTap(e)) return;");
     expect(editor).toContain("if (inFloatingLayer(e.relatedTarget)) return;");
     expect(editor).toContain('<DropdownMenuContent align="end" className="w-56" data-row-menu>');
   });

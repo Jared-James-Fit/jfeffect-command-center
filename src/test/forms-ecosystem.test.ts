@@ -237,6 +237,7 @@ describe("wiring", () => {
     expect(read("src/components/messages/messenger-checkin-card.tsx")).not.toMatch(/data\?\.media\.length/);
     const media = read("src/components/forms/form-media.tsx");
     expect(media).toContain("failedOf");
-    expect(read("src/components/forms/prep-lift-review.tsx")).toContain("createSignedUrl(data[column], 60 * 60)");
+    expect(read("src/components/forms/prep-lift-review.tsx")).toContain('resolve: () => resolveLinkedLiftVideo(clip.ref ?? "", clientId)');
+    expect(read("src/lib/form-lift-video.ts")).toContain("createSignedUrl(data[column], 60 * 60)");
   });
 });

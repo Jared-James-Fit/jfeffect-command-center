@@ -141,7 +141,7 @@ describe("full-screen clips, one per swipe", () => {
   it("the viewer: three pooled elements unlocked by the tap, the feed's clips held still underneath, ❤️ 💬 🔊", () => {
     const viewer = read("src/components/community/reels-viewer.tsx");
     expect(viewer).toContain("const v = reelVideo(slot);");
-    expect(viewer).toContain("useEffect(() => holdFeedVideos(), []);");
+    expect(viewer).toContain("useLayoutEffect(() => holdFeedVideos(), []);");
     expect(viewer).toContain("snap-y snap-mandatory overflow-y-scroll");
     expect(viewer).toContain("snap-start snap-always");
     expect(viewer).toContain('import { reelVideo } from "@/lib/video-pool";');

@@ -54,7 +54,7 @@ describe("the caption on a feed screen: two lines and … more (Reels')", () => 
 
   it("the page's words are the preview, and a tap opens the sheet", () => {
     const card = read("src/components/community/post-card.tsx");
-    expect(card).toContain("<PageCaption text={post.caption} mentions={post.mentions} onOpen={() => onOpenCaption(post)} />");
+    expect(card).toContain("<PageCaption text={post.caption} mentions={post.mentions} readingPost={post.series === \"daily_visual\" && !post.is_mine ? post.id : undefined} onOpen={() => onOpenCaption(post)} />");
     const cap = read("src/components/community/page-caption.tsx");
     expect(cap).toContain("export const PAGE_CAPTION_LINES = 2;");
     expect(cap).toContain("setCut(choosePreviewStop(text, (stop) => lines(previewLine(text, stop)) <= PAGE_CAPTION_LINES));");
@@ -83,7 +83,7 @@ describe("the post's sheet: the whole caption, then the comments, one swipe to c
     expect(hook).toContain('if (t?.closest?.(NO_DRAG) || targetOwns(t, "y", el)) return;');
     expect(hook).toContain("if (scrolled && !(ex?.enabled && !ex.full)) return;");
     expect(hook).toContain(`const NO_DRAG = "input, textarea, select, [contenteditable='true'], [role='slider'], [data-no-sheet-drag]";`);
-    expect(hook).toContain("if (sheetDragCloses({ dy, ms, height })) closeRef.current();");
+    expect(hook).toContain("if (sheetDragCloses({ dy, ms, height })) { feedback(\"swipe\"); closeRef.current(); }");
     // never the keyboard on open
     expect(sheet).toContain("e.preventDefault();\n            content.current?.focus({ preventScroll: true });");
   });
@@ -120,7 +120,7 @@ describe("the post's sheet: the whole caption, then the comments, one swipe to c
     expect(card).toContain('controls={shrunk ? "corner" : page ? "top" : "bottom"}');
     expect(card).toContain("{slide.caption && !shrunk && !page && <SlideCaption");
     const video = read("src/components/community/inline-video.tsx");
-    expect(video).toContain('const askTap = sound && !silent && controls !== "corner" && (refused ? decodedNow : blocked);');
+    expect(video).toContain('const askTap = sound && !hasNoOriginalAudio && controls !== "corner" && (refused ? decodedNow : blocked);');
   });
 
   it("the paged feed opens it from … more and 💬; the coach's card feed keeps its comments sheet", () => {

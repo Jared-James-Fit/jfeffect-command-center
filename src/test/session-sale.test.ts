@@ -122,7 +122,8 @@ describe("the sale's plumbing", () => {
 
   it("a booking's sale always pays through its own checkout, never the product's shared link", () => {
     const share = read("src/lib/payment-share.server.ts");
-    expect(share).toContain('offer_snapshot?.source === "booking"');
+    expect(share).toContain('snapshot?.source === "booking"');
+    expect(share).toContain("productPaymentLinkUrl = clientSpecific ? null");
     expect(share).toContain("requiresClientSpecificCheckout: clientSpecific");
   });
 

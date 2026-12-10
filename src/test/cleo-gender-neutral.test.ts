@@ -26,9 +26,11 @@ function cleoFiles(): string[] {
 describe("Cleo is gender-neutral", () => {
   it("Cleo's own files never call Cleo she or her (a client is \"the client\" there)", () => {
     const files = cleoFiles();
+    // a single quoted word ("her" in a search stop-word list) or a regex matching a question about
+    // a client ("what did she answer", cleo-local-intent.ts) is data, not a pronoun for Cleo
     expect(files.length).toBeGreaterThan(20);
     for (const f of files) {
-      const hits = readFileSync(f, "utf8").split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => GENDERED_SELF.test(l) && !l.includes("never use she/her or he/him for yourself"));
+      const hits = readFileSync(f, "utf8").split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => GENDERED_SELF.test(l.replace(/"\w+"/g, "").replace(/\/\\b.*\\b\//g, "")) && !l.includes("never use she/her or he/him for yourself"));
       expect(hits.map(([n, l]) => `${f}:${n}: ${l.trim()}`)).toEqual([]);
     }
   });

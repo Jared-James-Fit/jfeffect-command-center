@@ -27,7 +27,8 @@ describe("Crew is what people post, never an activity log (Nov 20 2026)", () => 
     expect(isWorkoutCard({ ...bare, locked_in_at: "2026-11-20T12:00:00Z" })).toBe(false);
     expect(isWorkoutCard({ ...bare, story: true })).toBe(false);
     expect(isWorkoutCard({ kind: "note", media_path: null, caption: null })).toBe(false);
-    expect(read("src/components/community/profile-view.tsx")).toContain(".filter((p) => !p.story && !isWorkoutCard(p))");
+    expect(read("src/components/community/profile-view.tsx")).toContain('profileGridPosts(feed.data?.pages.flatMap((p) => p.posts) ?? [], "posts"');
+    expect(read("src/lib/profile-post-navigation.ts")).toContain('if ((kind === "posts" || kind === "tagged") && (p.story || isWorkoutCard(p))) return false;');
   });
 
   it("the old ones are archived, never deleted: likes, comments and the workout itself stay; the League points they earned stay", () => {

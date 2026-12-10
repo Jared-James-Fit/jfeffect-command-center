@@ -199,7 +199,8 @@ describe("wiring", () => {
   });
   it("chats send optimistically", () => {
     expect(read("src/components/message-thread.tsx")).toContain("mediaOnly: true, povConfirmed: true });");
-    expect(read("src/components/group-message-thread.tsx")).toContain('const tempId = `optimistic-');
+    // the outbox shows the message as sent at once (use-chat-outbox.ts)
+    expect(read("src/components/group-message-thread.tsx")).toContain("return outbox.enqueue({");
   });
   it("story replies can be a GIF or sticker, checked by the database", () => {
     const sql = read("supabase/migrations/20270531120000_media_picker.sql");

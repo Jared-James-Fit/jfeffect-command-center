@@ -101,7 +101,7 @@ describe("who liked a post, Instagram's way", () => {
   it("the Likes start loading as the finger lands, from the number and from Liked by", () => {
     const q = read("src/lib/community.queries.ts");
     expect(q).toContain("export function usePrefetchPostReactors()");
-    expect(q).toContain("return useQuery({ ...postReactorsQuery(postId), enabled: !!postId });");
+    expect(q).toContain("return useQuery({ ...postReactorsQuery(postId, pov), enabled: !!postId && pov.ready });");
     expect(read("src/components/community/reaction-button.tsx")).toContain("onPointerDown={onCountPress}");
     expect(read("src/components/community/reactors-sheet.tsx")).toContain("onPointerDown={() => prefetch(post.id)}");
     const card = read("src/components/community/post-card.tsx");

@@ -76,7 +76,10 @@ describe("the badge is decided from actual access, in one place", () => {
     const later = readFileSync("supabase/migrations/20271206090000_one_verified_mark.sql", "utf8");
     expect(later).toContain("'badge', NULL,");
     expect(later).toContain("'virtual', false)");
-    for (const f of ["post-card", "comments-sheet", "post-sheet", "profile-view", "reactors-sheet", "crew-list", "discover", "mentions", "suggested-athletes", "crew-stories"]) {
+    // the profile draws them through CoachMark, which renders NameMarks for every author
+    expect(readFileSync("src/components/community/profile-view.tsx", "utf8")).toContain("<CoachMark author={profile.author}");
+    expect(readFileSync("src/components/community/coach-snapshot.tsx", "utf8")).toContain("if (!author.is_coach) return <NameMarks person={author}");
+    for (const f of ["post-card", "comments-sheet", "post-sheet", "reactors-sheet", "crew-list", "discover", "mentions", "suggested-athletes", "crew-stories"]) {
       expect(readFileSync(`src/components/community/${f}.tsx`, "utf8")).toContain("<NameMarks");
     }
     expect(readFileSync("src/components/messages/chat-list-row.tsx", "utf8")).toContain("<NameMarks userId={storyUserId}");

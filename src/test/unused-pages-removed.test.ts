@@ -140,7 +140,7 @@ describe("round 3: dead pages gone, live forms still open", () => {
   it("a form opens on its own page, not under the list (which had no outlet)", () => {
     const form = read("src/routes/_authenticated/portal/check-ins_.$formId.tsx");
     expect(form).toContain('createFileRoute("/_authenticated/portal/check-ins_/$formId")');
-    expect(form).toContain("<ClientFormRenderer formId={formId} />");
+    expect(form).toMatch(/<ClientFormRenderer [^>]*formId={formId}/);
     expect(existsSync("src/routes/_authenticated/portal/check-ins.$formId.tsx")).toBe(false);
     const tree = read("src/routeTree.gen.ts");
     expect(tree).not.toContain("AuthenticatedPortalCheckInsRouteWithChildren");

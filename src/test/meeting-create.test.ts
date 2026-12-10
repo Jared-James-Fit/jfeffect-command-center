@@ -10,6 +10,14 @@ const fakes = vi.hoisted(() => ({
   prepare: vi.fn(),
   log: vi.fn(),
 }));
+// Calls & Meetings ships behind CALLS_MEETINGS_RELEASED (off until its schema is in):
+// these tests cover the feature as it behaves once it's released.
+vi.mock("@/lib/coaching-sessions/release", async (orig) => ({
+  ...(await orig<typeof import("@/lib/coaching-sessions/release")>()),
+  CALLS_MEETINGS_RELEASED: true,
+  requireMeetingRelease: () => {},
+  meetingProjection: (columns: string) => columns,
+}));
 vi.mock("@/lib/coaching-sessions/sessions.server", () => ({
   assertReach: fakes.reach,
   hasCleo: async () => true,
@@ -127,7 +135,8 @@ describe("creating a meeting", () => {
     });
     expect(fakes.consent).toHaveBeenCalledExactlyOnceWith(request.clientId);
     expect(fakes.ask).toHaveBeenCalledTimes(1);
-    expect(fakes.ask.mock.calls[0]?.[2]).toMatchObject({ openaiOnly: true });
+    // a client-scoped request is OpenAI-only (askRoute: openaiOnly = scope !== null)
+    expect(fakes.ask.mock.calls[0]?.[2]).toMatchObject({ scope: { clientId: request.clientId } });
     expect(await createMeeting(caller, request)).toEqual({ id: result.id, existing: true });
     expect(rows.size).toBe(1);
     expect(fakes.ask).toHaveBeenCalledTimes(1);

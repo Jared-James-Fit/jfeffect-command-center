@@ -70,7 +70,8 @@ describe("the Training tab's way into analytics", () => {
     expect(tab).not.toContain("Analytics &amp; PRs");
   });
   it("sits right under the program on a phone and heads the side column on a computer", () => {
-    const order = ["<ProgramCard clientId", "<ClientPerformance clientId", "<ProgramQualityStrip", "id={TRAINING_SCHEDULE_ANCHOR}"].map((section) => tab.indexOf(section));
+    // the program quality strip now spans both columns above the program
+    const order = ["<ProgramQualityStrip", "<ProgramCard clientId", "<ClientPerformance clientId", "id={TRAINING_SCHEDULE_ANCHOR}"].map((section) => tab.indexOf(section));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(tab).toContain('id={TRAINING_ANALYTICS_ANCHOR}');

@@ -146,7 +146,8 @@ describe("stories (STORY on the camera)", () => {
     expect(inFeed({ auto: true, stats: {} })).toBe(false);
     expect(inFeed({})).toBe(true);
     expect(read("src/components/community/community-screen.tsx")).toContain("const ownPosts = useMemo(() => rankedPosts.filter(inFeed), [rankedPosts]);");
-    expect(read("src/components/community/profile-view.tsx")).toContain(".filter((p) => !p.story && !isWorkoutCard(p))");
+    expect(read("src/components/community/profile-view.tsx")).toContain('profileGridPosts(feed.data?.pages.flatMap((p) => p.posts) ?? [], "posts"');
+    expect(read("src/lib/profile-post-navigation.ts")).toContain('if ((kind === "posts" || kind === "tagged") && (p.story || isWorkoutCard(p))) return false;');
   });
   it("are flagged in the same insert, for the crew or Close friends only, and left out of counts", () => {
     const sql = read("supabase/migrations/20261207100000_crew_stories_and_framing.sql");

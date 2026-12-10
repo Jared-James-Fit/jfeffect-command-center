@@ -12,14 +12,16 @@ describe("Add next block starts at the best time (Nov 9 2026)", () => {
     const r = bestNextStart([block("Block 1", "2026-12-20"), block("Older", "2026-11-30")], TODAY);
     expect(r.date).toBe("2026-12-21");
     expect(r.after?.id).toBe("Block 1");
-    expect(r.why).toBe("the Monday after Block 1 ends");
+    expect(r.why).toBe("after Block 1 ends");
   });
-  it("a block ending midweek: the Monday after, never the day after", () => {
-    expect(bestNextStart([block("A", "2026-12-16")], TODAY).date).toBe("2026-12-21");
+  // plannedStart now runs cycles back to back (continuous next-cycle scheduling, program-intel-generation.test.ts):
+  // the day after the last block ends, so the two never overlap and no week is lost.
+  it("a block ending midweek: the day after, never overlapping", () => {
+    expect(bestNextStart([block("A", "2026-12-16")], TODAY).date).toBe("2026-12-17");
   });
   it("nothing running past today: next Monday", () => {
     const none = bestNextStart([], TODAY);
-    expect(none).toMatchObject({ date: "2026-11-09", after: null, why: "next Monday, with nothing else running" });
+    expect(none).toMatchObject({ date: "2026-11-09", after: null, why: "next Monday" });
     expect(bestNextStart([block("Done", "2026-10-31", { status_derived: "Completed" })], TODAY).date).toBe("2026-11-09");
   });
   it("leaves out the block being scheduled (a draft that already carries dates) and archived ones", () => {

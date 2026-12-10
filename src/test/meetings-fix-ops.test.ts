@@ -26,6 +26,14 @@ const PREP = {
   missing: [],
 };
 
+// Calls & Meetings ships behind CALLS_MEETINGS_RELEASED (off until its schema is in):
+// these tests cover the feature as it behaves once it's released.
+vi.mock("@/lib/coaching-sessions/release", async (orig) => ({
+  ...(await orig<typeof import("@/lib/coaching-sessions/release")>()),
+  CALLS_MEETINGS_RELEASED: true,
+  requireMeetingRelease: () => {},
+  meetingProjection: (columns: string) => columns,
+}));
 vi.mock("@/lib/coaching-sessions/sessions.server", async () => {
   const { generalEvent } = await vi.importActual<typeof import("@/lib/coaching-sessions/events")>("@/lib/coaching-sessions/events");
   return {

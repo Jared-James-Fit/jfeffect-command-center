@@ -166,11 +166,15 @@ describe("the landing page sells the free app first and online coaching as its o
 
   it("says what the app does: follow, build, upload, track, and bar speed (Nov 21 2026)", () => {
     expect(LANDING_COPY.HERO.body).toContain("Follow my programs, build your own, or upload a plan you already have.");
-    expect(LANDING_COPY.OWN.map((o) => o.title)).toEqual(["Build your own", "Upload one you already have"]);
+    // Dec 8 2026 (the coach's own redesign): one "Build your own" chapter covers building and importing,
+    // and the second is the Crew & League preview
+    expect(LANDING_COPY.OWN.map((o) => o.title)).toEqual(["Build your own", "Make every session count."]);
+    expect(LANDING_COPY.OWN[0].body).toMatch(/Build or import your own program/);
     expect(visible).toContain("data-landing-own");
-    // uploads say they're private and that they check every line (never "read with AI": Nov 22 2026)
-    expect(LANDING_COPY.OWN[1].body).toMatch(/check every line/);
-    expect(LANDING_COPY.OWN[1].body).not.toMatch(/\bAI\b/);
+    // uploads say they're private and that you check it before it saves (never "read with AI": Nov 22 2026)
+    const upload = LANDING_COPY.FAQ.find((f) => f.q === "Can I bring a program I already follow?")?.a;
+    expect(upload).toMatch(/You check it before it's saved/);
+    expect(upload).not.toMatch(/\bAI\b/);
     expect(LANDING_COPY.FAQ.find((f) => f.q === "Can I bring a program I already follow?")?.a).toMatch(/private to you/);
     // bar speed for everyone is typed from a tracker; read from video only in coaching
     expect(LANDING_COPY.FREE.map((f) => f.text)).toContain("Bar speed on any set, if you train with a velocity tracker");

@@ -141,7 +141,8 @@ describe("the Training tab holds only training", () => {
   });
 
   it("training days, maxes and warm-up are rows that open a sheet", () => {
-    expect(tab).toMatch(/title="Training days"[\s\S]*title="Maxes"[\s\S]*title="Warm-up"/);
+    // training days are now their own Training availability card, whose Edit opens the sheet; maxes and warm-up are Athlete setup rows
+    expect(tab).toMatch(/aria-label="Training availability"[\s\S]*<SheetTitle>Training availability<\/SheetTitle>[\s\S]*title="Maxes"[\s\S]*title="Warm-up"/);
     expect(tab).toContain("<ClientMaxesPanel clientId={clientId} embedded />");
     expect(tab).toMatch(/<TrainingScheduleCard[\s\S]*?embedded[\s\S]*?coach/);
   });
@@ -172,10 +173,10 @@ describe("placing a program puts its workouts on the client's training days", ()
   const bulk = read("src/lib/schedule-bulk.functions.ts");
   const sql = read("supabase/migrations/20270220090000_program_follows_training_days.sql");
 
-  it("Place them is one tap onto their training days (no days set: Athlete setup)", () => {
+  it("Place them is one tap onto their training days (no days set: Training availability)", () => {
     expect(tab).toContain('if (a.kind === "unscheduled") return { label: placing ? "Placing…" : "Place them", run: placeOnTrainingDays };');
     expect(tab).toContain("placeWorkouts({ data: { clientId, includePinned: false } })");
-    expect(tab).toContain("goTo(ATHLETE_SETUP_ANCHOR)");
+    expect(tab).toContain("goTo(TRAINING_AVAILABILITY_ANCHOR)");
     expect(tab).toContain('if (a.kind === "hidden") return { label: "Start"');
   });
 

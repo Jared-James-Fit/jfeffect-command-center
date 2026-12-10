@@ -109,19 +109,19 @@ describe("Crew's one bar", () => {
     expect(pageOwnsTopBar("/portal", ["/portal/community"])).toBe(false);
     expect(pageOwnsTopBar("/portal/community", undefined)).toBe(false);
     // and the dual-account switch moves under Crew's bar instead of disappearing
-    expect(read("src/components/app-shell.tsx")).toContain("{!pageBar && <DualAccountSwitcher />}");
-    expect(screen).toContain("{ownBar && <DualAccountSwitcher />}");
+    expect(read("src/components/app-shell.tsx")).toContain("{!pageBar && !isImpersonating && !coachPov && <DualAccountSwitcher />}");
+    expect(screen).toContain("{ownBar && !previewOnly && <DualAccountSwitcher />}");
   });
 
   it("View as client: one bar, Crew's own, right under the preview banner (no shell bar on top, no notch gap)", () => {
     // the shell's bar steps aside on Crew for a coach previewing too, and Crew's bar is never drawn inline
     const portal = read("src/routes/_authenticated/portal/route.tsx");
-    expect(portal).toContain("ownTopBarOn={CREW_OWN_BAR}>");
+    expect(portal).toContain("ownTopBarOn={CREW_OWN_BAR}");
     expect(portal).not.toContain("isImpersonating ? undefined : CREW_OWN_BAR");
     expect(bar).not.toContain("inline?: boolean");
     expect(screen).not.toContain("barInline");
     // the banner holds the notch, so bars start under it with none of their own
-    const banner = read("src/components/client-pov-banner.tsx");
+    const banner = read("src/components/pov/account-pov-chrome.tsx");
     expect(banner).toContain('root.style.setProperty("--pov-banner-h", `${el.getBoundingClientRect().height}px`);');
     expect(banner).toContain('root.setAttribute("data-pov-banner-on", "");');
     const css = read("src/styles.css");

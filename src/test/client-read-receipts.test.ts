@@ -18,6 +18,6 @@ describe("clients see the coach's read receipts the way the coach sees theirs", 
 
   it("the receipt reads the other side's stamp, and message details show Sent and Read for both", () => {
     expect(thread.match(/const readAt = role === "admin" \? m\.read_by_client_at : m\.read_by_admin_at;/g)?.length).toBe(2);
-    expect(thread).toContain("{mine && (m.id === lastOwnMessageId || m.id === lastReadOwnMessageId) && !selectionMode && (() => {");
+    expect(thread).toContain("{mine && pending?.status !== \"failed\" && (m.id === lastOwnMessageId || m.id === lastReadOwnMessageId) && !selectionMode && (() => {");
   });
 });

@@ -1196,7 +1196,7 @@ describe("women who train (Nov 20 2026)", () => {
     expect(new Set(Object.values(CAST_WOMAN_BUILDS).flat())).toEqual(new Set(["slim", "curvy", "athletic", "soft", "strong", "toned"]));
     expect(womanBuildFor("everyday", "not a day")).toBe("slim");
     // a strong woman is strong in her legs and hips, never up top
-    expect(WOMAN_BUILDS.strong).toContain("her shoulders and arms natural with only light tone");
+    expect(WOMAN_BUILDS.strong).toContain("softly contoured shoulders and arms, no prominent muscle separations");
     expect(WOMAN_BUILDS.toned).toContain("never bulky");
   });
 
@@ -1224,8 +1224,8 @@ describe("women who train (Nov 20 2026)", () => {
     expect(p).toContain(WOMEN_LOOK);
     expect(p).toContain(MEN_LOOK);
     expect(p).toContain("never mapped out muscle by muscle (no striations, no vein maps, no every-muscle outlines)");
-    expect(WOMEN_LOOK).toContain("no broad or bulky shoulders, no big traps, no defined delts, biceps or back muscles");
-    expect(WOMEN_LOOK).toContain("Only a woman the post is about as a physique athlete is visibly muscular");
+    expect(WOMEN_LOOK).toContain("Avoid pronounced deltoid caps, traps, biceps, forearm veins, sharply separated quadriceps, oversized thighs or bodybuilder-style shading");
+    expect(WOMEN_LOOK).toContain("Only when the subject is explicitly a physique athlete may more visible muscle definition be appropriate");
     // a concept from before the builds takes its cast's most fitting one
     expect(picturePrompt({ style: "medium_candid", visual: "v", typography: "", message: "m", cast: "powerlifter" })).toContain(`A woman in it is ${WOMAN_BUILDS.strong}.`);
     // nobody in it: no build
@@ -1234,8 +1234,8 @@ describe("women who train (Nov 20 2026)", () => {
   });
 
   it("the review looks at every woman, and an overbuilt one sends the picture back", () => {
-    expect(REVIEW_PROMPT).toContain('"women": "natural (every woman in it looks like a woman who trains');
-    expect(REVIEW_PROMPT).toContain("Look at every woman, the ones in the background included");
+    expect(REVIEW_PROMPT).toContain('"women": "natural (every adult woman matches the requested natural, fit or everyday athletic art direction');
+    expect(REVIEW_PROMPT).toContain("Check each foreground and background woman independently");
     expect(parseReview('{"medium": "anime", "women": "Overbuilt: broad shoulders", "scores": {}}')?.women).toBe("overbuilt");
     expect(parseReview('{"medium": "anime", "women": "masculine", "scores": {}}')?.women).toBe("overbuilt");
     expect(parseReview('{"medium": "anime", "women": "natural", "scores": {}}')?.women).toBe("natural");
@@ -1244,7 +1244,7 @@ describe("women who train (Nov 20 2026)", () => {
     expect(parseReview('{"medium": "anime", "scores": {}}')?.women).toBe("unchecked");
     expect(reviewVerdict(review({ women: "unchecked" }), "").pass).toBe(true);
     expect(reviewVerdict(review({ women: "none" }), "").pass).toBe(true);
-    expect(reviewVerdict(review({ women: "overbuilt" }), "").image[0]).toBe("a woman is drawn with a man's frame or a bodybuilder's upper body, not a natural feminine build");
+    expect(reviewVerdict(review({ women: "overbuilt" }), "").image[0]).toBe("a woman's muscular definition or proportions exceed the requested natural athletic art direction; soften shoulders, arms and leg contours while preserving strength and body diversity");
     // the reviewer is told the build she was meant to have
     const rp = reviewPrompt({ caption: "c", concept: { message: "m", situation: "s", visual: "v", typography: "", style: "medium_candid", cast: "powerlifter", womanBuild: "strong" }, audience: "everyone" });
     expect(rp).toContain(`A woman in it is meant to be ${WOMAN_BUILDS.strong}.`);

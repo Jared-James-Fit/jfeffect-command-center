@@ -42,7 +42,7 @@ describe("coach posts in the feed: whole, or cut on a full thought with … more
     // so a stop that fits in the cut-off lines never spills onto another once its "… more" is on
     expect(cap).toContain("lines(previewLine(text, breaks[mid])) <= limits.cut");
     expect(previewLine("strength is sneaky. it adds up", 19)).toBe("strength is sneaky… more");
-    expect(cap).toContain("e.stopPropagation();\n        setOpen(true);");
+    expect(cap).toContain("e.stopPropagation();\n        markOpened();\n        setOpen(true);");
     expect(read("src/components/community/post-card.tsx")).toContain(
       "<NoteCaption text={post.caption} mentions={post.mentions} onOpenPerson={onOpenPerson} clamp={clamp} />",
     );

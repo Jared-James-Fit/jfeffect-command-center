@@ -63,7 +63,7 @@ describe("a block's weeks are its own, even when the model counted on from the p
   });
   it("the worker reads every block in its own weeks when it builds, repairs, audits and saves", () => {
     const pipe = read("src/lib/program-intel/pipeline.server.ts");
-    expect(pipe.match(/withLocalWeeks\(value/g)?.length).toBe(2);
+    expect(pipe.match(/withLocalWeeks\((?:answer\.)?value/g)?.length).toBe(2); // build, and the repaired answer
     expect(pipe).toContain("blocks: programInLocalWeeks({ blocks: result.blocks as BuiltBlock[] }).program.blocks");
     expect(pipe).toContain("const program: BuiltProgram = programInLocalWeeks(result.program as BuiltProgram).program;");
   });

@@ -46,7 +46,8 @@ describe("ways into a profile (Instagram, TikTok, Strava)", () => {
 
   it("sends your own id to your own profile (edit photo and bio), anyone else's to theirs", () => {
     const screen = read("src/components/community/community-screen.tsx");
-    expect(screen).toContain("meRef.current = [user?.id, myId];");
+    // the portal user (the client a coach is viewing as), never the coach's own login
+    expect(screen).toContain("meRef.current = [portalUserId, myId];");
     expect(screen).toContain('return meRef.current.includes(id) ? { kind: "you" } : { kind: "author"');
   });
 });

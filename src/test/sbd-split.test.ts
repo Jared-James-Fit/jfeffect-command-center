@@ -149,11 +149,15 @@ describe("SBD card wiring", () => {
     expect(lib).toContain('if (!r || r.is_competition_lift !== true) return null;');
   });
 
-  it("the total (an estimate, a meet, never mixed; maxes on file per lift) is the Overview's donut, ahead of the calendar", () => {
+  it("the total (an estimate, a meet, never mixed; maxes on file per lift) is the Progress view's donut; the calendar stays on Overview", () => {
+    // the analytics were unified (analytics-unified.test.ts: no KpiStrip): the donut heads the Strength/Progress view
     const sbd = dash.indexOf("<SbdDonut");
-    expect(sbd).toBeGreaterThan(dash.indexOf("<KpiStrip"));
-    expect(sbd).toBeLessThan(dash.indexOf("<PerformanceCalendar"));
-    expect(dash).toContain("estimatedComposition(strength, today)");
+    const strengthView = dash.indexOf('data-analytics-view="strength"');
+    expect(sbd).toBeGreaterThan(strengthView);
+    expect(dash.indexOf("<PerformanceCalendar")).toBeGreaterThan(dash.indexOf('data-analytics-view="overview"'));
+    expect(dash.indexOf("<PerformanceCalendar")).toBeLessThan(strengthView);
+    // the current total is today's estimates only (no meet or stale estimate substituted)
+    expect(readFileSync("src/components/analytics/sbd-donut.tsx", "utf8")).toContain("currentRing(strength, today, meets");
     // the old card mixed an August e1RM, a coach max and today into one "estimated total"
     expect(dash).not.toContain("<SbdSplitCard");
   });

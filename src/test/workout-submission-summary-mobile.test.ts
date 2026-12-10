@@ -6,10 +6,11 @@ const summary = readFileSync("src/components/workout-submission-summary.tsx", "u
 describe("workout submission summary mobile layout", () => {
   it("uses a bounded mobile sheet with a scrollable body and fixed footer", () => {
     // bounded by the dynamic viewport ("Optimize workout recap…", Sep 27 2026: was min(94svh, 800px))
-    expect(summary).toContain('style={{ height: "min(96dvh, 820px)", maxHeight: "96dvh" }}');
+    // now sized to its content, capped by the dynamic viewport below the notch
+    expect(summary).toContain('style={{ maxHeight: "min(820px, calc(100dvh - max(env(safe-area-inset-top), 1rem)))" }}');
     expect(summary).toContain("sm:max-w-[520px]");
-    expect(summary).toContain("min-h-0 flex-1 overflow-y-auto");
-    expect(summary).toContain("shrink-0 border-t");
+    expect(summary).toContain("min-h-0 flex-auto overflow-y-auto");
+    expect(summary).toMatch(/shrink-0 [^"]*border-t/);
     expect(summary).toContain("Close workout summary");
   });
 
@@ -37,7 +38,8 @@ describe("workout submission summary mobile layout", () => {
     expect(summary).toContain("{records && <NewRecordsSection records={records} unit={displayUnit} setUnit={setUnit} highlight={!!lead} />}");
     expect(readFileSync("src/components/records/training-records.tsx", "utf8")).toContain(">New records</div>");
     // one records line (subtle gold only for a headline PR), the list behind it
-    expect(summary).toContain("recordsText(recLine)");
+    // the line is the count alone; the names are in the list behind it
+    expect(summary).toContain("recordsText({ ...recLine, names: [] })");
     expect(summary).toContain('data-recap-records={bigMoment ? "headline" : "quiet"}');
   });
 });

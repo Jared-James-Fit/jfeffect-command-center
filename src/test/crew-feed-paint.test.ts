@@ -146,7 +146,7 @@ describe("an automated post appears all at once (Nov 20 2026)", () => {
     const css = read("src/styles.css");
     expect(css).toContain(".feed-page:has([data-post-art][data-pending]) :is([data-page-words], [data-page-actions]) { visibility: hidden; }");
     const card = read("src/components/community/post-card.tsx");
-    expect(card).toContain("<AutoPostHero post={post} thumbUrl={thumbUrl} unit={unit} page />");
+    expect(card).toContain("<AutoPostHero post={post} thumbUrl={thumbUrl} unit={unit} page still={");
     // the card it opens on holds; a card that trails a photo never does
     expect(card).toContain("lead={<PostArtImage post={post} card={card} unit={unit} fill eager={full} page={page} hold={page} />}");
     expect(card).toContain("trail={card ? <PostArtImage post={post} card={card} unit={unit} fill page={page} /> : undefined}");

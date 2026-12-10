@@ -61,7 +61,7 @@ describe("the card's top: name, role, the prescription, then Last / Suggested", 
     const readOnly = render({});
     expect(readOnly).not.toContain("load-apply");
     expect(readOnly).toContain("How it&#x27;s worked out");
-    expect(wdv).toContain("onApply={!readonly && clientId && openSetCount > 0 ? logOpenSetsAt : null}");
+    expect(wdv).toContain("onApply={!readonly && clientId && openSetCount > 0 ? async (load) => { const count=await logOpenSetsAt(load);");
   });
 
   it("an empty weight box is an open neutral field: where the weight goes, never a colour", () => {

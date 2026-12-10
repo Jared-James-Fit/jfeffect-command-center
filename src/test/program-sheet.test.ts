@@ -137,10 +137,11 @@ describe("program sheet: in the editor", () => {
   const sheet = require("node:fs").readFileSync("src/components/program-editor/program-sheet.tsx", "utf8") as string;
 
   it("is one of the editor's views, on a computer only, remembered like the others", () => {
-    expect(editor).toContain('{ v: "sheet", label: "Sheet"');
+    expect(editor).toContain('{ v: "sheet", label: "Spreadsheet"');
     expect(editor).toContain('const view: EditorView = phone && viewPref === "sheet" ? "week" : viewPref;');
     expect(editor).toContain("view: EDITOR_VIEWS.some((x) => x.v === p.view) ? p.view");
-    expect(editor).toContain('EDITOR_VIEWS.filter((x) => x.v !== "sheet")');
+    // on a phone the menu still lists it, disabled ("Available on wider screens.")
+    expect(editor).toContain('disabled={phone && v === "sheet"}');
     expect(editor).toContain("<ProgramSheet");
   });
 

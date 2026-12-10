@@ -71,7 +71,7 @@ describe("the Plan Library lives in the portal", () => {
     expect(lib).toContain("<StartPlanDialog plan={starting}");
     // coaching clients don't get the tab: their coach writes the program
     expect(read("src/components/athlete-programs/programs-hub.tsx")).toContain(
-      'const tabs: ProgramsTab[] = isSelfServe ? ["mine", "jf", "crew"] : ["mine", "crew"];',
+      'const tabs: ProgramsTab[] = isSelfServe ? ["jf", "crew", "mine"] : ["mine", "crew"];',
     );
     expect(lib).not.toContain("/portal/goals-setup");
     const detail = read("src/routes/_authenticated/portal/plans.$planId.tsx");

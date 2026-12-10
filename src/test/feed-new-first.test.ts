@@ -64,7 +64,7 @@ describe("the Crew feed leads with what's new to you", () => {
   });
 
   it("the Crew screen scrolls the ranked feed; the story rail keeps the crew's last day in time order", () => {
-    expect(queries).toContain(': ([...communityKeys.feed(null), "ranked"] as const),');
+    expect(queries).toContain(': ([...communityKeys.feed(null), "ranked"] as const)),');
     expect(queries).toContain("{ _limit: FIRST_FEED_PAGE, _seen_before: feedAnchor(), ...only }");
     expect(screen).toContain("const ownPosts = useMemo(() => rankedPosts.filter(inFeed), [rankedPosts]);");
     // the Following tab's rail is the people you follow (railPosts); Crew's is the crew's last day

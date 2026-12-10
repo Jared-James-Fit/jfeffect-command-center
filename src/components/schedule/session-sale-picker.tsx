@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { PlusTax } from "@/components/billing/plus-tax";
 import { listSessionSaleProducts, sellSessions } from "@/lib/session-sale.functions";
 import { money, parseDollars, saleQuote, type SaleProduct, type SaleQuote } from "@/lib/session-sale";
 import { invalidatePtSessionCaches } from "@/lib/pt-session-manage";
@@ -83,7 +84,7 @@ export function SessionSalePicker({
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="What to charge">
             {products.map((p) => (
               <Chip key={p.id} selected={value.productId === p.id} onClick={() => set({ productId: p.id })}>
-                {p.name} <span className="font-bold">{money(p.price_cents, p.currency)}</span><span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span>
+                {p.name} <span className="font-bold">{money(p.price_cents, p.currency)}</span><PlusTax className="text-xs" />
               </Chip>
             ))}
             <Chip selected={value.productId === null} onClick={() => set({ productId: null })}>Custom price</Chip>
@@ -104,14 +105,14 @@ export function SessionSalePicker({
                   aria-label="Price per session"
                 />
               </div>
-              <span className="text-xs text-muted-foreground">{count > 1 ? "per session" : "for the session"} + tax</span>
+              <span className="text-xs text-muted-foreground">{count > 1 ? "per session" : "for the session"}<PlusTax /></span>
             </div>
           )}
 
           <p className={cn("text-xs", quote ? "text-foreground" : typed ? "text-destructive" : "text-muted-foreground")}>
             {quote
               ? <>
-                  <strong>{money(quote.totalCents)}</strong> + tax · {quote.sessions} session{quote.sessions === 1 ? "" : "s"}
+                  <strong>{money(quote.totalCents)}</strong><PlusTax /> · {quote.sessions} session{quote.sessions === 1 ? "" : "s"}
                   {quote.sessions > count ? ` (${count} booked, the rest to book)` : ""}
                   {quote.uncovered > 0 ? ` · covers ${count - quote.uncovered} of ${count}; the rest show as owed` : ""}
                 </>

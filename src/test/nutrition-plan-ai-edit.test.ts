@@ -270,7 +270,23 @@ function fakeDb(tables: Record<string, Row[]>) {
     };
     return b;
   };
-  return { sb: { from }, tables, writes };
+  // update_nutrition_plan_revision (20271126094500): plan and days written together, refusing a stale plan
+  const rpc = async (fn: string, args: any) => {
+    if (fn !== "update_nutrition_plan_revision") return { data: null, error: { message: `no rpc ${fn}` } };
+    const plan = (tables.nutrition_targets ?? []).find((r) => r.id === args._target_id && r.client_id === args._client_id);
+    if (!plan) return { data: null, error: { message: "Nutrition plan not found" } };
+    if ((plan.last_updated_at ?? plan.updated_at) !== args._expected_updated_at)
+      return { data: null, error: { message: "The plan changed since it was opened. Reopen it and try again." } };
+    const writtenAt = new Date().toISOString();
+    Object.assign(plan, args._patch, { last_updated_at: writtenAt });
+    tables.nutrition_target_days = [
+      ...(tables.nutrition_target_days ?? []).filter((d) => d.target_id !== args._target_id),
+      ...args._days.map((d: Row) => ({ ...d, target_id: args._target_id })),
+    ];
+    writes.push({ table: "nutrition_targets", op: "rpc", value: args });
+    return { data: writtenAt, error: null };
+  };
+  return { sb: { from, rpc }, tables, writes };
 }
 
 describe("applying the AI's change, and undoing it", () => {
@@ -371,7 +387,7 @@ describe("wiring", () => {
     // the change box lives in Cleo's docked panel beside the plan (Nov 23 2026); the card opens it
     expect(panel).toContain("<NutritionCleoEntry clientId={clientId} />");
     expect(readFileSync("src/components/nutrition/nutrition-cleo-dock.tsx", "utf8")).toContain(
-      "<PlanAiChange clientId={clientId} plan={plan as any} firstName={firstName} seed={dock.seed} />",
+      "<PlanAiChange clientId={clientId} plan={plan as any} firstName={firstName} seed={dock.seed}",
     );
     expect(panel).toContain("meals: day.notes ?? null");
     // the one red button is the decision: putting a written change on the plan

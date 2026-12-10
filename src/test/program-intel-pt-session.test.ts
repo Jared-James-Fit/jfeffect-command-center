@@ -40,7 +40,7 @@ describe("a client who trains in booked PT sessions: the whole workout fits the 
     expect(bookedSessionLength(undefined)).toEqual({ minutes: null, booked: 0 });
   });
 
-  it("the session maximum is the PT hour, not Goals & Setup's 75, and lifting leaves room for the walk after it", () => {
+  it("the session maximum is the PT hour, not Goals & Setup's 75; the walk after it is additional cardio, separate from the hour", () => {
     const rec = homeGym();
     rec.ptSessions = booked;
     rec.cardioTargets = [walk(10)];
@@ -48,9 +48,10 @@ describe("a client who trains in booked PT sessions: the whole workout fits the 
     const s = intel.recommendation.setup;
     expect(intel.ctx.session.ptMinutes).toBe(60);
     expect(s.maxSessionMinutes).toBe(60);
-    expect(s.sessionMinutes).toBeLessThanOrEqual(50);
+    // additional cardio never reduces the workout's allowance (program-intel-cardio.test.ts): the workout fits the hour
+    expect(s.sessionMinutes).toBeLessThanOrEqual(60);
     expect(intel.recommendation.why.maxSessionMinutes?.source).toBe("Booked PT sessions");
-    expect(intel.recommendation.why.maxSessionMinutes?.reason).toMatch(/60-min PT sessions .*cardio after it all fit inside, though Goals & Setup says 75/);
+    expect(intel.recommendation.why.maxSessionMinutes?.reason).toMatch(/60-min PT sessions .*the warm-up and workout fit inside; additional cardio is separate, though Goals & Setup says 75/);
   });
 
   it("without booked sessions nothing changes: Goals & Setup's limit stands", () => {

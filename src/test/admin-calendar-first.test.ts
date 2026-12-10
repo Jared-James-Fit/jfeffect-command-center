@@ -12,10 +12,9 @@ describe("the coach's Calendar tab is the calendar first", () => {
     expect(panel).not.toContain("PageHeader");
   });
 
-  it("a ?date link opens on that day; Open calendar opens the coach's last view (the week's timeline at first, the day's on a phone) on the Calendar tab", () => {
+  it("a ?date link opens on that day; Open calendar opens the coach's last view (List at first, see calendar-timeline.test.ts) on the Calendar tab", () => {
     expect(panel).toContain("const [dayOverride, setDayOverride] = useState<boolean>(!!initialDate);");
-    expect(panel).toContain('const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? fallbackView;');
-    expect(panel).toContain("const [fallbackView] = useState<ViewMode>(() => defaultTimelineView());");
+    expect(panel).toContain('const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? "upcoming";');
     expect(panel).toContain("onViewChange={chooseView}");
     expect(board).toMatch(/useState<ViewMode>\(\(\) => \(initialView && views\.includes\(initialView\)/);
     expect(board).toContain("const view: ViewMode = viewProp && views.includes(viewProp) ? viewProp : innerView;");

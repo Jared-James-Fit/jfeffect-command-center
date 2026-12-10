@@ -141,9 +141,15 @@ describe("Cleo can find and read anything the person can see", () => {
     expect(MEMBER_CHAT_SCOPED).toEqual({ chat_groups: "id", chat_group_members: "group_id", group_messages: "group_id" });
     const tools = read("src/lib/cleo-tools.server.ts");
     expect(tools).toContain('.or("kind.is.null,kind.eq.group")');
-    // reads go through the caller's own login (RLS), never the service role
-    expect(tools).not.toContain("supabaseAdmin");
-    expect(tools).not.toContain("client.server");
+    // reads go through the caller's own login (RLS), never the service role; the one service-role
+    // use is competition_file_evidence's access check (assertRequesterReaches), which reads nothing for the model
+    const accessCheck = 'const { supabaseAdmin } = await import("@/integrations/supabase/client.server");\n' +
+      '        const { assertRequesterReaches } = await import("@/lib/cleo-actions.server");\n' +
+      "        await assertRequesterReaches(supabaseAdmin, ctx.caller, client_id);";
+    expect(tools).toContain(accessCheck);
+    const rest = tools.replace(accessCheck, "");
+    expect(rest).not.toContain("supabaseAdmin");
+    expect(rest).not.toContain("client.server");
   });
 
   it("what exists comes from the database, for admins and the finance login only", () => {

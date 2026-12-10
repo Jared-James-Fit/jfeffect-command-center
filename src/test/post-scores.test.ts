@@ -172,7 +172,7 @@ describe("post scores: where they show", () => {
   it("attention is never kept for your own post, a coach, or a coach's View as client; leaving Crew is an exit", () => {
     const views = read("src/components/community/post-views.tsx");
     expect(views).toContain('const skipAttention = skip || role === "admin" || role === "coach";');
-    expect(read("src/components/community/community-screen.tsx")).toContain("useLayoutEffect(() => () => attentionExit(), []);");
+    expect(read("src/components/community/community-screen.tsx")).toContain("useLayoutEffect(() => () => { if (!previewOnly) attentionExit(); }, [previewOnly]);");
   });
 
   it("the board sits on Crew → Daily", () => {

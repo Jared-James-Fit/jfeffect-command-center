@@ -140,7 +140,7 @@ describe("one field, kept honest", () => {
     );
     expect(read("src/lib/client-profile-form.ts")).toMatch(/"sex",\s*\n\s*"sex_updated_at",/);
     expect(read("src/components/portal/setup-step-sheet.tsx")).toContain(
-      "if (form?.sex) patch.sex = form.sex;",
+      "if (form?.sex && form.sex !== originalRef.current?.sex) patch.sex = form.sex;",
     );
     expect(read("src/routes/_authenticated/portal/account.tsx")).toContain(
       "if (current.sex) patch.sex = current.sex;",

@@ -39,7 +39,8 @@ describe("Calendar = appointments and the way in to today's workout; Workouts = 
 
   it("Workouts reads as the training schedule: the week, the month behind the calendar icon, dates on the strip, Monday said once", () => {
     const exp = read("src/components/workouts/WorkoutsExperience.tsx");
-    expect(exp).toContain('aria-label="Training calendar"');
+    // the header's calendar icon is gone (AGENTS.md, Dec 9 2026): the week's dates open the month, "Training calendar"
+    expect(exp).toContain('onOpenMonth={showCalendar ? () => openLayer("month") : undefined}');
     expect(exp).toContain('title="Training calendar"');
     // the workout's one title (workout-title.ts), never a weekday or RPE
     expect(exp).toContain("const title = dayDisplayTitle(item);");
@@ -48,6 +49,7 @@ describe("Calendar = appointments and the way in to today's workout; Workouts = 
     // the strip is a calendar: it says the week's dates; block and week are the Program card's
     const strip = read("src/components/workouts/week-strip.tsx");
     expect(strip).toContain("{weekRangeLabel(weekStart)}");
+    expect(strip).toContain("aria-label={`${weekRangeLabel(weekStart)}. Open the training calendar`}");
     expect(strip).not.toContain("trainingWeek");
     // the day picked is a plain filled circle, today a thin ring: brand red is only Start's
     expect(strip).toContain('isSelected ? "bg-foreground text-background" : isToday ? "ring-1 ring-inset ring-foreground/40" : ""');

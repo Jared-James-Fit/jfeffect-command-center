@@ -271,7 +271,9 @@ describe("Focus view (stored as story): easy to read, sets by the thumb", () => 
     expect(css).toContain("html[data-focus-open] [data-pov-banner] { visibility: hidden; }");
     expect(story).toContain('root.setAttribute("data-focus-open", "");\n    return () => root.removeAttribute("data-focus-open");');
     const banner = read("src/components/client-pov-banner.tsx");
-    expect(banner).toContain("data-pov-banner");
+    // the banner's markup is the shared account-view chrome (account-pov-chrome.tsx)
+    expect(banner).toContain("<AccountPovBanner");
+    expect(read("src/components/pov/account-pov-chrome.tsx")).toContain("data-pov-banner");
     // Focus never makes room for the banner (it steps aside); its height is only for the app's top bars
     expect(story).not.toContain("--pov-banner-h");
     expect(css).not.toContain("--focus-top: var(--pov-banner-h");

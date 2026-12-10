@@ -67,7 +67,7 @@ describe("client side wiring", () => {
     );
     const banner = read("src/components/portal/setup-checklist-banner.tsx");
     // only the agreement left (or nothing): the card takes the checklist's place
-    expect(banner).toContain('open.every((i) => i.key === "agreement")) return <>{whenHidden}</>;');
+    expect(banner).toContain('open.every((i) => i.key === "agreement")) return <>{whenHidden}{camera.element}</>;');
     // the checklist's agreement row keeps the card's words (a new version, the coach's note)
     expect(banner).toContain("agreementPrompt(agreement.state)");
   });

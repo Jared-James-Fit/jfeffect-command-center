@@ -114,6 +114,8 @@ describe("every link in client-facing code to a blocked page is hidden or guarde
     "src/routes/_authenticated/portal/purchases.$id.tsx": "/portal/purchases/$id",
     "src/components/sales/offer-comparison.tsx": "(not used by any page)",
   };
+  // The marketing front door: "/" never renders it in the iPhone app (launchMode: native is always "app").
+  const neverInApp = ["src/components/landing/landing-page.tsx"];
 
   it("finds the links", () => {
     const linking = files.filter((f) => /\bto="\/(coaching|about|portal\/(plan|purchases))/.test(read(f)));
@@ -132,6 +134,11 @@ describe("every link in client-facing code to a blocked page is hidden or guarde
         const where = onlyOnBlockedPages[rel]!;
         if (where.startsWith("/")) expect(isShellBlockedPath(where), rel).toBe(true);
         else expect(files.filter((g) => g !== f && read(g).includes(path.basename(f, ".tsx"))), rel).toEqual([]);
+        continue;
+      }
+      if (neverInApp.includes(rel)) {
+        expect(read("src/lib/landing-launch.ts")).toContain('if (i.native) return "app";');
+        expect(read("src/routes/index.tsx")).toMatch(/\{mode !== "app" && \(\s*<div data-landing>\s*<LandingPage/);
         continue;
       }
       if (!/isNative\(|useNativeShell\(|data-web-only|native-purchases/.test(s)) bad.push(`${rel}: ${[...new Set(hits)].join(", ")}`);
@@ -167,7 +174,7 @@ describe("every link in client-facing code to a blocked page is hidden or guarde
     expect(memberRows).not.toContain("/portal/membership");
     expect(memberRows).toContain("/portal/account");
     expect(navForShell(selfServeNav, false).map((i) => i.to)).toContain("/portal/membership");
-    expect(read("src/routes/_authenticated/portal/route.tsx")).toContain("navForShell(isSelfServe ? selfServeNav : clientNav, native)");
+    expect(read("src/routes/_authenticated/portal/route.tsx")).toContain("navForShell(isSelfServe ? memberItems : clientNav, native)");
   });
 
   it("a lapsed member lands on Account in the app, never the billing page", () => {

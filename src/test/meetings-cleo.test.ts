@@ -294,6 +294,14 @@ const ops = vi.hoisted(() => ({
   loadSessionContext: vi.fn(),
   questionsFor: vi.fn(),
 }));
+// Calls & Meetings ships behind CALLS_MEETINGS_RELEASED (off until its schema is in):
+// these tests cover the feature as it behaves once it's released.
+vi.mock("@/lib/coaching-sessions/release", async (orig) => ({
+  ...(await orig<typeof import("@/lib/coaching-sessions/release")>()),
+  CALLS_MEETINGS_RELEASED: true,
+  requireMeetingRelease: () => {},
+  meetingProjection: (columns: string) => columns,
+}));
 vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: service }));
 vi.mock("@/lib/push/push.server", () => ({ sendWebPushToUser: async () => ({ sent: 0 }) }));
 vi.mock("@/lib/coaching-sessions/sessions.ops.server", () => ({ prepareSession: ops.prepareSession, getSession: ops.getSession }));

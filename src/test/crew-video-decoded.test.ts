@@ -148,7 +148,7 @@ describe("where it's wired", () => {
       "setRefusedClock(el, () => clipRef.current?.time() ?? decodedAt.current);",
     );
     expect(inline).toContain(
-      'const askTap = sound && !silent && controls !== "corner" && (refused ? decodedNow : blocked);',
+      'const askTap = sound && !hasNoOriginalAudio && controls !== "corner" && (refused ? decodedNow : blocked);',
     );
     // the element's own play takes over; the play button only when decoding can't run (or is slow to start)
     expect(inline).toContain('["play", () => clipRef.current?.stop()],');

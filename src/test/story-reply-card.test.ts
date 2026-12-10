@@ -70,8 +70,9 @@ describe("story / post replies in chat (Instagram style)", () => {
       expect(t, f).toContain("postReplyCard(m.attachments)");
       expect(t, f).toContain("<CommunityPostChatCard att={replyCard} mine={mine}");
       expect(t, f).toContain("<PostReplyText body={m.body} mine={mine}>");
-      expect(t, f).toContain("m.attachments?.some((a) => a !== replyCard)");
-      expect(t, f).toMatch(/if \(a === replyCard\) return null;|a === replyCard \? null :/);
+      // the group chat also leaves out its quoted-message attachment (message_reply), shown with the bubble
+      expect(t, f).toMatch(/m\.attachments\?\.some\(\(a\) => a !== replyCard(?: && a\.kind !== "message_reply")?\)/);
+      expect(t, f).toMatch(/if \(a === replyCard\) return null;|a === replyCard(?: \|\| a\.kind === "message_reply")? \? null :/);
     }
   });
 });

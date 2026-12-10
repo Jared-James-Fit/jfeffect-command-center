@@ -13,7 +13,10 @@ describe("the on-phone query cache never stores what JSON can't bring back", () 
     expect(holdsMapOrSet({ rows: [{ seen: new Set(["x"]) }] })).toBe(true);
     expect(shouldPersistQuery(q(new Map([["a", { top_level: "national" }]])))).toBe(false);
     expect(shouldPersistQuery(q([{ athlete_id: "a", top_level: "national" }]))).toBe(true);
-    expect(read("src/lib/query-persister.ts")).toContain('export const QUERY_PERSIST_BUSTER = "v9";');
+    // v9 evicted the saved Maps; any later bump keeps them evicted
+    const persister = read("src/lib/query-persister.ts");
+    expect(persister).toContain("// v9 evicts saved Maps that came back as `{}`");
+    expect(Number(persister.match(/export const QUERY_PERSIST_BUSTER = "v(\d+)";/)?.[1])).toBeGreaterThanOrEqual(9);
   });
 });
 
@@ -167,10 +170,10 @@ describe("Crew Stories", () => {
     it("the story follows the finger down (smaller, the feed showing through), pausing while held", () => {
       expect(viewer).toContain("transform: `translate3d(0, ${drag.y}px, 0) scale(${1 - pull * 0.14})`,");
       expect(viewer).toContain("overlayStyle={drag ? { opacity: 1 - pull,");
-      expect(read("src/components/ui/dialog.tsx")).toContain("<DialogOverlay style={overlayStyle} />");
+      expect(read("src/components/ui/dialog.tsx")).toContain("<DialogOverlay style={layer === undefined ? overlayStyle : { ...overlayStyle, zIndex: layer - 1 }} />");
     });
     it("let go far enough or flick and it slides away; otherwise it springs back", () => {
-      expect(viewer).toContain("if (dy > 110 || (velocity.current > 0.45 && dy > 30)) close();");
+      expect(viewer).toContain('if (dy > 110 || (velocity.current > 0.45 && dy > 30)) { feedback("swipe"); close(); }');
       expect(viewer).toContain("else springBack();");
       // ✕, Esc and the end card leave the same way
       expect(viewer).toContain("<Dialog open onOpenChange={(o) => !o && close()}>");

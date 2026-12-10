@@ -11,7 +11,8 @@ describe("workout critical payload contract", () => {
 
     expect(view).toContain("const [secondaryHydrationReady, setSecondaryHydrationReady] = useState(false)");
     expect(view).toContain("enabled: !!client?.id && (rows as any[]).length > 0");
-    expect(view).toContain("enabled: secondaryHydrationReady && !!historyOwnerId");
+    // previous lifts (Last time) wait for secondary hydration (and for auth)
+    expect(view).toMatch(/enabled: (?:authReady && )?secondaryHydrationReady && !!historyOwnerId/);
     expect(view).toContain("enabled: secondaryHydrationReady && (rows as any[]).length > 0");
     expect(view).toContain("<WorkoutExerciseCardsSkeleton />");
     // Story view lays out the same list: one skeleton, never a second copy of the cards.

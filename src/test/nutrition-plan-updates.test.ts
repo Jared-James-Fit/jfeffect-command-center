@@ -78,7 +78,7 @@ describe("coach updates to a written nutrition plan", () => {
       const r = await queueNutritionPlan(sb, SUB, { fresh: true });
       expect(r.status).toBe("error");
       expect(plan().status).toBe("error");
-      expect(String(plan().error)).toContain("Sam hasn't allowed");
+      expect(String(plan().error)).toContain("External AI is off for Sam");
     } finally {
       consent.ok = true;
     }

@@ -39,7 +39,8 @@ describe("live workout structure editing", () => {
     expect(logger).toContain("{cardMenu}\n          </CardMenu>");
     const cardMenu = readFileSync("src/components/workout-day/card-menu.tsx", "utf8");
     expect(cardMenu).toContain("More options for");
-    expect(cardMenu).toContain("const Icon = vertical ? MoreVertical : MoreHorizontal;");
+    // a caller may pass its own icon; otherwise the ⋯ (vertical in a header)
+    expect(cardMenu).toContain("const Icon = icon ?? (vertical ? MoreVertical : MoreHorizontal);");
     expect(actionRow).not.toContain("GripVertical");
     expect(logger).toContain("<DropdownMenuSeparator");
     expect(logger).toContain("Move to position");

@@ -23,14 +23,16 @@ describe("a coach gets into a client's workout in one tap", () => {
     expect(actions).toContain("<Dumbbell");
   });
 
-  it("the client profile shows View as client on a phone and Today's workout in ⋯", () => {
+  it("the client profile shows View as client on a phone and Today's workout on the Training tab", () => {
     const page = read("src/route-pages/_authenticated/admin/clients.$id.tsx");
     // The overlay's header used to hide the button below sm, with nothing in ⋯ either.
     const embedded = page.slice(page.indexOf("function EmbeddedIdentityHeader("));
     expect(embedded).toContain('className="h-10 w-10 sm:hidden" aria-label="View as client"');
     expect(page).toContain("void pov.enter(id, { to: clientWorkoutHref(), fallbackName: form.full_name });");
-    const menu = page.slice(page.indexOf("const moreMenu = ("), page.indexOf("const links = ["));
-    expect(menu).toContain("Today's workout");
+    // The ⋯ is grouped into setup / billing / scheduling / account now; Today's workout is the Training tab's first button.
+    const training = page.slice(page.indexOf('<TabsContent value="training"'));
+    expect(training.slice(0, 600)).toContain("onClick={openTodaysWorkout}");
+    expect(training.slice(0, 600)).toContain("Today’s workout");
     // One way in for both: never a view-only login.
     expect(page).toContain("const canPov = pov.canPov;");
   });

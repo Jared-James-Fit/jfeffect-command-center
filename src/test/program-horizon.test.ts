@@ -12,12 +12,13 @@ const plan = (mode: "default" | "custom" | "goal", deadlines: any[], customWeeks
 describe("the start: after whatever is running, on a Monday", () => {
   it("next Monday when nothing runs past today", () => {
     expect(plannedStart(TODAY, null)).toEqual({ date: "2026-11-09", why: "next Monday" });
-    expect(plannedStart(TODAY, "2026-10-31").date).toBe("2026-11-09");
+    // a program that ended before today never backdates the next: it starts this training week (today is a Monday)
+    expect(plannedStart(TODAY, "2026-10-31").date).toBe("2026-11-02");
   });
-  it("the Monday after the current program ends, so the two never overlap", () => {
+  it("the day after the current program ends, so the two never overlap (continuous cycles)", () => {
     expect(plannedStart(TODAY, "2026-11-29").date).toBe("2026-11-30"); // ends Sunday
-    expect(plannedStart(TODAY, "2026-11-25").date).toBe("2026-11-30"); // ends Wednesday
-    expect(plannedStart(TODAY, "2026-11-29").why).toMatch(/after the current program ends \(2026-11-29\)/);
+    expect(plannedStart(TODAY, "2026-11-25").date).toBe("2026-11-26"); // ends Wednesday
+    expect(plannedStart(TODAY, "2026-11-29").why).toMatch(/after the previous program ends \(2026-11-29\)/);
   });
   it("weeks are counted from the start, not from today", () => {
     expect(mondayOnOrAfter("2026-11-04")).toBe("2026-11-09");

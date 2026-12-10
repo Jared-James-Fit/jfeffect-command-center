@@ -69,10 +69,15 @@ describe("publishing a plan never loses the one before it", () => {
   const panel = readFileSync("src/components/nutrition/NutritionRequestPanel.tsx", "utf8");
   const publish = readFileSync("src/lib/nutrition-targets/plan-publish.ts", "utf8");
   it("the editor, the AI's Update plan and Use again all archive through one helper", () => {
-    expect(dialog).toContain('if (form.status === "Active" && (!form.id || initial?.status === "Archived")) {');
-    expect(dialog).toContain("archiveReplacedPlans(form.client_id, targetId, form.start_date)");
-    expect(publish).toContain("const archived = await archiveReplacedPlans(input.clientId, targetId, dates.start_date);");
-    expect(publish).toContain("const archived = await archiveReplacedPlans(clientId, targetId, dates.start_date);");
+    // the helper is publishNutritionPlanAtomic: the database writes the new plan and archives the
+    // ones it replaces in one transaction (publish_nutrition_plan_atomic, 20271126094500)
+    expect(dialog).toContain("const result = await publishNutritionPlanAtomic(payload, dayPayload);");
+    expect(publish).toContain("const { targetId, archived } = await publishNutritionPlanAtomic(payload, days);");
+    expect(publish).toContain("return publishNutritionPlanAtomic(reusePlanPayload(old, dates, now), copyPlanDays(old.nutrition_target_days));");
+    expect(publish).toContain('db.rpc("publish_nutrition_plan_atomic"');
+    expect(readFileSync("supabase/migrations/20271126094500_nutrition_plan_revision_history.sql", "utf8")).toMatch(
+      /UPDATE public\.nutrition_targets n SET status='Archived',[\s\S]*?WHERE n\.client_id=_client_id AND n\.id<>new_id AND n\.status<>'Archived';/,
+    );
     expect(publish).not.toMatch(/from\("nutrition_targets"\)\s*\.delete\(\)\s*\.eq\("client_id"/);
   });
   it("Update plan is the default, the editor is the second choice", () => {

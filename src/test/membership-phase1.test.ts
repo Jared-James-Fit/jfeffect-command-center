@@ -96,16 +96,18 @@ describe("the app keeps the coach's layer to coaching clients", () => {
   it("home hides the agreement, coaching setup, PT sessions and check-in bootstrapping from members", () => {
     const home = read("src/routes/_authenticated/portal/index.tsx");
     expect(home).toContain("const coaching = !isSelfServe && !tierLoading;");
-    expect(home).toContain("if (!client?.id || !coaching) return;");
-    // the agreement card is the setup checklist's stand-in, and the checklist is coaching-only
-    expect(home).toMatch(/\{client\?\.id && portalUserId && coaching && \(\s*<SectionErrorBoundary label="Setup checklist">/);
+    expect(home).toContain("if (!client?.id || !coaching || viewingAsClient) return;");
+    // the agreement card is the setup checklist's stand-in; members get the checklist too (for their
+    // member setup step), but the agreement never applies to them (reason "self_serve", below)
+    expect(home).toMatch(/\{client\?\.id && portalUserId && \(coaching \|\| isSelfServe\) && \(\s*<SectionErrorBoundary label="Setup checklist">/);
+    expect(home).toMatch(/\{client\?\.id && coaching && \(\s*<SectionErrorBoundary label="Sessions">/);
     expect(home.match(/<AgreementDashboardCard/g)?.length).toBe(1);
     expect(home.indexOf("<AgreementDashboardCard")).toBeGreaterThan(home.indexOf('<SectionErrorBoundary label="Setup checklist">'));
   });
 
   it("server-side too: no check-ins, no coaching agreement, out of coach intel / billing / agreement roster", () => {
     expect(read("src/lib/action-centre.functions.ts")).toContain('reason: "self_serve" as const');
-    expect(read("src/lib/messenger-checkins.functions.ts")).toContain('if ((tierRow as any)?.service_tier === "self_serve") return { ok: false as const, created: 0 };');
+    expect(read("src/lib/messenger-checkins.functions.ts")).toContain('if (!tierRow || tierRow.service_tier !== "coaching" ||');
     expect(read("src/lib/coaching-agreement.functions.ts")).toContain('reason: "self_serve" };');
     expect(read("src/lib/coaching-agreement.functions.ts")).toContain('.eq("service_tier", "coaching")');
     expect(read("src/lib/coach-intel.ts")).toContain('.eq("service_tier", "coaching")');
@@ -122,6 +124,6 @@ describe("the app keeps the coach's layer to coaching clients", () => {
     for (const f of ["support", "membership", "upgrade", "tools", "resources.index", "resources.$slug"]) {
       expect(read(`src/routes/_authenticated/portal/${f}.tsx`)).toContain('createFileRoute("/_authenticated/portal/');
     }
-    expect(read("src/routes/_authenticated/portal/nutrition-targets.tsx")).toContain('tier === "self_serve" ? <MemberNutritionPage /> : <PortalNutrition />');
+    expect(read("src/routes/_authenticated/portal/nutrition-targets.tsx")).toContain('tier === "self_serve" ? <MemberNutritionPage key={accountKey} /> : <PortalNutrition key={accountKey} />');
   });
 });

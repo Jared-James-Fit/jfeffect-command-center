@@ -181,11 +181,12 @@ describe("a clip that should be playing keeps playing (video-keep-playing.ts)", 
 describe("feed clips use it, and a carousel's neighbours stay warm", () => {
   it("the feed's clip and the full-screen clips play again when the phone stopped them", () => {
     const inline = read("src/components/community/inline-video.tsx");
-    expect(inline).toContain("return keepPlaying(el, {");
+    // it also stops and resumes with the app's audio foreground (subscribeAppAudioForeground), cleaned up together
+    expect(inline).toContain("const stopKeeping = keepPlaying(el, {");
     expect(inline).toContain("wanted: () => playingWanted.current");
     expect(inline).toContain("data-video-buffering");
     const reels = read("src/components/community/reels-viewer.tsx");
-    expect(reels).toContain("return keepPlaying(v, {");
+    expect(reels).toContain("const stopKeeping = keepPlaying(v, {");
   });
 
   it("the slides either side of the one showing keep their element (a swipe never starts cold)", () => {

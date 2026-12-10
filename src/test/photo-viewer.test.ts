@@ -130,7 +130,8 @@ describe("full-size Crew photos", () => {
     expect(media).toContain("bucket.upload(fullAvatarPath(path)!, full!");
     const q = read("src/lib/community.queries.ts");
     expect(q).toContain('remove(communityAvatarFiles(previous))');
-    expect(q).toContain('remove(communityAvatarFiles(path))');
+    // a failed save no longer removes the new upload: the server may have committed it (52d7258)
+    expect(q).toContain("Do not delete the upload on an ambiguous network error");
   });
 });
 

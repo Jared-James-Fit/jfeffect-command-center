@@ -109,7 +109,8 @@ describe("Last time is the latest session by the day it was trained", () => {
 
   it("the card's query reads each set's calendar day, the same one History shows", () => {
     const view = ["src/components/workout-day/WorkoutDayView.tsx", "src/lib/workouts/card-suggestion.ts", "src/lib/workouts/card-suggestion-reads.ts"].map((p) => readFileSync(p, "utf8")).join("\n") /* the logger and the card helpers it shares with the coach's quick view */;
-    expect(view).toContain("exercises(name), pl_days(scheduled_date))");
+    // the day's week phase is read alongside it (pl_weeks(phase))
+    expect(view).toMatch(/exercises\(name\), pl_days\(scheduled_date(?:, pl_weeks\(phase\))?\)\)/);
     expect(view).toMatch(/const instDates = await instanceDates\(\s*uniqueLogs\.map\(\(log: any\) => log\.scheduled_workout_id\),?\s*\)/);
     expect(view).toContain("const when = data && text ? lastTimeWhen(data) : \"\";");
     const sheet = readFileSync("src/components/exercise-history-sheet.tsx", "utf8");

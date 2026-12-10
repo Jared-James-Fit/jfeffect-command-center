@@ -14,7 +14,8 @@ describe("page-specific help", () => {
     expect(pageGuideFor("/portal/nutrition-targets", "", "coaching")?.steps[0]?.body).toContain("coach");
     expect(pageGuideFor("/portal/nutrition-targets", "", "self_serve")?.steps[0]?.body).not.toContain("coach");
     expect(pageGuideFor("/portal/programs", "", "coaching")?.id).toBe("assigned-program");
-    expect(pageGuideFor("/portal/programs", "", "self_serve")?.id).toBe("programs");
+    // Self-serve Programs has its own animated "How to add a program" walkthrough (ownTrigger), not a page guide.
+    expect(pageGuideFor("/portal/programs", "", "self_serve")).toBeNull();
     expect(pageGuideFor("/portal/workouts")).toBeNull();
   });
   it("changes help with the active coach workspace tab", () => {

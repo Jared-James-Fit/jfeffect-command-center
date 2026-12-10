@@ -52,9 +52,12 @@ describe("View as client: a story as the client sees it", () => {
 
   it("is applied to everything the crew screens load while a coach views as a client", () => {
     const q = read("src/lib/community.queries.ts");
-    expect(q).toContain("select: pov === null ? undefined : asClient,\n    queryKey: communityKeys.feed(authorUserId),");
-    expect(q).toContain("select: pov === null ? undefined : asClient,\n    queryKey: communityKeys.post(postId),");
-    expect(q).toContain("if (!client || !user || client.user_id === user.id) return null;");
+    // the crew reads are made as the client on the server (admin_pov_crew_read), under their own query keys
+    expect(q).toContain("queryKey: pov.key(kind === \"tagged\" ? [...communityKeys.feed(authorUserId), \"tagged\"] : communityKeys.feed(authorUserId)),");
+    expect(q).toContain("queryKey: pov.key(communityKeys.post(postId)),");
+    expect(q).toContain('await pov.read("post", "community_post", { _post_id: postId });');
+    expect(read("src/lib/pov/pov-crew-read.ts")).toContain('db.rpc("admin_pov_crew_read", { _session: session, _read: operation, _args: args });');
+    expect(q).toContain("if (!client || !user) return null;");
     // no coach extras in the client's screen, and their reply box on a coach's story
     expect(read("src/components/community/community-screen.tsx")).toContain('const viewerIsStaff = (role === "admin" || role === "coach") && !previewOnly;');
     expect(read("src/components/community/crew-stories.tsx")).toContain('const staff = (role === "admin" || role === "coach") && !isImpersonating;');

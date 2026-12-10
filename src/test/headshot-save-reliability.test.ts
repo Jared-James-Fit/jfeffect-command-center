@@ -15,7 +15,9 @@ function fakeDb(status: string, method = "coach_assisted", commitError: string |
   });
   const db = {
     from: (table: string) => {
-      const query = { eq: () => query, order: () => query, limit: () => query, maybeSingle: async () => ({ data: table === "clients" ? c : h }) };
+      // a client without coaching is checked for competition handling (none here): `.is()` filters, the list awaited directly
+      const query: any = { eq: () => query, is: () => query, order: () => query, limit: () => query, maybeSingle: async () => ({ data: table === "clients" ? c : h }),
+        then: (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null }) };
       return { select: () => query };
     },
     storage: { from: () => ({ upload, download: async () => ({ data: new Blob(["photo"]), error: null }) }) },

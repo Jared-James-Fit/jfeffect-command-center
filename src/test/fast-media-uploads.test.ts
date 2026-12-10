@@ -15,15 +15,16 @@ describe("fast media upload paths", () => {
     expect(storage).toMatch(
       /const DIRECT_UPLOAD_MAX_BYTES =\s*bucket === "message-attachments" && !args\.resume \? 40 \* 1024 \* 1024 : 6 \* 1024 \* 1024;/,
     );
-    expect(storage).toContain("if (args.file.size <= DIRECT_UPLOAD_MAX_BYTES && typeof XMLHttpRequest !== \"undefined\")");
+    expect(storage).toContain("const directLimit = args.uploadSignature ? 6 * 1024 * 1024 : DIRECT_UPLOAD_MAX_BYTES;");
+    expect(storage).toContain("if (args.file.size <= directLimit && typeof XMLHttpRequest !== \"undefined\")");
     expect(storage).toContain("uploadDirectWithProgress");
-    expect(storage).toContain('xhr.open("POST"');
+    expect(storage).toContain('xhr.open(args.uploadSignature ? "PUT" : "POST", url, true);');
     expect(storage).toContain('new tus.Upload');
   });
 
   it("shows upload feedback immediately", () => {
     expect(storage).toContain("args.onProgress?.(1)");
-    expect(draftUploads).toContain("store.set(id, 1)");
+    expect(draftUploads).toContain("store.reset(id, 1)");
     expect(progress).toContain("requestAnimationFrame");
     expect(progress).toContain('"Preparing…"');
   });

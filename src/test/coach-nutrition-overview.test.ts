@@ -172,10 +172,11 @@ describe("the plan reads a day at a time: targets, then meals", () => {
     expect(review).toContain("const was = published ? null : now.get(dayKey(r.label)) ?? null;");
   });
 
-  it("coach sees current targets first, followed by check-in, food notes, quality review and progress", () => {
+  it("coach sees the quality review, then current targets, check-in, food notes and progress", () => {
     const tab = read("src/route-pages/_authenticated/admin/clients.$id.tsx");
     const nutrition = tab.slice(tab.indexOf('<TabsContent value="nutrition"'), tab.indexOf('<TabsContent value="cardio"'));
-    const order = ["<NutritionTargetsPanel", "<NutritionRequestPanel", "<FoodNotesCard", "<NutritionQualityCard", "<WeightManagementCard", "<RoadmapCoachCard", "<NutritionProgressCard"].map((t) => nutrition.indexOf(t));
+    // The plan-quality strip leads the tab now (plan-quality-intel.test.ts), then targets, check-in, food notes …
+    const order = ["<NutritionQualityCard", "<NutritionTargetsPanel", "<NutritionRequestPanel", "<FoodNotesCard", "<WeightManagementCard", "<RoadmapCoachCard", "<NutritionProgressCard"].map((t) => nutrition.indexOf(t));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(nutrition).toContain('href="#weight"');

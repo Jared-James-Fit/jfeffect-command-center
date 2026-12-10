@@ -133,7 +133,7 @@ describe("where the sounds play", () => {
     expect(wdv).not.toContain("playUiSound");
   });
   it("rest over is two gentle bells, once per rest (iPhone web can't vibrate); Workout Tools has the sounds switch", () => {
-    expect(readFileSync("src/components/workout-day/RestTimerButton.tsx", "utf8")).toContain('feedback("rest", { key: `${scopeKey}:${mine.startedAt}:${mine.endsAt}`, at: mine.endsAt });');
+    expect(readFileSync("src/components/workout-day/RestTimerButton.tsx", "utf8")).toContain('feedback("rest", { key: `${scopeKey}:${state.startedAt}:${state.endsAt}`, at: state.endsAt });');
     expect(readFileSync("src/components/workout-tools/workout-tools.tsx", "utf8")).toContain("<SoundsRow />");
   });
   it("the music code is fetched lazily and warmed in idle time", () => {

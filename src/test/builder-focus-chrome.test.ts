@@ -57,7 +57,9 @@ describe("persistent, labelled program navigation", () => {
     expect(editor).toContain('label: "Full program"');
     expect(editor).toContain("<ProgramBuilderShortcutsButton trigger={false} />");
     expect(editor).not.toContain("BestOnComputerTip");
-    expect(editor).toContain('if (!raw) return { view: "day", activeIdx: 0, dayIdx: 0 };');
+    // a coach who has never picked a view starts on Day (readPos)
+    expect(editor).toContain('const p = raw ? JSON.parse(raw) : { activeIdx: 0, dayIdx: 0 };');
+    expect(editor).toContain('view: EDITOR_VIEWS.some((x) => x.v === p.view) ? p.view : "day",');
     const switcher = read("src/components/block-switcher.tsx");
     expect(switcher).toContain("Blocks</span>");
     expect(switcher).toContain("Add block</button>");

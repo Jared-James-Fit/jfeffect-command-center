@@ -30,21 +30,31 @@ describe("lift progress: touch to inspect, open on purpose", () => {
   });
 
   it("sheets opened by tap don't flash a focus ring on Back", () => {
-    expect(sheet).toContain("focus-visible:ring-2 focus-visible:ring-ring");
-    expect(sheet).not.toContain("focus:ring-2 focus:ring-ring");
+    // The sheet's Back / Close is the shared HeaderAction, a Button that rings only on focus-visible.
+    expect(sheet).toContain('<HeaderAction action="close" />');
+    const button = readFileSync("src/components/ui/button.tsx", "utf8");
+    expect(button).toContain("focus-visible:ring-1 focus-visible:ring-ring");
+    expect(sheet + button).not.toMatch(/\bfocus:ring-/);
   });
 });
 
 describe("analytics page order and headers", () => {
   it("Strength reads the competition lifts, then other exercises, then blocks; Training puts workload and muscles before recovery", () => {
-    const comp = dash.indexOf("data-strength-section");
+    // The page is Overview · Progress (strength) · Recovery tabs now (ANALYTICS_VIEWS; "training" is a legacy alias of Overview).
+    const strengthView = dash.indexOf('data-analytics-view="strength"');
+    const recoveryView = dash.indexOf('data-analytics-view="recovery"');
+    expect(dash.indexOf('data-analytics-view="overview"')).toBeLessThan(strengthView);
+    expect(strengthView).toBeLessThan(recoveryView);
+    const comp = dash.indexOf('title="Competition lift trends"');
     const other = dash.indexOf("<LiftProgressCard");
-    expect(comp).toBeGreaterThan(-1);
+    expect(comp).toBeGreaterThan(strengthView);
     expect(other).toBeGreaterThan(comp);
     expect(dash.indexOf("<BlockComparisonCard")).toBeGreaterThan(other);
     const workload = dash.indexOf("<SbdWorkloadChart");
     expect(workload).toBeGreaterThan(-1);
-    expect(workload).toBeLessThan(dash.indexOf("<MuscleMap"));
+    expect(dash.indexOf("<MuscleMap")).toBeGreaterThan(-1);
+    expect(workload).toBeLessThan(recoveryView);
+    expect(dash.indexOf("<MuscleMap")).toBeLessThan(recoveryView);
     expect(dash.indexOf("<MuscleMap")).toBeLessThan(dash.indexOf("<RecoveryPatternList"));
     // what was logged at check-out (sleep, recovered, pain) is its own section, never a model score
     expect(dash.indexOf('id="recovery"')).toBeLessThan(dash.indexOf("<RecoveryTrendsCard"));

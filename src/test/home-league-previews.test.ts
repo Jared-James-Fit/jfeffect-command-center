@@ -41,7 +41,7 @@ describe("Home: today, then Bodyweight, Water and Progress as their own cards", 
   it("no tabs: the three cards follow each other down the page, weigh-in first", () => {
     expect(home).not.toContain("<SwipeCards");
     expect(home).toContain("<HomeSectionLabel>Progress</HomeSectionLabel>");
-    const order = ["<UpcomingScheduleCard", 'aria-label="Progress"', "<BodyweightSummaryCard", "<HomeWaterCard", "<ProgressSummaryCard", "<WearablesCard", "<InstallAppCard hideWhenDone />"].map(at);
+    const order = ["<UpcomingScheduleCard", 'aria-label="Progress"', "<BodyweightSummaryCard", "<HomeWaterCard", "<ProgressSummaryCard", "<WearablesCard"].map(at);
     expect(order.every((i) => i > -1)).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
     // each card loads on its own as you get near it
@@ -53,8 +53,11 @@ describe("Home: today, then Bodyweight, Water and Progress as their own cards", 
     expect(home).not.toContain("<CalendarSyncCard");
     expect(readFileSync("src/components/portal/setup-checklist-banner.tsx", "utf8")).toContain('key: "calendar", label: "Sync your calendar"');
     expect(readFileSync("src/routes/_authenticated/portal/calendar.tsx", "utf8")).toContain("<CalendarSyncCard");
-    // installing is the launch popup's and InstallAppCard's; Home only records it for the coach
+    // installing is the launch popup's and the setup checklist's step (no Home card); the portal
+    // records a verified launch from the installed app for the coach
     expect(home).not.toContain("<HomeScreenSetupCard");
-    expect(home).toContain("<HomeScreenSetupTracker");
+    expect(home).not.toContain("<InstallAppCard");
+    expect(readFileSync("src/components/portal/setup-checklist-banner.tsx", "utf8")).toContain('key: "home_screen", label: "Install JF Effect on your phone"');
+    expect(readFileSync("src/routes/_authenticated/portal/route.tsx", "utf8")).toContain("<VerifiedHomeScreenTracker userId={portalUserId} preview={isImpersonating} />");
   });
 });

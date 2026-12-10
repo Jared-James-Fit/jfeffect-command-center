@@ -18,7 +18,7 @@ describe("membership UX organization", () => {
   });
 
   it("membership programs open as the program library's Membership app view, not a second library", () => {
-    expect(programLibrary).toContain('initialAudience === "membership" ? "membership" : "all"');
+    expect(programLibrary).toContain('initialAudience === "membership" && (isAdmin || isCoach) ? "membership" : "personal"');
     expect(programming).toContain('audience === "membership"');
     expect(programming).not.toContain('value: "browse"');
   });

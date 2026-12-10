@@ -80,7 +80,8 @@ describe("Crew video: pick it or film it, it's up while you write the caption", 
     expect(inline).toContain("setVisible(!!e && e.intersectionRatio >= 0.6)");
     // inline on an iPhone: the pooled elements carry playsinline themselves
     expect(read("src/lib/video-pool.ts")).toContain('v.setAttribute("playsinline", "");');
-    expect(inline).toContain("prefers-reduced-motion: reduce");
+    expect(inline).toContain("const [auto] = useState(autoplayAllowed);");
+    expect(read("src/lib/autoplay-notice.ts")).toContain("prefers-reduced-motion: reduce");
     expect(read("src/components/community/post-card.tsx")).toContain('controls={shrunk ? "corner" : page ? "top" : "bottom"}');
     const stories = read("src/components/community/crew-stories.tsx");
     expect(stories).toContain("return <StoryClip path={post.media_path} poster={thumb} frame={clipFrame(post.media_focus)}");
