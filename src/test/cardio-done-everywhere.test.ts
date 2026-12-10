@@ -147,8 +147,12 @@ describe("every screen reads it", () => {
   const experience = readFileSync("src/components/workouts/WorkoutsExperience.tsx", "utf8");
   const logger = readFileSync("src/components/workout-day/WorkoutDayView.tsx", "utf8");
   it("the Workouts card trusts the day's own read first", () => {
-    expect(experience).toContain("const cardioDone = progress?.cardioDone ?? item.cardio.done;");
-    expect(experience).toContain('data-day-cardio={cardioDone ? "done" : "open"}');
+    // its own row under the workout: the plan's log (the database writes it from the workout's set)
+    const row = readFileSync("src/components/cardio/cardio-quick-sheet.tsx", "utf8");
+    expect(row).toContain("useCardioCompletion(clientId, target.id, dateStr)");
+    expect(row).toContain('data-day-cardio={done ? "done" : skipped ? "skipped" : "open"}');
+    // the rare unnamed one still trusts the day's own read first
+    expect(experience).toContain("const done = (item.progress as any)?.cardioDone ?? cardio.done;");
     expect(experience).toContain("data-workouts-load-failed");
   });
   it("logging the cardio updates the list, the day read, Nutrition and the calendar", () => {

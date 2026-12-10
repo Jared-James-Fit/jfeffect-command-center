@@ -240,12 +240,13 @@ describe("Edit workout, from the Workouts card, the recap and the logger", () =>
     expect(logger).toContain("editing={editingFinished}");
   });
 
-  it("the logger syncs after edits settle, sends what's waiting before the score and on Done", () => {
+  it("the logger syncs after edits settle, sends what's waiting before the recap and on Done", () => {
     const logger = read("src/components/workout-day/WorkoutDayView.tsx");
     expect(logger).toContain("useFinishedWorkoutSync({");
     expect(logger).toContain(
-      "onOpenScore={() => void finishedSync.flush().finally(openRecapSummary)}",
+      "onOpenRecap={() => void finishedSync.flush().finally(openRecapSummary)}",
     );
+    expect(logger).toContain("onSelect={() => void finishedSync.flush().finally(openRecapSummary)}");
     expect(logger).toMatch(/onDoneEditing=\{\(\) => \{[\s\S]*finishedSync\.flush\(\)/);
     const hook = read("src/hooks/use-finished-workout-sync.ts");
     // only after an edit seen on this visit: opening an old workout never rewrites it

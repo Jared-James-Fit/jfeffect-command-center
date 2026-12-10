@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { clientWorkoutsQuery, PAGE_CACHE_MS } from "@/lib/client-workouts-query";
 import { useArrivalClass } from "@/hooks/use-arrival";
-import { ProgramCardSkeleton, ScheduleSkeleton, WorkoutCardSkeleton } from "@/components/workouts/workouts-skeleton";
+import { ProgramCardSkeleton, ScheduleSkeleton } from "@/components/workouts/workouts-skeleton";
 import { preloadPortalWorkoutDay } from "@/components/workout-day/load-portal-workout-day";
 import { RenameWorkoutSheet } from "@/components/workouts/rename-workout-sheet";
 import { resolveEstimatedWorkoutMinutes } from "@/lib/workout-estimate";
@@ -54,7 +54,7 @@ import { useWorkoutProgress } from "@/lib/workout-progress";
 import { TrainingDaysSheet, TrainingScheduleChip, trainingDaysState } from "@/components/training-schedule-card";
 import { toast } from "sonner";
 import { useDayCardio } from "@/components/cardio/ClientCardioSection";
-import { CardioCompletionCard } from "@/components/cardio/CardioCompletionCard";
+import { DayCardioRow } from "@/components/cardio/cardio-quick-sheet";
 import {
   WorkoutReviewEditor,
   type ReviewInitial,
@@ -1065,12 +1065,32 @@ function SelectedDayList({
   const backupItems = items.filter((item) => isAtHomeBackupSessionBlock(item.block));
   const realBackups = backupItems.filter((item) => !isLoggedWorkout(item.block, item.day));
   const dayOff = primaryItems.length === 0 && backupItems.length === 0;
-  // The day's cardio plan session. On a training day it's the workout's last exercise
-  // (its own row on the workout card); on a day off it's the day's card, logged right here.
+  // The day's cardio plan session: its own row under the day's workout and its "Log a
+  // workout", one tap to a quick sheet that logs it (cardio-quick-sheet.tsx). On a training
+  // day it's the workout's last exercise, so the sheet logs that row's set (the workout
+  // and the card agree); on a day off it's the plan's own log.
   const cardio = useDayCardio(clientId, date);
-  const dayCardio = cardio.target && !cardio.inWorkout ? cardio.target : null;
   const dayText = isSameDay(date, localStartOfToday()) ? "Today" : format(date, "EEE, MMM d");
-  const nextRow = next && onSelectDate ? <NextWorkoutRow next={next} onSelectDate={onSelectDate} /> : null;
+  const cardioHost = cardio.inWorkout
+    ? items.find((it) => String(it.day?.id ?? "") === cardio.inWorkout!.dayId && it.cardio) ?? null
+    : null;
+  const cardioWorkoutRow = cardioHost?.cardio ? { rowId: cardioHost.cardio.rowId, dayId: String(cardioHost.day.id) } : null;
+  // a workout holding the plan's cardio that this day can't name a target for: the row opens the workout on it
+  const unnamedCardio = !cardio.target && !cardio.isLoading ? items.find((it) => it.cardio && it.day?.id) ?? null : null;
+  const cardioRow = cardio.target && (!cardio.inWorkout || cardioWorkoutRow) ? (
+    <DayCardioRow
+      key={`${cardio.target.id}:${toLocalISO(date)}`}
+      target={cardio.target}
+      clientId={clientId}
+      date={date}
+      readonly={readonly}
+      workoutRow={cardioWorkoutRow}
+      dayLabel={dayText}
+      primary={primaryItems.length === 0}
+    />
+  ) : unnamedCardio ? (
+    <WorkoutCardioLink item={unnamedCardio} date={date} readonly={readonly} />
+  ) : null;
   // A workout that isn't on the program (today or a day that's passed): the last row of the
   // day's own card, under its workout, cardio or rest day, never a floating button of its own.
   const logRow = mode === "self" && !readonly && canLogWorkoutOn(date)
@@ -1091,36 +1111,11 @@ function SelectedDayList({
 
   return (
     <div className="space-y-3">
-      {dayOff && (dayCardio ? (
-        // a cardio-only day: the cardio is the day's workout, with its one red button
-        <CardioCompletionCard
-          key={`${dayCardio.id}:${toLocalISO(date)}`}
-          target={dayCardio}
-          clientId={clientId}
-          date={date}
-          readonly={readonly}
-          emphasis="primary"
-          dayLabel={dayText}
-          footer={<>{logRow}{nextRow}</>}
-        />
-      ) : cardio.isLoading ? (
-        <WorkoutCardSkeleton />
-      ) : (
-        <RestDayCard dayText={dayText} next={next} onSelectDate={onSelectDate} footer={logRow} />
-      ))}
+      {/* the day (its workout, or a rest day), its "Log a workout" last, then the day's cardio under it */}
+      {dayOff && <RestDayCard dayText={dayText} next={next} onSelectDate={onSelectDate} footer={logRow} />}
+      {dayOff && cardioRow}
       {primaryItems.map(card)}
-      {/* a training day whose workout doesn't hold the plan's cardio: under the workout,
-          its Done the secondary button (the workout's Start is the day's red one) */}
-      {!dayOff && dayCardio && (
-        <CardioCompletionCard
-          key={`${dayCardio.id}:${toLocalISO(date)}`}
-          target={dayCardio}
-          clientId={clientId}
-          date={date}
-          readonly={readonly}
-          emphasis="secondary"
-        />
-      )}
+      {primaryItems.length > 0 && cardioRow}
       {backupEnabled && mode === "self" && realBackups.length === 0 && (
         <AtHomeBackupCard
           clientId={clientId}
@@ -1132,24 +1127,45 @@ function SelectedDayList({
       {backupItems.map((item, index) => card(item, primaryItems.length + index))}
       {/* only a day with nothing but sessions has no card of its own to carry it */}
       {!dayOff && primaryItems.length === 0 && logRow}
+      {!dayOff && primaryItems.length === 0 && cardioRow}
       {sessions.length > 0 && <DaySessionsCard sessions={sessions} date={date} clientId={clientId} />}
     </div>
   );
 }
 
-function NextWorkoutRow({ next, onSelectDate }: { next: NextWorkout; onSelectDate: (d: Date) => void }) {
+/**
+ * The plan's cardio on a workout whose target this day can't name (rare): the
+ * same row, opening the workout on it (?focus=), where it's logged like a set.
+ */
+function WorkoutCardioLink({ item, date, readonly }: { item: WorkoutItem; date: Date; readonly: boolean }) {
+  const cardio = item.cardio!;
+  const done = (item.progress as any)?.cardioDone ?? cardio.done;
   return (
-    <button
-      type="button"
-      onClick={() => onSelectDate(next.date)}
-      className="mt-3 flex min-h-11 w-full items-center gap-2 border-t border-border pt-3 text-left"
-      data-next-workout
-    >
-      <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">
-        Next: <span className="text-foreground/90">{next.title}</span> · {format(next.date, "EEE, MMM d")}
-      </span>
-      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-    </button>
+    <Card className="p-0" data-section data-day-cardio={done ? "done" : "open"}>
+      <Link
+        to="/portal/workouts/$dayId"
+        params={{ dayId: item.day.id }}
+        search={{ focus: cardio.rowId, ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any}
+        className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-4 py-3 text-left transition active:bg-muted/40"
+      >
+        <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full", done ? "bg-success/15 text-success" : "bg-muted text-foreground/80")} aria-hidden>
+          {done ? <Check className="h-4 w-4" strokeWidth={3} /> : <Activity className="h-4 w-4" />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold leading-snug">Cardio</span>
+          <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
+            {done && <span className="font-medium text-success">Done{cardio.minutes ? " · " : ""}</span>}
+            {cardio.minutes ? `${cardio.minutes} min` : ""}
+            {!done && isSameDay(date, new Date()) ? `${cardio.minutes ? " · " : ""}any time today` : ""}
+          </span>
+        </span>
+        {!done && !readonly ? (
+          <span className="inline-flex h-9 shrink-0 items-center rounded-full bg-secondary px-4 text-[13px] font-semibold text-foreground">Log</span>
+        ) : (
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        )}
+      </Link>
+    </Card>
   );
 }
 
@@ -1275,7 +1291,7 @@ function dayCardStatusLabel(status: string, label: string): string {
 function SelectedDayCard({
   item, date, readonly, clientId, mode, pageBlockId = null, footer = null,
 }: {
-  /** the day's last row (Log a workout), under the cardio row */
+  /** the day's last row (Log a workout); the day's cardio is its own row under the card */
   footer?: ReactNode;
   item: WorkoutItem | null;
   date: Date;
@@ -1600,6 +1616,27 @@ function SelectedDayCard({
                     <Pencil className="mr-2 h-4 w-4" /> Edit workout
                   </CardMenuItem>
                 )}
+                {/* A finished workout's own two: the recap (its score is on it) and the review */}
+                {isCompleted && (
+                  <CardMenuItem
+                    onSelect={() =>
+                      navigate({
+                        to: "/portal/workouts/$dayId",
+                        params: { dayId: item.day.id },
+                        search: { recap: 1, ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any,
+                      })
+                    }
+                    data-testid="day-card-recap"
+                  >
+                    <Trophy className="mr-2 h-4 w-4" /> Workout recap
+                  </CardMenuItem>
+                )}
+                {isCompleted && !readonly && (
+                  <CardMenuItem onSelect={() => setReviewOpen(true)} data-testid="day-card-review">
+                    <MessageSquare className="mr-2 h-4 w-4" /> {hasReview ? "Edit review" : "Add review"}
+                  </CardMenuItem>
+                )}
+                {(canEditLogged || isCompleted) && (canReschedule || canChangeWorkoutStatus || canEditHere) && <CardMenuSeparator />}
                 {canReschedule && (
                   <CardMenuItem onSelect={() => setMoveOpen(true)}>
                     <Move className="mr-2 h-4 w-4" /> Reschedule
@@ -1616,24 +1653,6 @@ function SelectedDayCard({
                         finished "Edit workout" is what was logged, above */}
                     {isCompleted ? <ListChecks className="mr-2 h-4 w-4" /> : <Pencil className="mr-2 h-4 w-4" />}
                     {isCompleted ? "Edit in program" : "Edit workout"}
-                  </CardMenuItem>
-                )}
-                {isCompleted && !readonly && (
-                  <CardMenuItem onSelect={() => setReviewOpen(true)}>
-                    <MessageSquare className="mr-2 h-4 w-4" /> {hasReview ? "View workout review" : "Add workout review"}
-                  </CardMenuItem>
-                )}
-                {isCompleted && !readonly && tone !== "done" && (
-                  <CardMenuItem
-                    onSelect={() =>
-                      navigate({
-                        to: "/portal/workouts/$dayId",
-                        params: { dayId: item.day.id },
-                        search: { recap: 1, ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any,
-                      })
-                    }
-                  >
-                    <Trophy className="mr-2 h-4 w-4" /> View workout recap
                   </CardMenuItem>
                 )}
                 {canChangeWorkoutStatus && (
@@ -1712,39 +1731,6 @@ function SelectedDayCard({
           </Button>
         </div>
         )}
-        {/* The day's cardio, its own thing: done before, during or after the
-            lifting, or later in the day. One tap opens the workout on it
-            (?focus=, never Focus mode), and logging it doesn't start the
-            workout (workout-cardio.ts). */}
-        {item.cardio && (() => {
-          // The day's own read (useWorkoutProgress) wins: it's asked again every
-          // few seconds, so a set logged in the logger shows here even while the
-          // whole-program list is still the copy from before it.
-          const cardioDone = progress?.cardioDone ?? item.cardio.done;
-          return (
-          <Link
-            to="/portal/workouts/$dayId"
-            params={{ dayId: item.day.id }}
-            search={{ focus: item.cardio.rowId, ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any}
-            className="mt-3 flex min-h-11 items-center gap-2.5 border-t border-border pt-3 text-sm"
-            data-day-cardio={cardioDone ? "done" : "open"}
-          >
-            <Activity className={cn("h-4 w-4 shrink-0", cardioDone ? "text-success" : "text-muted-foreground")} aria-hidden />
-            <span className="min-w-0 flex-1">
-              <span className="font-semibold">Cardio</span>
-              <span className="text-muted-foreground">
-                {item.cardio.minutes ? ` · ${item.cardio.minutes} min` : ""}
-                {!cardioDone && date && isSameDay(date, new Date()) ? " · any time today" : ""}
-              </span>
-            </span>
-            {cardioDone ? (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-success"><Check className="h-3.5 w-3.5" aria-hidden /> Done</span>
-            ) : !readonly ? (
-              <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-foreground">Log it <ChevronRight className="h-3.5 w-3.5" aria-hidden /></span>
-            ) : null}
-          </Link>
-          );
-        })()}
         {footer}
       </Card>
 

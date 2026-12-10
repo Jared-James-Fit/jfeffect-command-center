@@ -151,8 +151,53 @@ describe("cardio is done when it suits them: before, during, after or later that
     expect(programs).toContain("if (cardioRowIds.has(String(rr.row_id))) {");
     expect(programs).toContain("const lifts = (rowsByDay.get(dayId) ?? []).filter((r: any) => !isPlanCardioRow(r));");
     const card = read("src/components/workouts/WorkoutsExperience.tsx");
-    expect(card).toContain('data-day-cardio={cardioDone ? "done" : "open"}');
-    expect(card).toContain("search={{ focus: item.cardio.rowId,");
+    // its own row under the workout card (and its Log a workout), logged in a quick sheet through the workout's row
+    expect(card).toContain("workoutRow={cardioWorkoutRow}");
+    expect(card).toContain("{primaryItems.length > 0 && cardioRow}");
+    // one with no named target opens the workout on it
+    expect(card).toContain("search={{ focus: cardio.rowId,");
     expect(day).toContain("Before, after or later in the day");
+  });
+});
+
+describe("the Workouts tab's quick cardio sheet", () => {
+  it("logs the workout's own cardio row as the logger does (set 1), never the completion alone", async () => {
+    const { cardioRowSetPayload } = await import("@/lib/workouts/cardio-row-log");
+    const now = "2026-12-10T12:00:00.000Z";
+    expect(cardioRowSetPayload("c1", "r1", { planned: 30 }, now)).toEqual({
+      client_id: "c1",
+      row_id: "r1",
+      set_index: 1,
+      completed_at: now,
+      timer_completed_at: now,
+      completed_duration_seconds: 1800,
+      completion_method: "prescribed_quick_confirm",
+    });
+    // no planned time: still done (the database counts the plan's minutes)
+    expect(cardioRowSetPayload("c1", "r1", { planned: null }, now)).toMatchObject({ completed_duration_seconds: null, completed_at: now });
+    const typed = cardioRowSetPayload("c1", "r1", { entry: { minutes: 32.5, calories: 210.4, rpe: 4, distance: "2.5", distanceUnit: "km" } }, now);
+    expect(typed).toMatchObject({
+      completed_duration_seconds: 1950,
+      completion_method: "manual_entry",
+      actual_calories: 210,
+      actual_rpe: "4",
+      actual_rpe_num: 4,
+      actual_distance_m: 2500,
+      actual_distance_unit: "km",
+    });
+    // a distance in a unit the set can't keep is left out, never guessed
+    expect(cardioRowSetPayload("c1", "r1", { entry: { minutes: null, calories: null, rpe: null, distance: "800", distanceUnit: "m" } }, now))
+      .toMatchObject({ completed_duration_seconds: null, actual_distance_m: null, actual_distance_unit: null });
+  });
+
+  it("the sheet is the cardio card's own form: one tap, or the numbers, then it closes", () => {
+    const sheet = read("src/components/cardio/cardio-quick-sheet.tsx");
+    expect(sheet).toContain('layout="sheet"');
+    expect(sheet).toContain("onSettled={() => onOpenChange(false)}");
+    expect(sheet).toContain("swipeToClose={!vv?.keyboard}");
+    const card = read("src/components/cardio/CardioCompletionCard.tsx");
+    expect(card).toContain("await logCardioRowSet(supabase, cardioRowSetPayload(clientId, workoutRow.rowId, { planned: target.duration_minutes ?? null }));");
+    expect(card).toContain("if (workoutRow) await clearCardioRowSets(supabase, clientId, workoutRow.rowId);");
+    expect(card).toContain("withCardioDone(old, dayId, done)");
   });
 });

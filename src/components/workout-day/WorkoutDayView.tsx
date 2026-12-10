@@ -231,7 +231,7 @@ import { formatClockSeconds, formatDuration } from "@/lib/duration";
 import {
   getTimerTarget, setTimerTarget, getRowInputs, setRowInputs, getVelocityDefault, setVelocityDefault, type RowInputOverrides,
 } from "@/lib/log-as-override";
-import { Timer, Heart, Activity, ChevronRight } from "lucide-react";
+import { Timer, Heart, Activity, ChevronRight, ClipboardList, MessageSquare } from "lucide-react";
 import { LIFT_ANALYSIS_CHANGED } from "@/lib/lift-analysis/store";
 import { useVelocityModel } from "@/lib/lift-analysis/queries";
 import { predictVelocity } from "@/lib/lift-analysis/velocity-model";
@@ -2060,6 +2060,9 @@ function WorkoutDay({
   // Edit workout (the Workouts card's ⋯, the recap's pencil): the finished
   // card says it's being edited, with Done, until they leave.
   const [editingFinished, setEditingFinished] = useState(search.edit === 1);
+  // A finished workout's review editor and its Workout details sheet: the page's ⋯ opens both.
+  const [finishedReviewOpen, setFinishedReviewOpen] = useState(false);
+  const [finishedDetailsOpen, setFinishedDetailsOpen] = useState(false);
   // A finished workout edited here (Edit workout, a set fixed after Finish):
   // once the edits settle, its stored numbers, set-video captions and every
   // screen that reads logged sets catch up (use-finished-workout-sync.ts).
@@ -2850,7 +2853,8 @@ function WorkoutDay({
           )
         }
         actions={
-          statusSummary.setsTotal > 0 ? (
+          <>
+          {statusSummary.setsTotal > 0 ? (
             <button
               type="button"
               onClick={scrollToFirstIncompleteExercise}
@@ -2888,7 +2892,45 @@ function WorkoutDay({
                 </span>
               )}
             </button>
-          ) : undefined
+          ) : null}
+          {/* A finished workout's own actions, once each, in one ⋯ (never buttons on the log) */}
+          {completion?.completed_at && client?.id && (
+            <CardMenu
+              name={loggerTitle(day)}
+              ariaLabel="Finished workout actions"
+              description="The recap, the review and the details of this workout"
+              vertical
+              align="end"
+              iconClassName="h-5 w-5"
+              buttonClassName="h-10 w-10 shrink-0 text-muted-foreground"
+            >
+              <CardMenuItem onSelect={() => void finishedSync.flush().finally(openRecapSummary)} data-testid="logger-menu-recap">
+                <Trophy className="mr-2 h-4 w-4" /> Workout recap
+              </CardMenuItem>
+              <CardMenuItem onSelect={() => setFinishedReviewOpen(true)} data-testid="logger-menu-review">
+                {reviewSubmitted ? <Pencil className="mr-2 h-4 w-4" /> : <MessageSquare className="mr-2 h-4 w-4" />}
+                {reviewSubmitted ? "Edit review" : "Finish review"}
+              </CardMenuItem>
+              <CardMenuItem onSelect={() => setFinishedDetailsOpen(true)} data-testid="logger-menu-details">
+                <ClipboardList className="mr-2 h-4 w-4" /> Workout details
+              </CardMenuItem>
+              {isClientWorkout && !readonly && !editingFinished && (
+                <>
+                  <CardMenuSeparator />
+                  <CardMenuItem
+                    onSelect={() => {
+                      setEditingFinished(true);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    data-testid="logger-menu-edit"
+                  >
+                    <Pencil className="mr-2 h-4 w-4" /> Edit workout
+                  </CardMenuItem>
+                </>
+              )}
+            </CardMenu>
+          )}
+          </>
         }
         subtitle={
           // Where it sits (never the date: that's on the outside card), and,
@@ -2912,8 +2954,10 @@ function WorkoutDay({
         />
 
         {/* A finished workout: one card at the top with its status and when
-            it ran on one line, then the review and View score (never a badge
-            here and a second "completed" bar under the log). */}
+            it ran on one line (and its film); the recap and the review are in
+            the header's ⋯ and Workout details. Editing, it's only "Editing
+            this workout · Done" (never a badge here and a second "completed"
+            bar under the log). */}
         {completion?.completed_at && client?.id && (
           <CompletedWorkoutActions
             ctx={{ kind: "client", dayId, scheduledWorkoutId }}
@@ -2954,8 +2998,12 @@ function WorkoutDay({
             }}
             autoOpenReview={autoOpenReviewAfterFinish}
             onAutoOpenReviewConsumed={() => setAutoOpenReviewAfterFinish(false)}
-            // the score reads the stored numbers too: anything waiting is sent first
-            onOpenScore={() => void finishedSync.flush().finally(openRecapSummary)}
+            // the recap reads the stored numbers too: anything waiting is sent first
+            onOpenRecap={() => void finishedSync.flush().finally(openRecapSummary)}
+            reviewOpen={finishedReviewOpen}
+            onReviewOpenChange={setFinishedReviewOpen}
+            detailsOpen={finishedDetailsOpen}
+            onDetailsOpenChange={setFinishedDetailsOpen}
             editing={editingFinished}
             syncState={finishedSync.state}
             onDoneEditing={() => {
