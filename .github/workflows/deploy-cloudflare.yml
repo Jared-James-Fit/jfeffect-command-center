@@ -132,6 +132,31 @@ jobs:
           APP_RELEASE_REVISION: ${{ github.sha }}
         run: npm run build
 
+      # Each Worker deploy serves only its own static files, so a phone still
+      # running the previous build asked for code files that were gone and
+      # crashed (Dec 10 2026: six deploys in a day). Keep every build's hashed
+      # /assets files online for 7 days: restore the archive, refresh it with
+      # this build, drop files older than 7 days, upload the union. Hashed
+      # names never collide; this build's files are never overwritten.
+      - name: Restore previous builds' assets
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .asset-archive
+          key: cf-assets-${{ needs.plan.outputs.target }}-${{ github.run_id }}
+          restore-keys: cf-assets-${{ needs.plan.outputs.target }}-
+
+      - name: Keep previous builds' assets
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p .asset-archive
+          find .asset-archive -type f -mtime +7 -delete
+          cp -r .output/public/assets/. .asset-archive/
+          before=$(find .output/public/assets -type f | wc -l)
+          cp -rn .asset-archive/. .output/public/assets/
+          after=$(find .output/public/assets -type f | wc -l)
+          echo "This build: $before asset files; uploading $after (previous builds' kept: $((after - before)))"
+
       - name: Prepare the Worker config
         env:
           ATTACH: ${{ vars.CF_ATTACH_ROUTES }}
@@ -158,6 +183,14 @@ jobs:
           else
             npx --yes wrangler@4 deploy --config .output/server/wrangler.json --message "${{ github.sha }}"
           fi
+
+      # Saved only after a successful deploy, so the archive never holds a build that didn't ship.
+      - name: Save the assets archive
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: .asset-archive
+          key: cf-assets-${{ needs.plan.outputs.target }}-${{ github.run_id }}
 
       - name: Health check
         if: github.event_name != 'pull_request'

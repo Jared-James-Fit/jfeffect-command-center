@@ -131,13 +131,19 @@ export function initChunkRecovery() {
   // Vite emits this when a <link rel="modulepreload"> or dynamic import fails.
   window.addEventListener("vite:preloadError", (event) => {
     const e = event as Event & { payload?: unknown };
-    // Prevent Vite from rethrowing — we own recovery for this error.
-    event.preventDefault?.();
     // eslint-disable-next-line no-console
     console.warn("[chunk-recovery] vite:preloadError", {
       message: (e.payload as { message?: string })?.message,
     });
-    if (shouldAutoReload("vite:preloadError")) attemptChunkReload("vite:preloadError");
+    // preventDefault makes Vite resolve the failed import with `undefined`
+    // instead of rejecting. Only do that when the page is reloading anyway.
+    // Otherwise the caller (lazyWithRetry, a route's lazy component) must get
+    // the real rejection: an `undefined` module crashed screens with
+    // "undefined is not an object (evaluating 'i[t??"default"]')", which no
+    // retry or chunk check recognises (Dec 10 2026, /admin/clients).
+    if (shouldAutoReload("vite:preloadError") && attemptChunkReload("vite:preloadError")) {
+      event.preventDefault?.();
+    }
   });
 
   // Catch dynamic import rejections that don't go through vite:preloadError.

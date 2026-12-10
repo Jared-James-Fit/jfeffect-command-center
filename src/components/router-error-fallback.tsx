@@ -39,6 +39,8 @@ export function RouterErrorFallback({ error, reset }: Props) {
     catch { return 0; }
   });
   const chunkError = isChunkLoadError(error);
+  /** The "Refresh App" screen is up (the one-time recovery reload was already spent). */
+  const [chunkScreen, setChunkScreen] = useState(false);
 
   useEffect(() => {
     reportLovableError(error, {
@@ -52,7 +54,7 @@ export function RouterErrorFallback({ error, reset }: Props) {
     // Try a one-time recovery reload. If the guard is already set,
     // attemptChunkReload returns false and we fall through to the
     // "Refresh App" UI below — no infinite loop.
-    attemptChunkReload("router-error-boundary");
+    if (!attemptChunkReload("router-error-boundary")) setChunkScreen(true);
   }, [chunkError]);
 
   useEffect(() => {
@@ -96,8 +98,11 @@ export function RouterErrorFallback({ error, reset }: Props) {
     window.location.reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showing]);
+  // The "Refresh App" screen is reported too: it used to log nothing, so a
+  // device stuck on it left no trace of which file failed.
+  const reportable = (showing && !resetting) || chunkScreen;
   useEffect(() => {
-    if (!showing || resetting || typeof window === "undefined") return;
+    if (!reportable || typeof window === "undefined") return;
     const nav = window.navigator as Navigator & { standalone?: boolean };
     void (supabase as any)
       .rpc("report_page_error", {
@@ -108,7 +113,7 @@ export function RouterErrorFallback({ error, reset }: Props) {
       })
       .then(() => {}, () => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showing, resetting]);
+  }, [reportable]);
 
   if (chunkError) {
     return (
