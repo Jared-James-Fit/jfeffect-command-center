@@ -7,6 +7,7 @@ import { FullPageLoader } from "@/components/full-page-loader";
 import { AuthShell, AuthLogo } from "@/components/auth/auth-shell";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { publicPageHead } from "@/lib/share-meta";
+import { ChevronRight } from "lucide-react";
 
 export const Route = createFileRoute("/auth")({
   head: () => publicPageHead({
@@ -84,14 +85,7 @@ function AuthPage() {
 
   return (
     <AuthShell
-      footer={
-        <p className="text-[13px] text-muted-foreground">
-          New here?{" "}
-          <Link to="/join" className="font-medium text-primary active:opacity-60">
-            Apply to join free
-          </Link>
-        </p>
-      }
+      footer={<NewHereFooter />}
     >
       <div className="text-center">
         <AuthLogo />
@@ -102,5 +96,30 @@ function AuthPage() {
         <SignInForm />
       </div>
     </AuthShell>
+  );
+}
+
+/**
+ * The way in for someone without an account: the training app is free (apply
+ * at /join, no card). Coaching is never offered here: the iOS and Android apps
+ * open on this page and sell nothing (native-purchases.ts); the web landing
+ * page sells it.
+ */
+function NewHereFooter() {
+  return (
+    <div className="mx-auto w-full max-w-[380px]" data-new-here>
+      <Link
+        to="/join"
+        className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 text-left transition active:scale-[0.985]"
+      >
+        <span className="min-w-0">
+          <span className="block text-[13px] text-muted-foreground">New to JF Effect?</span>
+          <span className="block text-[15px] font-semibold leading-tight">
+            Join free <span className="font-normal text-muted-foreground">· no card needed</span>
+          </span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+      </Link>
+    </div>
   );
 }

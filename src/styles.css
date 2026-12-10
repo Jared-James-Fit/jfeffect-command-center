@@ -2028,7 +2028,7 @@ html.feed-paging:not([data-pov-banner-on]) .ios-status-band { @variant max-md { 
    row holds delayed recovery without shifting the mark as the wait continues. */
 .jf-app-loader {
   display: grid;
-  grid-template-rows: 1fr auto 1fr;
+  grid-template-rows: 1fr auto 1fr auto;
   justify-items: center;
   min-height: 100vh;
   min-height: 100dvh;
@@ -2080,6 +2080,87 @@ html.feed-paging:not([data-pov-banner-on]) .ios-status-band { @variant max-md { 
   max-width: 19rem;
   padding-top: 1.5rem;
   text-align: center;
+}
+/* The name under the mark: the italic wordmark (as in the app bar) and what
+   JF stands for, its two letters in the brand red. */
+.jf-app-loader-name {
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  margin-top: -0.15rem;
+}
+.jf-app-loader-wordmark {
+  /* italic letters lean past their box: room on the right so the T isn't clipped */
+  padding-right: 4px;
+  font-size: 1.75rem;
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  text-transform: uppercase;
+}
+.jf-app-loader-acronym {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  /* the tracking trails the last letter: pull it back so the line centres */
+  margin-right: -0.32em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.jf-app-loader-acronym b {
+  font-weight: 800;
+  color: var(--primary);
+}
+/* What the app does, at the foot of the screen. */
+.jf-app-loader-brand {
+  grid-row: 4;
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 1.5rem 0 0.75rem;
+  text-align: center;
+}
+.jf-app-loader-pillars {
+  display: flex;
+  gap: 0.6rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.jf-app-loader-tagline {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+/* The entrance, once per page load (data-settled marks every loader after the
+   first). Pure CSS, so it plays on the server-rendered screen before any JS. */
+@media (prefers-reduced-motion: no-preference) {
+  .jf-app-loader:not([data-settled]) .jf-app-loader-mark img {
+    animation: jf-loader-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .jf-app-loader:not([data-settled]) .jf-app-loader-name {
+    animation: jf-loader-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 90ms both;
+  }
+  .jf-app-loader:not([data-settled]) .jf-app-loader-track {
+    animation: jf-loader-fade 400ms ease-out 260ms both;
+  }
+  .jf-app-loader:not([data-settled]) .jf-app-loader-pillars span {
+    animation: jf-loader-in 460ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .jf-app-loader:not([data-settled]) .jf-app-loader-pillars span:nth-child(1) { animation-delay: 320ms; }
+  .jf-app-loader:not([data-settled]) .jf-app-loader-pillars span:nth-child(2) { animation-delay: 440ms; }
+  .jf-app-loader:not([data-settled]) .jf-app-loader-pillars span:nth-child(3) { animation-delay: 560ms; }
+  .jf-app-loader:not([data-settled]) .jf-app-loader-tagline {
+    animation: jf-loader-fade 500ms ease-out 700ms both;
+  }
+}
+@keyframes jf-loader-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes jf-loader-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* SlowLoadHint: fades in after 4s, without waiting for JavaScript. Only the
