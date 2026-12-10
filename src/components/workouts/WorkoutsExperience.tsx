@@ -6,7 +6,6 @@ import { QueryState, OfflineState } from "@/components/loading";
 import { OpenImports } from "@/components/program-import/open-imports";
 import { ProgramStartOptions } from "@/components/program-import/program-start-options";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
-import { displayExerciseName } from "@/lib/exercise-display-name";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -17,8 +16,8 @@ import {
 import {
   Calendar as CalendarIcon, CalendarCheck, ChevronLeft, ChevronRight, ClipboardList, Clock,
   History, Loader2, Move, MoreVertical, Play, Pencil, Activity, Download,
-  RotateCcw, MessageSquare, Trophy, ChevronDown, CircleDot, Check, Archive, ListChecks,
-  CalendarRange, LayoutGrid, List,
+  RotateCcw, MessageSquare, Trophy, CircleDot, Check, Archive, ListChecks,
+  CalendarRange, LayoutGrid, List, Eye,
 } from "lucide-react";
 import { FullScreenPage, useFullScreenLayer } from "@/components/full-screen-page";
 import { DeferRender } from "@/components/defer-render";
@@ -29,10 +28,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import {
-  Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter,
-} from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { clientWorkoutsQuery, PAGE_CACHE_MS } from "@/lib/client-workouts-query";
 import { useArrivalClass } from "@/hooks/use-arrival";
@@ -51,7 +46,6 @@ import { ClientBlockView } from "@/components/client-block-view";
 import { WorkoutStatusSheet } from "@/components/workout-status-sheet";
 import { WorkoutHistorySheet } from "@/components/workout-history-sheet";
 import { InlineWorkoutPreview } from "@/components/workout/shared/inline-workout-preview";
-import { usePreviewOpen } from "@/lib/preview-open-store";
 import { InlineWorkoutEditor } from "@/components/workout/shared/inline-workout-editor";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useServiceTier } from "@/lib/service-tier";
@@ -125,9 +119,10 @@ type Mode = "self" | "coach";
 
 /**
  * The full-screen pages over Workouts (`useFullScreenLayer`, `?layer=`): the
- * month (history and adherence), the Training plan, and recovery.
+ * month (history and adherence), the Training plan, recovery, and the
+ * selected day's workout preview.
  */
-export const WORKOUTS_LAYERS = ["month", "plan", "recovery"] as const;
+export const WORKOUTS_LAYERS = ["month", "plan", "recovery", "preview"] as const;
 export type WorkoutsLayer = (typeof WORKOUTS_LAYERS)[number];
 
 /** ?open=<date> values already acted on in this page load (see WorkoutsExperience). */
@@ -1291,13 +1286,20 @@ function SelectedDayCard({
   pageBlockId?: string | null;
 }) {
   const navigate = useNavigate();
-  const [previewOpen, setPreviewOpen] = useState(false);
-  // Preview open state is keyed by stable workout identity and lives outside
-  // this component so refetches / remounts / navigation can't collapse it.
-  const [inlineOpen, , toggleInlineOpen] = usePreviewOpen(
-    item?.day?.id,
-    item?.scheduledWorkoutId ?? null,
-  );
+  // The preview is a full-screen page over Workouts (?layer=preview), not an
+  // inline expansion: Back pill, swipe right, Escape or the phone's Back close it.
+  const { layer: openLayer, open: openPreviewLayer, close: closePreview } = useFullScreenLayer(WORKOUTS_LAYERS);
+  // A day can show more than one card (a program workout plus a backup), all
+  // reading the same ?layer=: only the card that was tapped opens its page.
+  const [previewMine, setPreviewMine] = useState(false);
+  useEffect(() => {
+    if (openLayer !== "preview") setPreviewMine(false);
+  }, [openLayer]);
+  const previewOpen = openLayer === "preview" && previewMine;
+  const openPreview = () => {
+    setPreviewMine(true);
+    openPreviewLayer("preview");
+  };
   const [editOpen, setEditOpen] = useState(false);
   // The preview follows the athlete's menu. Staff editing tools appear once edits are enabled.
   const { isImpersonating, client: viewedClient } = useClientImpersonation();
@@ -1658,9 +1660,8 @@ function SelectedDayCard({
             <button
               type="button"
               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left"
-              onClick={() => toggleInlineOpen()}
-              aria-expanded={inlineOpen}
-              aria-label={inlineOpen ? "Collapse workout preview" : "Expand workout preview"}
+              onClick={openPreview}
+              aria-label="Preview workout"
               data-testid="day-card-completed-preview-toggle"
             >
               <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-success/15 text-success" aria-hidden>
@@ -1674,8 +1675,8 @@ function SelectedDayCard({
                   ].filter(Boolean).join(" · ") || "Completed"}
                 </span>
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                  {inlineOpen ? "Hide preview" : "Preview"}
-                  <ChevronDown className={cn("h-3.5 w-3.5 transition-transform motion-reduce:transition-none", inlineOpen && "rotate-180")} aria-hidden />
+                  Preview
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden />
                 </span>
               </span>
             </button>
@@ -1703,11 +1704,11 @@ function SelectedDayCard({
             size="lg"
             variant="ghost"
             className="shrink-0 px-3 text-muted-foreground"
-            onClick={() => toggleInlineOpen()}
-            aria-expanded={inlineOpen}
+            onClick={openPreview}
+            data-testid="day-card-preview-open"
           >
-            <ChevronDown className={cn("h-4 w-4 transition-transform", inlineOpen && "rotate-180")} />
-            {inlineOpen ? "Hide preview" : "Preview"}
+            <Eye className="h-4 w-4" aria-hidden />
+            Preview
           </Button>
         </div>
         )}
@@ -1745,17 +1746,6 @@ function SelectedDayCard({
           );
         })()}
         {footer}
-        {inlineOpen && item.day?.id && (
-          <div className="mt-3">
-            <InlineWorkoutPreview
-              key={JSON.stringify([clientId, item.day.id, item.scheduledWorkoutId ?? null])}
-              dayId={item.day.id}
-              clientId={clientId}
-              scheduledWorkoutId={item.scheduledWorkoutId ?? null}
-              estimatedMinutes={((item as any).estimated_minutes ?? resolveEstimatedWorkoutMinutes({ day: item.day as any, block: item.block as any }))}
-            />
-          </div>
-        )}
       </Card>
 
       {canRename && (
@@ -1816,11 +1806,12 @@ function SelectedDayCard({
         />
       )}
 
-      <DayPreviewSheet
+      <DayPreviewPage
         open={previewOpen}
-        onOpenChange={setPreviewOpen}
+        onBack={closePreview}
         item={item}
         date={date}
+        clientId={clientId}
       />
 
       {canEditWorkout && item.day?.id && (
@@ -1944,89 +1935,58 @@ function primaryCtaFor(item: WorkoutItem, status: WorkoutStatus): WorkoutCta {
 }
 
 /* ---------------------------------------------------------------------- */
-/* Day preview sheet                                                       */
+/* Day preview page                                                        */
 /* ---------------------------------------------------------------------- */
 
-function DayPreviewSheet({
-  open, onOpenChange, item, date,
+function DayPreviewPage({
+  open, onBack, item, date, clientId,
 }: {
   open: boolean;
-  onOpenChange: (v: boolean) => void;
+  onBack: () => void;
   item: WorkoutItem;
   date: Date;
+  clientId: string;
 }) {
   const title = dayDisplayTitle(item);
   const status = getWorkoutStatus(item);
   const cta = primaryCtaFor(item, status.status);
-
-  const { data: exercises = [] } = useQuery({
-    queryKey: ["day-preview-exercises", item.day?.id, open],
-    enabled: open && !!item.day?.id,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("pl_exercise_rows")
-        .select("id, exercise_name_override, sort_order, exercises(name)")
-        .eq("day_id", item.day.id)
-        .order("sort_order", { ascending: true })
-        .limit(8);
-      return (data ?? []).map((r: any) => ({
-        id: r.id,
-        name: displayExerciseName(r),
-      }));
-    },
-  });
+  const est = ((item as any).estimated_minutes ?? resolveEstimatedWorkoutMinutes({ day: item.day as any, block: item.block as any }));
+  const meta = [format(date, "EEE, MMM d"), est != null ? `${est} min` : null, item.block?.name ?? null]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto">
-        <SheetHeader>
-          <SheetTitle className="text-left">{title}</SheetTitle>
-          <SheetDescription className="text-left">
-            {[
-              item.block?.name,
-              item.week?.week_index ? `Week ${item.week.week_index}` : null,
-              `Day ${item.day?.day_index ?? "?"}`,
-              format(date, "EEE MMM d"),
-            ].filter(Boolean).join(" · ")}
-          </SheetDescription>
-        </SheetHeader>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className={cn("text-[10px]", status.tone)}>{status.label}</Badge>
-          {(() => {
-            const est = ((item as any).estimated_minutes ?? resolveEstimatedWorkoutMinutes({ day: item.day as any, block: item.block as any }));
-            return est != null ? (
-              <span
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground"
-                data-testid="workout-est-duration"
-              >
-                <Clock className="h-3 w-3" /> Estimated duration · {est} min
-              </span>
-            ) : null;
-          })()}
-        </div>
-        {exercises.length > 0 && (
-          <div className="mt-4">
-            <div className="text-xs font-medium text-muted-foreground">Main exercises</div>
-            <ul className="mt-2 space-y-1 text-sm">
-              {exercises.map((e: any) => (
-                <li key={e.id} className="truncate">{e.name}</li>
-              ))}
-            </ul>
-          </div>
+    <FullScreenPage
+      open={open}
+      id={`workout-preview-${item.day?.id ?? "none"}`}
+      title={title}
+      subtitle={meta}
+      onBack={onBack}
+    >
+      <div data-testid="day-preview-page">
+        {open && item.day?.id && (
+          <InlineWorkoutPreview
+            key={JSON.stringify([clientId, item.day.id, item.scheduledWorkoutId ?? null])}
+            dayId={item.day.id}
+            clientId={clientId}
+            scheduledWorkoutId={item.scheduledWorkoutId ?? null}
+            estimatedMinutes={est}
+          />
         )}
-        <SheetFooter className="mt-4 sm:justify-start">
-          <Button asChild size="lg" variant={cta.variant ?? "default"} onClick={() => onOpenChange(false)}>
+        {/* The way in stays in reach at the bottom while scrolling the list. */}
+        <div className="sticky bottom-0 -mx-4 mt-4 bg-gradient-to-t from-background via-background to-transparent px-4 pb-2 pt-6 md:-mx-6 md:px-6">
+          <Button asChild size="lg" variant={cta.variant ?? "default"} className="w-full">
             <Link
               to="/portal/workouts/$dayId"
               params={{ dayId: item.day.id }}
               search={{ ...(cta.search as any), ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any}
             >
-              {cta.label}
+              {cta.icon} {cta.label}
             </Link>
           </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+        </div>
+      </div>
+    </FullScreenPage>
   );
 }
 

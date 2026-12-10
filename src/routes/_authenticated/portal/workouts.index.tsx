@@ -23,7 +23,7 @@ export const Route = createFileRoute("/_authenticated/portal/workouts/")({
   },
   // ?open=<yyyy-mm-dd>: open that day's workout (a coach jumping in from a session).
   // ?days=1: open the training days editor (a program's workouts a week changed).
-  // ?layer=month|plan|recovery: the full-screen page up over Workouts (`useFullScreenLayer`), so Back closes it.
+  // ?layer=month|plan|recovery|preview: the full-screen page up over Workouts (`useFullScreenLayer`), so Back closes it.
   validateSearch: (s: Record<string, unknown>): { open?: string; days?: 1; layer?: WorkoutsLayer } => ({
     ...(typeof s.open === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.open) ? { open: s.open } : {}),
     ...(s.days === 1 || s.days === "1" ? { days: 1 as const } : {}),
