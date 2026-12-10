@@ -153,5 +153,6 @@ export async function writeCoachReply(sb: any, input: ReplyInput): Promise<Reply
         message = `Did something come up for ${workout || "that session"}, or do you want to fit it in later this week?`;
     }
     return { message: casualize(message), model: "internal", warnings: check(message), firstName: first };
-  });
+  // only a client who hasn't allowed AI gets the template; AI being down parks the item (run.server.ts)
+  }, { provider: false });
 }

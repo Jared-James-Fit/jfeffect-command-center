@@ -27,16 +27,22 @@ export function aiFallbackReason(error: unknown): "permission" | "provider" | nu
   return null;
 }
 
-/** Fallback runs only for an external permission or availability failure. */
+/**
+ * Fallback runs only for an external permission or availability failure.
+ * `provider: false` keeps the fallback to permission only: a background job
+ * that parks while AI is down ("never a stand-in", AGENTS.md) gets the
+ * provider's failure back and waits for AI instead of a template.
+ */
 export async function withInternalAiFallback<T>(
   external: () => Promise<T>,
   internal: (reason: "permission" | "provider") => T | Promise<T>,
+  opts: { provider?: boolean } = {},
 ): Promise<T> {
   try {
     return await external();
   } catch (error) {
     const reason = aiFallbackReason(error);
-    if (!reason) throw error;
+    if (!reason || (reason === "provider" && opts.provider === false)) throw error;
     return internal(reason);
   }
 }
