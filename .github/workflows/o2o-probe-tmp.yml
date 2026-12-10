@@ -1,0 +1,30 @@
+name: www pinned-IP probe (temporary, read-only)
+on:
+  push:
+    branches: [claude/compassionate-cerf-maitzk]
+    paths: [.github/workflows/o2o-probe-tmp.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - run: |
+          sudo apt-get install -y -qq dnsutils >/dev/null 2>&1 || true
+          one() { # host ip
+            body=$(mktemp); hdr=$(curl -sS -D - -o "$body" --max-time 8 --resolve "$1:443:$2" "https://$1/" 2>&1 | tr -d '\r')
+            code=$(echo "$hdr" | awk '/^HTTP\//{c=$2} END{print c}')
+            loc=$(echo "$hdr" | awk 'tolower($1)=="location:"{print $2}')
+            dep=$(echo "$hdr" | grep -qi '^x-deployment-id: psr2' && echo psr2)
+            rev=$(grep -o 'jf-release-revision" content="[^"]*' "$body" | sed 's/.*content="//' | cut -c1-9); rm -f "$body"
+            if [ -n "$rev" ] && [ "$rev" != unknown ]; then who="OUR-WORKER($rev)"; elif [ -n "$dep" ] || [ "$rev" = unknown ]; then who=LOVABLE; elif [ -n "$loc" ]; then who="redirect->$loc"; elif [ -z "$code" ]; then who="no-http"; else who="?"; fi
+            echo "$code $who"
+          }
+          prev=""; t0=$(date +%s)
+          while [ $(( $(date +%s) - t0 )) -lt 2100 ]; do
+            auth=$(dig +norecurse +short www.jfeffect.com A @sky.ns.cloudflare.com | sort | head -1)
+            s="www auth=$auth | via CF 104.21.87.55: $(one www.jfeffect.com 104.21.87.55) | via 172.67.141.230: $(one www.jfeffect.com 172.67.141.230) | via Lovable 185.158.133.1: $(one www.jfeffect.com 185.158.133.1) || apex via CF: $(one jfeffect.com 104.21.87.55) | apex via Lovable: $(one jfeffect.com 185.158.133.1)"
+            [ "$s" != "$prev" ] && { echo "$(date -u +%H:%M:%S) $s"; prev="$s"; }
+            sleep 5
+          done
