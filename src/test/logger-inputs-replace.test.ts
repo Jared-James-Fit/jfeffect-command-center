@@ -24,7 +24,7 @@ describe("suggested load lives in the weight cell, not a second box", () => {
     const html = render({ suggested: 115 });
     expect(html).toContain('data-testid="weight-suggested"');
     expect(html).toContain("115");
-    expect(html).toContain('aria-label="Set 1 weight in lb, suggested 115 lb"');
+    expect(html).toContain('aria-label="Set 1 weight in lb, suggested 115 lb, 52.2 kg"');
   });
   it("a typed value, bodyweight or no suggestion shows no ghost", () => {
     expect(render({ suggested: 115, value: "120" })).not.toContain("weight-suggested");

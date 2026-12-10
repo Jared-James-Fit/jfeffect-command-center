@@ -10,7 +10,8 @@
  * Only for someone whose level includes the approval queue (the owner today;
  * nobody else has automation). The server checks every action again.
  */
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -42,7 +43,7 @@ import { useAuth } from "@/lib/auth";
 import { ActionCount, CoachingActionList, useActionScroll, useActionViews } from "@/components/messages/coaching-action-inbox";
 import { ArrowLeft } from "lucide-react";
 
-const ProgressReview = lazy(() => import("@/components/progress/progress-section").then((module) => ({ default: module.SubmissionDetailDialog })));
+const ProgressReview = lazyWithRetry(() => import("@/components/progress/progress-section").then((module) => ({ default: module.SubmissionDetailDialog })));
 
 export const RECOVERY_QUEUE_KEY = ["recovery-queue"] as const;
 

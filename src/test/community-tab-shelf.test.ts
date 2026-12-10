@@ -33,7 +33,7 @@ describe("the tab bar: TikTok's / Instagram's", () => {
   });
 
   it("the client top bar: search on the left, More on the right (the account at the top of More; appearance only in Account)", () => {
-    expect(portal).toContain('title="JF Effect" moreInHeader simpleHeader ownTopBarOn={CREW_OWN_BAR}>');
+    expect(portal).toContain('title="JF Effect" moreInHeader simpleHeader ownTopBarOn={CREW_OWN_BAR} onBottomTabSwitch={tabs.switchTab}>');
     // Crew draws its own bar, so the shell's steps aside there (one bar, not two) and its ☰ opens More by event
     expect(portal).toContain('const CREW_OWN_BAR = ["/portal/community"] as const;');
     expect(shell).toContain("const pageBar = pageOwnsTopBar(pathname, ownTopBarOn);");

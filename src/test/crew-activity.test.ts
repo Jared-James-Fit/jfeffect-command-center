@@ -57,8 +57,12 @@ describe("Crew Activity screen", () => {
   const q = read("src/lib/crew-activity.queries.ts");
   it("opens from the heart in the Crew header (a dot when something's new), never as the coach while viewing as a client", () => {
     const heart = read("src/components/community/activity-heart.tsx");
-    // the bar's right side (heart + your photo) is left out while a coach views as a client
-    expect(screen).toMatch(/right=\{\s*!previewOnly && \(\s*<>\s*\{\/\*[^*]*\*\/\}\s*<ActivityHeart onOpen=\{\(\) => go\(\{ kind: "activity" \}\)\}/);
+    // the heart is in the bar's right side; while a coach views as a client it reads the client's
+    // activity through the view-as-client read (never the coach's own), and never marks anything read
+    expect(screen).toMatch(/right=\{\s*<>\s*\{\/\*[^*]*\*\/\}\s*<ActivityHeart onOpen=\{\(\) => go\(\{ kind: "activity" \}\)\}/);
+    expect(q).toContain("queryKey: pov.key(crewActivityKey(pov.isPov ? null : user?.id)),");
+    expect(q).toContain('const { data, error } = await pov.read("crew_notices", "community_my_notifications");');
+    expect(q).toContain("if (isPov || !items.length) return;");
     expect(heart).toContain("const q = useCrewActivity(true);");
     expect(heart).toContain("data-activity-dot");
     // the coach's Crew page is the same screen, so the same heart (Nov 14 2026)
@@ -67,7 +71,7 @@ describe("Crew Activity screen", () => {
   });
   it("shares the bell's read state, and opening it reads what was new (kept as New while you're there)", () => {
     expect(q).toContain('["notifications", "crew-activity", userId ?? null]');
-    expect(q).toContain("queryKey: crewActivityKey(user?.id),");
+    expect(q).toContain("queryKey: pov.key(crewActivityKey(pov.isPov ? null : user?.id)),");
     expect(q).toContain('.eq("kind", "community")');
     expect(q).toContain('"notif_mark_read"');
     expect(page).toContain("setNewKeys(new Set(unread.map((i) => i.key)));");

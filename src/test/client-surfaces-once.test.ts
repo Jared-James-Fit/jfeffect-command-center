@@ -6,10 +6,11 @@ const read = (f: string) => readFileSync(f, "utf8");
 describe("client Home asks for each thing once", () => {
   const home = read("src/routes/_authenticated/portal/index.tsx");
 
-  it("the Goals & Setup prompt opens at most once per app launch, never over another popup", () => {
-    expect(home).toContain("const goalsPromptShownFor = new Set<string>();");
-    expect(home).toContain("if (uiIsClear()) {");
-    expect(home).toContain('[role="dialog"][data-state="open"]');
+  it("Goals & Setup is asked for once: the setup checklist's row, never a popup on its own", () => {
+    expect(home).toContain("const [goalsSetupPromptOpen, setGoalsSetupPromptOpen] = useState(false);");
+    expect(home).toContain("onOpenGoals={viewingAsClient ? undefined : () => setGoalsSetupPromptOpen(true)}");
+    expect(home.match(/setGoalsSetupPromptOpen\(true\)/g)).toHaveLength(1);
+    expect(read("src/components/portal/setup-checklist-banner.tsx")).toContain('key: "goals_setup"');
   });
 
   it("no Updating… pill: only offline and a failed refresh are worth saying", () => {

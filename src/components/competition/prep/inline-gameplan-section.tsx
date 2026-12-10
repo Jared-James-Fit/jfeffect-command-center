@@ -1,4 +1,5 @@
-import { lazy, Suspense, useRef, useState } from "react";
+import { Suspense, useRef, useState } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useServerFn } from "@tanstack/react-start";
 import { FileDown, FileSpreadsheet, FileUp, MoreHorizontal, Eye, Share2 } from "lucide-react";
 import { toast } from "sonner";
@@ -13,7 +14,7 @@ import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanEditor } from "./gameplan-editor";
 import { GameplanView } from "./gameplan-view";
 
-const AddInfoSheet = lazy(() => import("@/components/athlete-intel/add-info-sheet").then(module => ({ default: module.AddInfoSheet })));
+const AddInfoSheet = lazyWithRetry(() => import("@/components/athlete-intel/add-info-sheet").then(module => ({ default: module.AddInfoSheet })));
 
 export function InlineGameplanSection({ prep, onChanged, onRefresh, onHistory }: {
   prep: PrepRead; onChanged: () => void | Promise<unknown>; onRefresh: () => Promise<PrepRead | null>; onHistory: () => void;

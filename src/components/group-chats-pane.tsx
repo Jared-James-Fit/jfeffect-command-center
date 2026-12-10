@@ -1,5 +1,6 @@
 import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { changeLinkedDirect, listLinkedDirect } from "@/lib/linked-direct.functions";
@@ -98,9 +99,9 @@ type Row = {
   pinned: boolean;
 };
 
-const LinkedRecoveryInbox = lazy(() => import("@/components/recovery/recovery-queue").then((m) => ({ default: m.RecoveryInboxRow })));
-const LinkedCompetitionsInbox = lazy(() => import("@/components/competition/competitions-card").then((m) => ({ default: m.CompetitionsInboxRow })));
-const LinkedLeadsInbox = lazy(() => import("@/components/leads/leads-inbox-row").then((m) => ({ default: m.LeadsInboxRow })));
+const LinkedRecoveryInbox = lazyWithRetry(() => import("@/components/recovery/recovery-queue").then((m) => ({ default: m.RecoveryInboxRow })));
+const LinkedCompetitionsInbox = lazyWithRetry(() => import("@/components/competition/competitions-card").then((m) => ({ default: m.CompetitionsInboxRow })));
+const LinkedLeadsInbox = lazyWithRetry(() => import("@/components/leads/leads-inbox-row").then((m) => ({ default: m.LeadsInboxRow })));
 
 /**
  * A client's or member's Messages: one list, iMessage / Instagram DMs.

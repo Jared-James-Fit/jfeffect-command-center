@@ -48,7 +48,7 @@ describe("suggested: a weight to choose from only where the lifter chooses by fe
     expect(card).not.toContain('data-testid="load-pick"');
     expect(card).toContain("Pick within");
     const wdv = read("src/components/workout-day/WorkoutDayView.tsx");
-    expect(wdv).toContain("picks={loadPicks} showPlan={!rxSaysPlan} onApply={!readonly && clientId && openSetCount > 0 ? logOpenSetsAt : null}");
+    expect(wdv).toContain("picks={loadPicks} showPlan={!rxSaysPlan} onApply={!readonly && clientId && openSetCount > 0 ? async (load) => { const count=await logOpenSetsAt(load);");
     expect(wdv).toContain("mainLift: rangeLift(family, name, exercise?.equipment), effortPrescribed: rpeTarget != null || rirTarget != null");
     expect(wdv).toContain("firstOfLift: firstHeavySet, loggedHere: workedToday,");
     // the chip logs through the first open set's own number, a range too (Nov 21 2026: opening an empty box read as broken)

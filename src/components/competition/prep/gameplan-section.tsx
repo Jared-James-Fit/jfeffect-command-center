@@ -5,7 +5,8 @@
  * editor, the PDF, and every version a tap away (compare, restore as a draft).
  * Approving makes a new version; nothing here overwrites an approved one.
  */
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
@@ -34,7 +35,7 @@ import { InlineGameplanSection } from "./inline-gameplan-section";
 import { dayWords } from "./prep-ui";
 
 const SOURCE: Record<string, string> = { cleo: "Cleo", coach: "You", athlete: "The athlete" };
-const ReviewComparison = lazy(() => import("@/components/forms/attempt-confirmation").then(module => ({ default: module.AttemptConfirmation })));
+const ReviewComparison = lazyWithRetry(() => import("@/components/forms/attempt-confirmation").then(module => ({ default: module.AttemptConfirmation })));
 const formatStamp = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const STATUS: Record<string, string> = {
   draft: "Draft",

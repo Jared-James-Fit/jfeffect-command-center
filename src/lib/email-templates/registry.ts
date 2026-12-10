@@ -36,8 +36,8 @@ export interface TemplateEntry {
  */
 export const TEMPLATES: Record<string, TemplateEntry> = {
   'friend-referral': friendReferral,
-  'account-invitation': { component: InviteEmail, subject: 'Set up your JF Effect account' },
-  'account-setup-code': { component: InviteEmail, subject: 'Your JF Effect verification code' },
+  'account-invitation': { component: InviteEmail, subject: 'Set up your JF Effect account', identity: 'account' },
+  'account-setup-code': { component: InviteEmail, subject: 'Your JF Effect verification code', identity: 'account' },
   // The auth emails' own designs, for a sign-in or reset link a coach sends (sms-links.functions.ts).
   'auth-sign-in-link': {
     component: MagicLinkEmail,

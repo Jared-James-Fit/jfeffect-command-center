@@ -1,4 +1,5 @@
-import { lazy, type ComponentType } from "react";
+import { type ComponentType } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 
 /**
  * The portal's workout logger, loaded on its own. Workouts asks for it as soon
@@ -26,7 +27,7 @@ export function preloadPortalWorkoutDay(): Promise<PortalWorkoutDayModule> {
   return pending;
 }
 
-export const LazyPortalWorkoutDay = lazy(preloadPortalWorkoutDay);
+export const LazyPortalWorkoutDay = lazyWithRetry(preloadPortalWorkoutDay);
 
 /** The logger itself once its code is in, else the lazy one (choose once per mount, never swap). */
 export function portalWorkoutDayComponent(): ComponentType<Parameters<PortalWorkoutDayComponent>[0]> {

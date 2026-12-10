@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Body, Button, Container, Head, Heading, Html, Link, Text } from "@react-email/components";
 import { BrandFooter, BrandHeader } from "./brand";
+import { LinkHeadsUp } from "./link-heads-up";
 import { referralLink } from "@/lib/membership-referrals";
 import type { TemplateEntry } from "./registry";
 
@@ -35,6 +36,7 @@ function FriendReferral({
           >
             Join JF Effect
           </Button>
+          <LinkHeadsUp />
           <Text>
             JF Effect · 800 Vaughan Ave, Unit 404, Selkirk, MB R1A 4R4, Canada
             <br />
