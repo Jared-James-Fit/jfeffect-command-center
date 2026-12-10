@@ -58,12 +58,13 @@ describe("admin coach roster view", () => {
     expect(directory).toContain('coachId: id, service: "all", page: 1, lifecycle: "active"');
   });
   it("reuses the server-side coach filter and labels the admin context honestly", () => {
-    expect(clients).toContain("coachId: search.coachId ?? null");
+    expect(clients).toContain('const effCoachId: string | null = search.coachId ?? (ownCoachId && search.scope !== "all" ? ownCoachId : null);');
+    expect(clients).toContain("coachId: effCoachId,");
     expect(server).toContain("p_coach_id: data.coachId ?? null");
     expect(extra).toContain('q.eq("assigned_coach_id", filter.coachId)');
     expect(clients).toContain("Viewing assigned clients as admin. Your account and permissions are unchanged.");
     expect(clients).toContain("Exit roster view");
-    expect(clients.match(/placeholderData: \(prev, previous\) => !search\.coachId && !coachPov && previous\?\.queryKey\.includes\(user\?\.id\) \? prev : undefined/g)).toHaveLength(2);
-    expect(clients).toContain('queryKey: ["clients-directory", user?.id, coachPov?.id, clientSearch]');
+    expect(clients.match(/placeholderData: \(prev, previous\) => !effCoachId && !coachPov && previous\?\.queryKey\.includes\(user\?\.id\) \? prev : undefined/g)).toHaveLength(2);
+    expect(clients).toContain('queryKey: ["clients-directory", user?.id, coachPov?.id, clientSearch, effCoachId]');
   });
 });
