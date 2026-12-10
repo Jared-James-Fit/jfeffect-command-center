@@ -1171,8 +1171,8 @@ html.jf-story-vt::view-transition-group(jf-story-card) {
   pointer-events: none;
 }
 
-@variant max-md {
-  html:not(:where([data-keyboard-open="true"], [data-program-builder], [data-coach-builder], [data-builder-focus])):has([data-mobile-bottom-nav]) .toaster {
+html:not(:where([data-keyboard-open="true"], [data-program-builder], [data-coach-builder], [data-builder-focus])):has([data-mobile-bottom-nav]) .toaster {
+  @variant max-md {
     --toast-controls: var(--mobile-bar-top);
   }
 }

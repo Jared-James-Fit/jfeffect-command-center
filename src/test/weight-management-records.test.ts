@@ -177,7 +177,9 @@ describe("wired into the app", () => {
     for (const k of ["digestion_symptoms", "digestion_timing", "digestion_severity", "hunger_level", "cardio_issue", "water_issue"]) expect(card).toContain(`key: "${k}"`);
     expect(card).toMatch(/showWhen: flagged\("Digestion \/ bloating"\)/);
     expect(card).toContain('"Digestion / bloating": ["digestion_symptoms", "digestion_timing", "digestion_severity"]');
-    expect(card).toContain('action: "photo"');
+    // the photo step is built with the other check-in steps and opened from the card
+    expect(read("src/lib/checkin-coordination/steps.ts")).toContain('action: "photo"');
+    expect(card).toContain('progressAction.action === "photo"');
   });
 
   it("the check-in recap and the nutrition AI read the engine; nothing else writes plans", () => {
