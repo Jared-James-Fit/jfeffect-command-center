@@ -1,0 +1,27 @@
+name: Email check (Resend)
+
+# Asks the live app which way its email goes: Resend's own record of the last
+# emails sent with the app's key, From addresses and delivery events, counts only
+# (src/lib/email/resend-check.server.ts). The app checks this job's GitHub OIDC
+# token; no secret is stored here.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        run: |
+          set -u
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-email-check" | jq -r .value)
+          echo "::add-mask::$token"
+          code=$(curl -sS -o out.json -w '%{http_code}' -X POST https://jfeffect.com/api/public/hooks/email-check -H "Authorization: Bearer $token")
+          echo "HTTP $code"; jq . out.json
+          [ "$code" = 200 ] && [ "$(jq -r '.error // empty' out.json)" = "" ] && [ "$(jq -r .fromSupport out.json)" -gt 0 ]

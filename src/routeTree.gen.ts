@@ -292,6 +292,7 @@ import { Route as ApiPublicHooksCompetitionIntelTickRouteImport } from './routes
 import { Route as ApiPublicHooksCompetitionSelfcheckRouteImport } from './routes/api/public/hooks/competition-selfcheck'
 import { Route as ApiPublicHooksDailyVisualsTickRouteImport } from './routes/api/public/hooks/daily-visuals-tick'
 import { Route as ApiPublicHooksDocumentsPurgeRouteImport } from './routes/api/public/hooks/documents-purge'
+import { Route as ApiPublicHooksEmailCheckRouteImport } from './routes/api/public/hooks/email-check'
 import { Route as ApiPublicHooksFeedCopiesTickRouteImport } from './routes/api/public/hooks/feed-copies-tick'
 import { Route as ApiPublicHooksFilloutRouteImport } from './routes/api/public/hooks/fillout'
 import { Route as ApiPublicHooksGcalSessionImportRouteImport } from './routes/api/public/hooks/gcal-session-import'
@@ -323,9 +324,10 @@ import { Route as ApiPublicHooksScheduleSyncRouteImport } from './routes/api/pub
 import { Route as ApiPublicHooksScheduledMessagesWorkerRouteImport } from './routes/api/public/hooks/scheduled-messages-worker'
 import { Route as ApiPublicHooksScheduledSendWorkerRouteImport } from './routes/api/public/hooks/scheduled-send-worker'
 import { Route as ApiPublicHooksSecretTransferRouteImport } from './routes/api/public/hooks/secret-transfer'
-import { Route as ApiPublicHooksStorageMirrorRouteImport } from './routes/api/public/hooks/storage-mirror'
 import { Route as ApiPublicHooksSessionBookingsTickRouteImport } from './routes/api/public/hooks/session-bookings-tick'
 import { Route as ApiPublicHooksSmsRemindersRouteImport } from './routes/api/public/hooks/sms-reminders'
+import { Route as ApiPublicHooksStorageMirrorRouteImport } from './routes/api/public/hooks/storage-mirror'
+import { Route as ApiPublicHooksStorageVerifyRouteImport } from './routes/api/public/hooks/storage-verify'
 import { Route as ApiPublicHooksStripePortalConfigRouteImport } from './routes/api/public/hooks/stripe-portal-config'
 import { Route as ApiPublicHooksStripeSyncRouteImport } from './routes/api/public/hooks/stripe-sync'
 import { Route as ApiPublicHooksSummerVoiceCheckRouteImport } from './routes/api/public/hooks/summer-voice-check'
@@ -1981,6 +1983,12 @@ const ApiPublicHooksDocumentsPurgeRoute =
     path: '/api/public/hooks/documents-purge',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksEmailCheckRoute =
+  ApiPublicHooksEmailCheckRouteImport.update({
+    id: '/api/public/hooks/email-check',
+    path: '/api/public/hooks/email-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksFeedCopiesTickRoute =
   ApiPublicHooksFeedCopiesTickRouteImport.update({
     id: '/api/public/hooks/feed-copies-tick',
@@ -2166,12 +2174,6 @@ const ApiPublicHooksSecretTransferRoute =
     path: '/api/public/hooks/secret-transfer',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiPublicHooksStorageMirrorRoute =
-  ApiPublicHooksStorageMirrorRouteImport.update({
-    id: '/api/public/hooks/storage-mirror',
-    path: '/api/public/hooks/storage-mirror',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiPublicHooksSessionBookingsTickRoute =
   ApiPublicHooksSessionBookingsTickRouteImport.update({
     id: '/api/public/hooks/session-bookings-tick',
@@ -2182,6 +2184,18 @@ const ApiPublicHooksSmsRemindersRoute =
   ApiPublicHooksSmsRemindersRouteImport.update({
     id: '/api/public/hooks/sms-reminders',
     path: '/api/public/hooks/sms-reminders',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStorageMirrorRoute =
+  ApiPublicHooksStorageMirrorRouteImport.update({
+    id: '/api/public/hooks/storage-mirror',
+    path: '/api/public/hooks/storage-mirror',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStorageVerifyRoute =
+  ApiPublicHooksStorageVerifyRouteImport.update({
+    id: '/api/public/hooks/storage-verify',
+    path: '/api/public/hooks/storage-verify',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicHooksStripePortalConfigRoute =
@@ -2645,6 +2659,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
   '/api/public/hooks/gcal-session-import': typeof ApiPublicHooksGcalSessionImportRoute
@@ -2676,9 +2691,10 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
   '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
-  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
+  '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -2992,6 +3008,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
   '/api/public/hooks/gcal-session-import': typeof ApiPublicHooksGcalSessionImportRoute
@@ -3023,9 +3040,10 @@ export interface FileRoutesByTo {
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
   '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
-  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
+  '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3345,6 +3363,7 @@ export interface FileRoutesById {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
   '/api/public/hooks/gcal-session-import': typeof ApiPublicHooksGcalSessionImportRoute
@@ -3376,9 +3395,10 @@ export interface FileRoutesById {
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
   '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
-  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
+  '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3698,6 +3718,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
     | '/api/public/hooks/gcal-session-import'
@@ -3729,9 +3750,10 @@ export interface FileRouteTypes {
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
     | '/api/public/hooks/secret-transfer'
-    | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
+    | '/api/public/hooks/storage-mirror'
+    | '/api/public/hooks/storage-verify'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4045,6 +4067,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
     | '/api/public/hooks/gcal-session-import'
@@ -4076,9 +4099,10 @@ export interface FileRouteTypes {
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
     | '/api/public/hooks/secret-transfer'
-    | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
+    | '/api/public/hooks/storage-mirror'
+    | '/api/public/hooks/storage-verify'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4397,6 +4421,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
     | '/api/public/hooks/gcal-session-import'
@@ -4428,9 +4453,10 @@ export interface FileRouteTypes {
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
     | '/api/public/hooks/secret-transfer'
-    | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
+    | '/api/public/hooks/storage-mirror'
+    | '/api/public/hooks/storage-verify'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4564,6 +4590,7 @@ export interface RootRouteChildren {
   ApiPublicHooksCompetitionSelfcheckRoute: typeof ApiPublicHooksCompetitionSelfcheckRoute
   ApiPublicHooksDailyVisualsTickRoute: typeof ApiPublicHooksDailyVisualsTickRoute
   ApiPublicHooksDocumentsPurgeRoute: typeof ApiPublicHooksDocumentsPurgeRoute
+  ApiPublicHooksEmailCheckRoute: typeof ApiPublicHooksEmailCheckRoute
   ApiPublicHooksFeedCopiesTickRoute: typeof ApiPublicHooksFeedCopiesTickRoute
   ApiPublicHooksFilloutRoute: typeof ApiPublicHooksFilloutRoute
   ApiPublicHooksGcalSessionImportRoute: typeof ApiPublicHooksGcalSessionImportRoute
@@ -4595,9 +4622,10 @@ export interface RootRouteChildren {
   ApiPublicHooksScheduledMessagesWorkerRoute: typeof ApiPublicHooksScheduledMessagesWorkerRoute
   ApiPublicHooksScheduledSendWorkerRoute: typeof ApiPublicHooksScheduledSendWorkerRoute
   ApiPublicHooksSecretTransferRoute: typeof ApiPublicHooksSecretTransferRoute
-  ApiPublicHooksStorageMirrorRoute: typeof ApiPublicHooksStorageMirrorRoute
   ApiPublicHooksSessionBookingsTickRoute: typeof ApiPublicHooksSessionBookingsTickRoute
   ApiPublicHooksSmsRemindersRoute: typeof ApiPublicHooksSmsRemindersRoute
+  ApiPublicHooksStorageMirrorRoute: typeof ApiPublicHooksStorageMirrorRoute
+  ApiPublicHooksStorageVerifyRoute: typeof ApiPublicHooksStorageVerifyRoute
   ApiPublicHooksStripePortalConfigRoute: typeof ApiPublicHooksStripePortalConfigRoute
   ApiPublicHooksStripeSyncRoute: typeof ApiPublicHooksStripeSyncRoute
   ApiPublicHooksSummerVoiceCheckRoute: typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -6598,6 +6626,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksDocumentsPurgeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/email-check': {
+      id: '/api/public/hooks/email-check'
+      path: '/api/public/hooks/email-check'
+      fullPath: '/api/public/hooks/email-check'
+      preLoaderRoute: typeof ApiPublicHooksEmailCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/feed-copies-tick': {
       id: '/api/public/hooks/feed-copies-tick'
       path: '/api/public/hooks/feed-copies-tick'
@@ -6815,13 +6850,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksSecretTransferRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/public/hooks/storage-mirror': {
-      id: '/api/public/hooks/storage-mirror'
-      path: '/api/public/hooks/storage-mirror'
-      fullPath: '/api/public/hooks/storage-mirror'
-      preLoaderRoute: typeof ApiPublicHooksStorageMirrorRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/public/hooks/session-bookings-tick': {
       id: '/api/public/hooks/session-bookings-tick'
       path: '/api/public/hooks/session-bookings-tick'
@@ -6834,6 +6862,20 @@ declare module '@tanstack/react-router' {
       path: '/api/public/hooks/sms-reminders'
       fullPath: '/api/public/hooks/sms-reminders'
       preLoaderRoute: typeof ApiPublicHooksSmsRemindersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/storage-mirror': {
+      id: '/api/public/hooks/storage-mirror'
+      path: '/api/public/hooks/storage-mirror'
+      fullPath: '/api/public/hooks/storage-mirror'
+      preLoaderRoute: typeof ApiPublicHooksStorageMirrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/storage-verify': {
+      id: '/api/public/hooks/storage-verify'
+      path: '/api/public/hooks/storage-verify'
+      fullPath: '/api/public/hooks/storage-verify'
+      preLoaderRoute: typeof ApiPublicHooksStorageVerifyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/stripe-portal-config': {
@@ -7862,6 +7904,7 @@ const rootRouteChildren: RootRouteChildren = {
     ApiPublicHooksCompetitionSelfcheckRoute,
   ApiPublicHooksDailyVisualsTickRoute: ApiPublicHooksDailyVisualsTickRoute,
   ApiPublicHooksDocumentsPurgeRoute: ApiPublicHooksDocumentsPurgeRoute,
+  ApiPublicHooksEmailCheckRoute: ApiPublicHooksEmailCheckRoute,
   ApiPublicHooksFeedCopiesTickRoute: ApiPublicHooksFeedCopiesTickRoute,
   ApiPublicHooksFilloutRoute: ApiPublicHooksFilloutRoute,
   ApiPublicHooksGcalSessionImportRoute: ApiPublicHooksGcalSessionImportRoute,
@@ -7900,10 +7943,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksScheduledSendWorkerRoute:
     ApiPublicHooksScheduledSendWorkerRoute,
   ApiPublicHooksSecretTransferRoute: ApiPublicHooksSecretTransferRoute,
-  ApiPublicHooksStorageMirrorRoute: ApiPublicHooksStorageMirrorRoute,
   ApiPublicHooksSessionBookingsTickRoute:
     ApiPublicHooksSessionBookingsTickRoute,
   ApiPublicHooksSmsRemindersRoute: ApiPublicHooksSmsRemindersRoute,
+  ApiPublicHooksStorageMirrorRoute: ApiPublicHooksStorageMirrorRoute,
+  ApiPublicHooksStorageVerifyRoute: ApiPublicHooksStorageVerifyRoute,
   ApiPublicHooksStripePortalConfigRoute: ApiPublicHooksStripePortalConfigRoute,
   ApiPublicHooksStripeSyncRoute: ApiPublicHooksStripeSyncRoute,
   ApiPublicHooksSummerVoiceCheckRoute: ApiPublicHooksSummerVoiceCheckRoute,
@@ -7924,13 +7968,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

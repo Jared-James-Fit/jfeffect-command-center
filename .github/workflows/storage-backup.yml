@@ -18,6 +18,11 @@ on:
         description: 'Most batches to run (each about a minute)'
         required: false
         default: '60'
+      verify_only:
+        description: 'Only check the copies (count, size, checksum per bucket); copy nothing'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,7 @@ jobs:
       BATCHES: ${{ inputs.batches || '60' }}
     steps:
       - name: Mirror
+        if: ${{ !inputs.verify_only }}
         run: |
           set -u
           for i in $(seq 1 "$BATCHES"); do
@@ -55,3 +61,30 @@ jobs:
             [ "$copied" = 0 ] && { echo "No progress in this batch; $remaining file(s) still failing."; exit 1; }
           done
           echo "Stopped after $BATCHES batches with files remaining; the next run continues."
+
+      # Every Storage file has an R2 copy with the same size and MD5, per bucket
+      # (src/lib/storage-verify.server.ts). Files uploaded in parts are hashed once
+      # and remembered, so the first check takes longer than the nightly ones.
+      - name: Verify copies
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          for i in $(seq 1 120); do
+            token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value)
+            echo "::add-mask::$token"
+            code=$(curl -sS -o check.json -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/storage-verify" \
+              -H "Authorization: Bearer $token")
+            if [ "$code" != 200 ]; then
+              echo "Check $i: HTTP $code $(jq -c '{error, why, r2}' check.json 2>/dev/null || head -c 200 check.json)"
+              exit 1
+            fi
+            remaining=$(jq -r .remainingToHash check.json); hashed=$(jq -r .hashed check.json)
+            echo "Check $i: hashed $hashed file(s), $remaining left to hash$(jq -r 'if (.errors|length)>0 then " | " + (.errors|join("; ")) else "" end' check.json)"
+            [ "$remaining" = 0 ] && break
+            [ "$hashed" = 0 ] && { echo "No hashing progress; stopping."; break; }
+          done
+          echo "bucket | files | copies | GB source | GB copies | missing | size differs | MD5 match | MD5 differs | not yet hashed | copies of deleted files"
+          jq -r '.buckets[] | "\(.bucket) | \(.files) | \(.copies) | \(.bytes/1073741824*1000|floor/1000) | \(.copyBytes/1073741824*1000|floor/1000) | \(.missing) | \(.sizeMismatch) | \(.checksumMatched) | \(.checksumMismatched) | \(.toHash) | \(.extra)"' check.json
+          jq -r '"Totals: \([.buckets[].files]|add) files, \([.buckets[].copies]|add) copies, \([.buckets[].checksumMatched]|add) MD5 matches"' check.json
+          if [ "$(jq -r .ok check.json)" = true ]; then echo "Every file's copy matches (count, size, MD5)."; else echo "Copies do not all match yet."; exit 1; fi

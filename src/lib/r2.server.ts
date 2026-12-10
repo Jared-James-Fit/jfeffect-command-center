@@ -133,7 +133,8 @@ async function r2Fetch(
   } = {},
 ): Promise<Response> {
   const url = new URL(cfg.endpoint);
-  const path = `/${s3Encode(cfg.bucket)}/${s3Encode(key, true)}`;
+  // an empty key is the bucket itself (a listing)
+  const path = key ? `/${s3Encode(cfg.bucket)}/${s3Encode(key, true)}` : `/${s3Encode(cfg.bucket)}`;
   const headers = await signV4({
     method,
     host: url.host,
@@ -183,4 +184,53 @@ export async function r2GetText(
   if (!res.ok)
     throw new Error(`R2 GET ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
   return res.text();
+}
+
+export type R2Object = { key: string; size: number; etag: string };
+
+const xmlText = (s: string) =>
+  s
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&amp;/g, "&");
+
+/** One ListObjectsV2 page's objects and continuation (S3 XML; no DOMParser on Workers). */
+export function parseListPage(xml: string): { objects: R2Object[]; next: string | null } {
+  const objects: R2Object[] = [];
+  for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+    const tag = (t: string) => m[1].match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`))?.[1] ?? "";
+    objects.push({
+      key: xmlText(tag("Key")),
+      size: Number(tag("Size")),
+      etag: xmlText(tag("ETag")).replace(/"/g, ""),
+    });
+  }
+  const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+  const next = xml.match(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/)?.[1];
+  return { objects, next: truncated && next ? xmlText(next) : null };
+}
+
+/** Every object under a prefix, with its size and ETag (the MD5 of a single-part upload). */
+export async function r2List(
+  cfg: R2Config,
+  prefix: string,
+  fetchImpl?: typeof fetch,
+): Promise<R2Object[]> {
+  const out: R2Object[] = [];
+  let token: string | null = null;
+  do {
+    const query: Record<string, string> = { "list-type": "2", prefix, "max-keys": "1000" };
+    if (token) query["continuation-token"] = token;
+    const res = await r2Fetch(cfg, "GET", "", { query, fetchImpl });
+    if (!res.ok)
+      throw new Error(`R2 LIST ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+    const page = parseListPage(await res.text());
+    out.push(...page.objects);
+    token = page.next;
+  } while (token);
+  return out;
 }
