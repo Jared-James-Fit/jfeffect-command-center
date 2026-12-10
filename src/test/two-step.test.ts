@@ -171,21 +171,29 @@ describe("wired in", () => {
     }
   });
 
-  it("texts only team logins, only through the one sender, as an account-security text", () => {
+  it("sends only for team logins, and a phone's code goes to the login's own confirmed email (texts are off)", () => {
     const send = fns.slice(
       fns.indexOf("export const sendTwoStepCode"),
       fns.indexOf("export type ConfirmResult"),
     );
     expect(send).toContain("await s.requireTeam(db, uid)");
-    expect(send).toContain('category: "security"');
-    expect(send).toContain("sendSms(db");
+    expect(send).not.toContain("sendSms(");
     expect(send).not.toMatch(/twilioFetch|api\.twilio/);
     // a new phone on a login that has a way already needs a confirmed session
     expect(send).toContain(
       "if (hasAny && !(await s.sessionConfirmed(db, uid, context.claims as any)))",
     );
-    // never the code in the log
-    expect(send).toContain("code hidden");
+    // ...and no phone can be added while texts are off
+    expect(send).toContain('if (data.purpose === "add_phone") {');
+    // the address is the login's own confirmed email, never the request's
+    expect(send).toContain("const to = await s.confirmedLoginEmail(db, uid);");
+    const server = readFileSync("src/lib/two-step.server.ts", "utf8");
+    expect(server).toContain("if (!u?.email_confirmed_at");
+    // the code is made, limited and checked as before; only the email carries it, never a log
+    expect(send).toContain('db.rpc("two_step_code_issue"');
+    expect(send).toContain('template: "two-step-code"');
+    expect(send).toContain("sensitive: true");
+    expect(send).not.toMatch(/console\.\w+\([^)]*\bcode\b\)/);
   });
 
   it("adds a way to an unconfirmed session only as its first, everywhere a way is added", () => {

@@ -91,7 +91,7 @@ function Avatar({ text }: { text: string }) {
 function deliveryLine(inv: TeamInvite): string {
   const where =
     inv.delivery_method === "messenger" ? `Sent in Messenger${inv.delivery_client_name ? ` to ${inv.delivery_client_name}` : ""}`
-    : inv.delivery_method === "sms" ? (inv.delivered_at ? "Sent by text" : "Text didn't send")
+    : inv.delivery_method === "sms" ? (inv.delivered_at ? "Sent by email" : "Email didn't send")
     : "Link copied";
   return `${where} · ${inviteExpiryLabel(inv.expires_at)}`;
 }
@@ -190,7 +190,7 @@ function PendingInviteCard({ inv, onChanged }: { inv: TeamInvite; onChanged: () 
         else toast.message(link);
       } else if (kind === "resend") {
         const r: any = await resend({ data: { inviteId: inv.id } });
-        if (r.delivery?.sent) toast.success(r.delivery.method === "messenger" ? "Sent again in Messenger" : "Sent again by text");
+        if (r.delivery?.sent) toast.success(r.delivery.method === "messenger" ? "Sent again in Messenger" : "Sent again by email");
         else {
           const copied = await copyText(r.link);
           toast.success(copied ? "New link copied" : "New link ready");

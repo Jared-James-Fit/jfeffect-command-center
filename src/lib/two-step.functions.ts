@@ -5,9 +5,11 @@
  * Confirming a session (callable before it's confirmed: MFA_EXEMPT_FNS):
  *   getTwoStepStatus          what the gate needs: the ways, whether this
  *                             session is confirmed, the preferred way
- *   sendTwoStepCode           text a 6-digit code (sign-in, or a new phone), or
- *                             email one to the login's own email (sign-in only,
- *                             the backup: 20270515090000_two_step_email_backup.sql)
+ *   sendTwoStepCode           a 6-digit code for a phone on the login, emailed
+ *                             to the login's own confirmed email since texts went
+ *                             off (Dec 2026; a new phone can't be added), or the
+ *                             email backup's code (sign-in only:
+ *                             20270515090000_two_step_email_backup.sql)
  *   verifyTwoStepCode         check it: confirms the session, or adds the phone
  *   startTwoStepPasskey       a one-time challenge for Face ID / Touch ID
  *   finishTwoStepPasskey      check the passkey: confirms, or adds it
@@ -36,7 +38,6 @@ import {
   normalizeSmsCode,
   sendRefusalText,
   smsCodeHash,
-  smsCodeText,
   smsLabel,
   twoStepPhone,
   type EmailBackup,
@@ -138,6 +139,21 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
       }
     }
 
+    // Texts are off (SMS_ENABLED in sms-gateway.server.ts): a new phone can't be
+    // proved, and a phone's sign-in code goes to the login's own confirmed email
+    // instead. The code is made, hashed, limited and checked exactly as before;
+    // only where it's sent changed.
+    if (data.purpose === "add_phone") {
+      return {
+        ok: false,
+        reason: "sms_disabled",
+        waitS: null,
+        message: "Texts are switched off, so a phone can't be added. Use Face ID or an authenticator app.",
+      };
+    }
+    const to = await s.confirmedLoginEmail(db, uid);
+    if (!to) return { ok: false, reason: "email_none", waitS: null, message: sendRefusalText("email_none") };
+
     const { newSmsCode } = await import("@/lib/two-step");
     const code = newSmsCode();
     const { data: issued, error } = await db.rpc("two_step_code_issue", {
@@ -160,29 +176,22 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
       };
     }
 
-    const { sendSms } = await import("@/lib/sms-gateway.server");
-    const sent = await sendSms(db, {
-      category: "security",
-      kind: "security",
-      to: phone,
-      body: smsCodeText(code, data.purpose),
-      logBody: `JF Effect two-step code (${data.purpose === "add_phone" ? "adding a phone" : "sign-in"}); code hidden`,
-      key: `two_step:${issued.id}`,
-      maxAttempts: 1,
-      linkHeadsUp: false,
-      senderUserId: uid,
+    // Never the code in the log: it goes only into the email (sensitive).
+    const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
+    const sent = await sendTemplateEmail(db, {
+      template: "two-step-code",
+      to,
+      data: { code },
+      idempotencyKey: `two_step:${issued.id}`,
+      sensitive: true,
     });
-    if (sent.status !== "sent") {
+    if (!sent.sent) {
       await db.rpc("two_step_code_unsent", { _id: issued.id });
-      const reason = sent.status === "skipped" ? sent.reason : "failed";
-      console.warn(
-        "[two-step] code text didn't go",
-        reason,
-        sent.status === "failed" ? sent.error : "",
-      );
+      const reason = sent.reason === "suppressed" ? "email_suppressed" : "email_failed";
+      console.warn("[two-step] phone's code email didn't go", sent.reason);
       return { ok: false, reason, waitS: null, message: sendRefusalText(reason) };
     }
-    return { ok: true, to: maskPhone(phone), resendInS: RESEND_AFTER_S, expiresInS: CODE_TTL_S };
+    return { ok: true, to: maskEmail(to), resendInS: RESEND_AFTER_S, expiresInS: CODE_TTL_S };
   });
 
 /**

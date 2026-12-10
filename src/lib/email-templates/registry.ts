@@ -1,5 +1,7 @@
 import { template as friendReferral } from './friend-referral'
 import { InviteEmail } from './invite'
+import { MagicLinkEmail } from './magic-link'
+import { RecoveryEmail } from './recovery'
 import type { ComponentType } from 'react'
 import type { EmailIdentityKey } from '@/lib/email-identity'
 import { template as membershipOnboarding } from './membership-onboarding'
@@ -36,6 +38,21 @@ export const TEMPLATES: Record<string, TemplateEntry> = {
   'friend-referral': friendReferral,
   'account-invitation': { component: InviteEmail, subject: 'Set up your JF Effect account' },
   'account-setup-code': { component: InviteEmail, subject: 'Your JF Effect verification code' },
+  // The auth emails' own designs, for a sign-in or reset link a coach sends (sms-links.functions.ts).
+  'auth-sign-in-link': {
+    component: MagicLinkEmail,
+    subject: 'Your JF Effect sign-in link',
+    identity: 'account',
+    displayName: 'Sign-in link (sent by a coach)',
+    previewData: { siteName: 'JF Effect', confirmationUrl: 'https://jfeffect.com/setup?token_hash=preview&type=magiclink' },
+  },
+  'auth-password-reset': {
+    component: RecoveryEmail,
+    subject: 'Reset your JF Effect password',
+    identity: 'account',
+    displayName: 'Password reset link (sent by a coach)',
+    previewData: { siteName: 'JF Effect', confirmationUrl: 'https://jfeffect.com/reset-password?token_hash=preview&type=recovery' },
+  },
   'membership-onboarding': membershipOnboarding,
   'setup-reminder': setupReminder,
   'agreement-signed': agreementSigned,

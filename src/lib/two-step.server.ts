@@ -108,7 +108,8 @@ export async function methodsFor(db: Db, userId: string): Promise<TwoStepMethod[
     ...own.map((m) => ({
       id: m.id,
       kind: m.kind as TwoStepKind,
-      label: m.kind === "sms" ? `Text to ${maskPhone(m.phone)}` : m.label,
+      // Texts are off: a phone's code goes to the login's email (two-step.functions.ts).
+      label: m.kind === "sms" ? `Code by email (was texts to ${maskPhone(m.phone)})` : m.label,
       createdAt: m.created_at,
       lastUsedAt: m.last_used_at,
     })),
@@ -120,6 +121,19 @@ export async function methodsFor(db: Db, userId: string): Promise<TwoStepMethod[
       lastUsedAt: null,
     })),
   ];
+}
+
+/**
+ * The login's own email once it's confirmed, or null: where a phone's sign-in
+ * code goes now that texts are off. Read from the login, never the request.
+ */
+export async function confirmedLoginEmail(db: Db, userId: string): Promise<string | null> {
+  const { data, error } = await db.auth.admin.getUserById(userId);
+  if (error) throw new Error(`Couldn't read your login: ${error.message}`);
+  const u = data?.user;
+  const email = String(u?.email ?? "").trim().toLowerCase();
+  if (!u?.email_confirmed_at || !/^[^@\s]+@[^@\s]+$/.test(email)) return null;
+  return email;
 }
 
 /** Whether this request's session has been confirmed (aal2, or marked and still live). */

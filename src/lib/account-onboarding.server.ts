@@ -510,6 +510,10 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
         : "Enter a valid email or mobile number.",
     );
   if (action === "copy" && live(row)) return { link: setupUrl(ref, row.onboarding!.key!) };
+  // Texts are off (SMS_ENABLED, Dec 2026): an account with only a phone can't be
+  // sent its invitation. Say so before anything changes; copying still works.
+  if (method === "sms" && action !== "copy")
+    throw new Error("Texts are switched off. Add an email to send the invitation, or copy the setup link and send it yourself.");
   const now = Date.now();
   if (row.onboarding?.sendingAt && now - Date.parse(row.onboarding.sendingAt) < waitMs) {
     throw new Error("An invitation is being sent. Try again in a minute.");
@@ -544,26 +548,14 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
   if (isCopy) return { link };
 
   const delivery = await (async () => {
-    if (method === "email") {
-      const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
-      return sendTemplateEmail(supabaseAdmin, {
-        template: "account-invitation",
-        to: cleanInviteEmail(row.email)!,
-        data: { siteName: "JF Effect", confirmationUrl: link },
-        sensitive: true,
-        idempotencyKey: "account-invitation:" + key,
-      });
-    }
-    const { sendSms } = await import("@/lib/sms-gateway.server");
-    const sms = await sendSms(supabaseAdmin, {
-      category: "security",
-      to: normalizePhoneToE164(row.phone ?? "")!,
-      key: "account-invitation:" + key,
-      clientId: ref.kind === "client" ? ref.id : null,
-      memberId: ref.kind === "member" ? ref.id : null,
-      body: "Your JF Effect account is ready. Open this link to set up access: " + link,
+    const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
+    return sendTemplateEmail(supabaseAdmin, {
+      template: "account-invitation",
+      to: cleanInviteEmail(row.email)!,
+      data: { siteName: "JF Effect", confirmationUrl: link },
+      sensitive: true,
+      idempotencyKey: "account-invitation:" + key,
     });
-    return { sent: sms.status === "sent" };
   })().catch(() => ({ sent: false as const }));
 
   // Record delivery only on the same version. Revocation, a contact edit, or

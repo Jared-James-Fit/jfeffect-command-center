@@ -45,7 +45,7 @@ export function mfaExemptFn(name: string | null | undefined): boolean {
 }
 
 /** What a server function says to a session that still needs its code. */
-export const MFA_NEEDED_MESSAGE = "Confirm it's you to continue: Face ID, a texted code or your authenticator app.";
+export const MFA_NEEDED_MESSAGE = "Confirm it's you to continue: Face ID, an emailed code or your authenticator app.";
 
 /**
  * The claims inside a Supabase access token, read without checking its

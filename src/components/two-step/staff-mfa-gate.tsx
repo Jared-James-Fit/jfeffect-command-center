@@ -12,6 +12,7 @@ import { confirmWithTrustedDevice, setTwoStepPreferred } from "@/lib/two-step.fu
 import {
   isTeamRole,
   KIND_TITLE,
+  maskEmail,
   kindsInOrder,
   needsFasterWay,
   orderMethods,
@@ -53,9 +54,10 @@ import { useTwoStepStatus } from "@/components/two-step/use-two-step-status";
  * already confirmed it (the app opens at once and the server is asked in the
  * background). An unconfirmed session first tries this device's trusted token
  * ("Don't ask again", 30 days), then shows one screen: the way they chose
- * first (Face ID, a texted code or the authenticator app) and "Other ways"
- * for the rest, with "Email me a code" last while the email backup is ready
- * (first, when nothing else works on this device). A login that needs
+ * first (Face ID, a phone's code, emailed since texts went off, or the
+ * authenticator app) and "Other ways" for the rest, with "Email me a code"
+ * last while the email backup is ready and there's no phone's code (which
+ * already goes to the same inbox). A login that needs
  * two-step and has none sets one up and goes straight in. There are no
  * recovery codes: a lost phone is an emailed code, another way on another
  * device, the same number on a new phone, or the owner's reset on Team.
@@ -154,7 +156,8 @@ export function StaffMfaGate({ children }: { children: ReactNode }) {
       email={user?.email}
       onConfirmed={async (c) => {
         const methods = status.data?.methods ?? [];
-        if (needsFasterWay(methods, passkeysPossibleHere()) && !fasterOfferSnoozed(uid)) {
+        // Only Face ID is offered (texts are off), so only where this device has it.
+        if (needsFasterWay(methods, passkeysPossibleHere()) && passkeysPossibleHere() && !fasterOfferSnoozed(uid)) {
           setOfferFor(uid);
         }
         await onConfirmed(c);
@@ -212,7 +215,7 @@ const KIND_NAME = (k: ConfirmKind) =>
   k === "passkey"
     ? passkeyTitleHere()
     : k === "sms"
-      ? "Text me a code"
+      ? "Email me a code"
       : k === "email"
         ? "Email me a code"
         : "Authenticator app";
@@ -237,7 +240,9 @@ function ConfirmScreen({
     () => orderMethods(status.methods, status.preferred, passkeyHere),
     [status, passkeyHere],
   );
-  const emailBackup = status.emailBackup?.ready ? status.emailBackup : null;
+  // A phone's code goes to the same inbox now (texts are off): offer email once.
+  const hasSms = status.methods.some((m) => m.kind === "sms");
+  const emailBackup = status.emailBackup?.ready && !hasSms ? status.emailBackup : null;
   const kinds = useMemo<ConfirmKind[]>(
     () => [...kindsInOrder(ordered), ...(emailBackup ? (["email"] as const) : [])],
     [ordered, emailBackup],
@@ -283,7 +288,7 @@ function ConfirmScreen({
             key={sms.id}
             purpose="sign_in"
             methodId={sms.id}
-            to={sms.label.replace(/^Text to /, "")}
+            to={email ? maskEmail(email) : null}
             trust={trust}
             onConfirmed={onConfirmed}
           />
@@ -299,11 +304,9 @@ function ConfirmScreen({
           />
         )}
         {kind === "totp" && <TotpConfirm trust={trust} onConfirmed={onConfirmed} />}
-        {kind === "totp" && needsFasterWay(status.methods, passkeyHere) && (
+        {kind === "totp" && passkeyHere && needsFasterWay(status.methods, passkeyHere) && (
           <p className="text-xs text-muted-foreground" data-two-step-faster-hint>
-            After this you can switch to{" "}
-            {passkeyHere ? `${passkeyTitleHere()} or a text message` : "a text message"}, so you
-            won't need the app.
+            After this you can switch to {passkeyTitleHere()}, so you won't need the app.
           </p>
         )}
         {!kind && (
@@ -414,7 +417,7 @@ function EnrollScreen({
 // ── Skip the code next time ─────────────────────────────────────────────────
 /**
  * Right after confirming with only the authenticator app: add Face ID (where
- * this device has it) or a text, made the way asked first, then into the app.
+ * this device has it; texts are off, so no phone), made the way asked first, then into the app.
  * "Not now" keeps it away on this device for 14 days.
  */
 function FasterWayScreen({
@@ -457,8 +460,8 @@ function FasterWayScreen({
           <>
             <p className="text-sm text-muted-foreground">
               {passkeyHere
-                ? `Add ${passkeyTitleHere()} or a text message. Next time you sign in it's one tap or a texted code, no authenticator app.`
-                : "Add a text message. Next time you sign in we text you a code, no authenticator app."}
+                ? `Add ${passkeyTitleHere()}. Next time you sign in it's one tap, no authenticator app.`
+                : "Next time you sign in, use your authenticator app."}
             </p>
             {ready ? (
               <WayChoices
@@ -492,7 +495,7 @@ function FasterWayScreen({
 // ── Confirming again for one sensitive action (step-up) ─────────────────────
 /**
  * "Confirm it's you" for one sensitive action, inside a dialog: the sign-in's own ways (Face ID,
- * a text, the authenticator, the emailed backup), never a trusted device (that would skip the
+ * a phone's code (emailed), the authenticator, the emailed backup), never a trusted device (that would skip the
  * question being asked). Confirming marks this session confirmed again, which is what the server
  * checks (two_step_sessions.verified_at).
  */
@@ -504,7 +507,8 @@ export function StepUpConfirm({ onConfirmed }: { onConfirmed: () => void | Promi
     () => (data ? orderMethods(data.methods, data.preferred, passkeyHere) : []),
     [data, passkeyHere],
   );
-  const emailBackup = data?.emailBackup?.ready ? data.emailBackup : null;
+  const hasSms = !!data?.methods.some((m) => m.kind === "sms");
+  const emailBackup = data?.emailBackup?.ready && !hasSms ? data.emailBackup : null;
   const kinds = useMemo<ConfirmKind[]>(
     () => [...kindsInOrder(ordered), ...(emailBackup ? (["email"] as const) : [])],
     [ordered, emailBackup],
@@ -527,7 +531,7 @@ export function StepUpConfirm({ onConfirmed }: { onConfirmed: () => void | Promi
     <div className="space-y-4" data-step-up>
       {kind === "passkey" && <PasskeyConfirm trust={false} onConfirmed={done} />}
       {kind === "sms" && sms && (
-        <SmsCodeStep key={sms.id} purpose="sign_in" methodId={sms.id} to={sms.label.replace(/^Text to /, "")} trust={false} onConfirmed={done} />
+        <SmsCodeStep key={sms.id} purpose="sign_in" methodId={sms.id} to={null} trust={false} onConfirmed={done} />
       )}
       {kind === "email" && emailBackup && (
         <SmsCodeStep key="email" channel="email" purpose="sign_in" to={emailBackup.to} trust={false} onConfirmed={done} />

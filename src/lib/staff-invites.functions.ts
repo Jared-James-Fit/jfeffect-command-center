@@ -213,7 +213,7 @@ async function deliver(
   invite: { id: string; email: string; first_name: string | null; role: string; setup_token: string; setup_token_expires_at: string; phone?: string | null },
   delivery: z.infer<typeof DeliveryInput>,
 ) {
-  const { appOrigin, setupPath, sendInviteInMessenger, sendInviteSms } = await import("@/lib/staff-invites.server");
+  const { appOrigin, setupPath, sendInviteInMessenger, sendInviteEmail } = await import("@/lib/staff-invites.server");
   const role = invite.role as (typeof INVITABLE_ROLES)[number];
   const link = `${appOrigin()}${setupPath(invite.setup_token)}`;
   let result: { sent: boolean; reason?: string } = { sent: false, reason: "link_only" };
@@ -229,7 +229,9 @@ async function deliver(
       expiresAt: invite.setup_token_expires_at,
     });
   } else if (delivery.method === "sms") {
-    result = await sendInviteSms({ toPhone: delivery.phone, firstName: invite.first_name, role, link });
+    // Texts are off (Dec 2026): "sms" (the stored method, kept for the column's
+    // check) now means the invite's own email.
+    result = await sendInviteEmail({ to: invite.email, inviteId: invite.id, expiresAt: invite.setup_token_expires_at, link });
   }
   const sb = await admin();
   await sb.from("staff_invites").update({
@@ -255,7 +257,7 @@ export const inviteStaff = createServerFn({ method: "POST" })
     if (pendingSame?.length) throw new Error("There's already a pending invite for that email. Resend or revoke it below.");
     if (data.delivery.method === "messenger") {
       const { data: c } = await sb.from("clients").select("id, user_id").eq("id", data.delivery.clientId).maybeSingle();
-      if (!c?.user_id) throw new Error("That client has no app login to receive a Messenger message. Send by text or copy the link.");
+      if (!c?.user_id) throw new Error("That client has no app login to receive a Messenger message. Send by email or copy the link.");
     }
 
     const { genSetupToken } = await import("@/lib/staff-invites.server");

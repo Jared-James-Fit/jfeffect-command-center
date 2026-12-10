@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const pushSpy = vi.fn(async () => ({ sent: 1, removed: 0, skipped: null }));
 vi.mock("@/lib/push/push.server", () => ({ sendWebPushToUser: pushSpy }));
 
-import { SMS_ENABLED, sendSms, prepareSmsText, requireSent, smsResultMessage } from "@/lib/sms-gateway.server";
+import { SMS_ENABLED, sendSms, prepareSmsText, requireSent, smsResultMessage, twilioFetch } from "@/lib/sms-gateway.server";
 import {
   budgetLevel,
   bulkCostLine,
@@ -54,9 +54,9 @@ afterEach(() => vi.unstubAllGlobals());
 const SEND = { decision: "send", id: "log-1", from: "+18145550100", crossed: null };
 
 describe("texts are switched off (Dec 2026)", () => {
-  it("everything but account-security and test texts comes back sms_disabled, before the database or Twilio", async () => {
+  it("every text comes back sms_disabled, before the database or Twilio", async () => {
     expect(SMS_ENABLED).toBe(false);
-    for (const category of ["session", "reminder", "manual", "bulk", "automation", "payment", "staff_alert"] as const) {
+    for (const category of ["session", "reminder", "manual", "bulk", "automation", "payment", "staff_alert", "security", "test"] as const) {
       const { admin, rpcs } = fakeAdmin(SEND);
       const r = await sendSms(admin, { category, to: "2045551234", body: "hi", key: `k-${category}` });
       expect(r, category).toMatchObject({ status: "skipped", reason: "sms_disabled" });
@@ -66,16 +66,31 @@ describe("texts are switched off (Dec 2026)", () => {
     expect(() => requireSent({ status: "skipped", reason: "sms_disabled", segments: 1 })).toThrow("Texts are switched off");
   });
 
-  it("sign-in codes, recovery and setup links (security) and admin test texts still go", async () => {
-    for (const category of ["security", "test"] as const) {
-      const { admin } = fakeAdmin(SEND);
-      expect(await sendSms(admin, { category, to: "2045551234", body: "hi" }), category).toMatchObject({ status: "sent" });
-    }
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  it("account security moved to email, so no security text is sent either", async () => {
+    // Two-step codes, recovery, setup and invitation links go by email now.
+    const { admin, rpcs } = fakeAdmin(SEND);
+    const r = await sendSms(admin, { category: "security", to: "2045551234", body: "Tap to set up: https://jfeffect.com/setup?invite=abc.def" });
+    expect(r).toMatchObject({ status: "skipped", reason: "sms_disabled" });
+    expect(rpcs).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const gateway = readFileSync("src/lib/sms-gateway.server.ts", "utf8");
+    expect(gateway).toContain("const SENT_WHILE_DISABLED: readonly SmsCategory[] = [];");
+    for (const f of [
+      "src/lib/two-step.functions.ts",
+      "src/lib/account-recovery.functions.ts",
+      "src/lib/account-onboarding.server.ts",
+      "src/lib/staff-invites.server.ts",
+    ]) expect(readFileSync(f, "utf8"), f).not.toContain("sendSms");
+  });
+
+  it("requireSent turns a stopped text into a readable error for the coach", () => {
+    expect(() => requireSent({ status: "skipped", reason: "budget", segments: 1 })).toThrow("Monthly budget reached");
+    expect(smsResultMessage({ status: "skipped", reason: "opted_out", segments: 1 })).toBe("Opted out of texts");
   });
 });
 
-describe("sendSms: the one way a text goes out", () => {
+// How a text goes out once texts are switched on again (SMS_ENABLED).
+describe.skipIf(!SMS_ENABLED)("sendSms: the one way a text goes out", () => {
   it("asks the database first, then sends exactly what it logged, SmartEncoded", async () => {
     const { admin, rpcs } = fakeAdmin(SEND);
     const r = await sendSms(admin, { category: "test", to: "(204) 555-1234", body: "It’s “today” — see you", key: "k1", clientId: "c1" });
@@ -141,11 +156,6 @@ describe("sendSms: the one way a text goes out", () => {
     const { admin: a50 } = fakeAdmin({ ...SEND, crossed: 50 });
     await sendSms(a50, { category: "test", to: "2045551234", body: "hi" });
     expect(pushSpy).not.toHaveBeenCalled(); // 50% is a warning on the dashboard only
-  });
-
-  it("requireSent turns a stopped text into a readable error for the coach", () => {
-    expect(() => requireSent({ status: "skipped", reason: "budget", segments: 1 })).toThrow("Monthly budget reached");
-    expect(smsResultMessage({ status: "skipped", reason: "opted_out", segments: 1 })).toBe("Opted out of texts");
   });
 });
 
@@ -248,8 +258,8 @@ describe("the SMS tick fits in the cron's 5 seconds", () => {
   });
 
   it("a send is never given a timeout (a timed-out send may have gone out)", async () => {
-    const { admin } = fakeAdmin(SEND);
-    await sendSms(admin, { category: "test", to: "2045551234", body: "hi" });
+    // Asked straight (texts are off, so sendSms never gets this far): even a timeout given to a send is ignored.
+    await twilioFetch("/Messages.json", { form: { To: "+12045551234", Body: "hi" }, timeoutMs: 5 });
     expect(fetchSpy.mock.calls[0][1].signal).toBeUndefined();
   });
 });

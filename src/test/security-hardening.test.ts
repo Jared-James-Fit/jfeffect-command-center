@@ -178,9 +178,10 @@ describe("password recovery: only a phone on the login's own records", () => {
     expect(recoveryPhoneTrusted({ applied_at: "2026-11-01", assigned_coach_id: "x" })).toBe(true);
   });
 
-  it("a texted sign-in or reset link is for the record's own login, by its own email, never a team login", () => {
+  it("a coach's sign-in or reset link is for the record's own login, by its own email, never a team login", () => {
     const src = read("src/lib/sms-links.functions.ts");
-    const handler = src.slice(src.indexOf("export const sendAuthLinkBySms"));
+    const handler = src.slice(src.indexOf("export const sendAuthLinkByEmail"), src.indexOf("export const sendPaymentLinkBySms"));
+    expect(handler).toContain("to = loginEmail;");
     expect(handler).toContain("if (!client.user_id) throw new Error(");
     expect(handler).toContain("isStaffLogin(supabaseAdmin as any, client.user_id)");
     expect(handler).toContain("auth.admin.getUserById(client.user_id)");
