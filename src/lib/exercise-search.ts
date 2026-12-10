@@ -1785,6 +1785,7 @@ function scoreVariant<T extends SearchableExercise>(
   v: NameVariant,
   idx: Indexed,
   boost: number,
+  uses = 0,
 ): ScoredExercise<T> | null {
   const explained = new Set<number>();
   const literalExplained = new Set<number>();
@@ -1913,6 +1914,7 @@ function scoreVariant<T extends SearchableExercise>(
   score -= viewPenalty + mobilityPenalty;
   if (v.isAlias) score -= 15;
   score += boost * 120;
+  score += popularityBonus(uses);
   if (v.isAlias && !reason) reason = `Also known as “${v.label}”`;
 
   return {
@@ -1925,6 +1927,19 @@ function scoreVariant<T extends SearchableExercise>(
     share: Math.min(1, weight / Math.max(1, q.totalWeight)),
     alternative: alternative || undefined,
   };
+}
+
+/** Most a staple's usage can add: under a recent exercise's best boost (120), so recent stays stronger. */
+export const POPULARITY_MAX_BONUS = 90;
+
+/**
+ * How often an exercise has been programmed, as a bounded score bonus: it
+ * decides between names that tie on tier and coverage ("Competition Squat"
+ * over "Burpee Squat") and never moves a result across tiers, which sort first.
+ */
+export function popularityBonus(uses: number | null | undefined): number {
+  if (!uses || uses <= 0) return 0;
+  return Math.min(1, Math.log10(1 + uses) / 3) * POPULARITY_MAX_BONUS;
 }
 
 function betterMatch<T extends SearchableExercise>(
@@ -1940,6 +1955,7 @@ function scoreWith<T extends SearchableExercise>(
   exercise: T,
   q: QueryInfo,
   boost = 0,
+  uses = 0,
 ): ScoredExercise<T> | null {
   if (q.terms.length === 0) {
     return {
@@ -1955,7 +1971,7 @@ function scoreWith<T extends SearchableExercise>(
   let best: ScoredExercise<T> | null = null;
   let titleHighlights: string[] = [];
   for (const v of idx.variants) {
-    const cand = scoreVariant(exercise, q, v, idx, boost);
+    const cand = scoreVariant(exercise, q, v, idx, boost, uses);
     if (!cand) continue;
     if (!v.isAlias) titleHighlights = cand.highlights;
     if (!best || betterMatch(cand, best)) {
@@ -1996,6 +2012,11 @@ export type SearchOptions = {
    * program's own. Only ever breaks ties inside a tier.
    */
   boost?: ReadonlyMap<string, number> | null;
+  /**
+   * How many times each exercise has been programmed (by id). Lifts staples
+   * among names that otherwise tie; weaker than `boost`, never crosses a tier.
+   */
+  popularity?: ReadonlyMap<string, number> | null;
 };
 
 /** Sort bucket: 2-5 are one group (all in the name) ranked by score, so how much of a name the query explains beats word order. */
@@ -2047,7 +2068,7 @@ export function searchExercises<T extends SearchableExercise>(
   }
   const scored: ScoredExercise<T>[] = [];
   for (const ex of list) {
-    const s = scoreWith(ex, q, opts.boost?.get(ex.id) ?? 0);
+    const s = scoreWith(ex, q, opts.boost?.get(ex.id) ?? 0, opts.popularity?.get(ex.id) ?? 0);
     if (s) scored.push(s);
   }
   scored.sort((a, b) => {

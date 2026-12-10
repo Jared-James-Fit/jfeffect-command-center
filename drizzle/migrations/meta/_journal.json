@@ -351,6 +351,13 @@
       "when": 1796848775780,
       "tag": "0049_managed_release_marker_0042_0048",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796869311462,
+      "tag": "0050_exercise_usage_counts_and_shorthand_aliases",
+      "breakpoints": true
     }
   ]
 }

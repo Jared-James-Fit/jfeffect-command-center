@@ -43573,6 +43573,13 @@ export type Database = {
         }
         Returns: Json
       }
+      exercise_usage_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          exercise_id: string
+          uses: number
+        }[]
+      }
       exercise_usage_detail: {
         Args: { _exercise_id: string }
         Returns: {
