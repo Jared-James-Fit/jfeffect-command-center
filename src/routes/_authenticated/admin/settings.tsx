@@ -17,8 +17,6 @@ import { Badge } from "@/components/ui/badge";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { sendTestEmail } from "@/lib/email-sender.functions";
-import { setupDriveRoot, testDriveConnection } from "@/lib/drive.functions";
-import { getArchiveSettings, updateArchiveSettings, runAutoArchiveNow } from "@/lib/media-archive.functions";
 import { updateSignNowSettings, testSignNowConnection } from "@/lib/agreements.functions";
 import { Mail, Send, FolderOpen, ExternalLink, ShieldCheck } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -231,8 +229,7 @@ function SettingsPage() {
            </div>
          </Card>
 
-         <DriveIntegrationCard />
-         <ArchiveSettingsCard />
+         <BackupsCard />
          <SignNowIntegrationCard />
          {/* synthetic data for the App Store reviewer's two logins (admins) */}
          {isAdmin && <AppReviewDemoCard />}
@@ -242,226 +239,45 @@ function SettingsPage() {
    );
  }
 
-function DriveIntegrationCard() {
-  const qc = useQueryClient();
-  const setupFn = useServerFn(setupDriveRoot);
-  const testFn = useServerFn(testDriveConnection);
+/**
+ * Client videos and photos live in the app's own storage. Every night a copy of
+ * every file goes to the jfeffect-backups bucket (Cloudflare R2), checked by
+ * checksum. The Google Drive archive (Lovable's connector) is retired; files it
+ * archived before stay where they are, and a copy of each is in R2 too.
+ */
+function BackupsCard() {
   const { data: drive } = useQuery({
     queryKey: ["media-drive-settings"],
     queryFn: async () => {
-      const { data } = await supabase.from("media_drive_settings" as any).select("*").limit(1).maybeSingle();
-      return data;
+      const { data } = await supabase.from("media_drive_settings" as any).select("root_folder_name, root_folder_url").limit(1).maybeSingle();
+      return data as { root_folder_name?: string | null; root_folder_url?: string | null } | null;
     },
   });
-  const [folderName, setFolderName] = useState("JF Effect Client Files");
-  const [existingId, setExistingId] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [testing, setTesting] = useState(false);
-
-  async function run() {
-    setBusy(true);
-    try {
-      await setupFn({ data: { folderName, existingFolderId: existingId || undefined } });
-      toast.success("Drive folder is Ready");
-      qc.invalidateQueries({ queryKey: ["media-drive-settings"] });
-    } catch (e: any) { toast.error(e?.message || "Drive setup failed"); }
-    finally { setBusy(false); }
-  }
-
-  async function test() {
-    setTesting(true);
-    try {
-      const res = await testFn({ data: {} as any });
-      if (res.ok) toast.success(res.message);
-      else toast.error(res.message);
-      qc.invalidateQueries({ queryKey: ["media-drive-settings"] });
-      qc.invalidateQueries({ queryKey: ["media-drive-settings-banner"] });
-    } catch (e: any) {
-      toast.error(e?.message || "Drive test failed");
-    } finally { setTesting(false); }
-  }
-
-  async function toggleShare(v: boolean) {
-    const { error } = await supabase.from("media_drive_settings" as any).update({ share_uploads_with_link: v }).eq("singleton", true);
-    if (error) return toast.error(error.message);
-    qc.invalidateQueries({ queryKey: ["media-drive-settings"] });
-  }
-
   return (
     <Card className="border-border bg-card p-5 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <FolderOpen className="h-4 w-4 text-muted-foreground" />
-          <h2 className="text-base font-semibold">Google Drive (media storage)</h2>
-        </div>
-        <Badge variant="outline">{(drive as any)?.status ?? "Not Connected"}</Badge>
+      <div className="flex items-center gap-2">
+        <FolderOpen className="h-4 w-4 text-muted-foreground" />
+        <h2 className="text-base font-semibold">File backups</h2>
       </div>
       <p className="text-xs text-muted-foreground">
-        Client videos and photos are stored in your Google Drive — the app only saves metadata, comments, and review status. Each client gets their own folder with subfolders for Lift Videos, Check-Ins, Progress Photos, and more.
+        Client videos, photos and attachments are stored in the app. A copy of every file is made each night to the
+        jfeffect-backups bucket on Cloudflare, and each copy is checked against the original.
       </p>
-      {(drive as any)?.root_folder_id ? (
-        <div className="rounded border border-border bg-secondary/40 p-3 text-sm">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="font-semibold">{(drive as any).root_folder_name}</div>
-              <div className="text-xs text-muted-foreground">Root folder ID: {(drive as any).root_folder_id}</div>
+      {drive?.root_folder_url && (
+        <div className="flex items-center justify-between gap-2 rounded border border-border bg-secondary/40 p-3 text-sm">
+          <div>
+            <div className="font-semibold">Older Google Drive folder</div>
+            <div className="text-xs text-muted-foreground">
+              {drive.root_folder_name ?? "Drive folder"}: files archived there before stay there (and are backed up too).
             </div>
-            {(drive as any).root_folder_url && (
-              <ActionButton asChild size="sm" variant="outline">
-                <a href={(drive as any).root_folder_url} target="_blank" rel="noopener noreferrer">Open <ExternalLink className="ml-1 h-3 w-3" /></a>
-              </ActionButton>
-            )}
           </div>
-        </div>
-      ) : (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <div>
-            <Label className="text-xs">Create new root folder named</Label>
-            <Input value={folderName} onChange={(e) => setFolderName(e.target.value)} />
-          </div>
-          <div>
-            <Label className="text-xs">…or reuse existing folder ID</Label>
-            <Input value={existingId} onChange={(e) => setExistingId(e.target.value)} placeholder="(only folders the app created)" />
-          </div>
+          <ActionButton asChild size="sm" variant="outline">
+            <a href={drive.root_folder_url} target="_blank" rel="noopener noreferrer">
+              Open <ExternalLink className="ml-1 h-3 w-3" />
+            </a>
+          </ActionButton>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        {!(drive as any)?.root_folder_id && (
-          <ActionButton onClick={run} jobLabel="Setting up Drive folder">Create root folder</ActionButton>
-        )}
-        {(drive as any)?.root_folder_id && (
-          <ActionButton onClick={test} jobLabel="Testing Drive connection" variant="outline">Test connection</ActionButton>
-        )}
-        <label className="flex items-center gap-2 text-xs">
-          <Switch checked={!!(drive as any)?.share_uploads_with_link} onCheckedChange={toggleShare} />
-          Share uploaded files with link (lets clients view their own videos)
-        </label>
-      </div>
-      {(drive as any)?.last_test_at && (
-        <p className="text-xs text-muted-foreground">
-          Last test: {new Date((drive as any).last_test_at).toLocaleString()} — {(drive as any).last_test_result}
-        </p>
-      )}
-    </Card>
-  );
-}
-
-function ArchiveSettingsCard() {
-  const qc = useQueryClient();
-  const getFn = useServerFn(getArchiveSettings);
-  const updateFn = useServerFn(updateArchiveSettings);
-  const runFn = useServerFn(runAutoArchiveNow);
-  const { data: s } = useQuery({
-    queryKey: ["media-archive-settings"],
-    queryFn: () => getFn({ data: {} as any }),
-  });
-  const [busy, setBusy] = useState(false);
-  const [running, setRunning] = useState(false);
-
-  const setRetention = async (field: string, days: number) => {
-    await updateFn({ data: { [field]: days } as any });
-    qc.invalidateQueries({ queryKey: ["media-archive-settings"] });
-  };
-
-  const setAuto = async (v: boolean) => {
-    setBusy(true);
-    try {
-      await updateFn({ data: { auto_archive_enabled: v } });
-      qc.invalidateQueries({ queryKey: ["media-archive-settings"] });
-    } finally { setBusy(false); }
-  };
-
-  const setVisibility = async (v: string) => {
-    await updateFn({ data: { default_visibility: v as any } });
-    qc.invalidateQueries({ queryKey: ["media-archive-settings"] });
-  };
-
-  const runNow = async () => {
-    setRunning(true);
-    try {
-      const r: any = await runFn({ data: {} as any });
-      if (r?.skipped) toast.message("Auto-archive is disabled — turn it on first.");
-      else toast.success(`Sweep done — chat:${r.chat ?? 0} lift:${r.lift ?? 0} media:${r.media ?? 0} failed:${r.failed ?? 0}`);
-      qc.invalidateQueries({ queryKey: ["media-archive-settings"] });
-    } catch (e: any) { toast.error(e?.message ?? "Sweep failed"); }
-    finally { setRunning(false); }
-  };
-
-  const RETENTIONS = [
-    { value: 30, label: "30 days" },
-    { value: 90, label: "90 days" },
-    { value: 180, label: "6 months" },
-    { value: 365, label: "1 year" },
-    { value: 0, label: "Never" },
-  ];
-
-  const cur: any = s ?? {};
-
-  return (
-    <Card className="border-border bg-card p-5 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <FolderOpen className="h-4 w-4 text-muted-foreground" />
-          <h2 className="text-base font-semibold">Media auto-archive to Drive</h2>
-        </div>
-        <Badge variant={cur.auto_archive_enabled ? "default" : "outline"}>
-          {cur.auto_archive_enabled ? "Enabled" : "Disabled"}
-        </Badge>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Move old chat photos/videos, lift videos, and check-in media to each client's Drive folder after the retention window. Originals are kept until Drive confirms the upload.
-      </p>
-
-      <label className="flex items-center gap-2 text-xs">
-        <Switch checked={!!cur.auto_archive_enabled} onCheckedChange={setAuto} disabled={busy} />
-        Run nightly auto-archive sweep
-      </label>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {[
-          { field: "chat_media_retention_days", label: "Chat media (photos/videos)" },
-          { field: "lift_video_retention_days", label: "Lift videos" },
-          { field: "checkin_retention_days", label: "Check-in media" },
-          { field: "progress_retention_days", label: "Progress photos" },
-        ].map(({ field, label }) => (
-          <div key={field}>
-            <Label className="text-xs">{label}</Label>
-            <Select
-              value={String(cur[field] ?? 180)}
-              onValueChange={(v) => setRetention(field, parseInt(v, 10))}
-            >
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {RETENTIONS.map((r) => (
-                  <SelectItem key={r.value} value={String(r.value)}>{r.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ))}
-        <div className="sm:col-span-2">
-          <Label className="text-xs">Default visibility after archive</Label>
-          <Select value={cur.default_visibility ?? "follow_original"} onValueChange={setVisibility}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="follow_original">Follow original visibility</SelectItem>
-              <SelectItem value="visible_to_client">Visible to client</SelectItem>
-              <SelectItem value="admin_only">Admin only</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <ActionButton variant="outline" size="sm" onClick={runNow} jobLabel="Running auto-archive sweep">
-          Run sweep now
-        </ActionButton>
-        {cur.last_run_at && (
-          <span className="text-xs text-muted-foreground">
-            Last run: {new Date(cur.last_run_at).toLocaleString()} — {cur.last_run_summary}
-          </span>
-        )}
-      </div>
     </Card>
   );
 }

@@ -8,7 +8,7 @@ import { useOtherCoachChats } from "@/hooks/use-other-coach-chats";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { HardDrive, Check, ChevronDown, Dumbbell } from "lucide-react";
+import { Check, ChevronDown, Dumbbell } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
 import { format, parseISO } from "date-fns";
 import { listClientsDirectoryFn } from "@/lib/clients-directory.functions";
@@ -51,33 +51,6 @@ export const Route = createFileRoute("/_authenticated/admin/")({
 /* Small building blocks                                               */
 /* ------------------------------------------------------------------ */
 
-function DriveSetupBanner() {
-  const { data, isSuccess } = useQuery({
-    queryKey: ["media-drive-settings-banner"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("media_drive_settings" as any)
-        .select("root_folder_id,status").limit(1).maybeSingle();
-      if (error) throw error;
-      return data as { root_folder_id?: string | null; status?: string | null } | null;
-    },
-  });
-  const ready = !!data?.root_folder_id && data?.status === "Ready";
-  // Only an answer can say Drive isn't set up (a failed read used to claim it wasn't).
-  if (ready || !isSuccess) return null;
-  // A setup problem: an amber icon on a plain card, not a tinted box.
-  return (
-    <Card className="p-3">
-      <div className="flex items-center gap-2">
-        <HardDrive className="h-4 w-4 shrink-0 text-warning" />
-        <div className="min-w-0 flex-1 truncate text-sm font-medium">
-          {data?.root_folder_id ? `Google Drive: ${data?.status ?? "Unknown"}` : "Google Drive not configured"}
-        </div>
-        <Button asChild size="sm" variant="outline" className="h-9 text-xs"><Link to="/admin/settings">Fix</Link></Button>
-      </div>
-    </Card>
-  );
-}
 
 /* ------------------------------------------------------------------ */
 /* Snapshot: the six numbers worth seeing every morning               */
@@ -340,7 +313,6 @@ function AdminDashboard() {
           <MeetReadinessCard />
         </SectionErrorBoundary>
 
-        <DriveSetupBanner />
         <NotificationSetupPrompt problemsOnly />
 
         {/* ---------------- SNAPSHOT: tap any number to open that list in Clients / Messages ---------------- */}
