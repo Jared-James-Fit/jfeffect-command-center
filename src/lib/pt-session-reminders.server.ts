@@ -1,32 +1,33 @@
-// Server-only: evening-before session texts and last-minute change texts.
-// Timing and wording rules live in pt-session-reminders.ts (pure, tested);
-// every text goes through the one sender (sms-gateway.server.ts).
+// Server-only: the evening-before session reminder and the last-minute change
+// notice, by push and email (texts until Dec 2026). Timing rules live in
+// pt-session-reminders.ts (pure, tested); both go through
+// notifyClientByPushAndEmail (client-notice.server.ts).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  buildSessionChangeSms,
-  buildSessionReminderSms,
   changeTextDecision,
   reminderDecision,
+  relativeDayWord,
+  shortLocation,
   type ReminderSession,
 } from "@/lib/pt-session-reminders";
 import { appOrigin } from "@/lib/pt-session-gcal.server";
-import { coachById, resolveCoachName, withAssignedCoach } from "@/lib/sms-identity";
-import { normalizePhone } from "@/lib/sms-policy";
+import { notifyClientByPushAndEmail } from "@/lib/client-notice.server";
+import { readSlotPrefs } from "@/lib/reminders/session-reminders";
+import { fmtClock, fmtDayLabel } from "@/lib/schedule-time";
 
 type Admin = SupabaseClient<any, any, any>;
 
 const LOOKAHEAD_MS = 36 * 60 * 60 * 1000;
 
-/** "jfeffect.com/portal/calendar": short enough for a text, linkified by phones. */
-export function scheduleLinkForSms(): string {
-  return `${appOrigin().replace(/^https?:\/\//, "")}/portal/calendar`;
+function sessionName(title: string | null | undefined): string {
+  return (title ?? "").trim() || "Your session";
 }
 
-async function smsConfig(admin: Admin) {
-  const { data } = await admin.from("sms_settings").select("enabled, from_phone, brand_name, default_coach_name").eq("singleton", true).maybeSingle();
-  const s = data as any;
-  if (!s?.enabled || !s.from_phone) return null;
-  return { brand: (s.brand_name as string) || "", coach: (s.default_coach_name as string) || "" };
+/** Whether they turned off the day-before session reminder (Settings → Notifications), as the push reminders honour. */
+async function dayBeforeOff(admin: Admin, userId: string | null | undefined): Promise<boolean> {
+  if (!userId) return false;
+  const { data } = await admin.from("push_notification_preferences").select("session_reminders").eq("user_id", userId).maybeSingle();
+  return readSlotPrefs((data as any)?.session_reminders).day === false;
 }
 
 /** Whether a push to this client's login would reach a phone (an enabled, healthy subscription). */
@@ -49,9 +50,6 @@ export type ReminderRunResult = { considered: number; sent: number; skipped: num
 
 export async function runPtSessionReminders(admin: Admin, now: Date = new Date()): Promise<ReminderRunResult> {
   const result: ReminderRunResult = { considered: 0, sent: 0, skipped: 0, failed: 0 };
-  const cfg = await smsConfig(admin);
-  // Texts off: claim nothing, so turning them back on still sends what's due.
-  if (!cfg) return { ...result, reason: "sms_disabled" };
 
   const { data: rows, error } = await admin
     .from("pt_sessions")
@@ -69,16 +67,14 @@ export async function runPtSessionReminders(admin: Admin, now: Date = new Date()
   if (!due.length) return result;
 
   // A failed read stops the run before anything is claimed: claiming and then
-  // skipping as "no_client" would lose those evening-before texts for good.
+  // skipping as "no_client" would lose those evening-before reminders for good.
   const { data: clientRows, error: clientsErr } = await admin
     .from("clients")
-    .select("id, first_name, full_name, phone, sms_opt_out, assigned_coach_id")
+    .select("id, user_id, email, first_name, full_name")
     .in("id", Array.from(new Set(due.map((r) => r.client_id).filter(Boolean))));
   if (clientsErr) throw new Error(clientsErr.message);
-  const clients = await withAssignedCoach(admin, (clientRows ?? []) as any[]);
-  const clientById = new Map(clients.map((c) => [c.id, c]));
-  const { sendSms } = await import("@/lib/sms-gateway.server");
-  const link = scheduleLinkForSms();
+  const clientById = new Map(((clientRows ?? []) as any[]).map((c) => [c.id, c]));
+  const url = `${appOrigin()}/portal/calendar`;
 
   for (const candidate of due) {
     // No client (a block of time, not someone's session): nothing to send, and
@@ -107,47 +103,45 @@ export async function runPtSessionReminders(admin: Admin, now: Date = new Date()
       continue;
     }
 
-    const body = buildSessionReminderSms({
-      firstName: c.first_name ?? c.full_name?.split(" ")[0],
-      brand: cfg.brand,
-      coach: resolveCoachName(c.coach, cfg.coach),
-      title: s.title,
-      startsAt: new Date(s.starts_at),
-      tz: s.timezone,
-      location: s.location,
-      link,
-      now,
+    const start = new Date(s.starts_at);
+    const word = relativeDayWord(start, now, s.timezone);
+    const day = fmtDayLabel(start, s.timezone);
+    const time = fmtClock(start, s.timezone);
+    const title = sessionName(s.title);
+    const where = shortLocation(s.location);
+    // The key names the time: a session moved after its reminder gets one for the new time.
+    const r = await notifyClientByPushAndEmail(admin, {
+      key: `session_reminder:${s.id}:${start.toISOString()}`,
+      userId: (await dayBeforeOff(admin, c.user_id)) ? null : c.user_id,
+      email: c.email,
+      // the same tag as the push reminders (session-reminders.server.ts): one notification on the phone, never a stack
+      push: { title: `${title} ${word ?? `on ${day}`} at ${time}`, body: [where, "Need to move it? Tap to see it."].filter(Boolean).join(" · "), url: "/portal/calendar", tag: `rem:pt_session:${s.id}` },
+      email_data: {
+        first_name: c.first_name ?? c.full_name?.split(" ")[0],
+        headline: `Reminder: ${title} ${word ? `${word} (${day})` : `on ${day}`} at ${time}`,
+        body: "Need to move it? Open your schedule in the app.",
+        rows: [["When", `${day} at ${time}`], ...(where ? [["Where", where] as [string, string]] : [])],
+        url,
+        button_label: "See your schedule",
+      },
     });
-    // The key names the time: a session moved after its text gets one for the new time.
-    const r = await sendSms(admin, {
-      category: "session",
-      to: c.phone,
-      body,
-      key: `session_reminder:${s.id}:${new Date(s.starts_at).toISOString()}`,
-      maxAttempts: 3,
-      clientId: s.client_id,
-      ptSessionId: s.id,
-    });
-    if (r.status === "sent") result.sent++;
-    else if (r.status === "skipped") result.skipped++;
-    else {
-      result.failed++;
-      // A flaky Twilio call gets another go on the next tick; the sender stops
-      // it after 3 failed tries (it then comes back "skipped: retry_limit").
-      await admin.from("pt_sessions").update({ reminder_24h_sent_at: null } as any).eq("id", s.id);
-    }
+    if (r.pushed || r.emailed) result.sent++;
+    else if (r.emailFailed) result.failed++;
+    else result.skipped++;
   }
   return result;
 }
 
 export type ChangeTextResult = {
-  texted: boolean;
-  reason?: "not_last_minute" | "push_reaches_them" | "sms_disabled" | "opted_out" | "no_phone" | "failed" | "blocked";
+  /** A push or an email went (texts until Dec 2026). */
+  notified: boolean;
+  reason?: "not_last_minute" | "push_reaches_them" | "no_client" | "not_reached" | "failed";
 };
 
 /**
- * Text the client that a session moved or was cancelled, when the chat message
- * (which pushes) may not reach them in time: see changeTextDecision.
+ * Tell the client by push and email that a session moved or was cancelled,
+ * when the chat message (which pushes) may not reach them in time: see
+ * changeTextDecision. The name is historical (it was a text).
  */
 export async function textSessionChange(
   admin: Admin,
@@ -165,7 +159,7 @@ export async function textSessionChange(
     .maybeSingle();
   if (!s) throw new Error("Session not found.");
   const clientId = (s as any).client_id as string | null;
-  if (!clientId) return { texted: false, reason: "no_phone" };
+  if (!clientId) return { notified: false, reason: "no_client" };
   const pushReachable = await clientPushReachable(admin, clientId);
   const decision = changeTextDecision({
     startsAt: new Date((s as any).starts_at),
@@ -174,41 +168,35 @@ export async function textSessionChange(
     pushReachable,
     clientAsked: opts.clientAsked,
   });
-  if (!decision.text) return { texted: false, reason: decision.reason };
-  const cfg = await smsConfig(admin);
-  if (!cfg) return { texted: false, reason: "sms_disabled" };
+  if (!decision.text) return { notified: false, reason: decision.reason };
   const { data: c } = await admin
     .from("clients")
-    .select("id, first_name, full_name, phone, sms_opt_out, assigned_coach_id")
+    .select("id, user_id, email, first_name, full_name")
     .eq("id", clientId)
     .maybeSingle();
-  if ((c as any)?.sms_opt_out) return { texted: false, reason: "opted_out" };
-  if (!normalizePhone((c as any)?.phone)) return { texted: false, reason: "no_phone" };
-  const coach = await coachById(admin, (c as any)?.assigned_coach_id);
-  const body = buildSessionChangeSms({
-    kind,
-    firstName: (c as any).first_name ?? (c as any).full_name?.split(" ")[0],
-    brand: cfg.brand,
-    coach: resolveCoachName(coach, cfg.coach),
-    title: (s as any).title,
-    tz: (s as any).timezone,
-    startsAt: new Date((s as any).starts_at),
-    location: (s as any).location,
-    link: scheduleLinkForSms(),
-  });
-  const { sendSms } = await import("@/lib/sms-gateway.server");
-  // One text per change: the same session, kind and time never texts twice
+  if (!c) return { notified: false, reason: "no_client" };
+  const tz = (s as any).timezone;
+  const start = new Date((s as any).starts_at);
+  const when = `${fmtDayLabel(start, tz)} at ${fmtClock(start, tz)}`;
+  const title = String((s as any).title ?? "").trim() || "session";
+  const where = kind === "moved" ? shortLocation((s as any).location) : "";
+  const headline = kind === "cancelled" ? `Your ${title} on ${when} is cancelled` : `Your ${title} moved to ${when}`;
+  // One notice per change: the same session, kind and time never goes twice
   // (a double tap, or Undo then the same move again).
-  const r = await sendSms(admin, {
-    category: "session",
-    to: (c as any).phone,
-    body,
-    key: `session_change:${sessionId}:${kind}:${new Date((s as any).starts_at).toISOString()}`,
-    maxAttempts: 1,
-    clientId,
-    ptSessionId: sessionId,
+  const r = await notifyClientByPushAndEmail(admin, {
+    key: `session_change:${sessionId}:${kind}:${start.toISOString()}`,
+    userId: (c as any).user_id,
+    email: (c as any).email,
+    push: { title: kind === "cancelled" ? "Session cancelled" : "Session moved", body: `${headline}.${where ? ` ${where}.` : ""}`, url: "/portal/calendar", tag: `rem:pt_session:${sessionId}` },
+    email_data: {
+      first_name: (c as any).first_name ?? (c as any).full_name?.split(" ")[0],
+      headline,
+      body: kind === "cancelled" ? "Your schedule in the app is up to date." : "Your schedule in the app shows the new time.",
+      rows: where ? [["Where", where]] : [],
+      url: `${appOrigin()}/portal/calendar`,
+      button_label: "See your schedule",
+    },
   });
-  if (r.status === "sent") return { texted: true };
-  if (r.status === "failed") return { texted: false, reason: "failed" };
-  return { texted: false, reason: r.reason === "opted_out" ? "opted_out" : r.reason === "no_phone" ? "no_phone" : "blocked" };
+  if (r.pushed || r.emailed) return { notified: true };
+  return { notified: false, reason: r.emailFailed ? "failed" : "not_reached" };
 }

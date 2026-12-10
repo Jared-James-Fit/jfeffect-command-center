@@ -13,7 +13,7 @@ const Input = z.object({
 });
 
 /**
- * Sends an email + SMS to the admin notifying that a client is missing their
+ * Sends an email + push to the admin notifying that a client is missing their
  * 1RM / Training Max. Also logs a support_alerts row so it surfaces in the
  * admin support inbox. All channels are best-effort: a failure on one does
  * not abort the others.
@@ -107,28 +107,26 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
       errors.push(`email: ${e?.message ?? e}`);
     }
 
-    // Best-effort: a staff alert text (needs Admin notify phone in SMS
-    // settings), through the one sender: once per client a day, budget-capped.
+    // Best-effort: a push to every admin (a text to the Admin notify phone
+    // until texts were switched off in Dec 2026), once per client a day.
     try {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const { data: smsSettings } = await supabaseAdmin
-        .from("sms_settings").select("admin_notify_phone").eq("singleton", true).maybeSingle();
-      if (!smsSettings?.admin_notify_phone) {
-        errors.push("sms: set Admin Notify Phone in SMS settings");
-      } else {
-        const { sendSms, smsResultMessage } = await import("@/lib/sms-gateway.server");
-        const r = await sendSms(supabaseAdmin, {
-          category: "staff_alert",
-          to: smsSettings.admin_notify_phone,
-          body: `JF Effect: ${clientName} is missing their 1RM/Training Max. Please add it in their profile.`,
-          key: `missing_maxes:${data.clientId}:${new Date().toISOString().slice(0, 10)}`,
-          maxAttempts: 1,
-        });
-        if (r.status === "sent") channels.push("sms");
-        else errors.push(`sms: ${smsResultMessage(r)}`);
+      const { sendWebPushToUser } = await import("@/lib/push/push.server");
+      const { data: admins } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin");
+      const eventKey = `missing_maxes:${data.clientId}:${new Date().toISOString().slice(0, 10)}`;
+      let pushed = 0;
+      for (const a of (admins ?? []) as Array<{ user_id: string }>) {
+        const r = await sendWebPushToUser(supabaseAdmin as any, a.user_id, {
+          title: "Missing 1RM / Training Max",
+          body: `${clientName} is missing their maxes. Tap to add them in their profile.`,
+          url: `/admin/clients/${data.clientId}`,
+          tag: eventKey,
+        }, { eventKey, priority: "urgent" });
+        pushed += r.sent;
       }
+      if (pushed > 0) channels.push("push");
     } catch (e: any) {
-      errors.push(`sms: ${e?.message ?? e}`);
+      errors.push(`push: ${e?.message ?? e}`);
     }
 
     return { ok: true, channels, errors };

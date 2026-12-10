@@ -92,7 +92,7 @@ const OUTCOME_STATUS: Record<Outcome, "Completed" | "Cancelled" | "Missed"> = { 
  * Reschedule (the credit moves with it), Cancel · bank the credit, Late cancel
  * or no-show · use the credit, and for a done one "Didn't happen". Every
  * change can be undone from its toast, and an upcoming one can tell the client
- * (by text too when it's within 48 hours).
+ * (by push and email too when it's within 48 hours).
  */
 export function SessionActionsSheet({
   session,
@@ -300,7 +300,7 @@ export function SessionActionsSheet({
   const textIfUrgent = async (kind: "moved" | "cancelled", previousStartsAt?: string) => {
     try {
       const r = await textClientSessionChange({ data: { sessionId: session.id, kind, previousStartsAt: previousStartsAt ?? null } });
-      return r.texted;
+      return r.notified;
     } catch {
       return false;
     }
@@ -317,7 +317,7 @@ export function SessionActionsSheet({
         .eq("id", session.id);
       if (error) throw error;
       await persistNote();
-      let texted = false;
+      let notified = false;
       // Only an upcoming time is news to the client.
       if (notify && target === "Scheduled") {
         await tellClient(
@@ -327,10 +327,10 @@ export function SessionActionsSheet({
               ? `Approved: your ${title} moves from ${when} to ${whenLabel(date, start)}.`
               : `Your ${title} on ${when} moved to ${whenLabel(date, start)}.`,
         );
-        texted = await textIfUrgent("moved", oldStart?.toISOString());
+        notified = await textIfUrgent("moved", oldStart?.toISOString());
       }
       doneWithUndo(
-        `${rebooking ? "Booked" : "Moved to"} ${whenLabel(date, start)}${texted ? ` · ${first} was texted` : ""}`,
+        `${rebooking ? "Booked" : "Moved to"} ${whenLabel(date, start)}${notified ? ` · ${first} was notified` : ""}`,
         moveOutcome(date, today, usesCredit),
       );
     } catch (e: any) {
@@ -357,12 +357,12 @@ export function SessionActionsSheet({
     try {
       await setPtSessionStatus({ data: { sessionId: session.id, status: OUTCOME_STATUS[o] } });
       await persistNote();
-      let texted = false;
+      let notified = false;
       if (o !== "done" && upcoming && notify) {
         await tellClient(OUTCOME_COPY[o].message);
-        texted = await textIfUrgent("cancelled");
+        notified = await textIfUrgent("cancelled");
       }
-      doneWithUndo(`${OUTCOME_COPY[o].toast}${texted ? ` · ${first} was texted` : ""}`);
+      doneWithUndo(`${OUTCOME_COPY[o].toast}${notified ? ` · ${first} was notified` : ""}`);
     } catch (e: any) {
       toast.error(e?.message ?? "Update failed");
     } finally {
@@ -408,7 +408,7 @@ export function SessionActionsSheet({
       <div className="min-w-0">
         <Label className="text-sm">Tell {first}</Label>
         <p className="text-[11px] text-muted-foreground">
-          Sends a message in the app{lastMinute ? ", plus a text since it's within 48 hours" : ""}.
+          Sends a message in the app{lastMinute ? ", plus a push and email since it's within 48 hours" : ""}.
         </p>
       </div>
       <Switch checked={notify} onCheckedChange={setNotify} />

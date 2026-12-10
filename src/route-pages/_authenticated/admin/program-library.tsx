@@ -1236,7 +1236,7 @@ export function AssignDialog({ template, onClose }: { template: any; onClose: ()
                 const res = await notifyMissingMaxesFn({ data: { clientId, templateName: template.name } });
                 const chans = (res?.channels ?? []) as string[];
                 if (chans.length === 0) {
-                  toast.warning("Logged a support alert. Email/SMS could not be sent — check sender settings.");
+                  toast.warning("Logged a support alert. Email/push could not be sent — check sender settings.");
                 } else {
                   toast.success(`Notified via ${chans.join(", ")}`);
                 }

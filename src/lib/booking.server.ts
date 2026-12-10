@@ -1079,7 +1079,6 @@ async function linkApplication(
       kind: "coaching_app_booked",
       event_key: appointmentId,
       priority: String((app as any).qualification_label ?? "").includes("Priority"),
-      smsBody: `JF Effect call booked: ${who} — ${whenLabel}. Score ${(app as any).lead_score ?? "?"}. Review: ${reviewLink}`,
       emailSubject: `Coaching call booked — ${who} — ${whenLabel}`,
       emailBody: `${who}\nWhen: ${whenLabel}\nReview: ${reviewLink}`,
     } as any);

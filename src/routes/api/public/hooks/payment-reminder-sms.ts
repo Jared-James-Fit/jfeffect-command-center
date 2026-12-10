@@ -34,7 +34,9 @@ export const Route = createFileRoute("/api/public/hooks/payment-reminder-sms")({
           }
 
           const { runPaymentSmsSweep } = await import("@/lib/payment-sms.server");
-          const { sendSms } = await import("@/lib/sms-gateway.server");
+          const { sendSms, SMS_ENABLED } = await import("@/lib/sms-gateway.server");
+          // Texts off: claim nothing, so no sale shows "text sent" for a text that never went.
+          if (!SMS_ENABLED) return Response.json({ ok: true, sent: 0, failed: 0, skipped: 0, reason: "sms_disabled", push });
           const result = await runPaymentSmsSweep(supabaseAdmin, { sendSms });
           return Response.json({ ok: true, ...result, push });
         } catch (e: any) {

@@ -163,6 +163,8 @@ export const BLOCKED_REASON_TEXT: Record<string, string> = {
   no_from_phone: "No Twilio number set",
   not_configured: "SMS isn't set up",
   push_delivered: "Sent as a free push instead",
+  email_delivered: "Sent as an email instead",
+  not_reached: "No push or email reached them",
   automated_no_push: "Automated message: push only, no text",
 };
 

@@ -277,14 +277,7 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
         timeZone: "America/Winnipeg", dateStyle: "medium", timeStyle: "short",
       }) + " CT";
       const sourceLabel = attribution.source_label ?? "Unknown";
-      const serviceLabel = (data.main_goal || "—").replace(/_/g, " ");
       const score5 = toLeadScore5(scored.score);
-
-      const smsBody =
-        `New JF Effect application: ${full_name}. ` +
-        `Goal/service: ${serviceLabel}. Source: ${sourceLabel}. ` +
-        `Phone: ${data.phone}. IG: ${data.instagram || "—"}. ` +
-        `Lead Score ${score5 ?? "?"}/5. ${adminLink}`;
 
       const answers: Array<[string, unknown]> = [
         ["Full name", full_name],
@@ -320,7 +313,6 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
 
       await notifyNewApplicationFixedRecipients(supabaseAdmin, {
         event_key: inserted.id,
-        smsBody,
         emailSubject: `New Coaching Application — ${full_name} — Lead Score ${score5 ?? "?"}/5`,
         emailBody,
       });

@@ -45,14 +45,20 @@ describe("texts with an app link say it can take a minute to open", () => {
       "src/lib/onboarding-admin.functions.ts",
       "src/lib/account-recovery.functions.ts",
       "src/lib/staff-invites.server.ts",
-      "src/lib/pt-session-reminders.server.ts",
-      "src/routes/api/public/hooks/appointment-reminders.ts",
-      "src/lib/support-alerts.functions.ts",
       "src/lib/coaching-app-notify.server.ts",
-      "src/lib/missing-maxes.functions.ts",
     ]) {
       expect(read(f), f).not.toContain("connector-gateway.lovable.dev/twilio");
       expect(read(f), f).toContain("sms-gateway.server");
+    }
+    // Session reminders and changes, appointment reminders and staff alerts no longer text (Dec 2026: push and email).
+    for (const f of [
+      "src/lib/pt-session-reminders.server.ts",
+      "src/routes/api/public/hooks/appointment-reminders.ts",
+      "src/lib/support-alerts.functions.ts",
+      "src/lib/missing-maxes.functions.ts",
+    ]) {
+      expect(read(f), f).not.toContain("connector-gateway.lovable.dev/twilio");
+      expect(read(f), f).not.toContain("sendSms");
     }
   });
 

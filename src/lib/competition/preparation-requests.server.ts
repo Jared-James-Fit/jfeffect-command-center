@@ -1,6 +1,5 @@
 import { MEET_CHECKLIST_FORM_ID } from "@/lib/meet-checklist";
 import { inSmsSendWindow } from "@/lib/sms-reminder-rules";
-import { fitOneSegment } from "@/lib/sms-policy";
 import { ATTEMPT_CONFIRMATION_FORM } from "./attempt-confirmation";
 import { LIFTS } from "./gameplan";
 import type { PrepRead } from "./prep.server";
@@ -9,7 +8,7 @@ import { meetReviewAvailability, readAssignedCompetitionForms, sendCompetitionNa
 
 type Db = any;
 type Recipient = {
-  user_id: string; assigned_coach_id?: string | null; phone?: string | null; sms_opt_out?: boolean;
+  user_id: string; assigned_coach_id?: string | null; email?: string | null;
 };
 
 async function preparationCoach(sb: Db, prep: PrepRead, client: Recipient): Promise<string | null> {
@@ -28,7 +27,7 @@ async function preparationCoach(sb: Db, prep: PrepRead, client: Recipient): Prom
 }
 
 export async function runPreparationRequests(sb: Db, prep: PrepRead, client: Recipient, coachedOrHandled: boolean, days: number, now: Date) {
-  const out = { reviewsSent: 0, checklistsSent: 0, textsSent: 0 };
+  const out = { reviewsSent: 0, checklistsSent: 0, nudgesSent: 0 };
   const meet = prep.competition;
   const unresolved = prep.checklist.filter(item => item.state === "open" && item.priority === "critical" &&
     item.owner !== "coach" && item.stage !== "meet_day" && item.due <= prep.today);
@@ -58,29 +57,37 @@ export async function runPreparationRequests(sb: Db, prep: PrepRead, client: Rec
     }
   }
 
-  if (days !== 1 || !inSmsSendWindow(prep.tz, now) || !unresolved.length || !client.phone || client.sms_opt_out) return out;
+  // The day before the meet, one push and email (a text until Dec 2026) if they haven't answered since the request.
+  if (days !== 1 || !inSmsSendWindow(prep.tz, now) || !unresolved.length) return out;
   const assigned = out.reviewsSent || out.checklistsSent ? await readAssignedCompetitionForms(sb, meet.id, meet.client_id) : forms;
   const request = assigned.find(form => form.id === ATTEMPT_CONFIRMATION_FORM && form.canOpen && !form.submittedAt && !!form.messageId)
     ?? assigned.find(form => form.id === MEET_CHECKLIST_FORM_ID && form.canOpen && !form.submittedAt && !!form.messageId) ?? legacy;
   if (!request?.messageId || !request.sentAt) return out;
 
-  const [privacy, replies, coach] = await Promise.all([
-    sb.from("app_members").select("sms_consent_at,sms_opt_out").eq("user_id", client.user_id).maybeSingle(),
+  const [replies, coach] = await Promise.all([
     sb.from("messages").select("id").eq("client_id", meet.client_id).eq("sender_role", "client").eq("is_internal_note", false)
       .is("deleted_at", null).gte("created_at", request.sentAt).limit(1),
     preparationCoach(sb, prep, client),
   ]);
-  if (privacy.error || !privacy.data?.sms_consent_at || privacy.data.sms_opt_out || replies.error || replies.data?.length || !coach) return out;
+  if (replies.error || replies.data?.length || !coach) return out;
   const sender = await coachOfUser(sb, coach);
   if (!sender?.first) return out;
-  const { sendSms } = await import("@/lib/sms-gateway.server");
-  const base = `Hi ${prep.client.first}, ${sender.first} here. Please check our messages for the remaining prep for tomorrow's meet.`;
-  const text = await sendSms(sb, {
-    category: "reminder", clientId: meet.client_id, to: client.phone,
-    senderUserId: coach, messageId: request.messageId, key: `competition-prep:${meet.id}:${meet.meet_date}`,
-    body: fitOneSegment([`${base} ${SITE}/portal/messages`]), linkHeadsUp: false,
+  const { notifyClientByPushAndEmail } = await import("@/lib/client-notice.server");
+  const line = `Please check our messages for the remaining prep for tomorrow's meet.`;
+  const r = await notifyClientByPushAndEmail(sb, {
+    key: `competition-prep:${meet.id}:${meet.meet_date}`,
+    userId: client.user_id,
+    email: client.email,
+    push: { title: `${sender.first}: meet prep for tomorrow`, body: line, url: "/portal/messages", tag: `competition-prep:${meet.id}` },
+    email_data: {
+      first_name: prep.client.first,
+      headline: `${meet.name} is tomorrow: a few prep items are still open`,
+      body: `${sender.first} here. ${line}`,
+      url: `${SITE}/portal/messages`,
+      button_label: "Open messages",
+    },
   });
-  out.textsSent = Number(text.status === "sent");
+  out.nudgesSent = Number(r.pushed || r.emailed);
   return out;
 }
 
