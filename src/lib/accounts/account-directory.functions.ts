@@ -4,6 +4,7 @@
  * the service role. See 20270601090000_accounts_directory_badges_pov_virtual.sql.
  */
 import { createServerFn } from "@tanstack/react-start";
+import { optionalStep, retryRead, unwrap } from "@/lib/clients-directory-resilience";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertAdminView, readClientFor, rpcRead } from "@/lib/permissions.server";
@@ -24,17 +25,18 @@ export const listAccountDirectoryFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<{ rows: AccountRow[] }> => {
     const { db, viewOnly } = await readClientFor(context as any);
-    const { data, error } = viewOnly
+    // Tried once more when the database is busy; a refusal fails at once.
+    const data = await retryRead(async () => unwrap<unknown>(viewOnly
       ? await rpcRead(db, "admin_account_directory", {})
-      : await (context.supabase as any).rpc("admin_account_directory");
-    if (error) throw new Error(error.message);
+      : await (context.supabase as any).rpc("admin_account_directory")));
     const rows = ((data ?? []) as any[]).map((r) => ({
       ...r,
       workouts_30d: Number(r.workouts_30d ?? 0),
       issues: Array.isArray(r.issues) ? r.issues : [],
     })) as AccountRow[];
     const { fillStaffAvatars } = await import("@/lib/staff-avatar-fallback.server");
-    return { rows: await fillStaffAvatars(db, rows) };
+    // Photos only decorate the list: a failure returns the accounts without them.
+    return { rows: await optionalStep("photos", () => fillStaffAvatars(db, rows), rows) };
   });
 
 /** The last check (what the sync status shows when nothing's been run on this visit). */

@@ -38,6 +38,8 @@ import { AccountAddButton } from "@/components/accounts/directory-controls";
 import { AddPersonDialog } from "@/components/accounts/add-person-dialog";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useClientStars } from "@/lib/client-stars";
+import { DIRECTORY_CACHE_MS, DIRECTORY_STALE_MS, directoryListView, directoryRetry } from "@/lib/directory-query";
+import { RefreshFailedNote } from "@/components/loading/load-states";
 import { arrangeStarred, pageOf, readWholeDirectory, starredModeFromSearch, type StarredMode } from "@/lib/clients-directory-starred";
 import type { QuickViewClient } from "@/components/clients/workout-quick-view/quick-view";
 
@@ -149,6 +151,7 @@ function ClientsDirectoryPage() {
     queryKey: ["admin-coaches-mini", "with-login"],
     enabled: isAdmin,
     queryFn: async () => (await supabase.from("coaches").select("id, full_name, user_id").eq("archived", false).eq("status", "Active").order("full_name", { ascending: true })).data ?? [],
+    staleTime: 5 * 60_000,
   });
   const coaches = coachRows ?? [];
   // The admin's own coach record: their clients are "My clients"; everyone else's is one tap away.
@@ -181,7 +184,11 @@ function ClientsDirectoryPage() {
     queryFn: () => listFn({ data: { ...listInput, page: search.page, size: search.size } }),
     // Never show another coach’s previous results while entering a scoped roster.
     placeholderData: (prev, previous) => !effCoachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
-    staleTime: 10_000,
+    staleTime: DIRECTORY_STALE_MS,
+    gcTime: DIRECTORY_CACHE_MS,
+    retry: directoryRetry,
+    // A roster read while viewing as a coach is never saved on the device.
+    meta: coachPov ? { persist: false } : undefined,
   });
   // Starred: the whole list for these filters (one call for a coaching business), then only or first, paged here.
   const { page: _page, size: _size, ...wholeKey } = clientSearch;
@@ -198,7 +205,11 @@ function ClientsDirectoryPage() {
       return { ...whole, handlingRows };
     },
     placeholderData: (prev, previous) => !effCoachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
-    staleTime: 10_000,
+    staleTime: DIRECTORY_STALE_MS,
+    gcTime: DIRECTORY_CACHE_MS,
+    retry: directoryRetry,
+    // A roster read while viewing as a coach is never saved on the device.
+    meta: coachPov ? { persist: false } : undefined,
   });
   const data = useMemo(() => {
     if (!starredMode) return paged.data;
@@ -212,6 +223,8 @@ function ClientsDirectoryPage() {
   }, [starredMode, paged.data, whole.data, stars.ids, search.page, search.size, handlingView]);
   const active = starredMode ? whole : paged;
   const { isFetching, isError, refetch } = active;
+  // Rows on screen always win: a refresh that fails says so quietly and keeps them.
+  const listState = directoryListView({ hasData: !!data, isError, isFetching });
 
   // The workout quick view: who's open is the address's (?peek=), so Back and Esc close it and the
   // list underneath (search, filters, page, scroll) never reloads.
@@ -448,10 +461,11 @@ function ClientsDirectoryPage() {
           </section>
         )}
 
-        {isError ? (
+        {listState.refreshFailed && <RefreshFailedNote onRetry={() => refetch()} retrying={isFetching} />}
+        {listState.view === "error" ? (
           <Card className="p-8 text-center">
             <div className="mb-2 text-sm font-semibold text-destructive">Couldn't load clients</div>
-            <Button onClick={() => refetch()} variant="outline" size="sm">Try again</Button>
+            <Button onClick={() => refetch()} variant="outline" size="sm" loading={isFetching}>Try again</Button>
           </Card>
         ) : !data && isFetching ? (
           <ul className="space-y-2">
