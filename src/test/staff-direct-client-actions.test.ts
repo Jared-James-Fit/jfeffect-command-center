@@ -28,7 +28,7 @@ describe("staff client actions in personal DMs", () => {
     expect(dialog).toContain("source_message_id: created.messageId");
     expect(dialog).toContain("setPendingDelivery(delivery)");
     expect(dialog).toContain("Retry delivery");
-    expect(group).toContain('.contains("attachments", [{ source_message_id: att.source_message_id }])');
+    expect(group).toContain('.contains("attachments", JSON.stringify([{ source_message_id: att.source_message_id }]))');
     expect(group).toContain("<MessengerCheckinRequestCard");
     expect(group).toContain("attachments: [att]");
   });
