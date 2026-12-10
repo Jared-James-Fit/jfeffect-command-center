@@ -23,6 +23,7 @@
  */
 import { normalizeMuscle, type MuscleGroup } from "@/lib/analytics/muscle-map";
 import { rangeLift } from "@/lib/workouts/pick-range";
+import { LOGGED_WORKOUT_FALLBACK_TITLE, isLoggedWorkout, loggedWorkoutOwnName } from "@/lib/at-home-backup";
 
 export type TitleExercise = {
   name: string | null | undefined;
@@ -43,6 +44,12 @@ export type TitleInput = {
   subtitle?: string | null;
   dayIndex?: number | null;
   exercises?: readonly TitleExercise[] | null;
+  /**
+   * A workout logged off-program (isLoggedWorkout): the athlete's own name is
+   * kept exactly as typed, whatever it is; unnamed, it's its focus, else
+   * "Custom workout" (never "Day N").
+   */
+  logged?: boolean;
 };
 
 /** Longest coach name kept as is; a longer one gets the focus title when there is one. */
@@ -238,6 +245,9 @@ function regionTitle(lifts: readonly TitleExercise[]): string | null {
  * anything better, never RPE / Primary / a phase.
  */
 export function workoutDisplayTitle(input: TitleInput): string {
+  if (input.logged) {
+    return loggedWorkoutOwnName(input.title) ?? focusTitle(input.exercises) ?? LOGGED_WORKOUT_FALLBACK_TITLE;
+  }
   const fallback = input.dayIndex != null && input.dayIndex > 0 ? `Day ${input.dayIndex}` : "Workout";
   const fromSubtitle = cleanCoachTitle(input.subtitle);
   const fromTitle = cleanCoachTitle(input.title);
@@ -281,5 +291,10 @@ export function itemDisplayTitle(item: { day?: any; display_title?: string | nul
   if (!item) return "Workout";
   if (item.display_title) return item.display_title;
   const d = item.day;
-  return workoutDisplayTitle({ title: d?.title, subtitle: d?.subtitle, dayIndex: d?.day_index });
+  return workoutDisplayTitle({
+    title: d?.title,
+    subtitle: d?.subtitle,
+    dayIndex: d?.day_index,
+    logged: isLoggedWorkout((item as any).block, d),
+  });
 }

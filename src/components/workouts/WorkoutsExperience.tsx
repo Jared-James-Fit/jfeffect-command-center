@@ -37,6 +37,8 @@ import { cn } from "@/lib/utils";
 import { clientWorkoutsQuery, PAGE_CACHE_MS } from "@/lib/client-workouts-query";
 import { useArrivalClass } from "@/hooks/use-arrival";
 import { ProgramCardSkeleton, ScheduleSkeleton, WorkoutCardSkeleton } from "@/components/workouts/workouts-skeleton";
+import { preloadPortalWorkoutDay } from "@/components/workout-day/load-portal-workout-day";
+import { RenameWorkoutSheet } from "@/components/workouts/rename-workout-sheet";
 import { resolveEstimatedWorkoutMinutes } from "@/lib/workout-estimate";
 import { dayDisplayTitle, type WorkoutItem } from "@/lib/workout-today";
 import { getWorkoutStatus, type WorkoutStatus } from "@/lib/workout-status";
@@ -87,7 +89,7 @@ import {
   getAtHomeBackupSessionState,
   removeEmptyAtHomeBackupSession,
 } from "@/lib/at-home-backup.functions";
-import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isLoggedWorkout, isPrimaryProgramBlock } from "@/lib/at-home-backup";
+import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isLoggedWorkout, isPrimaryProgramBlock, loggedWorkoutOwnName } from "@/lib/at-home-backup";
 import { LogWorkoutButton, canLogWorkoutOn } from "@/components/workouts/log-workout";
 import { activeCalendarBlockIds, filterCalendarItemsWithHistory, historicalAnchorDate } from "@/lib/active-calendar";
 import { canDragRescheduleItem, moveTargetFromItem, workoutsAlreadyOn, type MoveTarget } from "@/lib/workout-move";
@@ -160,6 +162,13 @@ export function WorkoutsExperience({
   const { data: rawItems, isLoading, isError: workoutsFailed, fetchStatus: workoutsFetchStatus, refetch: refetchWorkouts } = useQuery(clientWorkoutsQuery(clientId));
   const items = (rawItems ?? []) as WorkoutItem[];
   const arrived = useArrivalClass(isLoading);
+  // The logger's code, fetched while they look at the week: tapping a workout
+  // (or Log a workout) then opens it without a loading frame.
+  useEffect(() => {
+    if (mode !== "self") return;
+    const t = setTimeout(() => void preloadPortalWorkoutDay().catch(() => {}), 300);
+    return () => clearTimeout(t);
+  }, [mode]);
 
   // --- Build a date → item map from scheduled_date (canonical helper). -----
   const dayItems = useMemo(
@@ -1303,6 +1312,7 @@ function SelectedDayCard({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [backupAction, setBackupAction] = useState<"remove" | "cancel" | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
   const qc = useQueryClient();
   const fetchBackupState = useServerFn(getAtHomeBackupSessionState);
   const removeBackup = useServerFn(removeEmptyAtHomeBackupSession);
@@ -1417,7 +1427,9 @@ function SelectedDayCard({
   const canEditHere = canEditWorkout && !!item?.day?.id;
   // what was logged, on a finished workout: the athlete, or a coach viewing as them
   const canEditLogged = isCompleted && !readonly && canChangeWorkoutStatus && !!item?.day?.id;
-  const hasMenuActions = canReschedule || canEditHere || canChangeWorkoutStatus || isCompleted
+  // a workout they logged themselves is theirs to name; a program's name is the coach's
+  const canRename = isLogged && canManageBackupLifecycle;
+  const hasMenuActions = canRename || canReschedule || canEditHere || canChangeWorkoutStatus || isCompleted
     || (canManageBackupLifecycle && (backupState?.lifecycle === "in_progress" || backupState?.lifecycle === "empty"));
 
   if (!item) return null;
@@ -1551,6 +1563,11 @@ function SelectedDayCard({
                     }
                   >
                     <Play className="mr-2 h-4 w-4" /> Resume workout
+                  </CardMenuItem>
+                )}
+                {canRename && (
+                  <CardMenuItem onSelect={() => setRenameOpen(true)} data-testid="day-card-rename">
+                    <Pencil className="mr-2 h-4 w-4" /> Rename
                   </CardMenuItem>
                 )}
                 {canManageBackupLifecycle && backupState?.lifecycle === "empty" && (
@@ -1741,6 +1758,16 @@ function SelectedDayCard({
         )}
       </Card>
 
+      {canRename && (
+        <RenameWorkoutSheet
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+          clientId={clientId}
+          dayId={item.day.id}
+          storedTitle={item.day.title}
+          autoName={loggedWorkoutOwnName(item.day.title) ? null : title}
+        />
+      )}
       {!readonly && (
         <MoveWorkoutSheet
           dayId={item.day.id}

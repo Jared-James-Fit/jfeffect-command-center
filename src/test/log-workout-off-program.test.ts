@@ -8,10 +8,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   AT_HOME_BACKUP_SESSIONS_KEY,
+  LOGGED_WORKOUT_NAME_MAX,
+  LOGGED_WORKOUT_TITLE,
   filterPrimaryProgramBlocks,
   isLoggedWorkout,
   isPrimaryProgramBlock,
+  loggedWorkoutOwnName,
+  normalizeLoggedWorkoutName,
 } from "@/lib/at-home-backup";
+import { itemDisplayTitle, workoutDisplayTitle } from "@/lib/workouts/workout-title";
 import { canLogWorkoutOn } from "@/components/workouts/log-workout";
 
 const read = (p: string) => readFileSync(p, "utf8");
@@ -37,7 +42,7 @@ describe("a logged workout", () => {
 
 describe("startLoggedWorkout", () => {
   const src = read("src/lib/at-home-backup.functions.ts");
-  const fn = src.slice(src.indexOf("export const startLoggedWorkout"), src.indexOf("/** Client-safe state for an instantiated backup."));
+  const fn = src.slice(src.indexOf("export const startLoggedWorkout"), src.indexOf("export const renameLoggedWorkout"));
 
   it("is open to any client the caller can reach, not only the backup rollout", () => {
     expect(fn).toContain("authorize(context as any, data.clientId, { backup: false })");
@@ -77,5 +82,48 @@ describe("where it shows", () => {
     const v = read("src/components/workout-day/WorkoutDayView.tsx");
     expect(v).toContain("!(loggedWorkout && canEditWorkoutStructure && !readonly)");
     expect(v).toContain("if (loggedWorkout) { storyAutoDayRef.current = dayId; return; }");
+  });
+});
+
+describe("its name", () => {
+  const bench = { name: "Bench Press", family: "bench", sets: 4 };
+  const squat = { name: "Back Squat", family: "squat", sets: 4 };
+
+  it("unnamed and empty, it's a Custom workout, never 'Day N'", () => {
+    expect(workoutDisplayTitle({ title: LOGGED_WORKOUT_TITLE, dayIndex: 7, logged: true })).toBe("Custom workout");
+    expect(workoutDisplayTitle({ title: LOGGED_WORKOUT_TITLE, dayIndex: 7, logged: true, exercises: [] })).toBe("Custom workout");
+    // a program day keeps its old fallback
+    expect(workoutDisplayTitle({ title: "Workout", dayIndex: 3 })).toBe("Day 3");
+  });
+
+  it("unnamed with exercises, it's named for them", () => {
+    expect(workoutDisplayTitle({ title: LOGGED_WORKOUT_TITLE, dayIndex: 1, logged: true, exercises: [squat, bench] })).toBe("Squat & Bench");
+  });
+
+  it("named, the athlete's name wins exactly as typed, even a 'generic' one", () => {
+    expect(workoutDisplayTitle({ title: "Hotel gym", logged: true, exercises: [squat] })).toBe("Hotel gym");
+    expect(workoutDisplayTitle({ title: "Workout 2", dayIndex: 2, logged: true, exercises: [bench] })).toBe("Workout 2");
+  });
+
+  it("the Workouts card falls back the same way when the list didn't name it", () => {
+    const item = { day: { title: LOGGED_WORKOUT_TITLE, day_index: 4, at_home_backup_session_key: null }, block: sess };
+    expect(itemDisplayTitle(item as any)).toBe("Custom workout");
+  });
+
+  it("a typed name is one tidy line, capped; blank or 'Workout' means automatic", () => {
+    expect(normalizeLoggedWorkoutName("  Upper\n  pump  ")).toBe("Upper pump");
+    expect(normalizeLoggedWorkoutName("x".repeat(80))).toHaveLength(LOGGED_WORKOUT_NAME_MAX);
+    expect(loggedWorkoutOwnName("   ")).toBeNull();
+    expect(loggedWorkoutOwnName(LOGGED_WORKOUT_TITLE)).toBeNull();
+    expect(loggedWorkoutOwnName(" Arms ")).toBe("Arms");
+  });
+
+  it("renaming is the athlete's logged workouts only, and blank resets it", () => {
+    const src = read("src/lib/at-home-backup.functions.ts");
+    const fn = src.slice(src.indexOf("export const renameLoggedWorkout"), src.indexOf("/** Client-safe state for an instantiated backup."));
+    expect(fn).toContain("authorize(context as any, data.clientId, { backup: false })");
+    expect(fn).toContain("loadBackupSessionSnapshot(db, data.clientId, data.dayId)");
+    expect(fn).toContain("day.at_home_backup_session_key");
+    expect(fn).toContain("normalizeLoggedWorkoutName(data.name) || LOGGED_WORKOUT_TITLE");
   });
 });

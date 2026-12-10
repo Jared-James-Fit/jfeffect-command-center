@@ -1,4 +1,4 @@
-import { Activity, Suspense, lazy, useLayoutEffect, useRef } from "react";
+import { Activity, Suspense, useLayoutEffect, useRef, useState } from "react";
 import {
   CatchBoundary,
   Outlet,
@@ -9,13 +9,19 @@ import {
 } from "@tanstack/react-router";
 import type { NavItem } from "@/components/app-shell";
 import { WorkoutRestCue } from "@/components/workout-day/RestTimerButton";
-import { RoutePending } from "@/components/route-pending";
+import { WorkoutDayLoading } from "@/components/workout-day/workout-day-loading";
+import { portalWorkoutDayComponent } from "@/components/workout-day/load-portal-workout-day";
 import { RouterErrorFallback } from "@/components/router-error-fallback";
 import { barPrefixMatch, onPages } from "@/lib/floating-bar";
 import { portalTabScrollState } from "@/lib/portal-tab-scroll";
 
 const WORKOUTS = "/portal/workouts";
-const WorkoutDay = lazy(() => import("@/components/workout-day/portal-workout-day"));
+
+/** The logger, already loaded when Workouts preloaded it (no Suspense frame); picked once per mount. */
+function WorkoutDay(props: { dayId: string; search: any }) {
+  const [Component] = useState(portalWorkoutDayComponent);
+  return <Component {...props} />;
+}
 
 export function portalTabFor(items: NavItem[], path: string) {
   const pathname = path.replace(/\/$/, "");
@@ -93,7 +99,7 @@ export function usePortalTabSession(items: NavItem[]) {
                 />
               )}
             >
-              <Suspense fallback={<RoutePending />}>
+              <Suspense fallback={<WorkoutDayLoading />}>
                 <WorkoutDay dayId={retained.dayId} search={retained.search} />
               </Suspense>
             </CatchBoundary>

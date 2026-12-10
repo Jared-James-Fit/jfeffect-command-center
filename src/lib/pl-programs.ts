@@ -1,7 +1,7 @@
 import { computeWorkoutProgress } from "@/lib/workout-progress";
 import { supabase } from "@/integrations/supabase/client";
 import { mergeScheduledInstances } from "@/lib/scheduled-instances-merge";
-import { filterPrimaryProgramBlocks, isAtHomeBackupSessionBlock } from "@/lib/at-home-backup";
+import { filterPrimaryProgramBlocks, isAtHomeBackupSessionBlock, isLoggedWorkout } from "@/lib/at-home-backup";
 import { isInactivePrimaryDay } from "@/lib/active-calendar";
 import { normalizeMuscle } from "@/lib/analytics/muscle-map";
 import { compareWorkoutItemsBySchedule, type WorkoutItem } from "@/lib/workout-today";
@@ -1993,6 +1993,7 @@ export async function getClientWorkouts(
         title: d.title,
         subtitle: d.subtitle,
         dayIndex: d.day_index,
+        logged: isLoggedWorkout(b, d),
         exercises: [...estRows].sort((x: any, y: any) => (x.sort_order ?? 0) - (y.sort_order ?? 0)).map(titleExerciseFromRow),
       });
       return {

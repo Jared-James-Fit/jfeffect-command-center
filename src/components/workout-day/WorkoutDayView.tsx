@@ -75,6 +75,9 @@ import { isNoteEdited, noteDay } from "@/lib/exercise-note-versions";
 import { EditedToggle, NoteVersions } from "@/components/workout/shared/note-edit-history";
 import { WorkoutEmptyCard } from "@/components/workout-empty-state";
 import { isLoggedWorkout } from "@/lib/at-home-backup";
+import { titleExerciseFromRow, workoutDisplayTitle } from "@/lib/workouts/workout-title";
+import { WorkoutDayLoading } from "@/components/workout-day/workout-day-loading";
+import { RenameWorkoutSheet } from "@/components/workouts/rename-workout-sheet";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useEntitlement, useServiceTier } from "@/lib/service-tier";
@@ -688,19 +691,28 @@ function WorkoutDay({
   // Previously this was three sequential queries (day → week.block_id →
   // week → block), causing visible pop-in as each settled. Weeks/blocks
   // are immutable for an open workout, so cache for the session.
-  const { data: weekWithBlock = null } = useQuery({
+  const weekQ = useQuery({
     queryKey: ["pl-week-with-block", day?.week_id],
     enabled: !!day?.week_id,
     staleTime: 5 * 60_000,
+    // Kept on the phone with the day: the header (its name, "Logged workout")
+    // paints right the first time instead of changing once this lands.
+    initialData: () => {
+      const cached = cachedInitialData<any>(cacheScope, "weekBlock");
+      return cached && cached.id === day?.week_id ? cached : undefined;
+    },
+    initialDataUpdatedAt: () => cachedUpdatedAt(cacheScope, "weekBlock"),
     queryFn: async () => {
       const { data } = await sb
         .from("pl_weeks")
         .select("*, pl_blocks(*)")
         .eq("id", day.week_id)
         .maybeSingle();
+      if (data) writePlanCache(cacheScope, "weekBlock", data);
       return data;
     },
   });
+  const weekWithBlock = weekQ.data ?? null;
   const week = weekWithBlock
     ? (() => {
         const { pl_blocks: _pl_blocks, ...rest } = weekWithBlock as any;
@@ -712,6 +724,7 @@ function WorkoutDay({
   // A workout logged off-program: no program around it, so it starts empty and
   // its header says what it is instead of a block and week.
   const loggedWorkout = isLoggedWorkout(block, day);
+  const [renameOpen, setRenameOpen] = useState(false);
 
   // The same workout's notes last week, so notes that haven't changed fold to
   // one line and a new sentence leads (DayCoachNotes, coach-notes.ts). Only
@@ -2666,7 +2679,11 @@ function WorkoutDay({
     noteIntro,
   });
 
-  if (!day) {
+  // The header reads the block (a logged workout's name and line): wait for it
+  // too, so it paints once. Offline (paused) or failed, open with what's here.
+  const awaitingBlock = !!day?.week_id && weekQ.data === undefined && weekQ.fetchStatus === "fetching";
+  if (!day || awaitingBlock) {
+    if (day) return <WorkoutDayLoading onRetry={() => weekQ.refetch()} />;
     // Never a skeleton forever: a workout that isn't there (deleted, moved off the plan) or
     // that couldn't load says so with a way back; offline with nothing saved says it'll load.
     const dayState = queryView(dayQ as any).kind;
@@ -2688,22 +2705,7 @@ function WorkoutDay({
         </div>
       );
     }
-    return (
-      <div className="mx-auto w-full max-w-3xl space-y-3 p-6" aria-busy="true" aria-label="Loading workout">
-        <div className="h-7 w-2/3 jf-skeleton rounded bg-muted" />
-        <div className="h-4 w-1/3 jf-skeleton rounded bg-muted" />
-        <div className="mt-2 flex gap-2">
-          <div className="h-6 w-20 jf-skeleton rounded-full bg-muted" />
-          <div className="h-6 w-24 jf-skeleton rounded-full bg-muted" />
-        </div>
-        <div className="space-y-2 pt-3">
-          <div className="h-24 w-full jf-skeleton rounded-lg bg-muted" />
-          <div className="h-24 w-full jf-skeleton rounded-lg bg-muted" />
-          <div className="h-24 w-full jf-skeleton rounded-lg bg-muted" />
-        </div>
-        <SlowNote active onRetry={() => dayQ.refetch()} what="this workout" />
-      </div>
-    );
+    return <WorkoutDayLoading onRetry={() => dayQ.refetch()} />;
   }
 
   // Shared workout summary for the pinned status bar AND the inline quality badge.
@@ -2801,15 +2803,52 @@ function WorkoutDay({
         ? "in_progress"
         : "not_started";
 
+  const loggedExercises = loggedWorkout
+    ? [...(rows as any[])].sort((x: any, y: any) => (x.sort_order ?? 0) - (y.sort_order ?? 0)).map(titleExerciseFromRow)
+    : [];
+  const loggedTitle = loggedWorkout ? workoutDisplayTitle({ title: day.title, logged: true, exercises: loggedExercises }) : "";
+  const canRenameLogged = loggedWorkout && canEditWorkoutStructure && !readonly && !!client?.id;
+
   return (
     <WorkoutRecordsContext.Provider value={recordsContextValue}>
+      <div className="jf-workout-enter" data-workout-page>
+      {canRenameLogged && (
+        <RenameWorkoutSheet
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+          clientId={client!.id}
+          dayId={dayId}
+          storedTitle={day.title}
+          autoName={workoutDisplayTitle({ logged: true, exercises: loggedExercises })}
+        />
+      )}
       <PageHeader
         backTo={navigation.backTo}
         onBack={pageBack}
         backLabel="Workouts"
         /* The workout's name is the title (the name they tapped on Workouts);
            how far through it they are rides on the back button's row. */
-        title={loggerTitle(day)}
+        title={
+          loggedWorkout ? (
+            // their own name, else what's in it ("Push"), else "Custom workout": the same as its card
+            canRenameLogged ? (
+              <button
+                type="button"
+                onClick={() => setRenameOpen(true)}
+                className="-mx-1 inline-flex max-w-full items-center gap-1.5 rounded-md px-1 text-left active:opacity-70 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                aria-label={`${loggedTitle}. Rename workout`}
+                data-testid="rename-logged-workout"
+              >
+                <span className="min-w-0 truncate">{loggedTitle}</span>
+                <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              </button>
+            ) : (
+              loggedTitle
+            )
+          ) : (
+            loggerTitle(day)
+          )
+        }
         actions={
           statusSummary.setsTotal > 0 ? (
             <button
@@ -3421,6 +3460,7 @@ function WorkoutDay({
           } : undefined}
         />
       )}
+      </div>
     </WorkoutRecordsContext.Provider>
   );
 }
@@ -7895,7 +7935,7 @@ class WorkoutLoadBoundary extends Component<
 function WorkoutExerciseCardsSkeleton({ focusMode = false }: { focusMode?: boolean }) {
   return (
     <div
-      className={cn("grid gap-3.5", focusMode ? "grid-cols-1" : "grid-cols-1 lg:col-span-2 lg:grid-cols-2")}
+      className={cn("jf-load-reveal grid gap-3.5", focusMode ? "grid-cols-1" : "grid-cols-1 lg:col-span-2 lg:grid-cols-2")}
       aria-busy="true"
       aria-label="Loading workout exercises"
     >

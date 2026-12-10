@@ -96,6 +96,31 @@ export function isAtHomeBackupSessionBlock(
 
 /** A logged workout's day title: generic, so its name is read from its exercises (workout-title.ts). */
 export const LOGGED_WORKOUT_TITLE = "Workout";
+/**
+ * What an unnamed logged workout is called before it has exercises to name it
+ * by ("Push", "Squat & Bench" once it does). Never "Day N": that reads as a
+ * program day, and the number only counts every workout logged so far.
+ */
+export const LOGGED_WORKOUT_FALLBACK_TITLE = "Custom workout";
+/** Longest name the athlete can give a logged workout. */
+export const LOGGED_WORKOUT_NAME_MAX = 40;
+
+/** A name the athlete typed, cleaned: one line, single spaces, capped. "" means "name it for me". */
+export function normalizeLoggedWorkoutName(raw: string | null | undefined): string {
+  return String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, LOGGED_WORKOUT_NAME_MAX)
+    .trim();
+}
+
+/** The name the athlete gave a logged workout, or null while it's still the automatic one. */
+export function loggedWorkoutOwnName(title: string | null | undefined): string | null {
+  const name = normalizeLoggedWorkoutName(title);
+  return name && name !== LOGGED_WORKOUT_TITLE ? name : null;
+}
+
 /** The sessions block's name when it's first made by logging a workout. */
 export const LOGGED_WORKOUTS_BLOCK_NAME = "Logged workouts";
 
