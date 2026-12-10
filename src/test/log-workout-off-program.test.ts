@@ -127,3 +127,31 @@ describe("its name", () => {
     expect(fn).toContain("normalizeLoggedWorkoutName(data.name) || LOGGED_WORKOUT_TITLE");
   });
 });
+
+describe("deleting it", () => {
+  const src = read("src/lib/at-home-backup.functions.ts");
+  const fn = src.slice(src.indexOf("export const deleteLoggedWorkout"), src.indexOf("/** Archive a logged backup"));
+
+  it("is the athlete's own logged workouts only, never a program day or a backup", () => {
+    expect(fn).toContain("authorize(context as any, data.clientId, { backup: false })");
+    expect(fn).toContain("loadBackupSessionSnapshot(db, data.clientId, data.dayId)");
+    expect(fn).toContain("day.at_home_backup_session_key");
+  });
+
+  it("clears what the history guard checks before the day, so the guard still protects program days", () => {
+    const sets = fn.indexOf('from("pl_row_results").delete()');
+    const finish = fn.indexOf('from("pl_day_completions").delete()');
+    const day = fn.indexOf('from("pl_days").delete()');
+    expect(sets).toBeGreaterThan(-1);
+    expect(sets).toBeLessThan(day);
+    expect(finish).toBeLessThan(day);
+    expect(fn).not.toContain("allow_history_delete");
+  });
+
+  it("is offered on every logged workout's menu, with a confirm that says what goes", () => {
+    const w = read("src/components/workouts/WorkoutsExperience.tsx");
+    expect(w).toContain("const canDelete = isLogged && canManageBackupLifecycle;");
+    expect(w).toContain('setBackupAction("delete")');
+    expect(w).toContain("This can't be undone.");
+  });
+});
