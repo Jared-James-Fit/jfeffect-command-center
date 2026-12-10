@@ -54,7 +54,7 @@ No secrets or personal data in this file. Update it after every milestone.
 | Lovable Email (`@lovable.dev/email-js` → `api.lovable.dev`; routes `/lovable/email/*`, Supabase auth email hook) | **Sign-up, password reset, magic-link emails** and the transactional queue | **Replace** (Phase 2) with own provider; keep routes until then |
 | `@lovable.dev/webhooks-js` | Verifies Lovable's signed email-suppression webhook | Goes with Lovable Email |
 | Connector gateway (`connector-gateway.lovable.dev`) | **Twilio SMS**, **Resend**, **Gmail**, **Google Drive** (lift/progress archives), **Google Calendar** (PT session sync, Meet) | **Replace** with direct API calls + founder-owned keys/OAuth |
-| AI gateway (`ai.gateway.lovable.dev`) | Fallback/override path in 9 files; defaults already on `OPENAI_API_KEY` | **Replace** or prove unused, then remove |
+| AI gateway (`ai.gateway.lovable.dev`) | Fallback/override path in 9 files; defaults already on `OPENAI_API_KEY` | **Replaced** on the branch (PR #1654, held until after the hosting switch): every caller now goes to OpenAI directly; old Gemini/Claude settings run as `gpt-5-mini` (`OPENAI_TEXT_MODEL` overrides), voice notes use `gpt-4o-transcribe` |
 | `@lovable.dev/vite-tanstack-config` | Build config (see §2) | **Keep** |
 | `lovable.app` / `lovableproject.com` allowlists (security-headers, plans return-URL check, sms link regex, SW preview guard, preview auth storage) | Allow Lovable editor/preview | Keep during overlap; remove after Gate 4 (optional) |
 

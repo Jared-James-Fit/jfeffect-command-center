@@ -419,7 +419,7 @@ describe("wiring", () => {
     const fns = readFileSync("src/lib/cleo-conversations.functions.ts", "utf8");
     expect(fns).toContain('openAiTranscriber(key, "gpt-4o-mini-transcribe", hint)');
     expect(fns).not.toContain("LOVABLE_API_KEY");
-    // Cleo's voice: OpenAI first; the gateway only with no OpenAI key at all
-    expect(server).toContain("const lovable = openai ? null : process.env.LOVABLE_API_KEY;");
+    // Cleo's voice: OpenAI only (the Lovable gateway is gone)
+    expect(server).not.toContain("LOVABLE_API_KEY");
   });
 });

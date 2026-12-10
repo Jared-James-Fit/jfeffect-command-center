@@ -167,10 +167,12 @@ export const runAiPlayground = createServerFn({ method: "POST" })
       .filter(Boolean)
       .join("\n\n");
 
-    const { createLovableAiGateway, DEFAULT_AI_MODEL } = await import("@/lib/ai-gateway.server");
+    const { createOpenAiProvider, DEFAULT_AI_MODEL } = await import("@/lib/ai-gateway.server");
+    const { toOpenAiModelId } = await import("@/lib/ai/openai-model");
     const { generateText } = await import("ai");
-    const gateway = createLovableAiGateway();
-    const modelId = formCfg?.model || globalCfg?.default_model || DEFAULT_AI_MODEL;
+    const openai = createOpenAiProvider();
+    // a stored Gemini/Claude name (from the Lovable gateway days) runs on OpenAI's stand-in
+    const modelId = toOpenAiModelId(formCfg?.model || globalCfg?.default_model || DEFAULT_AI_MODEL);
 
     const jsonInstruction = [
       "",
@@ -183,7 +185,7 @@ export const runAiPlayground = createServerFn({ method: "POST" })
     ].join("\n");
 
     const result = await generateText({
-      model: gateway(modelId),
+      model: openai(modelId),
       system: systemPrompt + jsonInstruction,
       prompt:
         "Sample submission to analyse:\n\n" + data.sampleAnswers + "\n\nProduce the structured analysis and a client-facing response.",

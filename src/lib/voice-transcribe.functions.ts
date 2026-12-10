@@ -5,6 +5,8 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 /** Voice memos are short; the transcription model is paid per second of audio. */
 const VOICE_MAX_BYTES = 25 * 1024 * 1024;
+/** OpenAI's transcriber (POST /v1/audio/transcriptions), on the OpenAI key. */
+const TRANSCRIBE_MODEL = "gpt-4o-transcribe";
 
 const Input = z.object({
   messageId: z.string().uuid(),
@@ -48,7 +50,7 @@ export const transcribeVoiceMessage = createServerFn({ method: "POST" })
     }
     if (status === "processing") return { ok: false as const, status: 409 };
 
-    // The recording goes to Google (Gemini) only with the speaker's permission (5.1.2(i),
+    // The recording goes to OpenAI only with the speaker's permission (5.1.2(i),
     // src/lib/ai-consent): a client's memo needs the client's, whoever asks for the transcript;
     // a coach's memo the caller's (staff always pass). Without it the memo stays a memo.
     const { requireAiTransfer, aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
@@ -71,10 +73,10 @@ export const transcribeVoiceMessage = createServerFn({ method: "POST" })
       throw new Error("Voice transcription is part of coaching chats.");
     }
 
-    const apiKey = process.env.LOVABLE_API_KEY;
+    const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
       await supabaseAdmin.from("messages").update({ transcript_status: "failed" }).eq("id", data.messageId);
-      throw new Error("Missing LOVABLE_API_KEY");
+      throw new Error("Missing OPENAI_API_KEY");
     }
 
     // mark processing
@@ -88,19 +90,13 @@ export const transcribeVoiceMessage = createServerFn({ method: "POST" })
       if (dErr || !blob) throw new Error(dErr?.message ?? "Download failed");
       // A voice memo is a few MB at most; anything far bigger isn't one.
       if (blob.size > VOICE_MAX_BYTES) throw new Error("That recording is too long to transcribe.");
-      const buf = new Uint8Array(await blob.arrayBuffer());
-      // base64 encode
-      let bin = "";
-      const chunk = 0x8000;
-      for (let i = 0; i < buf.length; i += chunk) {
-        bin += String.fromCharCode(...buf.subarray(i, i + chunk));
-      }
-      const b64 = btoa(bin);
-      const mime = data.mime || blob.type || "audio/webm";
-      const format = mime.includes("mp4") || mime.includes("m4a") ? "mp4"
+      const mime = (data.mime || blob.type || "audio/webm").split(";")[0].trim() || "audio/webm";
+      const ext = mime.includes("mp4") || mime.includes("m4a") ? "m4a"
         : mime.includes("wav") ? "wav"
         : mime.includes("mpeg") || mime.includes("mp3") ? "mp3"
+        : mime.includes("ogg") ? "ogg"
         : "webm";
+      const audio = new Blob([await blob.arrayBuffer()], { type: mime });
 
       try {
         await requireAiTransfer(speaker);
@@ -109,38 +105,24 @@ export const transcribeVoiceMessage = createServerFn({ method: "POST" })
         await supabaseAdmin.from("messages").update({ transcript_status: "failed" }).eq("id", data.messageId);
         return { ok: false as const, status: 403 };
       }
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      const form = new FormData();
+      form.append("file", audio, `voice.${ext}`);
+      form.append("model", TRANSCRIBE_MODEL);
+      form.append("response_format", "json");
+      const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "google/gemini-2.5-flash",
-          messages: [
-            {
-              role: "system",
-              content: "You transcribe short voice messages from a fitness coaching app. Return only the spoken text, no commentary. If the audio is silent or unintelligible, return an empty string.",
-            },
-            {
-              role: "user",
-              content: [
-                { type: "text", text: "Transcribe this voice message." },
-                { type: "input_audio", input_audio: { data: b64, format } },
-              ],
-            },
-          ],
-        }),
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
       });
 
       if (!res.ok) {
         const errText = await res.text();
-        console.error("Transcription gateway error", res.status, errText);
+        console.error("Transcription error", res.status, errText.slice(0, 300));
         await supabaseAdmin.from("messages").update({ transcript_status: "failed" }).eq("id", data.messageId);
         return { ok: false as const, status: res.status };
       }
       const json = await res.json();
-      const text: string = json?.choices?.[0]?.message?.content?.trim?.() ?? "";
+      const text: string = typeof json?.text === "string" ? json.text.trim() : "";
       await supabaseAdmin
         .from("messages")
         .update({ transcript: text || null, transcript_status: text ? "ready" : "empty" })

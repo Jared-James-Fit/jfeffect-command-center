@@ -8,6 +8,7 @@ import type { BooksData, CreditSaleRowIn, ExpenseRow, LedgerRowIn, MemberLedgerR
 import { booksYears, normalizeRevenue } from "@/lib/business-books";
 import { isExpenseCategoryKey } from "@/lib/business-expense-categories";
 import { businessToday } from "@/lib/billing-schedule";
+import { OPENAI_FALLBACK_MODEL, toOpenAiModelId } from "@/lib/ai/openai-model";
 
 const OPEN_SALE_STATUSES = ["Unpaid", "Pending", "Pending Payment", "Payment Link Sent", "Partially Paid", "Not Sent"];
 
@@ -196,22 +197,23 @@ export async function loadBooksData(supabase: any): Promise<BooksData> {
 }
 
 // ---------------------------------------------------------------------------
-// Lovable AI Gateway (OpenAI-compatible chat completions)
+// OpenAI chat completions (OPENAI_API_KEY); the Lovable AI gateway is gone (Dec 2026)
 
-export const BOOKS_AI_MODEL = "google/gemini-3-flash-preview";
+/** The books' model: OpenAI's stand-in for the Gemini Flash the gateway used (OPENAI_TEXT_MODEL overrides). */
+export const BOOKS_AI_MODEL = OPENAI_FALLBACK_MODEL;
 
-export async function gatewayChat(messages: any[], opts: { model?: string } = {}): Promise<string> {
-  const key = process.env.LOVABLE_API_KEY;
-  if (!key) throw new Error("AI is not configured (LOVABLE_API_KEY missing).");
-  const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+export async function booksChat(messages: any[], opts: { model?: string } = {}): Promise<string> {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) throw new Error("AI is not configured (OPENAI_API_KEY missing).");
+  const resp = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Lovable-API-Key": key },
-    body: JSON.stringify({ model: opts.model ?? BOOKS_AI_MODEL, messages }),
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model: toOpenAiModelId(opts.model ?? BOOKS_AI_MODEL), messages }),
   });
-  if (resp.status === 429) throw new Error("Cleo is getting too many requests. Try again in a minute.");
-  if (resp.status === 402) throw new Error("AI credits are used up. Add credits in Lovable to keep using Cleo.");
   if (!resp.ok) {
     const text = await resp.text().catch(() => "");
+    if (/insufficient_quota|billing/i.test(text)) throw new Error("AI credits are used up. Add credits to the OpenAI account to keep using Cleo.");
+    if (resp.status === 429) throw new Error("Cleo is getting too many requests. Try again in a minute.");
     throw new Error(`AI request failed (${resp.status})${text ? `: ${text.slice(0, 200)}` : ""}`);
   }
   const json: any = await resp.json();

@@ -1,33 +1,25 @@
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { createOpenAI } from "@ai-sdk/openai";
+import { OPENAI_FALLBACK_MODEL } from "@/lib/ai/openai-model";
 
 /**
- * Minimal Lovable AI Gateway provider for app-internal server fns.
+ * The AI SDK provider for app-internal server fns: OpenAI directly (OPENAI_API_KEY).
+ * The Lovable AI gateway this module used to reach is gone (Dec 2026).
  *
- * Streaming chat routes should use the fuller helper with run-id forwarding
- * (see knowledge://ai-sdk-lovable-gateway). For non-streaming `generateText`
- * inside `createServerFn` handlers, this lightweight version is sufficient.
- *
- * Server-only: imports `process.env.LOVABLE_API_KEY`. Never import this
+ * Server-only: reads `process.env.OPENAI_API_KEY`. Never import this
  * module from `*.functions.ts` at module scope — require it inside the
  * handler so it never ships to client bundles.
  */
 
-export function createLovableAiGateway(): ReturnType<typeof createOpenAICompatible> {
-  const key = process.env.LOVABLE_API_KEY;
+export function createOpenAiProvider(): ReturnType<typeof createOpenAI> {
+  const key = process.env.OPENAI_API_KEY;
   if (!key) {
-    throw new Error(
-      "LOVABLE_API_KEY is not configured. The AI gateway cannot be reached.",
-    );
+    throw new Error("OPENAI_API_KEY is not configured. OpenAI cannot be reached.");
   }
-  return createOpenAICompatible({
-    name: "lovable",
-    baseURL: "https://ai.gateway.lovable.dev/v1",
-    headers: {
-      "Lovable-API-Key": key,
-      "X-Lovable-AIG-SDK": "vercel-ai-sdk",
-    },
-  });
+  return createOpenAI({ apiKey: key });
 }
 
-/** Default chat/text model. Override by passing `model` to a server fn. */
-export const DEFAULT_AI_MODEL = "google/gemini-3-flash-preview";
+/**
+ * Default chat/text model when no setting names one. Stored settings may still name a
+ * gateway model ("google/gemini-3-flash-preview"); map them with `toOpenAiModelId`.
+ */
+export const DEFAULT_AI_MODEL = OPENAI_FALLBACK_MODEL;

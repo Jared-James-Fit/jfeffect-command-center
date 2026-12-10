@@ -14,21 +14,11 @@ export const Route = createFileRoute("/api/public/hooks/summer-voice-check")({
         if (!(await authorizeHookRequest(request))) return new Response("Unauthorized", { status: 401 });
         const { probeSpeechProviders } = await import("@/lib/summer.server");
         const attempts = await probeSpeechProviders();
-        // Which models the AI gateway accepts (its "invalid model" reply lists them).
-        let gatewayModels: string | null = null;
-        const key = process.env.LOVABLE_API_KEY;
-        if (key) {
-          try {
-            const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "Lovable-API-Key": key },
-              body: JSON.stringify({ model: "list/models", messages: [{ role: "user", content: "hi" }] }),
-            });
-            gatewayModels = (await res.text()).slice(0, 4000);
-          } catch (e: any) {
-            gatewayModels = String(e?.message ?? e).slice(0, 200);
-          }
-        }
+        // The Lovable AI gateway is gone (Dec 2026): no gateway model list, and no Google voices to
+        // probe; both keys stay in the reply (null) so whatever reads it keeps working.
+        const gatewayModels: string | null = null;
+        const speech: unknown = null;
+        const key = process.env.OPENAI_API_KEY;
         // Cleo's brain, the same path answerSummer takes: each model on Cleo's route (the OpenAI key by
         // default), the AI SDK, one tool call, then an answer.
         const cleoRuns: Array<{ model: string; ok: boolean; ms: number; steps?: number; text?: string; error?: string }> = [];
@@ -58,17 +48,11 @@ export const Route = createFileRoute("/api/public/hooks/summer-voice-check")({
             }
           }
         }
-        // Which attachment formats each model takes (images, PDFs, video).
+        // Which attachment formats OpenAI's models take (images, PDFs), on the OpenAI key.
         let attachments: unknown = null;
         if (key && new URL(request.url).searchParams.get("attachments") === "1") {
           const { probeAttachmentFormats } = await import("@/lib/cleo-attachment-probe.server");
           attachments = await probeAttachmentFormats(key);
-        }
-        // Google's voices, each model on its own (Cleo's voice tries them first).
-        let speech: unknown = null;
-        if (key && new URL(request.url).searchParams.get("speech") === "1") {
-          const { probeGeminiVoices } = await import("@/lib/summer.server");
-          speech = await probeGeminiVoices();
         }
         return Response.json({ ok: attempts.some((a) => a.ok), attempts, gatewayModels, cleoRuns, attachments, speech });
       },

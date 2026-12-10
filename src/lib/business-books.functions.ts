@@ -200,7 +200,7 @@ export const scanReceipt = createServerFn({ method: "POST" })
       const filePart = mime === "application/pdf"
         ? { type: "file", file: { filename: "receipt.pdf", file_data: dataUrl } }
         : { type: "image_url", image_url: { url: dataUrl } };
-      const text = await server.gatewayChat([
+      const text = await server.booksChat([
         { role: "system", content: receiptPrompt(today) },
         { role: "user", content: [{ type: "text", text: "File this receipt." }, filePart] },
       ]);
