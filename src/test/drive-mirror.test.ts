@@ -27,9 +27,14 @@ function fakeR2(etagFor: (key: string) => string) {
       const prefix = u.searchParams.get("prefix") ?? "";
       const xml = [...objects]
         .filter(([k]) => k.startsWith(prefix))
-        .map(([k, o]) => `<Contents><Key>${k}</Key><Size>${o.size}</Size><ETag>"${o.etag}"</ETag></Contents>`)
+        .map(
+          ([k, o]) =>
+            `<Contents><Key>${k}</Key><Size>${o.size}</Size><ETag>"${o.etag}"</ETag></Contents>`,
+        )
         .join("");
-      return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${xml}</ListBucketResult>`);
+      return new Response(
+        `<ListBucketResult><IsTruncated>false</IsTruncated>${xml}</ListBucketResult>`,
+      );
     }
     const o = objects.get(key);
     return o?.body != null ? new Response(o.body) : new Response("", { status: 404 });

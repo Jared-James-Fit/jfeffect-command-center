@@ -27,7 +27,7 @@ export const Route = createFileRoute("/api/public/hooks/drive-mirror")({
           return Response.json({ error: "not_configured", r2: !!cfg, drive }, { status: 503 });
 
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        const { data, error } = await (supabaseAdmin as any)
+        const { data, error } = await supabaseAdmin
           .from("media_items")
           .select("id, drive_file_id")
           .not("drive_file_id", "is", null)
@@ -39,10 +39,9 @@ export const Route = createFileRoute("/api/public/hooks/drive-mirror")({
         try {
           const result = await driveMirrorBatch({
             cfg,
-            items: (data ?? []).map((r: { id: string; drive_file_id: string }) => ({
-              id: r.id,
-              driveFileId: r.drive_file_id,
-            })),
+            items: (data ?? []).flatMap((r) =>
+              r.drive_file_id ? [{ id: r.id, driveFileId: r.drive_file_id }] : [],
+            ),
             meta: driveFileMeta,
             download: driveDownload,
           });
