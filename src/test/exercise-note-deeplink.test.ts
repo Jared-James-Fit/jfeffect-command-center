@@ -40,9 +40,13 @@ describe("client profile header is not cluttered", () => {
   });
 
   it("keeps Training program and Program history reachable from More, one menu for both headers", () => {
-    const menu = page.slice(page.indexOf("const moreMenu = ("), page.indexOf("const links = ["));
-    expect(menu).toContain("Training program");
-    expect(menu).toContain("Program history");
+    // the program and its history moved out of More into the Training tab (a primary tab; More is profile/setup)
+    expect(read("src/components/clients/client-workspace-tab-model.ts")).toContain('{ value: "training", label: "Training", icon: Dumbbell },');
+    const training = page.slice(page.indexOf('<TabsContent value="training"'), page.indexOf("</TabsContent>", page.indexOf('<TabsContent value="training"')));
+    expect(training).toContain("<ClientTrainingTab clientId={id}");
+    expect(read("src/components/clients/client-training-tab.tsx")).toContain('aria-label="Training program" data-training-program');
+    expect(training).toContain('<Link to="/admin/client-programs/$clientId/history" params={{ clientId: id }}>');
+    expect(training).toContain("Program history");
     expect(header).toContain("{moreMenu}");
     expect(page).toContain("moreMenu={moreMenu}");
   });

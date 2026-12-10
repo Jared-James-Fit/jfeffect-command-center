@@ -193,6 +193,13 @@ function PortalHome() {
           {/* only says something when it matters: offline, or a refresh that failed */}
           <DashboardRefreshIndicator />
 
+          {/* the week strip and the selected day's workout / sessions (full calendar one tap away) */}
+          {client?.id && (
+            <SectionErrorBoundary label="Upcoming schedule">
+              <UpcomingScheduleCard clientId={client.id} />
+            </SectionErrorBoundary>
+          )}
+
           {/* Needs-you items: each hides itself once it's done. The setup checklist
               is the one onboarding card (agreement, photo, info, schedule, Goals &
               Setup, calendar sync); once only the agreement is left, or a new
@@ -210,13 +217,6 @@ function PortalHome() {
                   </SectionErrorBoundary>
                 }
               />
-            </SectionErrorBoundary>
-          )}
-
-          {/* the week strip and the selected day's workout / sessions (full calendar one tap away) */}
-          {client?.id && (
-            <SectionErrorBoundary label="Upcoming schedule">
-              <UpcomingScheduleCard clientId={client.id} />
             </SectionErrorBoundary>
           )}
           {client?.id && isSelfServe && (

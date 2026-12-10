@@ -203,7 +203,7 @@ describe("phones stay portrait without ever interrupting (Instagram's)", () => {
     expect(css).toContain(":root[data-phone] .shell-bar { padding-inline: max(0.5rem, calc((100% - 560px) / 2)); }");
     expect(read("src/components/app-shell.tsx")).toContain('<main className="phone-column w-full');
     expect(read("src/components/app-shell.tsx")).toContain('<div className={cn("mx-auto grid h-[var(--mobile-bar-h)] max-w-[560px]"');
-    expect(read("src/components/ui/sheet.tsx")).toContain('"phone-column inset-x-0 bottom-0 border-t');
+    expect(read("src/components/ui/sheet.tsx")).toContain('"phone-column inset-x-0 bottom-0 max-h-[100dvh] border-t');
     expect(read("src/components/ui/drawer.tsx")).toContain('"phone-column fixed inset-x-0 bottom-0 z-50');
     for (const chat of ["src/routes/_authenticated/portal/messages.tsx", "src/route-pages/_authenticated/admin/messages.tsx", "src/routes/_authenticated/portal/support.tsx", "src/routes/_authenticated/admin/communication.tsx"]) {
       expect(read(chat)).toContain("phone-column fixed inset-x-0 z-30");

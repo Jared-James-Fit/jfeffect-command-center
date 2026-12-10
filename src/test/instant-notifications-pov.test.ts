@@ -46,8 +46,12 @@ describe("messages client POV shortcuts", () => {
   it("lets the coach switch clients in POV without losing the coach return path", () => {
     expect(banner).toContain("open-client-pov-picker");
     expect(banner).toContain("<span>Switch</span>");
-    expect(banner).toContain(">Back to admin</span>");
-    expect(banner).toContain("data-pov-exit");
+    // the exit button is the shared POV chrome's (account-pov-chrome.tsx), back to where the coach came from
+    const chrome = readFileSync("src/components/pov/account-pov-chrome.tsx", "utf8");
+    expect(banner).toContain("onExit={() => exit()}");
+    expect(banner).toContain("const back = returnTo ?? (client ? `/admin/clients/${client.id}` : \"/admin/clients\");");
+    expect(chrome).toContain(">Back to admin</span>");
+    expect(chrome).toContain("data-pov-exit");
     expect(picker).toContain("impersonation.isImpersonating && impersonation.returnTo");
   });
 });

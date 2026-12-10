@@ -976,7 +976,7 @@ export function CommunityScreen({
           />
         </Suspense>
       ) : view.kind === "members" ? (
-        <DiscoverPage onBack={() => goBack(discoverBack)} onOpen={openAuthor} onOpenMe={() => go({ kind: "you" })} autoFocus={discoverFocus} canInvite={!previewOnly} />
+        <DiscoverPage onBack={() => goBack(discoverBack)} onOpen={openAuthor} onOpenMe={previewOnly ? undefined : () => go({ kind: "you" })} autoFocus={discoverFocus} canInvite={!previewOnly} />
       ) : isCrewPrivateSection(view.kind) ? (
         portalUserId ? <CrewPrivatePage key={`${portalUserId}:${view.kind}`} userId={portalUserId} section={view.kind} unit={unit} previewOnly={previewOnly} onNavigate={(section) => go({ kind: section })} onOpenPost={openPost} onOpenPerson={openAuthor} /> : null
       ) : view.kind === "you" && portalUserId ? (

@@ -1017,7 +1017,7 @@ describe("share camera: options right away, no list in the way", () => {
     expect(read("src/components/community/card-paint.ts")).toContain("paintShareCard(canvas, { ...c.data, format: fmt, lockedIn, template: c.look, media }, logo, scale);");
     expect(cam).toContain("if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) changeLook(dx < 0 ? 1 : -1);");
     // the camera is exactly 9:16 (edge to edge when it fits above the bar); editing, the frame is the post's own shape
-    expect(cam).toContain("const w = fullScreen ? areaSize.w : Math.min(areaSize.w, areaSize.h * boxAspect);");
+    expect(cam).toContain("const w = fullScreen ? screenSize.w : Math.min(areaSize.w, areaSize.h * boxAspect);");
     expect(cam).toContain('const boxAspect = phase === "shoot" ? CARD_W / CARD_H : frameAspect;');
     expect(cam).toContain("screenSize.h - screenSize.top - (screenSize.w * CARD_H) / CARD_W >= barH - 2");
   });
@@ -1123,7 +1123,7 @@ describe("every Share is the same one-screen studio", () => {
   it("Community Share and the recap build workout looks and posts the same way", () => {
     const hook = read("src/components/community/use-workout-studio.ts");
     expect(read("src/components/community/share-workout-picker.tsx")).toContain("const workout = useWorkoutStudio(target, unit, active);");
-    expect(read("src/components/community/workout-share-studio.tsx")).toContain("const w = useWorkoutStudio(target, unit, open, draftCaption);");
+    expect(read("src/components/community/workout-share-studio.tsx")).toContain("const w = useWorkoutStudio(target, unit, open, draftCaption, initialRecapLook, onCrewPosted);");
     expect(hook).toContain("return { data, looks: cameraLooks(data) };");
     expect(hook).toContain("await shareToCommunity(qc, {");
   });
