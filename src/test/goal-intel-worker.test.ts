@@ -11,6 +11,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { memorySb } from "../../scripts/replay/memory-sb";
 
+// the fixture meet is Dec 5, 2026: read it from the week before, so it stays upcoming
+vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+vi.setSystemTime(new Date("2026-11-28T18:00:00Z"));
+
 vi.mock("@/lib/competition/load.server", () => ({
   loadLiftEvidence: async () => ({
     squat: { lift: "squat", nowKg: 100, state: "measured", basis: "92.5 kg × 1 @ 7.5", basisDay: "2026-11-23", hardSessions6w: 4, trendPerWeek: 0.004, direction: "up" },
