@@ -54,6 +54,7 @@ import { useAccountDirectory } from "@/components/members/members-directory";
 import { canMessageAccount } from "@/lib/accounts/account-directory";
 import { searchAdminRecipients, type AdminMessageRecipient } from "@/lib/admin-message-recipients";
 import { fetchAllPages } from "@/lib/supabase-paginate";
+import { useOtherCoachChats } from "@/hooks/use-other-coach-chats";
 import { changeLinkedDirect, listLinkedDirect } from "@/lib/linked-direct.functions";
 import { useLinkedMessageInboxes } from "@/lib/message-inboxes";
 import { directThreadsKey, isUnread as directUnread, previewLine, useDirectThreads, type DirectThread } from "@/lib/direct-chats";
@@ -333,6 +334,8 @@ export function MessagesInbox({
     refetchInterval: 60_000,
   });
   const clients = useMemo(() => clientsQ.data ?? [], [clientsQ.data]);
+  // An admin's inbox holds their own clients and those with no active coach (coach-chat-routing.ts).
+  const otherCoachChats = useOtherCoachChats(user?.id, role === "admin" && !coachPov);
   const canEditInbox = (role === "admin" || role === "coach") && !viewOnly && !clientPov.isImpersonating;
   const { prefs } = useChatPrefs(canEditInbox, { live: true });
   const setPrefs = useSetChatPrefs();
@@ -790,7 +793,7 @@ export function MessagesInbox({
       !lastByClient.has(c.id) && !stateMap.get(c.id)?.last_message_at &&
       !!c.user_id && !!directsByLogin.get(c.user_id)?.last),
     [lastByClient, stateMap, directsByLogin]);
-  const allRows = useMemo(() => clients.filter(hasInboxCoachChat).map((c) => {
+  const allRows = useMemo(() => clients.filter((c) => !otherCoachChats.has(c.id) && hasInboxCoachChat(c)).map((c) => {
     const state = stateMap.get(c.id);
     const last = lastByClient.get(c.id);
     const linkedDirect = c.user_id ? directsByLogin.get(c.user_id) : undefined;
@@ -827,7 +830,7 @@ export function MessagesInbox({
       priority: state?.priority,
     });
     return { client: c, state, last, unread, liftReview, workflow, signals, tags, ...status };
-  }), [clients, hasInboxCoachChat, stateMap, lastByClient, unreadByClient, liftReviewsByClient, inboxByClient, requestsByClient,
+  }), [clients, otherCoachChats, hasInboxCoachChat, stateMap, lastByClient, unreadByClient, liftReviewsByClient, inboxByClient, requestsByClient,
     reviewByClient, mediaByClient, painByClient, sessionRequestsByClient, programGaps.byClient, directsByLogin, directIsUnread, visibleDirect]);
 
   const coachByLogin = useMemo(() => coachThreadsByLogin(allRows), [allRows]);

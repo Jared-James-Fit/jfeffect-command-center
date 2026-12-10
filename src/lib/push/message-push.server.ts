@@ -6,6 +6,7 @@
  * picked by a caller. Server-only.
  */
 import { linkedPushPeer, OWNER_STAFF } from "@/lib/linked-inbox.server";
+import { isActiveCoach } from "@/lib/coach-chat-routing";
 import { buildNotificationPayload, coachLabel, type AttachmentLike } from "@/lib/push/notification-payload";
 
 type Msg = {
@@ -51,7 +52,8 @@ export async function pushNewMessage(supabaseAdmin: any, msg: Msg): Promise<{ re
       results.push({ recipient: "client", ...r });
     }
   } else {
-    // Client sent → notify admin(s) and assigned coach
+    // Client sent → their assigned coach only. Admins are told only when no
+    // active coach is assigned, so nobody's chat goes unanswered (coach-chat-routing.ts).
     const { data: client } = await supabaseAdmin
       .from("clients").select("assigned_coach_id, full_name, first_name, last_name").eq("id", msg.client_id).maybeSingle();
     // Full name: a coach with two Jennifers needs to know which one.
@@ -61,11 +63,13 @@ export async function pushNewMessage(supabaseAdmin: any, msg: Msg): Promise<{ re
     const recipients = new Set<string>();
     if (client?.assigned_coach_id) {
       const { data: coach } = await supabaseAdmin
-        .from("coaches").select("user_id").eq("id", client.assigned_coach_id).maybeSingle();
-      if (coach?.user_id) recipients.add(coach.user_id);
+        .from("coaches").select("id, user_id, archived, status").eq("id", client.assigned_coach_id).maybeSingle();
+      if (coach && isActiveCoach(coach)) recipients.add(coach.user_id!);
     }
-    const { data: admins } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin");
-    (admins ?? []).forEach((a: any) => a.user_id && recipients.add(a.user_id));
+    if (recipients.size === 0) {
+      const { data: admins } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin");
+      (admins ?? []).forEach((a: any) => a.user_id && recipients.add(a.user_id));
+    }
     const linked = recipients.has(OWNER_STAFF)
       ? await linkedPushPeer(supabaseAdmin, OWNER_STAFF, msg.sender_id).catch(() => null)
       : null;

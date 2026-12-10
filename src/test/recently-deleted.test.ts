@@ -74,6 +74,20 @@ describe("no account is deleted on the spot", () => {
     );
   });
 
+  it("a coach deletes only their own assigned client, checked before any charge stops", () => {
+    const body = clients.slice(clients.indexOf("export const deleteClient"));
+    const fn = body.slice(0, body.indexOf("return {\n      ok: true"));
+    // the coach check runs before staffDeletion stops subscriptions
+    expect(fn.indexOf("assertCoachCanDelete(")).toBeGreaterThan(-1);
+    expect(fn.indexOf("assertCoachCanDelete(")).toBeLessThan(fn.indexOf("staffDeletion("));
+    // the same bin step as an admin, never a hard delete
+    expect(fn).toContain('rpc("_account_deletion_open", {');
+    const guard = clients.slice(clients.indexOf("async function assertCoachCanDelete"), clients.indexOf("export const deleteClient"));
+    expect(guard).toContain("resolveLifecycle(");
+    expect(guard).toContain('actor.role !== "coach"');
+    expect(guard).toContain('rpc("_account_is_staff"');
+  });
+
   it("30 days, one waiting at a time, held, and restored exactly as it was", () => {
     expect(sql).toContain("purge_after timestamptz NOT NULL DEFAULT now() + interval '30 days'");
     expect(sql).toContain(

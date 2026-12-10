@@ -13,6 +13,7 @@ import { crewPreview, isCrewUnread, listCrewThreads } from "@/lib/crew-chats";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { markRead } from "@/lib/messages";
+import { otherCoachesClientIds } from "@/lib/coach-chat-routing";
 import { markClientViewed, markAdminViewed } from "@/lib/lift-videos";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -342,8 +343,10 @@ export function useNotificationFeed() {
         const cMap = new Map((clients ?? []).map((c) => [c.id, c.full_name]));
         const userIdMap = new Map((clients ?? []).map((c: any) => [c.id, c.user_id as string | null]));
         const seen = new Set<string>();
+        // another coach's client is theirs to answer (coach-chat-routing.ts)
+        const otherCoaches = await otherCoachesClientIds(supabase, user!.id).catch(() => new Set<string>());
         for (const m of (msgs ?? []) as Message[]) {
-          if (seen.has(m.client_id)) continue;
+          if (seen.has(m.client_id) || otherCoaches.has(m.client_id)) continue;
           const lastRead = stateMap.get(m.client_id)?.admin_last_read_at;
           if (!lastRead || new Date(m.created_at).getTime() > new Date(lastRead).getTime()) {
             seen.add(m.client_id);

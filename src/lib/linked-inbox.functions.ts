@@ -37,13 +37,16 @@ export const listLinkedWorkChats = createServerFn({ method: "GET" })
     ]);
     if (clientError || readError || deletionError) throw new Error("Could not verify chat access");
     const deletingUsers = new Set((dels ?? []).map((d: any) => d.user_id).filter(Boolean));
+    // the staff login's inbox: another coach's clients are theirs (coach-chat-routing.ts)
+    const { otherCoachesClientIds } = await import("./coach-chat-routing");
+    const otherCoaches = await otherCoachesClientIds(db, staff).catch(() => { throw new Error("Could not load chats"); });
     const byId = new Map((clients ?? []).map((c: any) => [c.id, c]));
     const readBy = new Map((reads ?? []).map((r: any) => [r.client_id, r]));
     const deleting = new Set((dels ?? []).map((d: any) => d.client_id));
     const out: LinkedWorkChat[] = [];
     const eligibleStates = (states ?? []).filter((s: any) => {
       const c: any = byId.get(s.client_id);
-      return c && !c.archived && !deleting.has(c.id) && !deletingUsers.has(c.user_id) && c.user_id !== staff && c.user_id !== (context as any).userId;
+      return c && !c.archived && !otherCoaches.has(c.id) && !deleting.has(c.id) && !deletingUsers.has(c.user_id) && c.user_id !== staff && c.user_id !== (context as any).userId;
     });
     // Bounded parallel reads avoid a slow serial request for every client.
     for (let i = 0; i < eligibleStates.length; i += 12) {

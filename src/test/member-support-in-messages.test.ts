@@ -120,7 +120,9 @@ describe("Messages wiring", () => {
 
   it("a member without coach history opens their personal chat, with Support separate", () => {
     expect(page).toContain("hasCoachChat(c, lastByClient, stateMap) &&");
-    expect(page).toContain("clients.filter(hasInboxCoachChat)");
+    expect(page).toContain("clients.filter((c) => !otherCoachChats.has(c.id) && hasInboxCoachChat(c))");
+    // an admin's inbox holds their own clients and those with no active coach
+    expect(page).toContain('useOtherCoachChats(user?.id, role === "admin" && !coachPov)');
     expect(page).toContain("const selectedIsMember = !!selected && !hasInboxCoachChat(selected);");
     expect(page).toContain('const supportOpen = !!supportId;');
     expect(page).toContain('<DirectChatView key={openDirect.group_id}');

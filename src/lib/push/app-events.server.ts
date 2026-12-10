@@ -6,6 +6,7 @@
 //   - "normal" priority → held during quiet hours and counted against the
 //     daily cap in sendWebPushToUser.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isActiveCoach } from "@/lib/coach-chat-routing";
 import { coachLabel, safeDisplayName } from "@/lib/push/notification-payload";
 import type { PushCategory } from "@/lib/push/push.server";
 
@@ -418,16 +419,21 @@ async function coachNameForClient(admin: SupabaseClient, clientId: string, actor
   return "Your coach";
 }
 
-/** Assigned coach + every admin, minus whoever triggered the event. */
+/**
+ * The client's active coach, or the admins when they have none
+ * (coach-chat-routing.ts), plus whoever is handling them at a competition.
+ */
 export async function staffUserIdsForClient(admin: SupabaseClient, clientId: string): Promise<string[]> {
   const ids = new Set<string>();
   const { data: client } = await admin.from("clients").select("assigned_coach_id").eq("id", clientId).maybeSingle();
   if ((client as any)?.assigned_coach_id) {
-    const { data: coach } = await admin.from("coaches").select("user_id").eq("id", (client as any).assigned_coach_id).maybeSingle();
-    if ((coach as any)?.user_id) ids.add((coach as any).user_id);
+    const { data: coach } = await admin.from("coaches").select("id, user_id, archived, status").eq("id", (client as any).assigned_coach_id).maybeSingle();
+    if (coach && isActiveCoach(coach as any)) ids.add((coach as any).user_id);
   }
-  const { data: admins } = await admin.from("user_roles").select("user_id").eq("role", "admin");
-  (admins ?? []).forEach((a: any) => a.user_id && ids.add(a.user_id));
+  if (ids.size === 0) {
+    const { data: admins } = await admin.from("user_roles").select("user_id").eq("role", "admin");
+    (admins ?? []).forEach((a: any) => a.user_id && ids.add(a.user_id));
+  }
   // whoever is handling them at a competition right now (competition_handling)
   const { data: handlers } = await admin
     .from("competition_handling")

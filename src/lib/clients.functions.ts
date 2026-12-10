@@ -498,6 +498,28 @@ export const archiveClient = createServerFn({ method: "POST" })
   });
 
 /**
+ * A coach deleting a client: the same checks account_delete_by_admin makes for
+ * an admin, plus that the client is assigned to this coach (resolveLifecycle).
+ * Returns the login and member record that go to the bin with the client.
+ */
+async function assertCoachCanDelete(supabase: any, admin: any, userId: string, clientId: string) {
+  const { resolveLifecycle } = await import("@/lib/lifecycle.server");
+  const { client, actor } = await resolveLifecycle(admin, userId, clientId, supabase);
+  if (actor.role !== "coach") throw new Error("You can't delete this account.");
+  const target = (client as any).user_id as string | null;
+  let memberId: string | null = null;
+  if (target) {
+    const { data: staff, error } = await admin.rpc("_account_is_staff", { _user: target });
+    if (error) throw new Error(error.message);
+    if (staff) throw new Error("That's a team login. Remove it from Team instead.");
+    const { data: member } = await admin.from("app_members").select("id")
+      .eq("user_id", target).order("created_at").limit(1).maybeSingle();
+    memberId = (member as any)?.id ?? null;
+  }
+  return { userId: target, memberId };
+}
+
+/**
  * "Delete client" never deletes on the spot: the account goes to Recently
  * deleted for 30 days (account_delete_by_admin: held, out of the Clients list
  * and Crew, restorable from Recently deleted), then the purge job deletes it
@@ -517,22 +539,38 @@ export const deleteClient = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    await assertAdmin(supabase, userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: adminRow, error: roleError } = await supabase
+      .from("user_roles").select("role").eq("user_id", userId).eq("role", "admin").maybeSingle();
+    if (roleError) throw new Error(roleError.message);
+    const isAdmin = !!adminRow;
+    // A coach may delete their own assigned client: checked before anything is touched.
+    const coachTarget = isAdmin ? null : await assertCoachCanDelete(supabase, supabaseAdmin, userId, data.clientId);
     // Every recurring charge stops first (lifecycle.server.ts); Stripe refusing stops the delete.
     const { staffDeletion } = await import("@/lib/lifecycle.server");
     const step = await staffDeletion(supabase as any, supabaseAdmin as any, userId, data.clientId);
-    const { data: res, error } = await (supabase as any).rpc("account_delete_by_admin", {
-      _client_id: data.clientId,
-      _member_id: null,
-      _reason: data.reason ?? null,
-    });
+    const { data: res, error } = isAdmin
+      ? await (supabase as any).rpc("account_delete_by_admin", {
+        _client_id: data.clientId,
+        _member_id: null,
+        _reason: data.reason ?? null,
+      })
+      // account_delete_by_admin is admin-only in the database; the same bin step,
+      // run by the server once assertCoachCanDelete has made that function's checks.
+      : await (supabaseAdmin as any).rpc("_account_deletion_open", {
+        _user: coachTarget!.userId,
+        _client: data.clientId,
+        _member: coachTarget!.memberId,
+        _source: "admin",
+        _by: userId,
+        _reason: data.reason ?? null,
+      });
     if (error) throw new Error(error.message);
     await step.after(res);
     await supabaseAdmin.from("client_activity_log").insert({
       client_id: data.clientId,
       actor_user_id: userId,
-      actor_role: "admin",
+      actor_role: isAdmin ? "admin" : "coach",
       action: "client_moved_to_recently_deleted",
       details: { purge_after: (res as any)?.purge_after ?? null },
     } as any);

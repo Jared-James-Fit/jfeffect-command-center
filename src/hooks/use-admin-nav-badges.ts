@@ -3,6 +3,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { listenChannel } from "@/lib/realtime-channel";
+import { otherCoachesClientIds } from "@/lib/coach-chat-routing";
 
 /**
  * Single source of truth for admin/coach nav badge counts.
@@ -125,8 +126,11 @@ export function useAdminNavBadgeCounts(enabledOverride?: boolean) {
           .limit(200);
         groups = unreadGroupCount(memberships, latest ?? [], user!.id);
       }
+      // an admin's count leaves out chats that belong to another coach (coach-chat-routing.ts)
+      const hidden = role === "admin" ? await otherCoachesClientIds(supabase, user!.id).catch(() => new Set<string>()) : new Set<string>();
+      const inboxRows = ((inbox.data ?? []) as InboxBadgeRow[]).filter((r) => !hidden.has(r.client_id));
       return {
-        messages: messagesBadge((inbox.data ?? []) as InboxBadgeRow[], (supportChats.data ?? []) as SupportBadgeRow[], groups)
+        messages: messagesBadge(inboxRows, (supportChats.data ?? []) as SupportBadgeRow[], groups)
           + (Array.isArray(personal.data) ? personal.data.filter((t: any) => t.last && t.last.sender_id !== user!.id && (!t.read_at || new Date(t.last.created_at).getTime() > new Date(t.read_at).getTime())).length : 0),
         checkIns: mediaPending.count ?? 0,
         supportAlerts: supportAlerts.count ?? 0,

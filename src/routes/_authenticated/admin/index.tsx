@@ -3,6 +3,8 @@ import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { useQuery } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import { useOtherCoachChats } from "@/hooks/use-other-coach-chats";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -213,6 +215,7 @@ function TrainingRow({ s, status }: { s: Pick<OverviewSession, "client_id" | "na
 }
 
 function AdminDashboard() {
+  const { user, role } = useAuth();
   const offlineNoCache = useIsOfflineWithoutCache();
   const { layer, open: openLayer, close: closeLayer } = useFullScreenLayer(DASHBOARD_LAYERS);
   const listDirectory = useServerFn(listClientsDirectoryFn);
@@ -244,7 +247,9 @@ function AdminDashboard() {
     },
     ...liveQueueQuery,
   });
-  const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
+  // an admin's "waiting on me" leaves out another coach's clients (coach-chat-routing.ts)
+  const otherCoachChats = useOtherCoachChats(user?.id, role === "admin");
+  const inbox = useMemo(() => (inboxQ.data ?? []).filter((r) => !otherCoachChats.has(r.client_id)), [inboxQ.data, otherCoachChats]);
   const waiting = useMemo(() => waitingOnMe(inbox), [inbox]);
   // The numbers need both reads: waiting on either is loading (never "All caught up"
   // while the replies are still on their way), and a failure is said, never zeros.
