@@ -89,3 +89,52 @@ describe("Resend email sender", () => {
     expect(worker).toContain("} else await sendLovableEmail(");
   });
 });
+
+describe("sendResendText", () => {
+  it("posts straight to Resend from support@ with the display name kept", async () => {
+    const { sendResendText, RESEND_API } = await import("@/lib/email/resend.server");
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ id: "em_1" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const out = await sendResendText(
+      {
+        to: "coach@example.com",
+        from: "JF Effect <someone@gmail.com>",
+        replyTo: "help@example.com",
+        subject: "Hi",
+        text: "Body",
+        idempotencyKey: "evt_1:coach@example.com",
+      },
+      { apiKey: "re_test", fetchImpl },
+    );
+    expect(out.id).toBe("em_1");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(RESEND_API);
+    const h = calls[0].init.headers as Record<string, string>;
+    expect(h.Authorization).toBe("Bearer re_test");
+    expect(h["Idempotency-Key"]).toBe("evt_1:coach@example.com");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      from: "JF Effect <support@jfeffect.com>",
+      to: ["coach@example.com"],
+      reply_to: "help@example.com",
+      subject: "Hi",
+      text: "Body",
+    });
+  });
+
+  it("never sends the Resend key to Lovable's connector gateway", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    for (const f of [
+      "billing-notify.server.ts",
+      "coaching-app-notify.server.ts",
+      "email-sender.functions.ts",
+      "missing-maxes.functions.ts",
+    ]) {
+      const src = fs.readFileSync(path.resolve(__dirname, "../lib", f), "utf8");
+      expect(src).not.toContain("connector-gateway.lovable.dev/resend");
+    }
+  });
+});

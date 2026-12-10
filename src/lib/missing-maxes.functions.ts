@@ -75,7 +75,12 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
       const to = emailSettings?.reply_to_email;
       if (to && emailSettings) {
         const from = `${emailSettings.sender_name} <${emailSettings.sender_email}>`;
-        if (emailSettings.provider === "gmail") {
+        const RESEND_KEY = process.env.RESEND_API_KEY;
+        if (RESEND_KEY) {
+          const { sendResendText } = await import("@/lib/email/resend.server");
+          await sendResendText({ to, from, replyTo: to, subject, text: body }, { apiKey: RESEND_KEY });
+          channels.push("email");
+        } else if (emailSettings.provider === "gmail") {
           const GMAIL_KEY = process.env.GOOGLE_MAIL_API_KEY;
           if (LOVABLE_API_KEY && GMAIL_KEY) {
             const raw = [
@@ -93,19 +98,6 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
             channels.push("email");
           } else {
             errors.push("email: Gmail connector not linked");
-          }
-        } else if (emailSettings.provider === "resend") {
-          const RESEND_KEY = process.env.RESEND_API_KEY;
-          if (LOVABLE_API_KEY && RESEND_KEY) {
-            const res = await fetch("https://connector-gateway.lovable.dev/resend/emails", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}`, "X-Connection-Api-Key": RESEND_KEY },
-              body: JSON.stringify({ from, to: [to], reply_to: to, subject, text: body }),
-            });
-            if (!res.ok) throw new Error(`Resend ${res.status}`);
-            channels.push("email");
-          } else {
-            errors.push("email: Resend connector not linked");
           }
         }
       } else {

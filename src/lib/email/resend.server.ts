@@ -100,3 +100,44 @@ export async function sendResendEmail(
   const j = (await res.json().catch(() => ({}))) as { id?: string };
   return { id: j.id ?? null };
 }
+
+/**
+ * A plain-text email straight to Resend: admin alerts, sender tests and the
+ * like. RESEND_API_KEY is the account's own key, so it never goes to
+ * Lovable's connector gateway. From keeps the display name; the address is
+ * the verified support@.
+ */
+export async function sendResendText(
+  msg: {
+    to: string;
+    from: string;
+    subject: string;
+    text: string;
+    replyTo?: string | null;
+    idempotencyKey?: string | null;
+  },
+  opts: { apiKey: string; fetchImpl?: typeof fetch },
+): Promise<{ id: string | null }> {
+  const res = await (opts.fetchImpl ?? fetch)(RESEND_API, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${opts.apiKey}`,
+      "Content-Type": "application/json",
+      ...(msg.idempotencyKey ? { "Idempotency-Key": msg.idempotencyKey.slice(0, 256) } : {}),
+    },
+    body: JSON.stringify({
+      from: resendFrom(msg.from),
+      to: [msg.to],
+      ...(msg.replyTo ? { reply_to: msg.replyTo } : {}),
+      subject: msg.subject,
+      text: msg.text,
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) {
+    const text = (await res.text().catch(() => "")).slice(0, 300);
+    throw new ResendError(`Resend ${res.status}: ${text}`, res.status, null);
+  }
+  const j = (await res.json().catch(() => ({}))) as { id?: string };
+  return { id: j.id ?? null };
+}
