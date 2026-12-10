@@ -2,7 +2,7 @@
 // their calendars, so a session shows once in their Google (see gcal-own-guests.ts
 // for why and the rules). Every write is sendUpdates=none: nobody is emailed.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { GATEWAY_BASE, gatewayHeaders, gcalListCalendars } from "@/lib/google-cal.server";
+import { gcalListCalendars, workspaceApi } from "@/lib/google-cal.server";
 import {
   attendeesWithout,
   coachOwnCalendarIds,
@@ -16,14 +16,9 @@ import { isOrganizerCopy } from "@/lib/session-conflicts";
 
 type Admin = SupabaseClient<any, any, any>;
 
+/** The Calendar API through the workspace Google (the owner's sign-in, else the Lovable connector). */
 export async function gapi(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
-  const res = await fetch(`${GATEWAY_BASE}${path}`, {
-    method,
-    headers: gatewayHeaders(body ? { "Content-Type": "application/json" } : {}),
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data: any = res.status === 204 ? {} : await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, data };
+  return workspaceApi(method, path, body);
 }
 
 export function eventPath(calendarId: string, eventId?: string) {

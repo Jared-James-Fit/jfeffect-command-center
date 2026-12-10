@@ -59,6 +59,20 @@ export type SmsRequest = {
   reminderStep?: number | null;
 };
 
+/**
+ * Texts are switched off (Dec 2026, leaving Lovable). Session reminders and
+ * changes, and unread-message nudges, go by push and email instead; staff
+ * alerts by push. While off, every other text comes back "skipped:
+ * sms_disabled" without touching the database or Twilio, so manual, bulk,
+ * automation and payment texts report "Texts are switched off". Account
+ * security texts (two-step codes, recovery and setup links) and admin test
+ * texts still go, as the database's own master switch already allows
+ * (sms_claim lets 'security' and 'test' past sms_settings.enabled).
+ * Past texts in sms_log stay readable either way.
+ */
+export const SMS_ENABLED = false;
+const SENT_WHILE_DISABLED: readonly SmsCategory[] = ["security", "test"];
+
 export type SmsResult =
   | { status: "sent"; sid: string; id: string; segments: number }
   | { status: "failed"; error: string; code?: number | null; id?: string; segments: number }
@@ -110,6 +124,9 @@ export async function sendSms(admin: Db, req: SmsRequest): Promise<SmsResult> {
   const text = prepareSmsText(req.body, req.linkHeadsUp ?? req.category !== "staff_alert");
   const segments = Math.max(1, smsSegments(text));
   const logBody = req.logBody ?? (req.category === "security" ? redactSecrets(text) : text);
+  if (!SMS_ENABLED && !SENT_WHILE_DISABLED.includes(req.category)) {
+    return { status: "skipped", reason: "sms_disabled", segments };
+  }
 
   const { data, error } = await admin.rpc("sms_claim", {
     _category: req.category,

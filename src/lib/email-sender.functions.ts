@@ -46,6 +46,18 @@ export const sendTestEmail = createServerFn({ method: "POST" })
     };
 
     try {
+      // The account's own Resend key, when set, sends whatever provider is chosen.
+      const RESEND_KEY = process.env.RESEND_API_KEY;
+      if (RESEND_KEY) {
+        const { sendResendText } = await import("@/lib/email/resend.server");
+        await sendResendText(
+          { to: data.to, from, replyTo, subject, text: body },
+          { apiKey: RESEND_KEY },
+        );
+        await updateStatus("Connected · Resend", "ok");
+        return { ok: true, provider: "resend" };
+      }
+
       if (settings.provider === "gmail") {
         const GMAIL_KEY = process.env.GOOGLE_MAIL_API_KEY;
         if (!LOVABLE_API_KEY || !GMAIL_KEY) {
@@ -75,31 +87,6 @@ export const sendTestEmail = createServerFn({ method: "POST" })
         return { ok: true, provider: "gmail" };
       }
 
-      if (settings.provider === "resend") {
-        const RESEND_KEY = process.env.RESEND_API_KEY;
-        if (!LOVABLE_API_KEY || !RESEND_KEY) {
-          throw new Error("Resend connector is not linked. Connect Resend, or switch the provider to Gmail.");
-        }
-        const res = await fetch("https://connector-gateway.lovable.dev/resend/emails", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${LOVABLE_API_KEY}`,
-            "X-Connection-Api-Key": RESEND_KEY,
-          },
-          body: JSON.stringify({
-            from,
-            to: [data.to],
-            reply_to: replyTo,
-            subject,
-            text: body,
-          }),
-        });
-        const out = await res.text();
-        if (!res.ok) throw new Error(`Resend send failed (${res.status}): ${out.slice(0, 400)}`);
-        await updateStatus("Connected · Resend", "ok");
-        return { ok: true, provider: "resend" };
-      }
 
       throw new Error(`Provider "${settings.provider}" is not wired yet. Use Gmail for now.`);
     } catch (e: any) {

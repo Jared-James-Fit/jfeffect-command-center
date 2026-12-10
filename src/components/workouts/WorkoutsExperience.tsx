@@ -1,7 +1,7 @@
 import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { useAuth } from "@/lib/auth";
 import { localDay } from "@/lib/pain/history";
-import { useEffect, useMemo, useRef, useState, Suspense } from "react";
+import { useEffect, useMemo, useRef, useState, Suspense, type ReactNode } from "react";
 import { QueryState, OfflineState } from "@/components/loading";
 import { OpenImports } from "@/components/program-import/open-imports";
 import { ProgramStartOptions } from "@/components/program-import/program-start-options";
@@ -1062,6 +1062,11 @@ function SelectedDayList({
   const dayCardio = cardio.target && !cardio.inWorkout ? cardio.target : null;
   const dayText = isSameDay(date, localStartOfToday()) ? "Today" : format(date, "EEE, MMM d");
   const nextRow = next && onSelectDate ? <NextWorkoutRow next={next} onSelectDate={onSelectDate} /> : null;
+  // A workout that isn't on the program (today or a day that's passed): the last row of the
+  // day's own card, under its workout, cardio or rest day, never a floating button of its own.
+  const logRow = mode === "self" && !readonly && canLogWorkoutOn(date)
+    ? <LogWorkoutButton clientId={clientId} date={date} variant="row" />
+    : null;
   const card = (item: WorkoutItem, index: number) => (
     <SelectedDayCard
       key={`${item.scheduledWorkoutId ?? "legacy"}:${item.day?.id ?? `idx-${index}`}`}
@@ -1071,6 +1076,7 @@ function SelectedDayList({
       clientId={clientId}
       mode={mode}
       pageBlockId={pageBlockId}
+      footer={index === 0 && primaryItems.length > 0 ? logRow : null}
     />
   );
 
@@ -1086,12 +1092,12 @@ function SelectedDayList({
           readonly={readonly}
           emphasis="primary"
           dayLabel={dayText}
-          footer={nextRow}
+          footer={<>{logRow}{nextRow}</>}
         />
       ) : cardio.isLoading ? (
         <WorkoutCardSkeleton />
       ) : (
-        <RestDayCard dayText={dayText} next={next} onSelectDate={onSelectDate} />
+        <RestDayCard dayText={dayText} next={next} onSelectDate={onSelectDate} footer={logRow} />
       ))}
       {primaryItems.map(card)}
       {/* a training day whose workout doesn't hold the plan's cardio: under the workout,
@@ -1115,10 +1121,8 @@ function SelectedDayList({
         />
       )}
       {backupItems.map((item, index) => card(item, primaryItems.length + index))}
-      {/* A workout that isn't on the program: today or a day that's passed, quietly, under the day's own. */}
-      {mode === "self" && !readonly && canLogWorkoutOn(date) && (
-        <LogWorkoutButton clientId={clientId} date={date} variant="row" />
-      )}
+      {/* only a day with nothing but sessions has no card of its own to carry it */}
+      {!dayOff && primaryItems.length === 0 && logRow}
       {sessions.length > 0 && <DaySessionsCard sessions={sessions} date={date} clientId={clientId} />}
     </div>
   );
@@ -1141,7 +1145,7 @@ function NextWorkoutRow({ next, onSelectDate }: { next: NextWorkout; onSelectDat
 }
 
 /** A day with nothing on it, compact: what it is and the next workout, one tap to its day. */
-function RestDayCard({ dayText, next, onSelectDate }: { dayText: string; next: NextWorkout | null; onSelectDate?: (d: Date) => void }) {
+function RestDayCard({ dayText, next, onSelectDate, footer }: { dayText: string; next: NextWorkout | null; onSelectDate?: (d: Date) => void; footer?: ReactNode }) {
   const body = (
     <>
       <span className="min-w-0 flex-1">
@@ -1166,6 +1170,7 @@ function RestDayCard({ dayText, next, onSelectDate }: { dayText: string; next: N
       ) : (
         <div className="flex min-h-[60px] items-center gap-3 px-4 py-3">{body}</div>
       )}
+      {footer && <div className="-mt-3 px-4 pb-1">{footer}</div>}
     </Card>
   );
 }
@@ -1259,8 +1264,10 @@ function dayCardStatusLabel(status: string, label: string): string {
 }
 
 function SelectedDayCard({
-  item, date, readonly, clientId, mode, pageBlockId = null,
+  item, date, readonly, clientId, mode, pageBlockId = null, footer = null,
 }: {
+  /** the day's last row (Log a workout), under the cardio row */
+  footer?: ReactNode;
   item: WorkoutItem | null;
   date: Date;
   readonly: boolean;
@@ -1273,8 +1280,17 @@ function SelectedDayCard({
   // The preview is a full-screen page over Workouts (?layer=preview), not an
   // inline expansion: Back pill, swipe right, Escape or the phone's Back close it.
   const { layer: openLayer, open: openPreviewLayer, close: closePreview } = useFullScreenLayer(WORKOUTS_LAYERS);
-  const previewOpen = openLayer === "preview";
-  const openPreview = () => openPreviewLayer("preview");
+  // A day can show more than one card (a program workout plus a backup), all
+  // reading the same ?layer=: only the card that was tapped opens its page.
+  const [previewMine, setPreviewMine] = useState(false);
+  useEffect(() => {
+    if (openLayer !== "preview") setPreviewMine(false);
+  }, [openLayer]);
+  const previewOpen = openLayer === "preview" && previewMine;
+  const openPreview = () => {
+    setPreviewMine(true);
+    openPreviewLayer("preview");
+  };
   const [editOpen, setEditOpen] = useState(false);
   // The preview follows the athlete's menu. Staff editing tools appear once edits are enabled.
   const { isImpersonating, client: viewedClient } = useClientImpersonation();
@@ -1712,6 +1728,7 @@ function SelectedDayCard({
           </Link>
           );
         })()}
+        {footer}
       </Card>
 
       {!readonly && (

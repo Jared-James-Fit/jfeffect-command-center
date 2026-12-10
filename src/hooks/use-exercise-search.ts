@@ -29,6 +29,30 @@ import {
   type DescribedMatch,
 } from "@/lib/exercise-identify";
 import { identifyExerciseFn } from "@/lib/exercise-identify.functions";
+import { supabase } from "@/integrations/supabase/client";
+
+/**
+ * How many times each exercise has been programmed (counts only), read once
+ * and shared by every picker, so staples rank first among names that tie.
+ * A failed read just means no popularity signal: search still works.
+ */
+export function useExercisePopularity(enabled = true): ReadonlyMap<string, number> | null {
+  const { data } = useQuery({
+    queryKey: ["exercise-popularity"],
+    enabled,
+    staleTime: 6 * 60 * 60_000,
+    gcTime: 24 * 60 * 60_000,
+    retry: 1,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("exercise_usage_counts").range(0, 9999);
+      if (error) throw error;
+      const out: Record<string, number> = {};
+      for (const r of data ?? []) if (r.exercise_id) out[r.exercise_id] = r.uses ?? 0;
+      return out;
+    },
+  });
+  return useMemo(() => (data ? new Map(Object.entries(data)) : null), [data]);
+}
 
 export const DESCRIBE_PAUSE_MS = 650;
 
@@ -115,6 +139,8 @@ export type ExerciseSearchOptions = {
   minChars?: number;
   /** Ask the AI about descriptions (default on). */
   describe?: boolean;
+  /** Usage counts by exercise id; left out, the shared counts are loaded and used. */
+  popularity?: ReadonlyMap<string, number> | null;
 };
 
 export function useExerciseSearch<T extends SearchableExercise>(
@@ -124,13 +150,16 @@ export function useExerciseSearch<T extends SearchableExercise>(
 ): { local: SearchResult<T> | null } & DescribedResult<T> {
   const { limit = 60, boost = null, excludeId = null, minChars = 2, describe = true } = opts;
   useWarmExerciseIndex(pool);
+  // one shared read for every picker, only once a picker has a library to search
+  const shared = useExercisePopularity(opts.popularity === undefined && pool.length > 0);
+  const popularity = opts.popularity === undefined ? shared : opts.popularity;
   const q = query.trim();
   const local = useMemo(
     () =>
       q.length >= minChars
-        ? searchEligibleExercises(pool, query, { limit, boost, excludeId })
+        ? searchEligibleExercises(pool, query, { limit, boost, excludeId, popularity })
         : null,
-    [pool, query, q, minChars, limit, boost, excludeId],
+    [pool, query, q, minChars, limit, boost, excludeId, popularity],
   );
   const eligible = useMemo(
     () =>

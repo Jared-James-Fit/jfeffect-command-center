@@ -17,7 +17,7 @@ describe("workout card preview page", () => {
 
   it("opens the preview as a full-screen page kept in the address, loaded only while open", () => {
     expect(page).toMatch(/data-testid="day-card-preview-open"/);
-    expect(page).toContain('const previewOpen = openLayer === "preview";');
+    expect(page).toContain('const previewOpen = openLayer === "preview" && previewMine;');
     const sheet = page.slice(page.indexOf("function DayPreviewPage("));
     expect(sheet).toMatch(/<FullScreenPage[\s\S]*?onBack=\{onBack\}/);
     expect(sheet).toMatch(/\{open && item.day\?\.id && \([\s\S]*?<InlineWorkoutPreview/);

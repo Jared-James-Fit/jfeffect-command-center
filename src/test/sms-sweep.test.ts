@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { SmsRequest, SmsResult } from "@/lib/sms-gateway.server";
+import type { TemplateEmailResult } from "@/lib/transactional-email.server";
 
 const SETTINGS = {
   enabled: true, from_phone: "+18145550100", brand_name: "Jared James Coaching", rate_limit_per_hour: 3,
@@ -40,7 +40,7 @@ function makeDb(opts: { messages: Msg[]; clients: Record<string, any>; smsLog?: 
           if (table === "sms_log" && head) {
             const cid = f.find(([k]) => k === "client_id")?.[1];
             const kind = f.find(([k]) => k === "kind")?.[1];
-            const n = state.smsLog.filter((r) => r.client_id === cid && (!kind || r.kind === kind) && (r.status === "sent" || r.blocked_reason === "push_delivered")).length;
+            const n = state.smsLog.filter((r) => r.client_id === cid && (!kind || r.kind === kind) && (r.status === "sent" || r.blocked_reason === "push_delivered" || r.blocked_reason === "email_delivered")).length;
             return Promise.resolve({ count: n }).then(res);
           }
           if (table === "sms_log") {
@@ -56,21 +56,21 @@ function makeDb(opts: { messages: Msg[]; clients: Record<string, any>; smsLog?: 
   return { db, state };
 }
 
-const CLIENT = (over: any = {}) => ({ id: "c1", user_id: "u1", phone: "2045551234", sms_opt_out: false, first_name: "Jarrett", full_name: "Jarrett S", timezone: "America/Winnipeg", ...over });
-let sendSms: ReturnType<typeof vi.fn>;
+const CLIENT = (over: any = {}) => ({ id: "c1", user_id: "u1", email: "jarrett@example.com", first_name: "Jarrett", full_name: "Jarrett S", timezone: "America/Winnipeg", ...over });
+let sendEmail: ReturnType<typeof vi.fn>;
 let sendPush: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-07T15:30:00Z")); // 10:30 in Winnipeg: inside the window
-  sendSms = vi.fn(async (_db: any, req: SmsRequest): Promise<SmsResult> => ({ status: "sent", sid: "SMx", id: `log-${req.key}`, segments: 1 }));
+  sendEmail = vi.fn(async (): Promise<TemplateEmailResult> => ({ sent: true, messageId: "e1" }));
   sendPush = vi.fn(async () => ({ sent: 0, skipped: "no_subs" }));
 });
 afterEach(() => { vi.useRealTimers(); });
 
 async function run(db: any) {
   const { runReminderSweep } = await import("@/lib/sms-unread-reminders.server");
-  return runReminderSweep(db, { sendSms: sendSms as any, sendPush: sendPush as any });
+  return runReminderSweep(db, { sendEmail: sendEmail as any, sendPush: sendPush as any });
 }
 const ago = (hours: number) => new Date(Date.now() - hours * H).toISOString();
 
@@ -93,26 +93,35 @@ describe("unread-message nudge guard rails", () => {
       clients: { c1: CLIENT() },
     });
     const res = await run(db);
-    expect(res).toMatchObject({ processed: 1, texted: 1, pushed: 0 });
-    expect(sendSms).toHaveBeenCalledTimes(1);
-    expect(sendSms.mock.calls[0][1]).toMatchObject({
-      category: "reminder", messageId: "m-old", reminderStep: 0, clientId: "c1", key: "unread:m-old:0",
+    expect(res).toMatchObject({ processed: 1, emailed: 1, pushed: 0 });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail.mock.calls[0][1]).toMatchObject({
+      template: "client-notice", to: "jarrett@example.com", idempotencyKey: "unread:m-old:0",
     });
+  });
+
+  it("emails (no text) only when the push didn't reach them, and records the step as done", async () => {
+    const { db, state } = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT() } });
+    expect(await run(db)).toMatchObject({ processed: 1, emailed: 1, pushed: 0 });
+    expect(sendPush).toHaveBeenCalledTimes(1);
+    const row = state.inserts.find((i) => i.table === "sms_log")!.row;
+    expect(row).toMatchObject({ message_id: "m1", reminder_step: 0, status: "skipped", blocked_reason: "email_delivered" });
+    expect(row.to_phone).toBe("");
   });
 
   it("pushes first: a delivered push means no text, and the step is recorded as done", async () => {
     sendPush.mockResolvedValueOnce({ sent: 1, skipped: null });
     const { db, state } = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT() } });
     const res = await run(db);
-    expect(res).toMatchObject({ processed: 1, pushed: 1, texted: 0 });
-    expect(sendSms).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ processed: 1, pushed: 1, emailed: 0 });
+    expect(sendEmail).not.toHaveBeenCalled();
     expect(sendPush.mock.calls[0][1]).toBe("u1");
     expect(sendPush.mock.calls[0][3]).toMatchObject({ category: "messages", eventKey: "unread:m1:0" });
     const row = state.inserts.find((i) => i.table === "sms_log")!.row;
     expect(row).toMatchObject({ message_id: "m1", reminder_step: 0, status: "skipped", blocked_reason: "push_delivered" });
   });
 
-  it("an automated check-in or form card is left to the morning digest: no nudge push, no text", async () => {
+  it("an automated check-in or form card is left to the morning digest: no nudge push, no email", async () => {
     // Nov 17 2026 (checkin-coordination): the 8am digest is the card's one reminder and stops once it's
     // answered; the nudge firing too made two reminders for one check-in.
     for (const message_type of ["Check-In", "Form"]) {
@@ -121,8 +130,8 @@ describe("unread-message nudge guard rails", () => {
         clients: { c1: CLIENT() },
       });
       const res = await run(db);
-      expect(res).toMatchObject({ processed: 0, pushed: 0, texted: 0 });
-      expect(sendSms).not.toHaveBeenCalled();
+      expect(res).toMatchObject({ processed: 0, pushed: 0, emailed: 0 });
+      expect(sendEmail).not.toHaveBeenCalled();
       expect(sendPush).not.toHaveBeenCalled();
       expect(state.inserts.find((i) => i.table === "sms_log")).toBeUndefined();
     }
@@ -132,26 +141,39 @@ describe("unread-message nudge guard rails", () => {
     vi.setSystemTime(new Date("2026-10-08T03:30:00Z")); // 10:30pm Winnipeg
     const { db } = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT() } });
     expect(await run(db)).toMatchObject({ processed: 0 });
-    expect(sendSms).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
     expect(sendPush).not.toHaveBeenCalled();
   });
 
-  it("holds a client to one nudge per 24 hours, push or text", async () => {
+  it("holds a client to one nudge per 24 hours, push or email", async () => {
     const { db } = makeDb({
       messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }],
       clients: { c1: CLIENT() },
       smsLog: [{ client_id: "c1", kind: "reminder", status: "skipped", blocked_reason: "push_delivered", message_id: "older", reminder_step: 0 }],
     });
     expect(await run(db)).toMatchObject({ processed: 0 });
-    expect(sendSms).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
     expect(sendPush).not.toHaveBeenCalled();
   });
 
-  it("leaves opt-out and missing phones to the sender, which settles them", async () => {
-    sendSms.mockResolvedValueOnce({ status: "skipped", reason: "opted_out", segments: 1 });
-    const { db } = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT({ sms_opt_out: true }) } });
-    expect(await run(db)).toMatchObject({ processed: 0, texted: 0 });
-    expect(sendSms).toHaveBeenCalledTimes(1);
+  it("settles the step for someone neither push nor email reaches (unsubscribed, no email)", async () => {
+    sendEmail.mockResolvedValueOnce({ sent: false, reason: "suppressed" });
+    const { db, state } = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT() } });
+    expect(await run(db)).toMatchObject({ processed: 0, emailed: 0 });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(state.inserts.find((i) => i.table === "sms_log")!.row).toMatchObject({ blocked_reason: "not_reached" });
+
+    const none = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT({ email: null }) } });
+    await run(none.db);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(none.state.inserts.find((i) => i.table === "sms_log")!.row).toMatchObject({ blocked_reason: "not_reached" });
+  });
+
+  it("a failed enqueue leaves the step open for the next run", async () => {
+    sendEmail.mockResolvedValueOnce({ sent: false, reason: "failed", error: "queue down" });
+    const { db, state } = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT() } });
+    await run(db);
+    expect(state.inserts.find((i) => i.table === "sms_log")).toBeUndefined();
   });
 
   it("does nothing for a message that is not yet 24 hours old", async () => {
@@ -160,10 +182,10 @@ describe("unread-message nudge guard rails", () => {
     expect(sendPush).not.toHaveBeenCalled();
   });
 
-  it("with texts switched off still pushes (free), and the sender settles the text", async () => {
-    sendSms.mockResolvedValueOnce({ status: "skipped", reason: "sms_disabled", segments: 1 });
+  it("with the SMS master switch off still pushes, and emails who the push missed", async () => {
     const { db } = makeDb({ messages: [{ id: "m1", client_id: "c1", created_at: ago(30) }], clients: { c1: CLIENT() }, settings: { ...SETTINGS, enabled: false } });
     await run(db);
     expect(sendPush).toHaveBeenCalledTimes(1);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
   });
 });

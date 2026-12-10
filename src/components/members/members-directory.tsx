@@ -33,6 +33,8 @@ import { AccountMessageMenuItem } from "@/components/clients/quick-actions";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { useClientStars } from "@/lib/client-stars";
+import { DIRECTORY_CACHE_MS, DIRECTORY_STALE_MS, directoryListView, directoryRetry } from "@/lib/directory-query";
+import { RefreshFailedNote } from "@/components/loading/load-states";
 import { useOpenMemberProfile } from "@/lib/open-member-profile";
 import { useEnterClientPov } from "@/components/clients/use-enter-client-pov";
 import {
@@ -67,11 +69,16 @@ const PAGE = 30;
 /** Every non-staff account, classified (one call; the list is small and filtered here). */
 export function useAccountDirectory(enabled = true) {
   const listFn = useServerFn(listAccountDirectoryFn);
+  const { coachPov } = useAuth();
   return useQuery({
     queryKey: ACCOUNT_DIRECTORY_KEY,
     enabled,
     queryFn: () => listFn(),
-    staleTime: 30_000,
+    staleTime: DIRECTORY_STALE_MS,
+    gcTime: DIRECTORY_CACHE_MS,
+    retry: directoryRetry,
+    // Read while viewing as a coach: never saved on the device.
+    meta: coachPov ? { persist: false } : undefined,
   });
 }
 
@@ -103,7 +110,9 @@ export function MembersDirectory({ onQuickView, onQuickViewIntent }: { onQuickVi
   const [starredFirst, setStarredFirst] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const stars = useClientStars();
-  const { data, isLoading, isError, refetch, isFetching } = useAccountDirectory();
+  const { data, isError, refetch, isFetching } = useAccountDirectory();
+  // Accounts on screen always win: a refresh that fails says so quietly and keeps them.
+  const listState = directoryListView({ hasData: !!data, isError, isFetching });
 
   const rows = useMemo(
     () => (data?.rows ?? []).map((r) => (r.client_id ? { ...r, starred: stars.isStarred(r.client_id) } : r)),
@@ -185,7 +194,8 @@ export function MembersDirectory({ onQuickView, onQuickViewIntent }: { onQuickVi
       {isAdmin && !viewOnly && <AccountSyncCard />}
 
       {training.isError && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span>Training details unavailable.</span><Button size="sm" variant="ghost" onClick={() => training.refetch()}>Retry</Button></div>}
-      {isLoading ? (
+      {listState.refreshFailed && <RefreshFailedNote onRetry={() => refetch()} retrying={isFetching} />}
+      {listState.view === "loading" ? (
         <ul className="space-y-2" aria-busy="true">
           {Array.from({ length: 5 }).map((_, i) => (
             <li key={i} className="flex items-center gap-3 rounded-2xl border bg-card p-4">
@@ -197,7 +207,7 @@ export function MembersDirectory({ onQuickView, onQuickViewIntent }: { onQuickVi
             </li>
           ))}
         </ul>
-      ) : isError ? (
+      ) : listState.view === "error" ? (
         <Card className="p-6 text-center">
           <div className="mb-2 text-sm font-semibold text-destructive">Couldn't load members</div>
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>

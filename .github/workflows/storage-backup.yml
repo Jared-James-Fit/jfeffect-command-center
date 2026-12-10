@@ -1,0 +1,57 @@
+name: Storage backup to R2
+
+# Copies every new or changed Supabase Storage file into the R2 bucket
+# jfeffect-backups on Cloudflare (src/lib/storage-mirror.server.ts), in batches,
+# through the app's /api/public/hooks/storage-mirror. Nothing is deleted from
+# the mirror. The app checks this job's GitHub OIDC token (this repository,
+# this workflow, main); no secret is stored here. The log is public: counts only.
+#
+# Nightly once the repository variable R2_BACKUP_ENABLED is `true` (after the R2
+# bucket, its token and the Worker secrets exist); any time by hand.
+
+on:
+  schedule:
+    - cron: '17 8 * * *' # ~03:17 Toronto; GitHub may run it late
+  workflow_dispatch:
+    inputs:
+      batches:
+        description: 'Most batches to run (each about a minute)'
+        required: false
+        default: '60'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: storage-backup
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.event_name == 'workflow_dispatch' || vars.R2_BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      APP: https://jfeffect.com
+      BATCHES: ${{ inputs.batches || '60' }}
+    steps:
+      - name: Mirror
+        run: |
+          set -u
+          for i in $(seq 1 "$BATCHES"); do
+            token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value)
+            echo "::add-mask::$token"
+            code=$(curl -sS -o out.json -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/storage-mirror" \
+              -H "Authorization: Bearer $token")
+            if [ "$code" != 200 ]; then
+              echo "Batch $i: HTTP $code $(jq -c '{error, why, r2}' out.json 2>/dev/null || head -c 200 out.json)"
+              exit 1
+            fi
+            jq -r --arg i "$i" '"Batch \($i): copied \(.copied) (\(.copiedBytes/1048576|floor) MB), failed \(.failed), remaining \(.remaining) of \(.files) files (\(.bytes/1073741824*10|floor/10) GB)" + (if (.errors|length)>0 then " | " + (.errors|join("; ")) else "" end)' out.json
+            remaining=$(jq -r .remaining out.json); copied=$(jq -r .copied out.json)
+            [ "$remaining" = 0 ] && { echo "Mirror complete."; exit 0; }
+            [ "$copied" = 0 ] && { echo "No progress in this batch; $remaining file(s) still failing."; exit 1; }
+          done
+          echo "Stopped after $BATCHES batches with files remaining; the next run continues."

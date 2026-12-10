@@ -291,7 +291,7 @@ async function googleBusy(
   extraCalendars: string[] = [],
 ): Promise<BusyInterval[]> {
   const { gcalListEvents, scheduleCalendarIds, workspaceCalendarConfigured } = await import("@/lib/google-cal.server");
-  if (!workspaceCalendarConfigured()) return [];
+  if (!(await workspaceCalendarConfigured())) return [];
   let events;
   try {
     // The app's calendar and his main one always; any others he ticked only add busy time.
@@ -1079,7 +1079,6 @@ async function linkApplication(
       kind: "coaching_app_booked",
       event_key: appointmentId,
       priority: String((app as any).qualification_label ?? "").includes("Priority"),
-      smsBody: `JF Effect call booked: ${who} — ${whenLabel}. Score ${(app as any).lead_score ?? "?"}. Review: ${reviewLink}`,
       emailSubject: `Coaching call booked — ${who} — ${whenLabel}`,
       emailBody: `${who}\nWhen: ${whenLabel}\nReview: ${reviewLink}`,
     } as any);

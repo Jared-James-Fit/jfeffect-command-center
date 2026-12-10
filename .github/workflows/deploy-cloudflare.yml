@@ -7,9 +7,9 @@ name: Deploy to Cloudflare
 # CLOUDFLARE_ACCOUNT_ID variable. Staging deploys and PR previews also need the
 # repository variable CF_STAGING_ENABLED = true (set once staging is behind
 # Cloudflare Access). Production deploys need CF_PRODUCTION_ENABLED = true,
-# and only reach jfeffect.com once
-# CF_ATTACH_DOMAINS = true (that flip is the cutover; see
-# docs/runbooks/deploy-and-rollback.md).
+# CF_ATTACH_ROUTES = true adds the zone routes jfeffect.com/* and
+# www.jfeffect.com/*; they do nothing until the DNS record is proxied, and
+# turning the proxy on is the cutover (docs/runbooks/deploy-and-rollback.md).
 
 on:
   push:
@@ -24,9 +24,13 @@ on:
         type: choice
         options: [staging, production]
       rollback:
-        description: "Roll production back to the previous version instead of deploying"
+        description: "Roll production back instead of deploying (works even with CF_PRODUCTION_ENABLED off)"
         type: boolean
         default: false
+      version_id:
+        description: "Rollback only: the Worker version to go back to (default: the previous one)"
+        required: false
+        default: ""
 
 concurrency:
   group: deploy-cloudflare-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
@@ -65,7 +69,8 @@ jobs:
             enabled=false
             echo "::notice::Staging deploy skipped: CF_STAGING_ENABLED is not true."
           fi
-          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ]; then
+          # CF_PRODUCTION_ENABLED gates deploys only: a rollback must always work.
+          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ] && [ "$INPUT_ROLLBACK" != "true" ]; then
             enabled=false
             echo "::notice::Production deploy skipped: CF_PRODUCTION_ENABLED is not true."
           fi
@@ -83,7 +88,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 rollback --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+          VERSION_ID: ${{ inputs.version_id }}
+        run: |
+          if [ -n "$VERSION_ID" ] && ! echo "$VERSION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+            echo "::error::version_id must be a Worker version id (UUID)"; exit 1
+          fi
+          npx --yes wrangler@4 rollback $VERSION_ID --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+          npx --yes wrangler@4 deployments status --name jfeffect
 
   deploy:
     needs: plan
@@ -123,11 +134,11 @@ jobs:
 
       - name: Prepare the Worker config
         env:
-          ATTACH: ${{ vars.CF_ATTACH_DOMAINS }}
+          ATTACH: ${{ vars.CF_ATTACH_ROUTES }}
           TARGET: ${{ needs.plan.outputs.target }}
         run: |
           if [ "$TARGET" = "production" ] && [ "$ATTACH" = "true" ]; then
-            node scripts/deploy/prepare-wrangler.mjs production --attach-domains
+            node scripts/deploy/prepare-wrangler.mjs production --attach-routes
           else
             node scripts/deploy/prepare-wrangler.mjs "$TARGET"
           fi
@@ -151,12 +162,18 @@ jobs:
       - name: Health check
         if: github.event_name != 'pull_request'
         env:
-          URL: ${{ needs.plan.outputs.target == 'production' && vars.CF_PRODUCTION_URL || vars.CF_STAGING_URL }}
+          TARGET: ${{ needs.plan.outputs.target }}
+          PRODUCTION_URL: ${{ vars.CF_PRODUCTION_URL }}
+          STAGING_URL: ${{ vars.CF_STAGING_URL }}
           ACCESS_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           ACCESS_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           SHA: ${{ github.sha }}
         run: |
-          if [ -z "$URL" ]; then echo "::notice::No health-check URL variable set; skipped."; exit 0; fi
+          # Each target checks only its own URL. (`a && b || c` in an expression
+          # falls through to c when b is empty, which once checked staging for a
+          # production deploy.)
+          if [ "$TARGET" = production ]; then URL="$PRODUCTION_URL"; else URL="$STAGING_URL"; fi
+          if [ -z "$URL" ]; then echo "::notice::No health-check URL set for $TARGET; skipped."; exit 0; fi
           for i in 1 2 3 4 5 6; do
             html=$(curl -fsS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
             if echo "$html" | grep -q "name=\"jf-release-revision\" content=\"$SHA\""; then
@@ -166,5 +183,12 @@ jobs:
             fi
             sleep 10
           done
-          echo "::error::$URL does not serve $SHA. Roll back: run this workflow with target=production, rollback=true."
+          code=$(curl -s -o /dev/null -w '%{http_code} -> %{redirect_url}' --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+          echo "Last answer from $URL/: HTTP $code"
+          case "$code" in 302*cloudflareaccess*|403*) echo "::warning::Looks like Cloudflare Access refused the check: set CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET (a service token allowed on this app).";; esac
+          if [ "$TARGET" = production ]; then
+            echo "::error::$URL does not serve $SHA. Roll back: run this workflow with target=production, rollback=true."
+          else
+            echo "::error::$URL does not serve $SHA."
+          fi
           exit 1

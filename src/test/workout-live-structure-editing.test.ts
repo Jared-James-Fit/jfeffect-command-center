@@ -16,6 +16,7 @@ describe("live workout structure editing", () => {
     expect(logger).toContain("subtle");
     expect(picker).toContain("Search or describe an exercise…");
     expect(picker).toContain("Add it here without leaving the workout.");
+    expect(picker).toContain('<SheetDescription className="sr-only">');
     expect(actions).toContain("export const addExerciseToWorkout");
   });
 

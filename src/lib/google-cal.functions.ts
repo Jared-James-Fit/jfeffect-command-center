@@ -30,15 +30,29 @@ export const getGoogleConnectionStatus = createServerFn({ method: "GET" })
     const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", userId);
     const isAdmin = (roles ?? []).some((r: any) => r.role === "admin");
     if (!coach && !isAdmin) return { connected: false, isCoach: false } as any;
-    const workspaceConnected = !!(process.env.LOVABLE_API_KEY && process.env.GOOGLE_CALENDAR_API_KEY);
+    // The workspace Google: the owner's own sign-in when there is one, else the Lovable connector.
+    const { calendarAccess } = await import("./google-cal.server");
+    const access = await calendarAccess().catch(() => null);
+    const workspaceConnected = !!access;
     const { data: conn } = coach?.id
-      ? await supabase.from("google_calendar_connections").select("*").eq("coach_id", coach.id).maybeSingle()
+      ? await supabase
+          .from("google_calendar_connections")
+          // the columns signed-in users may read (the tokens are the server's only)
+          .select("google_account_email, selected_calendar_id, selected_calendar_name, last_synced_at, last_error")
+          .eq("coach_id", coach.id)
+          .maybeSingle()
       : { data: null as any };
     return {
       isCoach: true,
       mode: "workspace" as const,
       coachId: coach?.id ?? null,
       connected: workspaceConnected,
+      /** oauth: calls use the owner's own Google sign-in; connector: still Lovable's connector */
+      via: (access?.via ?? null) as "oauth" | "connector" | null,
+      /** Google sign-in (the app's own OAuth client) is set up, so a coach can connect from the app */
+      canSignIn: !!(process.env.GOOGLE_OAUTH_CLIENT_ID ?? "").trim() && !!(process.env.GOOGLE_OAUTH_CLIENT_SECRET ?? "").trim(),
+      /** the workspace calls use this coach's own Google sign-in */
+      signedIn: access?.via === "oauth" && !!coach?.id && access.accountCoachId === coach.id,
       status: workspaceConnected ? "connected" : "not_configured",
       email: conn?.google_account_email ?? "Workspace Google account",
       calendarId: conn?.selected_calendar_id ?? null,
@@ -48,17 +62,26 @@ export const getGoogleConnectionStatus = createServerFn({ method: "GET" })
     };
   });
 
+/**
+ * Start the admin's own Google sign-in (the Google Calendar card): once the
+ * business owner has signed in, the workspace calendar calls use their token
+ * instead of the Lovable connector (google-cal.server.ts `calendarAccess`).
+ * Google comes back to the one fixed address registered with it (the site's,
+ * never the host the page is open on), whatever `origin` the page sent.
+ */
 export const beginGoogleConnect = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ origin: z.string().url() }).parse(d))
-  .handler(async () => {
-    // Workspace mode: per-coach OAuth is disabled; the workspace Google
-    // Calendar connector is shared across all coaches.
-    return {
-      mode: "workspace" as const,
-      message:
-        "Google Calendar is connected at the workspace level. No per-coach setup needed.",
-    };
+  .handler(async ({ context }) => {
+    const { supabase, userId } = context as any;
+    if ((await calendarReader(supabase, userId)) !== "admin") throw new Error("Only the admin can connect the workspace Google Calendar.");
+    const coachId = await ownCoachId(supabase, userId);
+    if (!coachId) throw new Error("Your login isn't linked to a coach.");
+    const { buildAuthorizeUrl, googleClientCreds, signOAuthState } = await import("./google-cal.server");
+    const { clientId, clientSecret } = googleClientCreds();
+    if (!clientId || !clientSecret) throw new Error("Google sign-in isn't set up for the app yet (GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET).");
+    const { oauthOrigin } = await import("./client-gcal.server");
+    return { url: buildAuthorizeUrl(oauthOrigin(), signOAuthState({ coach_id: coachId, user_id: userId })) };
   });
 
 export const assignGoogleEventToClient = createServerFn({ method: "POST" })

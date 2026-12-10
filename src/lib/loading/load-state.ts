@@ -110,7 +110,7 @@ export function loadErrorKind(err: unknown, online = true): LoadErrorKind {
   if (status === 403 || code === "42501" || /permission denied|row-level security|not allowed|forbidden|not authori[sz]ed/.test(msg)) return "forbidden";
   if (status === 404 || code === "PGRST116" || /\bnot found\b/.test(msg)) return "not_found";
   if (status === 429 || /rate limit|too many requests/.test(msg)) return "rate";
-  if ((status != null && status >= 500) || /internal server error|bad gateway|service unavailable|gateway time|worker exceeded|\b50[234]\b/.test(msg)) return "server";
+  if ((status != null && status >= 500) || /internal server error|bad gateway|service unavailable|gateway time|worker exceeded|\b50[234]\b|connection slots|too many (clients|connections)|connection terminated|connection pool|schema cache|upstream (connect|request)|database read failed/.test(msg)) return "server";
   return "other";
 }
 

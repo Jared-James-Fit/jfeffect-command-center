@@ -2,6 +2,7 @@
  * Clients directory server function — wraps `admin_clients_directory`
  * RPC. Scoping (admin vs assigned-coach) is enforced inside the RPC.
  */
+import { optionalStep, readCompleteRoster, retryRead, unwrap } from "@/lib/clients-directory-resilience";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -154,11 +155,9 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
     }
     const { db, viewOnly } = await readClientFor(context);
     if (!grant && !viewOnly) {
-      const { data: roles, error: roleError } = await context.supabase.from("user_roles").select("role").eq("user_id", context.userId);
-      if (roleError) throw roleError;
+      const roles = await retryRead(async () => unwrap(await context.supabase.from("user_roles").select("role").eq("user_id", context.userId)));
       if (roles?.some(r => r.role === "coach") && !roles.some(r => r.role === "admin")) {
-        const { data: ids, error } = await context.supabase.rpc("coached_client_ids");
-        if (error) throw error;
+        const ids = await retryRead(async () => unwrap(await context.supabase.rpc("coached_client_ids")));
         if (Array.isArray(ids) && ids.length === 0) return { rows: [], total: 0, matchingTotal: 0, counts: emptyCounts(), nutritionRows: [], handlingRows: [] };
       }
     }
@@ -166,20 +165,18 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
     const { readAdditionalMemberRows } = await import("@/lib/clients-directory-members.server");
     const call = (args: Record<string, unknown>) =>
       (viewOnly || grant) ? rpcRead(db, "admin_clients_directory", args) : context.supabase.rpc("admin_clients_directory", args as any);
-    const read = async (coachingType: string, search: string) => {
-      const result = await readWholeDirectory<DirectoryRow, DirectoryCounts>(async (page, size) => {
-        const { data: rpc, error } = await call({
+    // The core read: tried once more when the database is busy, and read again (never refused)
+    // when a client changed between page reads.
+    const read = (coachingType: string, search: string) =>
+      readCompleteRoster(() => readWholeDirectory<DirectoryRow, DirectoryCounts>(async (page, size) => {
+        const rpc = await retryRead(async () => unwrap<unknown>(await call({
           p_search: search || null, p_coaching_type: coachingType, p_coach_id: data.coachId ?? null,
           p_sort: data.sort, p_limit: size, p_offset: (page - 1) * size,
           p_lifecycle: data.lifecycle, p_flags: [], p_match: "any",
-        });
-        if (error) throw new Error(error.message);
+        })));
         const payload = (rpc ?? {}) as Partial<DirectoryResult>;
         return { rows: payload.rows ?? [], total: Number(payload.total ?? 0), counts: { ...emptyCounts(), ...payload.counts } };
-      });
-      if (result.rows.length !== result.total) throw new Error("Couldn't read the complete client roster");
-      return result.rows;
-    };
+      }));
     const handlingType = "Competition Handling";
     const legacyHandlingFilter = data.coachingType === handlingType;
     const coachingType = legacyHandlingFilter ? "all" : data.coachingType;
@@ -187,18 +184,33 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
     const [main, handling, manual] = await Promise.all([
       read(coachingType, data.search),
       coachingType === "all" ? read(handlingType, "") : Promise.resolve([]),
-      coachingType === "all" && (service === "all" || data.search.trim()) ? handlingOverrideClientIds(db) : Promise.resolve(undefined),
+      coachingType === "all" && (service === "all" || data.search.trim()) ? optionalStep("handling overrides", () => handlingOverrideClientIds(db), undefined) : Promise.resolve(undefined),
     ]);
     const existing = new Map([...handling, ...main].map((r) => [r.id, r]));
     const extraIds = manual ? new Set([...manual].filter((id) => !existing.has(id))) : undefined;
     const memberScope = coachingType === "all" && (service !== "all" || extraIds?.size)
-      ? await readAdditionalMemberRows(context, db, viewOnly, data, new Set(existing.keys()), service !== "all", extraIds)
+      ? await optionalStep<Awaited<ReturnType<typeof readAdditionalMemberRows>>>(
+          "member rows",
+          () => readAdditionalMemberRows(context, db, viewOnly, data, new Set(existing.keys()), service !== "all", extraIds),
+          { rows: [], clients: [] },
+        )
       : { rows: [], clients: [] };
     const originalRows = [...existing.values(), ...memberScope.rows];
     const { fillStaffAvatars } = await import("@/lib/staff-avatar-fallback.server");
-    const identities = await fillStaffAvatars(db, originalRows.map(r => ({ client_id: r.id, avatar_url: r.profile_picture_url })));
+    // Photos and service grouping only decorate the rows: read together, and a failure of either
+    // returns the rows without it. A service filter can't be answered without the grouping, so
+    // there (and only there) a grouping that fails twice fails the request rather than read "nobody".
+    const classify = () => retryRead(() => loadServiceOrganizations(db, originalRows.map((r) => r.id), [...existing.values()], memberScope.clients));
+    const needsGrouping = service !== "all" || legacyHandlingFilter;
+    const [identities, classified] = await Promise.all([
+      optionalStep<{ avatar_url?: string | null }[]>(
+        "photos",
+        () => fillStaffAvatars(db, originalRows.map(r => ({ client_id: r.id, avatar_url: r.profile_picture_url }))),
+        [],
+      ),
+      needsGrouping ? classify() : optionalStep<Awaited<ReturnType<typeof loadServiceOrganizations>>>("service grouping", classify, new Map()),
+    ]);
     const rows = originalRows.map((r, i) => ({ ...r, profile_picture_url: identities[i]?.avatar_url ?? r.profile_picture_url }));
-    const classified = await loadServiceOrganizations(db, rows.map((r) => r.id), [...existing.values()], memberScope.clients);
     const needle = data.search.trim().toLowerCase();
     const mainIds = new Set(main.map((r) => r.id));
     const scoped = rows.filter((r) => mainIds.has(r.id) || !needle ||

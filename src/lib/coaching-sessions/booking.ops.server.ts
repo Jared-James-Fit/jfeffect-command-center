@@ -133,18 +133,20 @@ export async function saveMeetingSettings(c: Caller, data: { coachId?: string | 
   return { settings: checked.settings };
 }
 
-/** Your own Google sign-in (a coach who isn't the owner): the address to send them to. */
-export async function connectGoogle(c: Caller, data: { origin: string }) {
+/**
+ * Your own Google sign-in: the address to send you to. A coach's Meets then come
+ * from their own Google; the owner's sign-in becomes the workspace Google (the
+ * app calls Google with it instead of the Lovable connector). Google comes back
+ * to the one fixed address registered with it (the site's, never the host the
+ * app happens to be open on), whatever `origin` the page sent.
+ */
+export async function connectGoogle(c: Caller, _data: { origin: string }) {
   const staff = await staffOf(c);
   if (!staff.coach) throw new Error("Your login isn't linked to a coach.");
-  const sb = await admin();
-  const owners = await ownerCoachIds(sb);
-  if (owners.has(staff.coach.id)) throw new Error("Your calls already go through the workspace Google.");
   if (!oauthConfigured()) throw new Error("Google sign-in isn't set up for the app yet. Ask the admin.");
-  const origin = new URL(data.origin);
-  if (origin.protocol !== "https:" && origin.hostname !== "localhost") throw new Error("Open the app over https to connect Google.");
   const { buildAuthorizeUrl, signOAuthState } = await import("@/lib/google-cal.server");
-  return { url: buildAuthorizeUrl(origin.origin, signOAuthState({ coach_id: staff.coach.id, user_id: c.userId })) };
+  const { oauthOrigin } = await import("@/lib/client-gcal.server");
+  return { url: buildAuthorizeUrl(oauthOrigin(), signOAuthState({ coach_id: staff.coach.id, user_id: c.userId })) };
 }
 
 /* ─────────────────────────────── A host's busy time and open times ─────────────────────────────── */

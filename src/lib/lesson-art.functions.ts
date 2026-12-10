@@ -5,8 +5,7 @@ import { canHaveArt, lessonArtPrompt, type LessonExtra } from "@/lib/lessons";
 
 /**
  * Optional cover illustrations for lessons, from an image model
- * (generatePicture: OpenAI's when OPENAI_API_KEY is set, else Google's
- * through the Lovable AI gateway), only when the coach taps for one (nothing
+ * (generatePicture: OpenAI's, on OPENAI_API_KEY), only when the coach taps for one (nothing
  * here runs on a schedule, so nothing costs anything unasked). The image goes
  * on the planned lesson as its photo, for the coach to look at before he
  * approves it. Technique fixes and anything with a drawn diagram stay native
@@ -23,7 +22,7 @@ export const lessonArtStatus = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     await assertStaff(context.userId);
-    return { enabled: !!(process.env.OPENAI_API_KEY || process.env.LOVABLE_API_KEY) };
+    return { enabled: !!process.env.OPENAI_API_KEY };
   });
 
 export const makeLessonArt = createServerFn({ method: "POST" })
@@ -31,7 +30,7 @@ export const makeLessonArt = createServerFn({ method: "POST" })
   .inputValidator((i: unknown) => z.object({ planId: z.string().uuid() }).parse(i))
   .handler(async ({ data, context }) => {
     const admin = await assertStaff(context.userId);
-    const key = process.env.OPENAI_API_KEY || process.env.LOVABLE_API_KEY;
+    const key = process.env.OPENAI_API_KEY;
     if (!key) return { ok: false as const, reason: "Illustrations need an image model key (OPENAI_API_KEY) in the app's settings." };
 
     const { data: row } = await admin.from("community_lesson_plan").select("id, status, item_id").eq("id", data.planId).maybeSingle();

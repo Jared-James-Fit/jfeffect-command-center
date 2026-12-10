@@ -154,9 +154,18 @@ export function moneyQueryPrefixes(): string[] {
   ];
 }
 
+/**
+ * Exact keys saved although their prefix ("admin-") is kept off the device: the
+ * Members list and the coach list the Clients page needs before it knows whose
+ * clients to show, so both lists paint at once on open (Dec 10 2026). The saved
+ * cache belongs to one login (`claimPersistedCacheFor`) and is cleared on sign-out.
+ */
+const PERSIST_ANYWAY = new Set(["admin-account-directory", "admin-coaches-mini"]);
+
 export function shouldPersistQueryKey(queryKey: readonly unknown[]): boolean {
   const first = queryKey[0];
   if (typeof first !== "string") return false;
+  if (PERSIST_ANYWAY.has(first)) return true;
   return !DO_NOT_PERSIST_PREFIXES.some((p) => first.startsWith(p));
 }
 
@@ -180,8 +189,10 @@ export function holdsMapOrSet(v: unknown, depth = 0): boolean {
 }
 
 /** What goes to disk: an allowed key, nothing JSON can't round-trip, and no signed link anywhere in its data. */
-export function shouldPersistQuery(q: { queryKey: readonly unknown[]; state: { status: string; data: unknown } }): boolean {
+export function shouldPersistQuery(q: { queryKey: readonly unknown[]; state: { status: string; data: unknown }; meta?: Record<string, unknown> }): boolean {
   if (q.state.status !== "success" || !shouldPersistQueryKey(q.queryKey)) return false;
+  // A query can keep itself in memory only (`meta: { persist: false }`): a roster read while viewing as a coach.
+  if (q.meta?.persist === false) return false;
   if (holdsMapOrSet(q.state.data)) return false;
   try {
     return !JSON.stringify(q.state.data ?? null).includes(SIGNED_URL_MARK);

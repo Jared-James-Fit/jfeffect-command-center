@@ -175,7 +175,7 @@ export const retryFailedScheduleSync = createServerFn({ method: "POST" })
     return await syncPtSessionsToGoogle(supabaseAdmin as any, 16);
   });
 
-// ---- Last-minute change text -------------------------------------------------
+// ---- Last-minute change notice (push + email; a text until Dec 2026) -------
 
 export const textClientSessionChange = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -304,7 +304,7 @@ function sessionWhenText(date: string, time: string): string {
  * asked for, same length, so its credit, Google event and reminders move with it
  * and the move closes the request (`tg_pt_session_close_change_requests`); Decline
  * keeps it booked. Either way the client is told in the chat, and a last-minute
- * move is texted too.
+ * move also gets a push and email.
  */
 export const answerSessionChange = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -364,10 +364,10 @@ export const answerSessionChange = createServerFn({ method: "POST" })
       body = `Approved: your ${title} moves from ${was} to ${sessionWhenText(r.proposed_date, start)}.`;
       try {
         const { textSessionChange } = await import("@/lib/pt-session-reminders.server");
-        // They asked for this time: the "Approved" chat message pushes them; a text only if push can't.
+        // They asked for this time: the "Approved" chat message pushes them; push + email only if push can't.
         await textSessionChange(db, s.id, "moved", new Date(), s.starts_at, { clientAsked: true });
       } catch {
-        /* the chat message is the record; the text is a courtesy */
+        /* the chat message is the record; the notice is a courtesy */
       }
     } else {
       const reason = data.reason?.trim() || "";

@@ -6,6 +6,7 @@ import { portalTabScrollKey } from "./lib/portal-tab-scroll";
 import { RoutePending } from "./components/route-pending";
 import { queryRetryDelay, shouldRetryQuery } from "./lib/loading/load-state";
 
+import { DIRECTORY_CACHE_MS, DIRECTORY_QUERY_PREFIXES } from "@/lib/directory-query";
 export const getRouter = () => {
   // Sensible defaults so the same data doesn't get refetched on every mount,
   // tab focus, or remount during a single client/member session. Individual
@@ -30,6 +31,10 @@ export const getRouter = () => {
       },
     },
   });
+
+  // The Clients and Members lists keep their last answer for the next open (it paints at once,
+  // then refreshes), so their saved copy must outlive the 10-minute default.
+  for (const prefix of DIRECTORY_QUERY_PREFIXES) queryClient.setQueryDefaults([prefix], { gcTime: DIRECTORY_CACHE_MS });
 
   const router = createRouter({
     routeTree,

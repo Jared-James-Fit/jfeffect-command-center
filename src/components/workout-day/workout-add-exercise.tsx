@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Search, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useExerciseSearch, recentBoost, resultsNote } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
+import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
+import { useExerciseAliasIndex } from "@/hooks/use-exercise-alias-index";
 import { sameMuscleGroup, topMuscleGroups } from "@/lib/athlete-program-draft";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -97,6 +99,8 @@ export function recentExerciseIds(rows: readonly { pl_exercise_rows?: { exercise
 }
 
 const RECENT = "Recent";
+/** Search results shown: enough to choose from, few enough that the best aren't buried. */
+const SEARCH_SHOWN = 25;
 
 export function WorkoutAddExercise({
   onAdd,
@@ -110,7 +114,7 @@ export function WorkoutAddExercise({
   disabled?: boolean;
   subtle?: boolean;
   className?: string;
-  /** The line under the sheet's title. */
+  /** What the sheet is for, read out by screen readers (not shown). */
   description?: string;
   /** Whose recent exercises to offer first (the athlete's own). */
   clientId?: string | null;
@@ -119,6 +123,10 @@ export function WorkoutAddExercise({
   const [search, setSearch] = useState("");
   const [addingId, setAddingId] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // "squat" / "bench" / "deadlift" are aliases of the competition lifts; shared with the app shell's read.
+  useExerciseAliasIndex();
+  const typing = search.trim().length >= 2;
 
   const { data: library = [], isLoading } = useExerciseLibraryLite(open);
   const { data: recentIds = [] } = useRecentExerciseIds(clientId, open);
@@ -136,7 +144,9 @@ export function WorkoutAddExercise({
   );
   // what they've logged lately ranks first among equally good matches
   const boost = useMemo(() => recentBoost(recentIds), [recentIds]);
-  const { local, described, describeState } = useExerciseSearch(pool, search, { limit: 60, boost });
+  // Typing searches the whole library: a chip only filters while browsing.
+  const { local, described, describeState } = useExerciseSearch(library, search, { limit: SEARCH_SHOWN, boost });
+  const terms = local?.highlightTerms ?? [];
 
   const results = useMemo<ExerciseLite[]>(() => {
     if (local) {
@@ -155,17 +165,23 @@ export function WorkoutAddExercise({
       type="button"
       disabled={addingId != null}
       onClick={() => void add(ex)}
-      className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-3 text-left transition active:scale-[0.99]"
+      aria-label={`Add ${ex.name}`}
+      data-add-row
+      className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-2.5 text-left transition-colors active:bg-muted/60"
     >
-      <div className="min-w-0">
-        <div className="truncate text-sm font-bold">{ex.name}</div>
-        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+      <span className="min-w-0">
+        <HighlightedExerciseName text={ex.name} terms={terms} className="block truncate text-sm font-semibold" />
+        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
           {[hint, ex.muscle_group, ex.equipment].filter(Boolean).join(" · ") || "Exercise"}
-        </div>
-      </div>
-      <span className="shrink-0 rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-foreground">
-        {addingId === ex.id ? "Adding…" : "Add"}
+        </span>
       </span>
+      {addingId === ex.id ? (
+        <span className="shrink-0 text-xs font-semibold text-muted-foreground">Adding…</span>
+      ) : (
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-foreground" aria-hidden>
+          <Plus className="h-4 w-4" />
+        </span>
+      )}
     </button>
   );
 
@@ -184,6 +200,8 @@ export function WorkoutAddExercise({
   };
 
   const chips = [...(recent.length ? [RECENT] : []), ...groups];
+  // Enter adds whatever is first on screen.
+  const topRow = typing ? (described[0]?.exercise ?? results[0]) : undefined;
 
   return (
     <>
@@ -215,13 +233,28 @@ export function WorkoutAddExercise({
       )}
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="bottom" hideCloseButton className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0">
-          <SheetHeader className="shrink-0 border-b border-border px-4 py-4 text-left">
+        <SheetContent
+          side="bottom"
+          hideCloseButton
+          className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            inputRef.current?.focus({ preventScroll: true });
+          }}
+        >
+          <SheetHeader className="shrink-0 border-b border-border px-4 py-3 text-left">
             <SheetTitle>Add exercise</SheetTitle>
-            <SheetDescription>{description}</SheetDescription>
+            <SheetDescription className="sr-only">{description}</SheetDescription>
             <div className="relative mt-2">
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
               <Input
+                ref={inputRef}
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  if (topRow && addingId == null) void add(topRow);
+                }}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search or describe an exercise…"
@@ -232,7 +265,7 @@ export function WorkoutAddExercise({
                 autoCorrect="off"
               />
             </div>
-            {chips.length > 1 && (
+            {!typing && chips.length > 1 && (
               <div className="-mx-4 mt-2 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]" role="group" aria-label="Filter exercises" data-add-chips>
                 {chips.map((c) => {
                   const on = chip === c;
@@ -254,20 +287,20 @@ export function WorkoutAddExercise({
               </div>
             )}
           </SheetHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-1">
             {isLoading ? (
               <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading exercises…
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-border/60">
                 <DescribedMatches
                   state={describeState}
                   matches={described}
                   renderRow={(m, hint) => row(m.exercise, hint)}
                   className="pb-1"
                 />
-                {note && results.length > 0 && <p className="px-1 text-[12px] text-muted-foreground">{note}</p>}
+                {note && results.length > 0 && <p className="py-2 text-[12px] text-muted-foreground">{note}</p>}
                 {results.length === 0 && described.length === 0 && describeState !== "loading" && (
                   <p className="py-6 text-center text-sm text-muted-foreground">No exercises match.</p>
                 )}

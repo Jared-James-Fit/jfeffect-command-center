@@ -341,10 +341,13 @@ function SettingsBody({ initialCoachId, onDone }: { initialCoachId: string | nul
                   {data.google.lastError ? <p className="mt-1 text-[12.5px] text-warning">Google said: {data.google.lastError}</p> : null}
                 </div>
               </div>
-              {data.coach.isYou && (data.google.kind === "none" || data.google.kind === "own") ? (
+              {data.coach.isYou && data.coach.isOwner && data.google.canConnect && !data.google.signedIn ? (
+                <p className="text-[12.5px] text-muted-foreground">Sign in with the Google account your calendar is in, so the app reaches it directly.</p>
+              ) : null}
+              {data.coach.isYou && (data.google.kind === "none" || data.google.kind === "own" || data.coach.isOwner) ? (
                 data.google.canConnect ? (
                   <Button variant="outline" className="h-10 w-full" loading={connectGoogle.pending} onClick={() => void connectGoogle.run()}>
-                    {data.google.kind === "own" ? "Connect again" : "Connect Google"}
+                    {data.google.signedIn ? "Connect again" : "Connect Google"}
                   </Button>
                 ) : (
                   <p className="text-[12.5px] text-muted-foreground">Google sign-in isn't set up for the app yet. Ask the admin.</p>

@@ -13,10 +13,23 @@ import { FakeDb } from "./helpers/fake-supabase";
 vi.mock("@/lib/google-cal.server", () => ({
   GATEWAY_BASE: "https://gateway.test",
   gatewayHeaders: (h: Record<string, string> = {}) => h,
+  // the workspace Google (here the connector): calls carry no bearer token of a coach's own
+  workspaceApi: async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(`https://gateway.test${path}`, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data: any = res.status === 204 ? {} : await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  },
   gcalListEvents: async () => [],
   gcalListCalendars: async () => [],
   workspaceCalendarConfigured: () => true,
   refreshAccessToken: async () => {
+    throw new Error("invalid_grant");
+  },
+  refreshConnectionToken: async () => {
     throw new Error("invalid_grant");
   },
 }));

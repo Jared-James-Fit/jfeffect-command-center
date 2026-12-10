@@ -307,8 +307,8 @@ describe("the Clients page wiring", () => {
   it("starred: a chip in the rail, a choice in the Filters sheet, the list read whole only while it's on", () => {
     expect(read("src/components/clients/client-toolbar.tsx")).toContain("data-starred-chip");
     expect(read("src/components/clients/client-filter-sheet.tsx")).toContain("data-filter-starred");
-    expect(page).toContain("enabled: !!starredMode,");
-    expect(page).toContain("enabled: !starredMode,");
+    expect(page).toContain("enabled: !!starredMode && scopeReady,");
+    expect(page).toContain("enabled: !starredMode && scopeReady,");
   });
 
   it("the drawer shares the Training tab's schedule cache and the Health card's read, and only reads", () => {

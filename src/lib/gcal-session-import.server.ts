@@ -2,7 +2,7 @@
 // appointments as app sessions (see gcal-session-import.ts for the rules and
 // import_calendar_pt_session for the credits). Never import from client code.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { GATEWAY_BASE, gatewayHeaders, gcalListCalendars, gcalListEvents, listCalendarEvents, workspaceCalendarConfigured } from "@/lib/google-cal.server";
+import { gcalListCalendars, gcalListEvents, listCalendarEvents, requireCalendarAccess, workspaceCalendarConfigured } from "@/lib/google-cal.server";
 import { GCAL_PT_SESSION_KEY, isOrganizerCopy } from "@/lib/session-conflicts";
 import { attendeesWithout, ownGuestEmails, type GuestLike } from "@/lib/gcal-own-guests";
 import {
@@ -71,7 +71,7 @@ export async function previewGoogleImport(
   admin: Admin,
   opts: { clientIds: string[]; from: string; to: string; terms?: Record<string, string[]>; now?: Date },
 ): Promise<ImportPreview> {
-  if (!workspaceCalendarConfigured()) throw new Error("Google Calendar isn't connected.");
+  if (!(await workspaceCalendarConfigured())) throw new Error("Google Calendar isn't connected.");
   const clients = await loadClients(admin, opts.clientIds, opts.terms);
   // Every calendar the coach keeps (owner / writer): appointments live in more than the app's one.
   const calendars = await gcalListCalendars();
@@ -176,7 +176,7 @@ export async function inspectGoogleCopies(
   admin: Admin,
   opts: { clientIds: string[]; from: string; to: string; terms?: Record<string, string[]> },
 ): Promise<GoogleCopy[]> {
-  if (!workspaceCalendarConfigured()) throw new Error("Google Calendar isn't connected.");
+  if (!(await workspaceCalendarConfigured())) throw new Error("Google Calendar isn't connected.");
   const clients = await loadClients(admin, opts.clientIds, opts.terms);
   const calendars = await gcalListCalendars();
   const { own } = await loadCoachCalendars(admin).catch(() => ({ own: new Set<string>() }));
@@ -237,11 +237,12 @@ async function tagEvent(
   location?: string | null,
   attendees?: GuestLike[] | null,
 ): Promise<boolean> {
+  const access = await requireCalendarAccess();
   const res = await fetch(
-    `${GATEWAY_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=none`,
+    `${access.base}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=none`,
     {
       method: "PATCH",
-      headers: gatewayHeaders({ "Content-Type": "application/json" }),
+      headers: access.headers({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         ...(location ? { location } : {}),
         ...(attendees ? { attendees } : {}),
@@ -345,7 +346,7 @@ export async function dropOwnInvites(
   admin: Admin,
   opts: { clientIds: string[]; from: string; to: string; terms?: Record<string, string[]>; apply: boolean },
 ): Promise<OwnInviteReport> {
-  if (!workspaceCalendarConfigured()) throw new Error("Google Calendar isn't connected.");
+  if (!(await workspaceCalendarConfigured())) throw new Error("Google Calendar isn't connected.");
   const clients = await loadClients(admin, opts.clientIds, opts.terms);
   const { own, writable } = await loadCoachCalendars(admin);
   const report: OwnInviteReport = { apply: opts.apply, own: [...own], series: [], events: [] };

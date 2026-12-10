@@ -15,10 +15,12 @@ import {
 } from "@/lib/ai-config.functions";
 import { listForms } from "@/lib/native-forms";
 
+// AI runs on OpenAI only (Dec 2026): the Gemini values stay so saved settings still show, and run
+// on OpenAI's stand-in model (toOpenAiModelId, src/lib/ai/openai-model.ts).
 const MODEL_OPTIONS = [
-  { value: "google/gemini-3-flash-preview", label: "Gemini 3 Flash (default)" },
-  { value: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash" },
-  { value: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+  { value: "google/gemini-3-flash-preview", label: "Default (GPT-5 Mini; was Gemini 3 Flash)" },
+  { value: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash (now runs on GPT-5 Mini)" },
+  { value: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro (now runs on GPT-5 Mini)" },
   { value: "openai/gpt-5-mini", label: "GPT-5 Mini" },
   { value: "openai/gpt-5", label: "GPT-5" },
 ];
