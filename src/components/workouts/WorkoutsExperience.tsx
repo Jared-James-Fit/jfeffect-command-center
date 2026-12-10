@@ -17,7 +17,7 @@ import {
   Calendar as CalendarIcon, CalendarCheck, ChevronLeft, ChevronRight, ClipboardList, Clock,
   History, Loader2, Move, MoreVertical, Play, Pencil, Activity, Download,
   RotateCcw, MessageSquare, Trophy, CircleDot, Check, Archive, ListChecks,
-  CalendarRange, LayoutGrid, List, Eye,
+  CalendarRange, LayoutGrid, List, Eye, Trash2,
 } from "lucide-react";
 import { FullScreenPage, useFullScreenLayer } from "@/components/full-screen-page";
 import { DeferRender } from "@/components/defer-render";
@@ -82,6 +82,7 @@ import {
   cancelAtHomeBackupSession,
   getAtHomeBackupSessionState,
   removeEmptyAtHomeBackupSession,
+  deleteLoggedWorkout,
 } from "@/lib/at-home-backup.functions";
 import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isLoggedWorkout, isPrimaryProgramBlock, loggedWorkoutOwnName } from "@/lib/at-home-backup";
 import { LogWorkoutButton, canLogWorkoutOn } from "@/components/workouts/log-workout";
@@ -1313,11 +1314,12 @@ function SelectedDayCard({
   const [resetOpen, setResetOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [backupAction, setBackupAction] = useState<"remove" | "cancel" | null>(null);
+  const [backupAction, setBackupAction] = useState<"remove" | "cancel" | "delete" | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const qc = useQueryClient();
   const fetchBackupState = useServerFn(getAtHomeBackupSessionState);
   const removeBackup = useServerFn(removeEmptyAtHomeBackupSession);
+  const deleteLogged = useServerFn(deleteLoggedWorkout);
   const cancelBackup = useServerFn(cancelAtHomeBackupSession);
 
   const dayId = item?.day?.id;
@@ -1354,7 +1356,10 @@ function SelectedDayCard({
     if (!backupAction || !dayId) return;
     setBackupActionPending(true);
     try {
-      if (backupAction === "remove") {
+      if (backupAction === "delete") {
+        await deleteLogged({ data: { clientId, dayId } });
+        toast.success("Workout deleted");
+      } else if (backupAction === "remove") {
         await removeBackup({ data: { clientId, dayId } });
         toast.success(isLogged ? "Workout removed" : "Backup removed");
       } else {
@@ -1431,7 +1436,8 @@ function SelectedDayCard({
   const canEditLogged = isCompleted && !readonly && canChangeWorkoutStatus && !!item?.day?.id;
   // a workout they logged themselves is theirs to name; a program's name is the coach's
   const canRename = isLogged && canManageBackupLifecycle;
-  const hasMenuActions = canRename || canReschedule || canEditHere || canChangeWorkoutStatus || isCompleted
+  const canDelete = isLogged && canManageBackupLifecycle;
+  const hasMenuActions = canRename || canDelete || canReschedule || canEditHere || canChangeWorkoutStatus || isCompleted
     || (canManageBackupLifecycle && (backupState?.lifecycle === "in_progress" || backupState?.lifecycle === "empty"));
 
   if (!item) return null;
@@ -1572,9 +1578,9 @@ function SelectedDayCard({
                     <Pencil className="mr-2 h-4 w-4" /> Rename
                   </CardMenuItem>
                 )}
-                {canManageBackupLifecycle && backupState?.lifecycle === "empty" && (
+                {canManageBackupLifecycle && !isLogged && backupState?.lifecycle === "empty" && (
                   <CardMenuItem className="text-destructive focus:text-destructive" onSelect={() => setBackupAction("remove")}>
-                    <RotateCcw className="mr-2 h-4 w-4" /> {isLogged ? "Remove workout" : "Remove Backup"}
+                    <RotateCcw className="mr-2 h-4 w-4" /> Remove Backup
                   </CardMenuItem>
                 )}
                 {canManageBackupLifecycle && !isLogged && backupState?.lifecycle === "in_progress" && (
@@ -1641,13 +1647,17 @@ function SelectedDayCard({
                     <History className="mr-2 h-4 w-4" /> Version history
                   </CardMenuItem>
                 )}
+                {(canReset || canDelete) && <CardMenuSeparator />}
                 {canReset && (
-                  <>
-                  <CardMenuSeparator />
                   <CardMenuItem onSelect={() => setResetOpen(true)} className="text-destructive focus:text-destructive">
                     <RotateCcw className="mr-2 h-4 w-4" /> Reset workout
                   </CardMenuItem>
-                  </>
+                )}
+                {/* a workout they logged themselves is theirs to delete, logged sets and all */}
+                {canDelete && (
+                  <CardMenuItem onSelect={() => setBackupAction("delete")} className="text-destructive focus:text-destructive" data-testid="day-card-delete">
+                    <Trash2 className="mr-2 h-4 w-4" /> Delete workout
+                  </CardMenuItem>
                 )}
             </CardMenu>
           )}
@@ -1848,17 +1858,21 @@ function SelectedDayCard({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {backupAction === "remove" ? (isLogged ? "Remove this workout?" : "Remove this backup workout?") : "Cancel this backup workout?"}
+              {backupAction === "delete" ? "Delete this workout?" : backupAction === "remove" ? "Remove this backup workout?" : "Cancel this backup workout?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {backupAction === "remove"
-                ? "Nothing has been logged yet, so this workout can be removed."
-                : "Your logged workout data will be kept, but this workout will no longer be active for today."}
+              {backupAction === "delete"
+                ? backupState?.lifecycle === "empty"
+                  ? "Nothing's logged in it yet. It comes off your calendar."
+                  : "Everything logged in it goes too: sets, notes, its review, and its Crew post if you shared it. Videos you filmed stay in your library. This can't be undone."
+                : backupAction === "remove"
+                  ? "Nothing has been logged yet, so this workout can be removed."
+                  : "Your logged workout data will be kept, but this workout will no longer be active for today."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={backupActionPending}>
-              {backupAction === "remove" ? "Keep Workout" : "Keep Training"}
+              {backupAction === "cancel" ? "Keep Training" : "Keep Workout"}
             </AlertDialogCancel>
             <AlertDialogAction
               disabled={backupActionPending}
@@ -1868,7 +1882,7 @@ function SelectedDayCard({
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {backupActionPending ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Updating…</> : backupAction === "remove" ? "Remove" : "Cancel Workout"}
+              {backupActionPending ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Updating…</> : backupAction === "delete" ? "Delete" : backupAction === "remove" ? "Remove" : "Cancel Workout"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

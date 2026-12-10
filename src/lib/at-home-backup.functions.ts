@@ -631,6 +631,57 @@ export const removeEmptyAtHomeBackupSession = createServerFn({ method: "POST" })
     return { ok: true as const, lifecycle: "removed" as const };
   });
 
+/**
+ * Delete a workout the athlete logged themselves, whatever is in it (Dec 10
+ * 2026). The database never deletes a day holding logged training
+ * (pl_guard_history_delete): that guard keeps program edits from wiping
+ * history. Deleting your own off-program workout is the deliberate case, so its
+ * logged sets and its finish go first (neither is guarded), then the day, which
+ * takes its rows, warm-ups, notes, review and Crew post with it. Set videos stay
+ * in the athlete's library (their link is set null). Each step only removes
+ * more, so a failure part way leaves less behind and Delete can simply be
+ * tapped again. Program workouts and at-home backups are refused.
+ */
+export const deleteLoggedWorkout = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z.object({ clientId: z.string().uuid(), dayId: z.string().uuid() }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await authorize(context as any, data.clientId, { backup: false });
+    const db = await admin();
+    // ownership: a day in this client's sessions block
+    const snapshot = await loadBackupSessionSnapshot(db, data.clientId, data.dayId);
+    const { data: day, error: readErr } = await db
+      .from("pl_days")
+      .select("id, at_home_backup_session_key")
+      .eq("id", data.dayId)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message);
+    if (!day || day.at_home_backup_session_key) throw new Error("Only a workout you logged yourself can be deleted here.");
+
+    const { data: rows, error: rowsErr } = await db.from("pl_exercise_rows").select("id").eq("day_id", data.dayId);
+    if (rowsErr) throw new Error(rowsErr.message);
+    const rowIds = ((rows ?? []) as any[]).map((r) => r.id as string);
+    let deletedSets = 0;
+    if (rowIds.length) {
+      const { data: gone, error } = await db.from("pl_row_results").delete().in("row_id", rowIds).select("id");
+      if (error) throw new Error(error.message);
+      deletedSets = (gone ?? []).length;
+    }
+    const { error: completionErr } = await db.from("pl_day_completions").delete().eq("day_id", data.dayId);
+    if (completionErr) throw new Error(completionErr.message);
+    const { error: instanceErr } = await db
+      .from("pl_scheduled_workouts")
+      .delete()
+      .eq("client_id", data.clientId)
+      .eq("source_day_id", data.dayId);
+    if (instanceErr) throw new Error(instanceErr.message);
+    const { error: dayErr } = await db.from("pl_days").delete().eq("id", snapshot.day.id);
+    if (dayErr) throw new Error(dayErr.message);
+    return { ok: true as const, deletedSets };
+  });
+
 /** Archive a logged backup so its history remains while it stops being active today. */
 export const cancelAtHomeBackupSession = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
