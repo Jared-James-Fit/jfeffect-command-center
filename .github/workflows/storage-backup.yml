@@ -45,13 +45,19 @@ jobs:
         if: ${{ !inputs.verify_only }}
         run: |
           set -u
+          call() { # $1 hook, $2 output file; retried up to 3 times on a hiccup (GitHub's token, R2/Worker 5xx)
+            for try in 1 2 3; do
+              token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value) || token=""
+              echo "::add-mask::$token"
+              code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/$1" \
+                -H "Authorization: Bearer $token") || code=000
+              case "$code" in 200) return 0 ;; 401|5*|000) sleep $((try * 20)) ;; *) return 1 ;; esac
+            done
+            return 1
+          }
           for i in $(seq 1 "$BATCHES"); do
-            token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value)
-            echo "::add-mask::$token"
-            code=$(curl -sS -o out.json -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/storage-mirror" \
-              -H "Authorization: Bearer $token")
-            if [ "$code" != 200 ]; then
+            if ! call storage-mirror out.json; then
               echo "Batch $i: HTTP $code $(jq -c '{error, why, r2}' out.json 2>/dev/null || head -c 200 out.json)"
               exit 1
             fi
@@ -69,13 +75,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -u
+          call() { # $1 hook, $2 output file; retried up to 3 times on a hiccup (GitHub's token, R2/Worker 5xx)
+            for try in 1 2 3; do
+              token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value) || token=""
+              echo "::add-mask::$token"
+              code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/$1" \
+                -H "Authorization: Bearer $token") || code=000
+              case "$code" in 200) return 0 ;; 401|5*|000) sleep $((try * 20)) ;; *) return 1 ;; esac
+            done
+            return 1
+          }
           for i in $(seq 1 120); do
-            token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value)
-            echo "::add-mask::$token"
-            code=$(curl -sS -o check.json -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/storage-verify" \
-              -H "Authorization: Bearer $token")
-            if [ "$code" != 200 ]; then
+            if ! call storage-verify check.json; then
               echo "Check $i: HTTP $code $(jq -c '{error, why, r2}' check.json 2>/dev/null || head -c 200 check.json)"
               exit 1
             fi
