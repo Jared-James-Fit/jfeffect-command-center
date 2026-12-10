@@ -140,7 +140,7 @@ function SmsSettings() {
   };
   const doSweep = async () => {
     setBusy(true);
-    try { const r: any = await sweep({}); toast.success(`Nudges sent: ${r?.pushed ?? 0} by push, ${r?.texted ?? 0} by text`); }
+    try { const r: any = await sweep({}); toast.success(`Nudges sent: ${r?.pushed ?? 0} by push, ${r?.emailed ?? 0} by email`); }
     catch (e: any) { toast.error(e?.message ?? "Failed"); }
     finally { setBusy(false); }
   };
@@ -148,7 +148,7 @@ function SmsSettings() {
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-5xl">
       <div className="flex items-start justify-between gap-3 flex-wrap">
-        <PageHeader title="SMS" subtitle="Texts cost money; push and the in-app chat don't. Texts are kept for what needs one." />
+        <PageHeader title="SMS" subtitle="Texts are switched off: only account texts (sign-in codes, recovery and setup links) and test texts go. Session reminders, changes and unread nudges go by push and email." />
         <div className="flex items-center gap-2 flex-wrap">
           <SaveStatus state={autosave.state} savedAt={autosave.savedAt} />
           <Button size="sm" variant="outline" onClick={() => setPersonalOpen(true)}>
@@ -211,7 +211,7 @@ function SmsSettings() {
               onChange={(e) => setVal("admin_notify_phone", e.target.value)}
             />
             <p className="text-[11px] text-muted-foreground">
-              Where system alerts text you — e.g. when a client is missing their 1RM/Training Max at program assignment.
+              Unused while texts are off: system alerts (e.g. a client missing their 1RM/Training Max) push every admin instead.
             </p>
           </div>
           <div className="space-y-1.5">
@@ -232,7 +232,7 @@ function SmsSettings() {
             <div className="font-bold">Unread message nudges</div>
             <div className="text-xs text-muted-foreground">
               When your message has been unread this many minutes, the client gets a free push. Only someone the push can't reach gets
-              the text below, and only for a message you wrote (automated check-in and form prompts stop at the push). One nudge a
+              an email instead (texts are off, so the wording below isn't used), and only for a message you wrote (automated check-in and form prompts stop at the push). One nudge a
               client a day, 9am to 8pm their time. Stops once they read it.
             </div>
           </div>

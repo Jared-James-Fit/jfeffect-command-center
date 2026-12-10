@@ -11,7 +11,7 @@ import {
   postPicturePrompt,
   scenePicturePrompt,
 } from "@/lib/post-pictures";
-import { gatewayImage, generatePictureWithRefs, libraryDaysInOrder } from "@/lib/post-pictures.server";
+import { generatePictureWithRefs, libraryDaysInOrder } from "@/lib/post-pictures.server";
 import { SPIRIT_SCENE_KEYS } from "@/components/community/spirit-scenes";
 
 vi.mock("@/lib/ai/ai-health.server", () => ({
@@ -81,24 +81,6 @@ describe("Saturday's scene as a real picture", () => {
     expect(imageSize(webp)).toEqual({ mime: "image/webp", width: 1024, height: 1024 });
 
     expect(imageSize(new TextEncoder().encode("<html>nope</html>"))).toBeNull();
-  });
-
-  it("finds the picture in the image model's reply, wherever it puts it", () => {
-    const url = "data:image/png;base64,iVBORw0KGgo=";
-    expect(
-      gatewayImage({
-        choices: [{ message: { images: [{ type: "image_url", image_url: { url } }] } }],
-      }),
-    ).toBe("iVBORw0KGgo=");
-    expect(
-      gatewayImage({
-        choices: [{ message: { content: [{ type: "image_url", image_url: { url } }] } }],
-      }),
-    ).toBe("iVBORw0KGgo=");
-    expect(gatewayImage({ choices: [{ message: { content: `here you go ${url}` } }] })).toBe(
-      "iVBORw0KGgo=",
-    );
-    expect(gatewayImage({ choices: [{ message: { content: "I can't draw that" } }] })).toBeNull();
   });
 
   it("is made ahead, on a schedule, one at a time, and never over the coach's own photo", () => {

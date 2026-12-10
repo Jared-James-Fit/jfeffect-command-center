@@ -90,7 +90,7 @@ export async function previewPrebook(db: Db, clientId: string, opts: PrebookOpti
   let googleNote: string | null = null;
   try {
     const { workspaceCalendarConfigured } = await import("@/lib/google-cal.server");
-    if (workspaceCalendarConfigured()) {
+    if (await workspaceCalendarConfigured()) {
       const { previewGoogleImport } = await import("@/lib/gcal-session-import.server");
       const p = await previewGoogleImport(admin, {
         clientIds: [clientId],

@@ -791,7 +791,7 @@ export async function insertVersion(
  * cancelled handling, or someone with no login.
  */
 export async function runPrepReminders(sb: Db, now = new Date()) {
-  const out = { competitions: 0, sent: 0, skipped: 0, reviewsSent: 0, checklistsSent: 0, textsSent: 0 };
+  const out = { competitions: 0, sent: 0, skipped: 0, reviewsSent: 0, checklistsSent: 0, nudgesSent: 0 };
   const today = todayIn("America/Winnipeg", now);
   const until = new Date(`${today}T12:00:00Z`);
   until.setUTCDate(until.getUTCDate() + 60);
@@ -812,7 +812,7 @@ export async function runPrepReminders(sb: Db, now = new Date()) {
       const prep = await loadPrep(sb, c.id, { now });
       if (prep.handling && prep.handling.status === "cancelled") continue;
       const { data: client } = await sb.from("clients")
-        .select("user_id, archived, service_tier, assigned_coach_id, source, phone, sms_opt_out")
+        .select("user_id, archived, service_tier, assigned_coach_id, source, email")
         .eq("id", c.client_id).maybeSingle();
       if (!client || client.archived) continue;
       const coachedOrHandled = client.service_tier === "coaching" || client.source === "competition_handling" || !!prep.handling;
@@ -823,7 +823,7 @@ export async function runPrepReminders(sb: Db, now = new Date()) {
           const delivered = await runPreparationRequests(sb, prep, client, coachedOrHandled, days, now);
           out.reviewsSent += delivered.reviewsSent;
           out.checklistsSent += delivered.checklistsSent;
-          out.textsSent += delivered.textsSent;
+          out.nudgesSent += delivered.nudgesSent;
         } catch (error) {
           console.warn("[competition-prep] preparation delivery failed", c.id, (error as Error)?.message);
         }

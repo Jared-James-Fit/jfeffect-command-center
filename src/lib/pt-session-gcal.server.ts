@@ -7,12 +7,7 @@
 // deletes the Google event, and clears the flag only if the row didn't change
 // meanwhile. Hard deletes go through pt_session_gcal_deletes.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import {
-  GATEWAY_BASE,
-  gatewayHeaders,
-  gcalListEvents,
-  workspaceCalendarConfigured,
-} from "@/lib/google-cal.server";
+import { gcalListEvents, workspaceApi, workspaceCalendarConfigured } from "@/lib/google-cal.server";
 import { dropOwnGuestsFromSeries, eventHome, loadCoachCalendars, ownGuestDrop, type CoachCalendars } from "@/lib/gcal-own-guests.server";
 import { GCAL_PT_SESSION_KEY, googleEventBlocksTime, type BusyItem } from "@/lib/session-conflicts";
 import { DEFAULT_TZ } from "@/lib/schedule-time";
@@ -58,14 +53,9 @@ export function appOrigin(): string {
   return (process.env.PUBLIC_APP_URL || process.env.SITE_URL || "https://jfeffect.com").replace(/\/$/, "");
 }
 
+/** The Calendar API through the workspace Google (the owner's sign-in, else the Lovable connector). */
 async function gapi(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
-  const res = await fetch(`${GATEWAY_BASE}${path}`, {
-    method,
-    headers: gatewayHeaders(body ? { "Content-Type": "application/json" } : {}),
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data: any = res.status === 204 ? {} : await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, data };
+  return workspaceApi(method, path, body);
 }
 
 type OwnGoogleRoute = { coachId: string; calendarId: string; token: string };
@@ -297,7 +287,7 @@ export type GcalSyncResult = {
 
 export async function syncPtSessionsToGoogle(admin: Admin, limit = 12): Promise<GcalSyncResult> {
   const result: GcalSyncResult = { claimed: 0, created: 0, updated: 0, removed: 0, failed: 0 };
-  if (!workspaceCalendarConfigured()) return { ...result, skipped: "google_not_configured" };
+  if (!(await workspaceCalendarConfigured())) return { ...result, skipped: "google_not_configured" };
 
   const { data: claimed, error } = await (admin as any).rpc("pt_gcal_claim", { _limit: limit });
   if (error) throw new Error(`pt_gcal_claim: ${error.message}`);
@@ -605,7 +595,7 @@ export async function listGoogleBusy(
   timeMinISO: string,
   timeMaxISO: string,
 ): Promise<{ checked: boolean; items: BusyItem[] }> {
-  if (!workspaceCalendarConfigured()) return { checked: false, items: [] };
+  if (!(await workspaceCalendarConfigured())) return { checked: false, items: [] };
   try {
     const events = await gcalListEvents(coachId, timeMinISO, timeMaxISO, undefined, { strict: true });
     const items: BusyItem[] = events

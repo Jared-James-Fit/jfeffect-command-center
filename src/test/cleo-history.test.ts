@@ -229,24 +229,13 @@ describe("Cleo's voices", () => {
     expect(SUMMER_VOICE_STYLE).not.toMatch(/female|woman|girl|\bmale\b/i);
   });
 
-  it("wraps Google's raw 24kHz audio as a playable WAV", async () => {
-    const { pcmToWav } = await import("@/lib/summer.server");
-    const pcm = btoa(String.fromCharCode(...new Uint8Array(480)));
-    const wav = Uint8Array.from(atob(pcmToWav(pcm, 24000)), (c) => c.charCodeAt(0));
-    expect(wav.length).toBe(44 + 480);
-    expect(String.fromCharCode(...wav.subarray(0, 4))).toBe("RIFF");
-    expect(String.fromCharCode(...wav.subarray(8, 12))).toBe("WAVE");
-    const v = new DataView(wav.buffer);
-    expect(v.getUint32(24, true)).toBe(24000);
-    expect(v.getUint16(34, true)).toBe(16);
-    expect(v.getUint32(40, true)).toBe(480);
-  });
-
-  it("tries Google's voices first, then OpenAI's", async () => {
+  it("speaks with OpenAI's voices only (the Lovable gateway's Google voices are gone)", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("src/lib/summer.server.ts", "utf8");
-    expect(src.indexOf('name: "lovable:google/gemini-tts"')).toBeLessThan(src.indexOf('name: "lovable:openai/gpt-4o-mini-tts"'));
-    expect(src).toContain('smooth: { openai: ["marin", "nova"], gemini: "Despina"');
+    expect(src).toContain('name: "openai:gpt-4o-mini-tts"');
+    expect(src).not.toContain("lovable:");
+    expect(src).not.toContain("LOVABLE_API_KEY");
+    expect(src).toContain('smooth: { openai: ["marin", "nova"]');
   });
 });
 

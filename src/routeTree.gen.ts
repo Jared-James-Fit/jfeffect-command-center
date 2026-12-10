@@ -323,6 +323,7 @@ import { Route as ApiPublicHooksScheduleSyncRouteImport } from './routes/api/pub
 import { Route as ApiPublicHooksScheduledMessagesWorkerRouteImport } from './routes/api/public/hooks/scheduled-messages-worker'
 import { Route as ApiPublicHooksScheduledSendWorkerRouteImport } from './routes/api/public/hooks/scheduled-send-worker'
 import { Route as ApiPublicHooksSecretTransferRouteImport } from './routes/api/public/hooks/secret-transfer'
+import { Route as ApiPublicHooksStorageMirrorRouteImport } from './routes/api/public/hooks/storage-mirror'
 import { Route as ApiPublicHooksSessionBookingsTickRouteImport } from './routes/api/public/hooks/session-bookings-tick'
 import { Route as ApiPublicHooksSmsRemindersRouteImport } from './routes/api/public/hooks/sms-reminders'
 import { Route as ApiPublicHooksStripePortalConfigRouteImport } from './routes/api/public/hooks/stripe-portal-config'
@@ -2165,6 +2166,12 @@ const ApiPublicHooksSecretTransferRoute =
     path: '/api/public/hooks/secret-transfer',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksStorageMirrorRoute =
+  ApiPublicHooksStorageMirrorRouteImport.update({
+    id: '/api/public/hooks/storage-mirror',
+    path: '/api/public/hooks/storage-mirror',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksSessionBookingsTickRoute =
   ApiPublicHooksSessionBookingsTickRouteImport.update({
     id: '/api/public/hooks/session-bookings-tick',
@@ -2669,6 +2676,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
   '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
@@ -3015,6 +3023,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
   '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
@@ -3367,6 +3376,7 @@ export interface FileRoutesById {
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
   '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
@@ -3719,6 +3729,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
     | '/api/public/hooks/secret-transfer'
+    | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/stripe-portal-config'
@@ -4065,6 +4076,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
     | '/api/public/hooks/secret-transfer'
+    | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/stripe-portal-config'
@@ -4416,6 +4428,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
     | '/api/public/hooks/secret-transfer'
+    | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/stripe-portal-config'
@@ -4582,6 +4595,7 @@ export interface RootRouteChildren {
   ApiPublicHooksScheduledMessagesWorkerRoute: typeof ApiPublicHooksScheduledMessagesWorkerRoute
   ApiPublicHooksScheduledSendWorkerRoute: typeof ApiPublicHooksScheduledSendWorkerRoute
   ApiPublicHooksSecretTransferRoute: typeof ApiPublicHooksSecretTransferRoute
+  ApiPublicHooksStorageMirrorRoute: typeof ApiPublicHooksStorageMirrorRoute
   ApiPublicHooksSessionBookingsTickRoute: typeof ApiPublicHooksSessionBookingsTickRoute
   ApiPublicHooksSmsRemindersRoute: typeof ApiPublicHooksSmsRemindersRoute
   ApiPublicHooksStripePortalConfigRoute: typeof ApiPublicHooksStripePortalConfigRoute
@@ -6801,6 +6815,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksSecretTransferRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/storage-mirror': {
+      id: '/api/public/hooks/storage-mirror'
+      path: '/api/public/hooks/storage-mirror'
+      fullPath: '/api/public/hooks/storage-mirror'
+      preLoaderRoute: typeof ApiPublicHooksStorageMirrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/session-bookings-tick': {
       id: '/api/public/hooks/session-bookings-tick'
       path: '/api/public/hooks/session-bookings-tick'
@@ -7879,6 +7900,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksScheduledSendWorkerRoute:
     ApiPublicHooksScheduledSendWorkerRoute,
   ApiPublicHooksSecretTransferRoute: ApiPublicHooksSecretTransferRoute,
+  ApiPublicHooksStorageMirrorRoute: ApiPublicHooksStorageMirrorRoute,
   ApiPublicHooksSessionBookingsTickRoute:
     ApiPublicHooksSessionBookingsTickRoute,
   ApiPublicHooksSmsRemindersRoute: ApiPublicHooksSmsRemindersRoute,

@@ -10,8 +10,8 @@
  * automated post's ⋯). Runs from the post-pictures-tick hook (pg_cron) and
  * makePostPicture.
  *
- * Model: OpenAI's image model (ChatGPT's) when OPENAI_API_KEY is set, else
- * Google's image model through the Lovable AI gateway the app already uses.
+ * Model: OpenAI's image model (ChatGPT's), on OPENAI_API_KEY. (Google's image
+ * model through the Lovable AI gateway went with the gateway, Dec 2026.)
  */
 import { AUTO_PICTURE_KINDS, imageSize, pictureKind, picturedByItself, postPicturePrompt, type PictureKind } from "@/lib/post-pictures";
 import { isSpiritScene } from "@/components/community/spirit-scenes";
@@ -21,8 +21,6 @@ export type Picture = { bytes: Uint8Array; mime: string; width: number; height: 
 export type Made = { ok: true; picture: Picture } | { ok: false; reason: string };
 export type PictureResult = { ok: true; path: string; provider: string; queued?: boolean } | { ok: false; reason: string };
 
-const GATEWAY = "https://ai.gateway.lovable.dev/v1/chat/completions";
-const GATEWAY_MODELS = ["google/gemini-3-pro-image-preview", "google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview"];
 const BUCKET = "community-media";
 const STATUS_KEY = "post_pictures_status";
 /** After a failed try the tick waits this long before spending another call. */
@@ -135,77 +133,18 @@ async function viaOpenAI(key: string, prompt: string, tag = "post_picture", refe
   return { ok: false, reason: last };
 }
 
-/** The picture in a chat reply: `message.images[]`, or an image part / data URL in `content`. */
-export function gatewayImage(json: any): string | null {
-  const msg = json?.choices?.[0]?.message;
-  const urls: unknown[] = [
-    ...(Array.isArray(msg?.images) ? msg.images.map((i: any) => i?.image_url?.url ?? i?.url) : []),
-    ...(Array.isArray(msg?.content) ? msg.content.map((p: any) => p?.image_url?.url ?? p?.url) : []),
-    typeof msg?.content === "string" ? msg.content : null,
-  ];
-  for (const u of urls) {
-    const m = typeof u === "string" ? /data:image\/[a-z+]+;base64,([A-Za-z0-9+/=]+)/.exec(u) : null;
-    if (m) return m[1];
-  }
-  return null;
-}
-
-async function viaGateway(key: string, prompt: string): Promise<Made> {
-  const models = process.env.POST_PICTURE_MODEL ? [process.env.POST_PICTURE_MODEL] : GATEWAY_MODELS;
-  let last = "The image model didn't answer";
-  for (const model of models) {
-    const res = await fetch(GATEWAY, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Lovable-API-Key": key, Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: `Generate an image. ${prompt}` }], modalities: ["image", "text"] }),
-      signal: AbortSignal.timeout(150_000),
-    });
-    if (!res.ok) {
-      last = `${model} said no (${res.status})`;
-      try {
-        const j = await res.json();
-        const m = j?.error?.message ?? j?.message;
-        if (m) last = `${model}: ${String(m).slice(0, 160)}`;
-      } catch {
-        // keep the status
-      }
-      // only a model the gateway doesn't take is worth trying the next one; auth, credit and outages aren't
-      if (res.status === 400 || res.status === 404) continue;
-      return { ok: false, reason: last };
-    }
-    const b64 = gatewayImage(await res.json());
-    if (b64) return picture(fromBase64(b64), `lovable:${model}`);
-    last = `${model} answered without a picture`;
-  }
-  return { ok: false, reason: last };
-}
-
 /**
- * One picture from the best image model the app has a key for. `use.lovable:
- * false` keeps it on OpenAI.
+ * One picture from OpenAI's image model. `use.lovable` is kept for callers that pass
+ * `false`; there is no other image model to fall back to now.
  */
 export async function generatePicture(prompt: string, use: { lovable?: boolean; tag?: string } = {}): Promise<Made> {
   const openai = process.env.OPENAI_API_KEY;
-  const lovable = use.lovable === false ? undefined : process.env.LOVABLE_API_KEY;
-  if (!openai && !lovable)
-    return { ok: false, reason: use.lovable === false ? "No OpenAI key (OPENAI_API_KEY) is set up, and Lovable AI is off for these." : "No image model is set up (OPENAI_API_KEY or LOVABLE_API_KEY)." };
-  let first: Made | null = null;
-  if (openai) {
-    try {
-      first = await viaOpenAI(openai, prompt, use.tag);
-      if (first.ok) return first;
-    } catch (e: any) {
-      first = { ok: false, reason: `OpenAI: ${String(e?.message ?? e).slice(0, 120)}` };
-    }
+  if (!openai) return { ok: false, reason: "No OpenAI key (OPENAI_API_KEY) is set up." };
+  try {
+    return await viaOpenAI(openai, prompt, use.tag);
+  } catch (e: any) {
+    return { ok: false, reason: `OpenAI: ${String(e?.message ?? e).slice(0, 120)}` };
   }
-  if (lovable) {
-    try {
-      return await viaGateway(lovable, prompt);
-    } catch (e: any) {
-      return { ok: false, reason: `Image model: ${String(e?.message ?? e).slice(0, 120)}` };
-    }
-  }
-  return first ?? { ok: false, reason: "No picture" };
 }
 
 export type RefImage = { bytes: Uint8Array; mime: string };

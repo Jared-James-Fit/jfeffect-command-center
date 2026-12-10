@@ -16,9 +16,9 @@ const NotifyInput = z.object({
 /**
  * Notify the assigned coach (or admin fallback) that a client could not load
  * their workout. Creates a support_alerts row (idempotent within a 5-minute
- * window per client and route) and tells the coach: a push first (free), and a
- * text only to a coach the push didn't reach, at most once per client a day
- * (it used to text on every report, repeats included).
+ * window per client and route) and tells the coach by push, at most once per
+ * client a day. (A coach the push didn't reach got a text until texts were
+ * switched off in Dec 2026; the alert still waits in Communication > Support.)
  */
 export const notifyCoachOfWorkoutFailure = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -84,26 +84,18 @@ export const notifyCoachOfWorkoutFailure = createServerFn({ method: "POST" })
       alertId = inserted.id;
     }
 
-    // Build SMS body.
     const clientName = clientRow?.full_name || clientRow?.first_name || "A client";
-
-    // Resolve SMS sender.
-    const { data: settings } = await supabaseAdmin
-      .from("sms_settings").select("*").eq("singleton", true).maybeSingle();
-    // Staff-only text (goes to the coach, never the client).
-    const brandTag = (settings?.brand_name ?? "").trim() ? `${settings!.brand_name.trim()} app alert` : "App alert";
-    const smsBody = `${brandTag}: ${clientName} couldn't load their workout plan. Open Communication > Support in the app.`;
 
     const notified: string[] = ["in_app"];
     const errors: string[] = [];
 
     {
       // Find the coach (or fall back to admins).
-      let recipients: { name: string; phone: string | null; user_id: string | null }[] = [];
+      let recipients: { name: string; user_id: string | null }[] = [];
       if (coachId) {
         const { data: coach } = await supabaseAdmin
-          .from("coaches").select("full_name, phone, user_id").eq("id", coachId).maybeSingle();
-        if (coach) recipients.push({ name: coach.full_name, phone: coach.phone, user_id: coach.user_id });
+          .from("coaches").select("full_name, user_id").eq("id", coachId).maybeSingle();
+        if (coach) recipients.push({ name: coach.full_name, user_id: coach.user_id });
       }
       if (recipients.length === 0) {
         const { data: admins } = await supabaseAdmin
@@ -111,16 +103,14 @@ export const notifyCoachOfWorkoutFailure = createServerFn({ method: "POST" })
         const adminUserIds = (admins ?? []).map((a: any) => a.user_id);
         if (adminUserIds.length) {
           const { data: adminCoaches } = await supabaseAdmin
-            .from("coaches").select("full_name, phone, user_id").in("user_id", adminUserIds);
-          recipients = (adminCoaches ?? []).map((c: any) => ({ name: c.full_name, phone: c.phone, user_id: c.user_id }));
+            .from("coaches").select("full_name, user_id").in("user_id", adminUserIds);
+          recipients = (adminCoaches ?? []).map((c: any) => ({ name: c.full_name, user_id: c.user_id }));
         }
       }
 
       const day = new Date().toISOString().slice(0, 10);
       const { sendWebPushToUser } = await import("@/lib/push/push.server");
-      const { sendSms } = await import("@/lib/sms-gateway.server");
       for (const r of recipients) {
-        let pushed = false;
         if (r.user_id) {
           const push = await sendWebPushToUser(supabaseAdmin as any, r.user_id, {
             title: "App alert",
@@ -128,20 +118,8 @@ export const notifyCoachOfWorkoutFailure = createServerFn({ method: "POST" })
             url: "/admin/communication?tab=support",
             tag: `support-${clientRow?.id ?? "unknown"}`,
           }, { category: "messages", eventKey: `support_alert:${clientRow?.id ?? "unknown"}:${day}`, priority: "urgent" });
-          // "dedupe" = already told today, by push.
-          pushed = push.sent > 0 || push.skipped === "dedupe";
           if (push.sent > 0 && !notified.includes("push")) notified.push("push");
         }
-        if (pushed || !settings?.enabled || !settings.from_phone) continue;
-        const res = await sendSms(supabaseAdmin, {
-          category: "staff_alert",
-          to: r.phone,
-          body: smsBody,
-          key: `support_alert:${clientRow?.id ?? "unknown"}:${day}:${r.user_id ?? r.phone}`,
-          maxAttempts: 1,
-        });
-        if (res.status === "sent" && !notified.includes("sms")) notified.push("sms");
-        else if (res.status === "failed") errors.push(`${r.name}: ${res.error}`);
       }
 
       if (notified.length > 1) {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const pushSpy = vi.fn(async () => ({ sent: 1, removed: 0, skipped: null }));
 vi.mock("@/lib/push/push.server", () => ({ sendWebPushToUser: pushSpy }));
 
-import { sendSms, prepareSmsText, requireSent, smsResultMessage } from "@/lib/sms-gateway.server";
+import { SMS_ENABLED, sendSms, prepareSmsText, requireSent, smsResultMessage } from "@/lib/sms-gateway.server";
 import {
   budgetLevel,
   bulkCostLine,
@@ -53,13 +53,35 @@ afterEach(() => vi.unstubAllGlobals());
 
 const SEND = { decision: "send", id: "log-1", from: "+18145550100", crossed: null };
 
+describe("texts are switched off (Dec 2026)", () => {
+  it("everything but account-security and test texts comes back sms_disabled, before the database or Twilio", async () => {
+    expect(SMS_ENABLED).toBe(false);
+    for (const category of ["session", "reminder", "manual", "bulk", "automation", "payment", "staff_alert"] as const) {
+      const { admin, rpcs } = fakeAdmin(SEND);
+      const r = await sendSms(admin, { category, to: "2045551234", body: "hi", key: `k-${category}` });
+      expect(r, category).toMatchObject({ status: "skipped", reason: "sms_disabled" });
+      expect(rpcs, category).toEqual([]);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(() => requireSent({ status: "skipped", reason: "sms_disabled", segments: 1 })).toThrow("Texts are switched off");
+  });
+
+  it("sign-in codes, recovery and setup links (security) and admin test texts still go", async () => {
+    for (const category of ["security", "test"] as const) {
+      const { admin } = fakeAdmin(SEND);
+      expect(await sendSms(admin, { category, to: "2045551234", body: "hi" }), category).toMatchObject({ status: "sent" });
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("sendSms: the one way a text goes out", () => {
   it("asks the database first, then sends exactly what it logged, SmartEncoded", async () => {
     const { admin, rpcs } = fakeAdmin(SEND);
-    const r = await sendSms(admin, { category: "session", to: "(204) 555-1234", body: "It’s “today” — see you", key: "k1", clientId: "c1" });
+    const r = await sendSms(admin, { category: "test", to: "(204) 555-1234", body: "It’s “today” — see you", key: "k1", clientId: "c1" });
     expect(r).toMatchObject({ status: "sent", sid: "SM1", id: "log-1", segments: 1 });
     const claim = rpcs.find(([n]) => n === "sms_claim")![1];
-    expect(claim).toMatchObject({ _category: "session", _kind: "session", _to: "+12045551234", _key: "k1", _client_id: "c1", _segments: 1 });
+    expect(claim).toMatchObject({ _category: "test", _kind: "test", _to: "+12045551234", _key: "k1", _client_id: "c1", _segments: 1 });
     const form = new URLSearchParams(fetchSpy.mock.calls[0][1].body);
     expect(form.get("To")).toBe("+12045551234");
     expect(form.get("From")).toBe("+18145550100");
@@ -71,7 +93,7 @@ describe("sendSms: the one way a text goes out", () => {
   it("never calls Twilio when the database says no (budget, duplicate, cap, switch, opt-out)", async () => {
     for (const reason of ["budget", "duplicate", "client_daily_cap", "sms_disabled", "opted_out", "hard_cap"]) {
       const { admin } = fakeAdmin({ decision: "blocked", reason, id: "log-x" });
-      const r = await sendSms(admin, { category: "reminder", to: "2045551234", body: "hi" });
+      const r = await sendSms(admin, { category: "test", to: "2045551234", body: "hi" });
       expect(r).toMatchObject({ status: "skipped", reason });
     }
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -79,7 +101,7 @@ describe("sendSms: the one way a text goes out", () => {
 
   it("fails closed: if the guard can't answer, nothing is sent", async () => {
     const { admin } = fakeAdmin(null, { claimError: "function sms_claim does not exist" });
-    const r = await sendSms(admin, { category: "session", to: "2045551234", body: "hi" });
+    const r = await sendSms(admin, { category: "test", to: "2045551234", body: "hi" });
     expect(r.status).toBe("failed");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -87,7 +109,7 @@ describe("sendSms: the one way a text goes out", () => {
   it("records a Twilio refusal (not billed) and marks a STOPped person opted out", async () => {
     fetchSpy.mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ code: 21610, message: "Attempt to send to unsubscribed recipient" }) });
     const { admin, rpcs, updates } = fakeAdmin(SEND);
-    const r = await sendSms(admin, { category: "reminder", to: "2045551234", body: "hi", clientId: "c1" });
+    const r = await sendSms(admin, { category: "test", to: "2045551234", body: "hi", clientId: "c1" });
     expect(r).toMatchObject({ status: "failed", code: 21610 });
     expect(rpcs.find(([n]) => n === "sms_finish")![1]).toMatchObject({ _id: "log-1", _sid: null, _error_code: 21610 });
     expect(updates).toContainEqual(expect.objectContaining({ table: "clients", patch: { sms_opt_out: true } }));
@@ -96,7 +118,7 @@ describe("sendSms: the one way a text goes out", () => {
   it("a network error is a failed send, never thrown at the caller", async () => {
     fetchSpy.mockRejectedValueOnce(new Error("socket hang up"));
     const { admin } = fakeAdmin(SEND);
-    const r = await sendSms(admin, { category: "session", to: "2045551234", body: "hi" });
+    const r = await sendSms(admin, { category: "test", to: "2045551234", body: "hi" });
     expect(r).toMatchObject({ status: "failed", error: "socket hang up" });
   });
 
@@ -112,12 +134,12 @@ describe("sendSms: the one way a text goes out", () => {
 
   it("tells every admin once when a send crosses 80% / 100% of the budget", async () => {
     const { admin } = fakeAdmin({ ...SEND, crossed: 80 });
-    await sendSms(admin, { category: "session", to: "2045551234", body: "hi" });
+    await sendSms(admin, { category: "test", to: "2045551234", body: "hi" });
     expect(pushSpy).toHaveBeenCalledTimes(1);
     expect((pushSpy.mock.calls[0] as any[])[3]).toMatchObject({ eventKey: expect.stringMatching(/^sms_budget:\d{4}-\d{2}:80$/) });
     pushSpy.mockClear();
     const { admin: a50 } = fakeAdmin({ ...SEND, crossed: 50 });
-    await sendSms(a50, { category: "session", to: "2045551234", body: "hi" });
+    await sendSms(a50, { category: "test", to: "2045551234", body: "hi" });
     expect(pushSpy).not.toHaveBeenCalled(); // 50% is a warning on the dashboard only
   });
 
@@ -227,7 +249,7 @@ describe("the SMS tick fits in the cron's 5 seconds", () => {
 
   it("a send is never given a timeout (a timed-out send may have gone out)", async () => {
     const { admin } = fakeAdmin(SEND);
-    await sendSms(admin, { category: "session", to: "2045551234", body: "hi" });
+    await sendSms(admin, { category: "test", to: "2045551234", body: "hi" });
     expect(fetchSpy.mock.calls[0][1].signal).toBeUndefined();
   });
 });

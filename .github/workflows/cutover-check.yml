@@ -89,8 +89,8 @@ jobs:
               hdr=$(curl -sS -m 20 "${pin[@]}" -D - -o /dev/null "https://$h/" | tr -d '\r')
               echo "$hdr" | grep -qi '^strict-transport-security:' && ok "HSTS" || bad "no HSTS"
               echo "$hdr" | grep -qi '^x-robots-tag:' && bad "X-Robots-Tag on a public host" || ok "indexable (no X-Robots-Tag)"
-              code=$(curl -sS -m 20 "${pin[@]}" -o /dev/null -w '%{http_code}' "https://$h/login")
-              [ "$code" = 200 ] && ok "/login 200" || bad "/login $code"
+              code=$(curl -sS -m 20 "${pin[@]}" -o /dev/null -w '%{http_code}' "https://$h/auth")
+              [ "$code" = 200 ] && ok "/auth 200" || bad "/auth $code"
             fi
           done
           echo

@@ -64,11 +64,13 @@ export const Route = createFileRoute("/lovable/email/queue/process")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        // Resend once its key is set (docs/migration/phase-2-plan.md); Lovable Emails until then.
+        const resendKey = process.env.RESEND_API_KEY
         const apiKey = process.env.LOVABLE_API_KEY
         const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
         const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
-        if (!apiKey || !supabaseUrl || !supabaseServiceKey) {
+        if ((!resendKey && !apiKey) || !supabaseUrl || !supabaseServiceKey) {
           console.error('Missing required environment variables')
           return Response.json(
             { error: 'Server configuration error' },
@@ -221,7 +223,25 @@ export const Route = createFileRoute("/lovable/email/queue/process")({
             }
 
             try {
-              await sendLovableEmail(
+              if (resendKey) {
+                const { sendResendEmail } = await import('@/lib/email/resend.server')
+                await sendResendEmail(
+                  {
+                    to: payload.to,
+                    from: payload.from,
+                    reply_to: payload.reply_to || undefined,
+                    subject: payload.subject,
+                    html: payload.html,
+                    text: payload.text,
+                    purpose: payload.purpose,
+                    label: payload.label,
+                    idempotency_key: payload.idempotency_key,
+                    unsubscribe_token: payload.unsubscribe_token,
+                    message_id: payload.message_id,
+                  },
+                  { apiKey: resendKey }
+                )
+              } else await sendLovableEmail(
                 {
                   run_id: payload.run_id,
                   to: payload.to,
@@ -238,7 +258,7 @@ export const Route = createFileRoute("/lovable/email/queue/process")({
                   unsubscribe_token: payload.unsubscribe_token,
                   message_id: payload.message_id,
                 },
-                { apiKey, sendUrl: process.env.LOVABLE_SEND_URL }
+                { apiKey: apiKey!, sendUrl: process.env.LOVABLE_SEND_URL }
               )
 
               // Log success
