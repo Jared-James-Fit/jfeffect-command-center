@@ -5,6 +5,12 @@
  * one completion rule → action. Historical `cardio_type` strings are
  * normalized for display only (see @/lib/cardio-activity) so analytics,
  * schedule sync and past logs are untouched.
+ *
+ * `layout="sheet"` is the Workouts tab's quick cardio sheet (CardioQuickSheet):
+ * the same session and form with no card around it and its actions as plain
+ * buttons. With `workoutRow` (a training day, where the cardio is the
+ * workout's own last row) a log writes that row's set, so the workout, its
+ * card and Nutrition all agree (cardio-row-log.ts).
  */
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -28,6 +34,14 @@ import {
   type CardioCompletionRow,
 } from "@/lib/cardio-completion";
 import { resolveCardioTargets, resolveCompletionTarget } from "@/lib/cardio-prescription";
+import {
+  addCardioCompletionExtras,
+  cardioRowSetPayload,
+  clearCardioRowSets,
+  logCardioRowSet,
+  type CardioRowRef,
+} from "@/lib/workouts/cardio-row-log";
+import { withCardioDone } from "@/lib/workouts/workout-cardio";
 import { cardioNoteForAthlete, cardioTargetsView } from "@/lib/analytics/analytics-areas";
 import {
   completionTargetParts,
@@ -70,9 +84,49 @@ type Props = {
   dayLabel?: string;
   /** Anything that belongs under the session (the next workout on a day off). */
   footer?: ReactNode;
+  /** "sheet": inside the quick cardio sheet (no card around it, its actions as buttons). */
+  layout?: "card" | "sheet";
+  /** The workout's own cardio row (a training day): a log writes its set. */
+  workoutRow?: CardioRowRef | null;
+  /** After a log, a skip or an undo (the sheet closes). */
+  onSettled?: () => void;
 };
 
-export function CardioCompletionCard({ target, clientId, date, readonly = false, emphasis = "primary", dayLabel, footer }: Props) {
+/** The day's log of one cardio session (null when there's none). Shared by the card, the quick sheet and its row. */
+export function useCardioCompletion(clientId: string, targetId: string, dateStr: string) {
+  return useQuery({
+    queryKey: ["cardio-completion", clientId, targetId, dateStr],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any)
+        .from("cardio_completions")
+        .select("*")
+        .eq("client_id", clientId)
+        .eq("cardio_target_id", targetId)
+        .eq("completed_date", dateStr)
+        .limit(1);
+      if (error) throw error;
+      return ((data ?? []) as any[])[0] ?? null;
+    },
+    // logging the cardio inside the workout fills this in (the database does), so read it fresh
+    staleTime: 5_000,
+  });
+}
+
+export type { CardioTarget };
+
+export function CardioCompletionCard({
+  target,
+  clientId,
+  date,
+  readonly = false,
+  emphasis = "primary",
+  dayLabel,
+  footer,
+  layout = "card",
+  workoutRow = null,
+  onSettled,
+}: Props) {
+  const sheet = layout === "sheet";
   const qc = useQueryClient();
   const dateStr = date ? format(date, "yyyy-MM-dd") : format(new Date(), "yyyy-MM-dd");
   const [expanded, setExpanded] = useState(false);
@@ -90,22 +144,7 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
   const [steps, setSteps] = useState("");
   const [avgHr, setAvgHr] = useState("");
 
-  const { data: completion, isLoading } = useQuery({
-    queryKey: ["cardio-completion", clientId, target.id, dateStr],
-    queryFn: async () => {
-      const { data, error } = await (supabase as any)
-        .from("cardio_completions")
-        .select("*")
-        .eq("client_id", clientId)
-        .eq("cardio_target_id", target.id)
-        .eq("completed_date", dateStr)
-        .limit(1);
-      if (error) throw error;
-      return ((data ?? []) as any[])[0] ?? null;
-    },
-    // logging the cardio inside the workout fills this in (the database does), so read it fresh
-    staleTime: 5_000,
-  });
+  const { data: completion, isLoading } = useCardioCompletion(clientId, target.id, dateStr);
 
   const status = cardioStatus(completion as any);
   const isCompleted = status === "logged";
@@ -149,9 +188,23 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
 
   // Every cardio surface (workout summary, analytics, recovery) keys off
   // "cardio" somewhere in its first query-key segment.
-  function refreshCardioViews(saved: CardioCompletionRow | null) {
-    qc.setQueryData(queryKey, saved);
+  function refreshCardioViews(saved?: CardioCompletionRow | null) {
+    if (saved !== undefined) qc.setQueryData(queryKey, saved);
     qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0] ?? "").includes("cardio") });
+  }
+
+  // The workout's row changed: the Workouts card and Home say so now (the cached
+  // list set in place, as the logger does), the logger reads its sets again.
+  function refreshWorkoutRow(done: boolean) {
+    if (!workoutRow) return;
+    const { dayId } = workoutRow;
+    qc.setQueriesData({ queryKey: ["my-workouts"] }, (old: unknown) => withCardioDone(old, dayId, done));
+    qc.setQueriesData({ queryKey: ["workout-progress", dayId] }, (old: unknown) =>
+      old && typeof old === "object" ? { ...(old as object), cardioDone: done } : old,
+    );
+    void qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
+    void qc.invalidateQueries({ queryKey: ["my-workouts"], refetchType: "none" });
+    void qc.invalidateQueries({ queryKey: ["workout-progress", dayId], refetchType: "none" });
   }
 
   async function run(action: () => Promise<void>) {
@@ -159,6 +212,7 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
     setSaving(true);
     try {
       await action();
+      onSettled?.();
     } catch (e: any) {
       toast.error(e?.message ? `Couldn't save cardio: ${e.message}` : "Couldn't save cardio. Try again.");
     } finally {
@@ -170,9 +224,18 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
   // minutes (the button says so). Tap again to reset.
   const toggleComplete = () => run(async () => {
     if (isCompleted || isSkipped) {
+      if (workoutRow) await clearCardioRowSets(supabase, clientId, workoutRow.rowId);
       await deleteCardioCompletion(supabase, key);
       refreshCardioViews(null);
+      refreshWorkoutRow(false);
       toast.success("Cardio reset to not started");
+      return;
+    }
+    if (workoutRow) {
+      await logCardioRowSet(supabase, cardioRowSetPayload(clientId, workoutRow.rowId, { planned: target.duration_minutes ?? null }));
+      refreshCardioViews();
+      refreshWorkoutRow(true);
+      toast.success("Cardio logged!");
       return;
     }
     const saved = await saveCardioCompletion(supabase, {
@@ -207,6 +270,26 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
       return v.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : null;
     };
     const minutes = num(actualDuration);
+    if (workoutRow) {
+      await logCardioRowSet(supabase, cardioRowSetPayload(clientId, workoutRow.rowId, {
+        entry: { minutes, calories: num(calories), rpe: num(rpe), distance, distanceUnit },
+      }));
+      // what the set can't hold, onto the completion the database just made from it
+      await addCardioCompletionExtras(supabase, key, {
+        distance: num(distance),
+        distance_unit: num(distance) != null ? distanceUnit : null,
+        avg_speed: num(avgSpeed),
+        incline: num(incline),
+        steps: num(steps) != null ? Math.round(num(steps)!) : null,
+        avg_heart_rate: num(avgHr) != null ? Math.round(num(avgHr)!) : null,
+        notes: notes.trim() || null,
+      });
+      refreshCardioViews();
+      refreshWorkoutRow(true);
+      toast.success("Cardio logged!");
+      setExpanded(false);
+      return;
+    }
     const completedBy = resolveCompletionTarget({
       duration_minutes: target.duration_minutes,
       step_target: smartTargets.steps,
@@ -259,15 +342,15 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
   const coachNote = cardioNoteForAthlete(target.client_notes);
   const title = [view.activity, view.modeLabel].filter(Boolean).join(" · ");
   const logLine = isCompleted ? formatCardioLogLine(completion as any) : "";
-  const isPrimary = emphasis === "primary";
+  // the sheet is the one thing on screen: its Done is the red button, its type big
+  const isPrimary = sheet || emphasis === "primary";
   const hasDetails = !!(coachNote || finishLine || kph);
   const settled = isCompleted || isSkipped;
   // done or skipped: one quiet line ("Done · 30 min · RPE 4"); the strip above already says the day
   const settledDetail = isCompleted ? (logLine || (target.duration_minutes ? `${target.duration_minutes} min` : "")) : "";
 
-  return (
-    <Card className="overflow-hidden" data-section data-cardio-card={status} data-cardio-emphasis={emphasis}>
-      <div className={isPrimary ? "p-4 md:p-5" : "px-4 py-3.5"}>
+  const body = (
+      <>
         <div className="flex items-start gap-3">
           {/* done: a filled green check where the pulse line was; skipped: a quiet pulse line */}
           {settled && !expanded && (
@@ -313,7 +396,7 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
               Skip
             </Button>
           )}
-          {!readonly && settled && !expanded && (
+          {!readonly && settled && !expanded && !sheet && (
             <div className="-mr-2 -mt-1.5 shrink-0">
               <CardMenu name={title} ariaLabel="Cardio options" description="Change or undo this cardio" align="end" buttonClassName="h-10 w-10 p-0 text-muted-foreground">
                 {isCompleted && (
@@ -343,6 +426,25 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
 
         {isCompleted && completion?.notes && !expanded && (
           <p className="mt-1.5 pl-11 text-[13px] italic text-muted-foreground">"{completion.notes}"</p>
+        )}
+
+        {/* In the sheet, a logged or skipped session's two changes, said out loud (no ⋯ in a sheet) */}
+        {sheet && !readonly && settled && !expanded && (
+          <div className="mt-4 grid grid-cols-2 gap-2" data-cardio-sheet-settled>
+            {isCompleted ? (
+              <Button size="lg" variant="outline" onClick={() => setExpanded(true)} disabled={saving} data-cardio-edit>
+                <Pencil className="mr-1.5 h-4 w-4" /> Edit details
+              </Button>
+            ) : (
+              <Button size="lg" variant="outline" onClick={() => setExpanded(true)} disabled={saving} data-cardio-log-details>
+                Log it instead
+              </Button>
+            )}
+            <Button size="lg" variant="ghost" className="text-muted-foreground" onClick={toggleComplete} disabled={saving || isLoading} data-cardio-undo>
+              {saving ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-1.5 h-4 w-4" />}
+              {isCompleted ? "Undo" : "Undo skip"}
+            </Button>
+          </div>
         )}
 
         {/* The coach's note (one line), and behind the same tap: km/h and what else counts. */}
@@ -450,7 +552,8 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
                 >
                   <option value="km">km</option>
                   <option value="mi">mi</option>
-                  <option value="m">m</option>
+                  {/* the workout's set keeps km or mi */}
+                  {!workoutRow && <option value="m">m</option>}
                 </select>
               </div>
               <div>
@@ -503,16 +606,28 @@ export function CardioCompletionCard({ target, clientId, date, readonly = false,
             )}
 
             <div className="flex gap-2">
-              <Button size="sm" className="flex-1" onClick={saveDetails} disabled={saving}>
+              <Button size={sheet ? "lg" : "sm"} className="flex-1" onClick={saveDetails} disabled={saving} data-cardio-save>
                 {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Check className="mr-1.5 h-3.5 w-3.5" />}
                 {isCompleted ? "Save changes" : "Log cardio"}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setExpanded(false)}>Cancel</Button>
+              <Button size={sheet ? "lg" : "sm"} variant="ghost" onClick={() => setExpanded(false)}>Cancel</Button>
             </div>
           </div>
         )}
         {footer}
+      </>
+  );
+
+  if (sheet) {
+    return (
+      <div data-cardio-card={status} data-cardio-layout="sheet">
+        {body}
       </div>
+    );
+  }
+  return (
+    <Card className="overflow-hidden" data-section data-cardio-card={status} data-cardio-emphasis={emphasis}>
+      <div className={isPrimary ? "p-4 md:p-5" : "px-4 py-3.5"}>{body}</div>
     </Card>
   );
 }

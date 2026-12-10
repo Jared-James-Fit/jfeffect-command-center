@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Plus, Search, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useExerciseSearch, recentBoost, resultsNote } from "@/hooks/use-exercise-search";
@@ -10,6 +10,7 @@ import { sameMuscleGroup, topMuscleGroups } from "@/lib/athlete-program-draft";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useIsCoarsePointer, useVisualViewportBox } from "@/hooks/use-touch-viewport";
 import {
   Sheet,
   SheetContent,
@@ -37,38 +38,50 @@ const LIBRARY_PAGE = 1000;
  * an exercise), read whole page by page: one request capped at 2,000 rows
  * could silently drop the end of the alphabet as the library grows past it.
  */
+const LIBRARY_KEY = ["workout-add-exercise-library"] as const;
+const LIBRARY_STALE_MS = 10 * 60_000;
+
+async function readExerciseLibraryLite(): Promise<ExerciseLite[]> {
+  const all: ExerciseLite[] = [];
+  for (let from = 0; from < 20 * LIBRARY_PAGE; from += LIBRARY_PAGE) {
+    const { data, error } = await supabase
+      .from("exercises")
+      .select("id,name,muscle_group,equipment,category,primary_movement_pattern,muscle_groups,exercise_family")
+      .eq("archived", false)
+      .order("name")
+      .order("id")
+      .range(from, from + LIBRARY_PAGE - 1);
+    if (error) throw error;
+    all.push(...((data ?? []) as ExerciseLite[]));
+    if (!data || data.length < LIBRARY_PAGE) break;
+  }
+  return all;
+}
+
 export function useExerciseLibraryLite(enabled: boolean) {
   return useQuery({
-    queryKey: ["workout-add-exercise-library"],
+    queryKey: LIBRARY_KEY,
     enabled,
-    staleTime: 10 * 60_000,
-    queryFn: async () => {
-      const all: ExerciseLite[] = [];
-      for (let from = 0; from < 20 * LIBRARY_PAGE; from += LIBRARY_PAGE) {
-        const { data, error } = await supabase
-          .from("exercises")
-          .select("id,name,muscle_group,equipment,category,primary_movement_pattern,muscle_groups,exercise_family")
-          .eq("archived", false)
-          .order("name")
-          .order("id")
-          .range(from, from + LIBRARY_PAGE - 1);
-        if (error) throw error;
-        all.push(...((data ?? []) as ExerciseLite[]));
-        if (!data || data.length < LIBRARY_PAGE) break;
-      }
-      return all;
-    },
+    staleTime: LIBRARY_STALE_MS,
+    queryFn: readExerciseLibraryLite,
   });
+}
+
+/**
+ * Read the library ahead (once fresh, a no-op), so the picker opens straight
+ * onto the list: no spinner, no list jumping in under a keyboard on first open.
+ */
+export function prefetchExerciseLibraryLite(qc: QueryClient) {
+  return qc.prefetchQuery({ queryKey: LIBRARY_KEY, queryFn: readExerciseLibraryLite, staleTime: LIBRARY_STALE_MS });
 }
 
 /**
  * The exercises this athlete logged most recently, newest first (their own
  * sets, so RLS keeps it to them): what they're most likely to add.
  */
-function useRecentExerciseIds(clientId: string | null | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: ["workout-add-recent", clientId ?? null],
-    enabled: enabled && !!clientId,
+function recentQuery(clientId: string | null | undefined) {
+  return {
+    queryKey: ["workout-add-recent", clientId ?? null] as const,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await (supabase as any)
@@ -81,8 +94,15 @@ function useRecentExerciseIds(clientId: string | null | undefined, enabled: bool
       if (error) throw error;
       return recentExerciseIds(data ?? []);
     },
-  });
+  };
 }
+
+function useRecentExerciseIds(clientId: string | null | undefined, enabled: boolean) {
+  return useQuery({ ...recentQuery(clientId), enabled: enabled && !!clientId });
+}
+
+/** One read ahead per page load, once the screen is idle (every picker on the page shares it). */
+let warmedAhead = false;
 
 /** Distinct exercise ids in the order they were last logged (at most `n`). */
 export function recentExerciseIds(rows: readonly { pl_exercise_rows?: { exercise_id?: string | null } | null }[], n = 15): string[] {
@@ -124,6 +144,32 @@ export function WorkoutAddExercise({
   const [addingId, setAddingId] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const qc = useQueryClient();
+  // A phone never gets the keyboard thrown up mid-slide (iOS pans the page to the box and the
+  // sheet lands half off screen): it opens still, and the first tap on the search types.
+  const coarse = useIsCoarsePointer();
+  // Typing: the sheet is exactly the screen above the keyboard, search box at its top (post-sheet.tsx's way).
+  const vv = useVisualViewportBox(open);
+  const warm = () => {
+    void prefetchExerciseLibraryLite(qc);
+    if (clientId) void qc.prefetchQuery(recentQuery(clientId));
+  };
+  // Read the library ahead once the workout is on screen, so the first open is instant.
+  useEffect(() => {
+    if (disabled || warmedAhead || typeof window === "undefined") return;
+    warmedAhead = true;
+    const idle = (window as any).requestIdleCallback as ((cb: () => void, o?: { timeout: number }) => number) | undefined;
+    const id = idle ? idle(warm, { timeout: 4000 }) : window.setTimeout(warm, 1500);
+    return () => {
+      if (!idle) window.clearTimeout(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled]);
+  // A new search starts at the top of its results.
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: 0 });
+  }, [search, group]);
   // "squat" / "bench" / "deadlift" are aliases of the competition lifts; shared with the app shell's read.
   useExerciseAliasIndex();
   const typing = search.trim().length >= 2;
@@ -211,6 +257,7 @@ export function WorkoutAddExercise({
           <button
             type="button"
             disabled={disabled}
+            onPointerDown={warm}
             onClick={() => setOpen(true)}
             className="group grid h-7 w-7 shrink-0 place-items-center rounded-full border border-border/70 bg-background text-muted-foreground shadow-sm transition hover:border-foreground/40 hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-40"
             aria-label="Add exercise here"
@@ -226,6 +273,7 @@ export function WorkoutAddExercise({
           variant="outline"
           className={cn("h-10 w-full rounded-xl border-dashed font-semibold text-foreground", className)}
           disabled={disabled}
+          onPointerDown={warm}
           onClick={() => setOpen(true)}
         >
           <Plus className="mr-2 h-4 w-4" /> Add exercise
@@ -236,20 +284,29 @@ export function WorkoutAddExercise({
         <SheetContent
           side="bottom"
           hideCloseButton
-          className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0"
+          swipeToClose={!vv?.keyboard}
+          className="flex flex-col gap-0 overflow-hidden rounded-t-[24px] p-0 pb-0 data-[state=closed]:duration-150 data-[state=open]:duration-200 sm:mx-auto sm:max-w-[560px]"
+          // One fixed size (the list never resizes the sheet as results change); while typing,
+          // exactly the visible screen above the keyboard, so the search box can't slide off the top.
+          style={
+            vv?.keyboard
+              ? { top: vv.top + 8, height: vv.height - 8, bottom: "auto", maxHeight: "none" }
+              : { height: "min(86dvh, 760px)" }
+          }
+          data-add-exercise-sheet
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            inputRef.current?.focus({ preventScroll: true });
+            if (!coarse) inputRef.current?.focus({ preventScroll: true });
           }}
         >
-          <SheetHeader className="shrink-0 border-b border-border px-4 py-3 text-left">
+          <div aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30" />
+          <SheetHeader className="shrink-0 border-b border-border px-4 pb-3 pt-2 text-left">
             <SheetTitle>Add exercise</SheetTitle>
             <SheetDescription className="sr-only">{description}</SheetDescription>
             <div className="relative mt-2">
-              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
               <Input
                 ref={inputRef}
-                autoFocus
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
                   e.preventDefault();
@@ -259,10 +316,13 @@ export function WorkoutAddExercise({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search or describe an exercise…"
                 aria-label="Search exercises"
+                type="search"
                 enterKeyHint="search"
-                className="h-10 pl-9 text-base"
+                className="h-11 rounded-xl pl-9 text-base"
                 autoComplete="off"
                 autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
               />
             </div>
             {!typing && chips.length > 1 && (
@@ -287,7 +347,7 @@ export function WorkoutAddExercise({
               </div>
             )}
           </SheetHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-1">
+          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-1">
             {isLoading ? (
               <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading exercises…
