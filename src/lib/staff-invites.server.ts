@@ -1,6 +1,8 @@
 /**
  * Staff invite delivery: Messenger (from the admin, into the person's client
- * chat), SMS, or a link the admin copies. Server-only.
+ * chat), email (texts are off since Dec 2026, so an invite once sent "by
+ * text" now goes to the invite's email), or a link the admin copies.
+ * Server-only.
  */
 import { STAFF_ROLE_INFO, staffInviteMessage, type InvitableRole } from "@/lib/staff-roles";
 
@@ -19,36 +21,36 @@ export function setupPath(token: string) {
 }
 
 export { normalizePhone } from "@/lib/sms-policy";
-import { normalizePhone } from "@/lib/sms-policy";
 
 export type DeliveryResult = { sent: boolean; reason?: string };
 
-/** Text the setup link. Never throws: the invite exists either way. */
-export async function sendInviteSms(opts: {
-  toPhone: string | null | undefined;
-  firstName: string | null | undefined;
-  role: InvitableRole;
+/** Email the setup link to the invite's email. Never throws: the invite exists either way. */
+export async function sendInviteEmail(opts: {
+  to: string | null | undefined;
+  inviteId: string;
+  expiresAt: string;
   link: string;
 }): Promise<DeliveryResult> {
-  const toPhone = normalizePhone(opts.toPhone);
-  if (!toPhone) return { sent: false, reason: "no_phone" };
+  const to = String(opts.to ?? "").trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+$/.test(to)) return { sent: false, reason: "no_email" };
   try {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { sendSms } = await import("@/lib/sms-gateway.server");
-    const name = (opts.firstName || "").trim();
-    const label = STAFF_ROLE_INFO[opts.role].label;
-    // URL on its own line so phones render it as one tap target.
-    const body = `${name ? `Hi ${name}, ` : ""}you're invited to a JF Effect team account (${label}). Tap to set it up:\n${opts.link}\n(Link expires in 7 days.)`;
-    // Account access: its own switch, never stopped by the budget; the setup
-    // token is redacted from the log.
-    const r = await sendSms(supabaseAdmin, { category: "security", to: toPhone, body });
-    if (r.status !== "sent") {
-      console.warn("[staff invite SMS] not sent", r.status === "failed" ? r.error : r.reason);
-      return { sent: false, reason: r.status === "failed" ? "failed" : r.reason };
+    const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
+    // The link is a setup token: never logged. One email per link (a resend makes a new one).
+    const r = await sendTemplateEmail(supabaseAdmin, {
+      template: "account-invitation",
+      to,
+      data: { siteName: "JF Effect", confirmationUrl: opts.link },
+      sensitive: true,
+      idempotencyKey: `staff-invite:${opts.inviteId}:${opts.expiresAt}`,
+    });
+    if (!r.sent) {
+      console.warn("[staff invite email] not sent", r.reason);
+      return { sent: false, reason: r.reason };
     }
     return { sent: true };
   } catch (e: any) {
-    console.warn("[staff invite SMS] failed", e?.message || e);
+    console.warn("[staff invite email] failed", e?.message || e);
     return { sent: false, reason: "exception" };
   }
 }

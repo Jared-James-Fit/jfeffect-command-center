@@ -14,7 +14,11 @@ describe("client profile shell cleanup", () => {
     expect(SHELL).not.toContain("<SetupStatusBanner");
     expect(SHELL).not.toContain("Mark setup complete");
     expect(SHELL).toContain("Email reset link");
-    expect(SHELL).toContain("Text setup link");
+    expect(SHELL).toContain("Email setup link");
+    expect(SHELL).toContain("Copy setup link");
+    // Texts are off (Dec 2026): no text buttons for setup or reset links.
+    expect(SHELL).not.toContain("Text setup link");
+    expect(SHELL).not.toContain("Text reset link");
     expect(SHELL).toContain("Copy reset link");
   });
 

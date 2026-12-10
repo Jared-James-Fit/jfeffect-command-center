@@ -5,7 +5,7 @@ import { sanitizeShareUrl } from "@/lib/payment-share-link";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertPermission } from "@/lib/permissions.server";
 import { coachById, isAssignedCoachOf, resolveCoachName, smsSender } from "@/lib/sms-identity";
-import { SETUP_INVITE_DAYS, setupInviteUrl } from "@/lib/setup-invite";
+import { setupInviteUrl } from "@/lib/setup-invite";
 
 import { normalizePhone } from "@/lib/sms-policy";
 
@@ -111,7 +111,7 @@ async function generateAuthLink(opts: {
 }
 
 /* ============================================================
- * 1. Send setup / magic / reset link by SMS
+ * 1. Send setup / magic / reset link (by email: texts are off, Dec 2026)
  * ============================================================ */
 
 const SendLinkSchema = z.object({
@@ -120,31 +120,44 @@ const SendLinkSchema = z.object({
   kind: z.enum(["setup", "magic", "reset"]),
 });
 
-export const sendAuthLinkBySms = createServerFn({ method: "POST" })
+/** Which branded template carries each link (email-templates/registry.ts). */
+const LINK_TEMPLATE = { setup: "account-invitation", magic: "auth-sign-in-link", reset: "auth-password-reset" } as const;
+
+export const sendAuthLinkByEmail = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => SendLinkSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context as any;
     await assertAdminOrAssignedCoach(supabase, userId, data.clientId);
-    const settings = await loadSmsSettings(supabase, "security");
-    const { client, toPhone } = await loadClientForSms(supabase, data.clientId);
+    const { data: client, error } = await supabase
+      .from("clients")
+      .select("id, email, user_id, onboarding")
+      .eq("id", data.clientId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!client) throw new Error("Client not found");
     let url: string;
+    let to: string;
     if (data.kind === "setup") {
       if (client.onboarding) throw new Error("Send the invitation from access setup.");
       // The client's setup link (setup-invite.ts): works for SETUP_INVITE_DAYS until they've
-      // signed in, with or without an email on file.
+      // signed in. It goes to the record's email, as the setup email does; with none,
+      // copy the link and send it yourself (they add their email when they open it).
+      const recordEmail = String(client.email ?? "").trim().toLowerCase();
+      if (!recordEmail) throw new Error("No email on file. Copy the setup link and send it yourself: they add their email when they open it.");
       const { signSetupInvite } = await import("@/lib/setup-invite.server");
       url = setupInviteUrl(data.redirectTo, signSetupInvite(client.id));
+      to = recordEmail;
     } else {
       // A sign-in or reset link is only ever for the login this record belongs
       // to, by that login's own email, never the record's email (a coach can
       // edit it, so it could name someone else's login, the admin's included),
       // and never for a team login.
-      if (!client.user_id) throw new Error("They don't have a login yet. Text them a setup link instead.");
+      if (!client.user_id) throw new Error("They don't have a login yet. Send them a setup link instead.");
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
       const { isStaffLogin } = await import("@/lib/account-recovery-lookup.server");
       if (await isStaffLogin(supabaseAdmin as any, client.user_id)) {
-        throw new Error("Refusing to text a sign-in link: this record is linked to a team account.");
+        throw new Error("Refusing to send a sign-in link: this record is linked to a team account.");
       }
       const { data: owner } = await supabaseAdmin.auth.admin.getUserById(client.user_id);
       const loginEmail = owner?.user?.email?.trim().toLowerCase();
@@ -155,26 +168,25 @@ export const sendAuthLinkBySms = createServerFn({ method: "POST" })
         kind: data.kind,
         redirectTo: data.redirectTo,
       });
+      to = loginEmail;
     }
 
-    const first = client.preferred_name || client.first_name || client.full_name?.split(" ")[0] || "there";
-    const brand = smsSender(resolveCoachName((client as any).coach, settings.default_coach_name), settings.brand_name);
-    const label =
-      data.kind === "reset" ? "reset your password"
-      : data.kind === "magic" ? "sign in to your coaching app"
-      : "set up your coaching app";
-    const expiry = data.kind === "setup" ? `The link works for ${SETUP_INVITE_DAYS} days.` : "The link is single-use and expires soon.";
-    const body = `Hi ${first}, this is ${brand}. Tap to ${label}: ${url}\n\n${expiry} Reply STOP to opt out.`;
-
-    // Account security: never stopped by the budget, and the link (a sign-in
-    // token) is redacted from the log.
-    const r = await sendThroughGateway({
-      category: "security",
-      to: toPhone,
-      body,
-      clientId: data.clientId,
-      senderUserId: userId,
+    // Account security: the link (a sign-in token) is never logged.
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
+    const sent = await sendTemplateEmail(supabaseAdmin, {
+      template: LINK_TEMPLATE[data.kind],
+      to,
+      data: { siteName: "JF Effect", confirmationUrl: url },
+      sensitive: true,
     });
+    if (!sent.sent) {
+      throw new Error(
+        sent.reason === "suppressed"
+          ? "Emails to their address are blocked. Copy the link and send it yourself."
+          : "The email didn't go. Try again in a minute, or copy the link.",
+      );
+    }
     // Stamp client status
     const patch: any = {};
     if (data.kind === "setup") {
@@ -191,7 +203,7 @@ export const sendAuthLinkBySms = createServerFn({ method: "POST" })
     if (Object.keys(patch).length > 0) {
       await supabase.from("clients").update(patch).eq("id", data.clientId);
     }
-    return { ok: true, sid: r.sid };
+    return { ok: true };
   });
 
 /* ============================================================

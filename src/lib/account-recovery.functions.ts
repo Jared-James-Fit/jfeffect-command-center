@@ -5,12 +5,9 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
   RECOVERY_BASE_URL,
   RESET_PATH,
-  TOKEN_TTL_MINUTES,
   PER_IDENTIFIER_PER_MINUTE,
   PER_IDENTIFIER_PER_HOUR,
   PER_IP_PER_HOUR,
-  recoverySmsBody,
-  confirmationSmsBody,
   passwordIsValid,
   maskEmail,
   maskPhone,
@@ -29,15 +26,6 @@ async function sha256(input: string): Promise<string> {
     .join("");
 }
 
-function randomToken(bytes = 32): string {
-  const arr = new Uint8Array(bytes);
-  crypto.getRandomValues(arr);
-  // URL-safe base64
-  let s = "";
-  for (const b of arr) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 function getClientIp(): string | null {
   // Cloudflare sets cf-connecting-ip itself; the first x-forwarded-for value
   // is whatever the caller typed, so it's only a fallback off Cloudflare.
@@ -48,19 +36,12 @@ function getClientIp(): string | null {
   return getRequestHeader("x-real-ip") ?? null;
 }
 
-/** Account-security text through the one sender: its own switch, never stopped by the budget, links redacted from the log. */
-async function sendSecuritySms(supabaseAdmin: any, toPhone: string, body: string, logBody: string): Promise<{ sid: string }> {
-  const { sendSms } = await import("@/lib/sms-gateway.server");
-  const r = await sendSms(supabaseAdmin, { category: "security", to: toPhone, body, logBody });
-  if (r.status === "sent") return { sid: r.sid };
-  throw new Error(r.status === "failed" ? r.error : r.reason === "security_texts_off" || r.reason === "no_from_phone" ? "sms_disabled" : r.reason);
-}
-
 /**
  * Who a recovery request is for: the login first, exactly, and only ever a
  * phone saved on that login's own records (account-recovery-lookup.server.ts).
- * Staff logins get no text. Never throws if not found: recovery is
- * intentionally silent about account existence.
+ * Either way the reset goes to the login's own email: texts are off (Dec
+ * 2026). Never throws if not found: recovery is intentionally silent about
+ * account existence.
  */
 async function lookupUser(
   supabaseAdmin: any,
@@ -131,35 +112,6 @@ async function dispatchEmailReset(
   }
 }
 
-async function dispatchSmsReset(
-  supabaseAdmin: any,
-  userId: string,
-  phoneE164: string,
-  ip: string | null,
-): Promise<{ ok: boolean; error?: string }> {
-  const token = randomToken();
-  const hash = await sha256(token);
-  const link = `${RECOVERY_BASE_URL}${RESET_PATH}?rt=${token}`;
-
-  const { error: insErr } = await supabaseAdmin
-    .from("password_recovery_tokens")
-    .insert({
-      user_id: userId,
-      token_hash: hash,
-      channel: "sms",
-      expires_at: new Date(Date.now() + TOKEN_TTL_MINUTES * 60_000).toISOString(),
-      created_ip: ip,
-    });
-  if (insErr) return { ok: false, error: insErr.message };
-
-  try {
-    await sendSecuritySms(supabaseAdmin, phoneE164, recoverySmsBody(link), "[password reset link redacted]");
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e?.message ?? String(e) };
-  }
-}
-
 // ──────────────────────────────── PUBLIC: request reset ─────────────────────
 
 const RequestSchema = z.object({
@@ -221,40 +173,20 @@ export const requestAccountRecovery = createServerFn({ method: "POST" })
       return { ok: true } as const;
     }
 
-    const inputIsEmail = looksLikeEmail(data.identifier);
-    let emailResult: { ok: boolean; error?: string } | null = null;
-    let smsResult: { ok: boolean; error?: string } | null = null;
-
-    // Per spec §5:
-    if (inputIsEmail) {
-      if (email) emailResult = await dispatchEmailReset(supabaseAdmin, email);
-      if (phoneE164) smsResult = await dispatchSmsReset(supabaseAdmin, userId, phoneE164, ip);
-    } else {
-      if (phoneE164) smsResult = await dispatchSmsReset(supabaseAdmin, userId, phoneE164, ip);
-      if (email) emailResult = await dispatchEmailReset(supabaseAdmin, email);
-    }
-
-    const channels: string[] = [];
-    if (emailResult?.ok) channels.push("email");
-    if (smsResult?.ok) channels.push("sms");
-    const outcome =
-      channels.length === 2
-        ? "partial"
-        : channels.length === 1
-        ? channels[0] === "email"
-          ? "email_sent"
-          : "sms_sent"
-        : "failed";
+    // Texts are off (SMS_ENABLED, Dec 2026): the reset goes by email only, to
+    // the login's own email, whether they typed it or a phone on their records.
+    // A login with no email gets nothing (logged as no_email).
+    const emailResult = email ? await dispatchEmailReset(supabaseAdmin, email) : null;
 
     await logEvent(supabaseAdmin, {
       target_user_id: userId,
       target_email_masked: maskEmail(email),
       target_phone_masked: maskPhone(phoneE164),
       actor_kind: "self",
-      channel: channels.length === 2 ? "both" : channels[0] ?? (inputIsEmail ? "email" : "sms"),
-      destination_masked: inputIsEmail ? maskEmail(email) : maskPhone(phoneE164),
-      outcome: channels.length === 2 ? "partial" : outcome,
-      error_code: emailResult?.error || smsResult?.error || null,
+      channel: "email",
+      destination_masked: maskEmail(email),
+      outcome: emailResult?.ok ? "email_sent" : "failed",
+      error_code: emailResult?.error || (email ? null : "no_email"),
       ip,
       user_agent: ua,
     });
@@ -363,42 +295,9 @@ export const consumeRecoveryToken = createServerFn({ method: "POST" })
       /* non-fatal */
     }
 
-    // Send confirmations
-    try {
-      const { data: u } = await supabaseAdmin.auth.admin.getUserById(row.user_id);
-      const email = u?.user?.email ?? null;
-      // Find phone across role tables
-      let phone: string | null = null;
-      const { data: m } = await supabaseAdmin
-        .from("app_members")
-        .select("phone")
-        .eq("user_id", row.user_id)
-        .maybeSingle();
-      if (m?.phone) phone = normalizePhoneE164(m.phone);
-      if (!phone) {
-        const { data: c } = await supabaseAdmin
-          .from("clients")
-          .select("phone")
-          .eq("user_id", row.user_id)
-          .maybeSingle();
-        if (c?.phone) phone = normalizePhoneE164(c.phone);
-      }
-
-      if (email) {
-        // Reuse Supabase reset email channel as a confirmation cue? Instead,
-        // skip — we don't have a dedicated transactional template wired here.
-        // (Audit-only confirmation; account settings shows last-changed date.)
-      }
-      if (phone) {
-        try {
-          await sendSecuritySms(supabaseAdmin, phone, confirmationSmsBody(), confirmationSmsBody());
-        } catch {
-          /* ignore */
-        }
-      }
-    } catch {
-      /* ignore confirmation failures */
-    }
+    // No "your password was changed" text any more: texts are off (Dec 2026).
+    // These links were only ever texted, so none are made now; one sent before
+    // still works until it expires.
 
     await logEvent(supabaseAdmin, {
       target_user_id: row.user_id,
@@ -461,31 +360,11 @@ export const adminSendPasswordReset = createServerFn({ method: "POST" })
       if (co?.phone) phone = normalizePhoneE164(co.phone);
     }
 
-    let emailResult: { ok: boolean; error?: string } | null = null;
-    let smsResult: { ok: boolean; error?: string } | null = null;
-
-    if ((data.channel === "email" || data.channel === "both") && email) {
-      emailResult = await dispatchEmailReset(supabaseAdmin, email);
-    }
-    if ((data.channel === "sms" || data.channel === "both") && phone) {
-      smsResult = await dispatchSmsReset(supabaseAdmin, data.target_user_id, phone, ip);
-    }
-
-    const channels: string[] = [];
-    if (emailResult?.ok) channels.push("email");
-    if (smsResult?.ok) channels.push("sms");
-    const outcome =
-      data.channel === "both"
-        ? channels.length === 2
-          ? "partial"
-          : channels.length === 1
-          ? "partial"
-          : "failed"
-        : channels.length === 1
-        ? channels[0] === "email"
-          ? "email_sent"
-          : "sms_sent"
-        : "failed";
+    // Texts are off (SMS_ENABLED, Dec 2026): whichever channel was asked for,
+    // the reset goes to the login's own email only.
+    const emailResult = email ? await dispatchEmailReset(supabaseAdmin, email) : null;
+    // The reply keeps its old shape (sms_sent / partial no longer happen).
+    const outcome = (emailResult?.ok ? "email_sent" : "failed") as "email_sent" | "sms_sent" | "partial" | "failed";
 
     await logEvent(supabaseAdmin, {
       target_user_id: data.target_user_id,
@@ -493,15 +372,10 @@ export const adminSendPasswordReset = createServerFn({ method: "POST" })
       target_phone_masked: maskPhone(phone),
       initiated_by: userId,
       actor_kind: "admin",
-      channel: data.channel,
-      destination_masked:
-        data.channel === "email"
-          ? maskEmail(email)
-          : data.channel === "sms"
-          ? maskPhone(phone)
-          : `${maskEmail(email)} & ${maskPhone(phone)}`,
+      channel: "email",
+      destination_masked: maskEmail(email),
       outcome,
-      error_code: emailResult?.error || smsResult?.error || null,
+      error_code: emailResult?.error || (email ? null : "no_email"),
       ip,
       user_agent: ua,
     });
@@ -510,7 +384,7 @@ export const adminSendPasswordReset = createServerFn({ method: "POST" })
       ok: true,
       outcome,
       emailSent: !!emailResult?.ok,
-      smsSent: !!smsResult?.ok,
+      smsSent: false,
       emailMasked: maskEmail(email),
       phoneMasked: maskPhone(phone),
     } as const;

@@ -62,16 +62,17 @@ export type SmsRequest = {
 /**
  * Texts are switched off (Dec 2026, leaving Lovable). Session reminders and
  * changes, and unread-message nudges, go by push and email instead; staff
- * alerts by push. While off, every other text comes back "skipped:
- * sms_disabled" without touching the database or Twilio, so manual, bulk,
- * automation and payment texts report "Texts are switched off". Account
- * security texts (two-step codes, recovery and setup links) and admin test
- * texts still go, as the database's own master switch already allows
- * (sms_claim lets 'security' and 'test' past sms_settings.enabled).
+ * alerts by push. Account security moved to email too: two-step sign-in codes
+ * go to the login's own email, recovery, setup and invitation links by email
+ * (two-step.functions.ts, account-recovery.functions.ts,
+ * account-onboarding.server.ts, staff-invites.server.ts, sms-links.functions.ts).
+ * While off, every text, security and admin test texts included, comes back
+ * "skipped: sms_disabled" without touching the database or Twilio, so manual,
+ * bulk, automation and payment texts report "Texts are switched off".
  * Past texts in sms_log stay readable either way.
  */
 export const SMS_ENABLED = false;
-const SENT_WHILE_DISABLED: readonly SmsCategory[] = ["security", "test"];
+const SENT_WHILE_DISABLED: readonly SmsCategory[] = [];
 
 export type SmsResult =
   | { status: "sent"; sid: string; id: string; segments: number }

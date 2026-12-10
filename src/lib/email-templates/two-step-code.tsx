@@ -4,8 +4,8 @@ import { BrandFooter, BrandHeader } from './brand'
 import type { TemplateEntry } from './registry'
 
 /*
- * A two-step sign-in code sent by email (two-step.ts, the email backup): for a
- * team login that doesn't have its phone. The code first, then what to do if
+ * A two-step sign-in code sent by email (two-step.ts): the email backup, and
+ * a phone's sign-in code since texts went off (Dec 2026). The code first, then what to do if
  * it wasn't them: someone has their password.
  */
 
@@ -23,7 +23,7 @@ const TwoStepCodeEmail = (p: Props) => (
         <Text style={codeStyle}>{p.code || '000000'}</Text>
         <Text style={text}>It expires in 10 minutes. Never share it, not even with us.</Text>
         <Text style={footer}>
-          Didn't just sign in? Someone has your password. Change it now in Account, and use Face ID or a text to
+          Didn't just sign in? Someone has your password. Change it now in Account, and use Face ID or your authenticator app to
           sign in.
         </Text>
         <BrandFooter />

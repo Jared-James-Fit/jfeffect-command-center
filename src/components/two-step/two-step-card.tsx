@@ -66,8 +66,8 @@ function day(iso: string | null | undefined): string {
 }
 
 /**
- * A login's ways to confirm it's them (two-step.ts): Face ID / Touch ID, text
- * messages, authenticator apps. Which is asked first, add one, remove one
+ * A login's ways to confirm it's them (two-step.ts): Face ID / Touch ID, a
+ * phone's code (emailed since texts went off), authenticator apps. Which is asked first, add one, remove one
  * (never the last while the login needs two-step). Used on Account.
  */
 export function TwoStepMethodList({
@@ -241,7 +241,7 @@ export function TwoStepMethodList({
               {removing && leavesOnlyPasskeys(methods, removing) && (
                 <span className="mt-2 block" data-two-step-passkey-only-warning>
                   Only Face ID or Touch ID would be left, and the iPhone and Android apps can't use
-                  it. Keep a text message so you can sign in there.
+                  it. Keep another way so you can sign in there.
                 </span>
               )}
             </AlertDialogDescription>
@@ -446,8 +446,8 @@ export function TwoStepCard() {
         <h3 className="text-base font-semibold">Two-step sign-in</h3>
       </div>
       <p className="text-sm text-muted-foreground">
-        After your password you confirm it's you with one of these. Face ID and a text are easiest.
-        Without your phone, a code can be emailed to you.
+        After your password you confirm it's you with one of these. Face ID is easiest. A code
+        can also be emailed to you.
       </p>
 
       {status.isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
@@ -463,7 +463,7 @@ export function TwoStepCard() {
       )}
       {data && data.methods.length > 0 && data.methods.every((m) => m.kind === "passkey") && (
         <p className="text-xs text-muted-foreground" data-two-step-passkey-only>
-          Add a text message too: Face ID works on jfeffect.com, not in the iPhone or Android app.
+          Add an authenticator app too: Face ID works on jfeffect.com, not in the iPhone or Android app.
         </p>
       )}
 

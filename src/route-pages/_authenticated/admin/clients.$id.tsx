@@ -35,7 +35,7 @@ import { PtSessionDialog } from "@/components/pt-session-dialog";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { archiveClient, inviteClient, deleteClient, getSetupLink, getPasswordResetLink, sendPasswordReset, setNeedsAdminHelp, setClientPassword } from "@/lib/clients.functions";
-import { sendAuthLinkBySms } from "@/lib/sms-links.functions";
+import { sendAuthLinkByEmail } from "@/lib/sms-links.functions";
 import { ClientLifecycleBanner, ClientLifecycleSheet } from "@/components/account/account-lifecycle";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Switch } from "@/components/ui/switch";
@@ -244,7 +244,7 @@ export function ClientProfileWorkspace({
   const getSetupLinkFn = useServerFn(getSetupLink);
   const sendResetFn = useServerFn(sendPasswordReset);
   const getResetLinkFn = useServerFn(getPasswordResetLink);
-  const sendLinkSmsFn = useServerFn(sendAuthLinkBySms);
+  const sendLinkEmailFn = useServerFn(sendAuthLinkByEmail);
   const setPasswordFn = useServerFn(setClientPassword);
   const [pwOpen, setPwOpen] = useState(false);
   const [pwValue, setPwValue] = useState("");
@@ -397,10 +397,10 @@ export function ClientProfileWorkspace({
   };
 
   // Each handler throws after its toast, so the button shows it failed instead of
-  // "Sent" / "Copied" / "Texted" (the buttons don't toast errors themselves).
+  // "Sent" / "Copied" (the buttons don't toast errors themselves).
   const sendSetup = async () => {
     if (!form.email) {
-      toast.error("No email on file. Copy or text the setup link: they add their email when they open it.");
+      toast.error("No email on file. Copy the setup link and send it yourself: they add their email when they open it.");
       throw new Error("No email on file");
     }
     const t = toast.loading("Sending setup link…");
@@ -461,23 +461,20 @@ export function ClientProfileWorkspace({
     }
   };
 
-  const smsLink = (kind: "setup" | "magic" | "reset") => async () => {
-    if (!form.phone) {
-      toast.error("Add a phone number first");
-      throw new Error("No phone on file");
-    }
-    // A setup link works without an email (they add it when they open it); a reset needs one.
-    if (kind !== "setup" && !form.email) {
-      toast.error("Add an email first");
+  // Texts are off (Dec 2026): a coach's setup or reset link goes by email
+  // (sms-links.functions.ts). Admins keep their own email buttons.
+  const emailLink = (kind: "setup" | "magic" | "reset") => async () => {
+    if (!form.email) {
+      toast.error(kind === "setup" ? "No email on file. Copy the setup link and send it yourself." : "Add an email first");
       throw new Error("No email on file");
     }
     const redirectTo = kind === "reset"
       ? `${window.location.origin}/reset-password`
       : `${window.location.origin}/setup`;
-    const t = toast.loading("Sending SMS…");
+    const t = toast.loading("Sending email…");
     try {
-      await sendLinkSmsFn({ data: { clientId: id, redirectTo, kind } });
-      toast.success("SMS sent", { id: t });
+      await sendLinkEmailFn({ data: { clientId: id, redirectTo, kind } });
+      toast.success("Email sent", { id: t });
       qc.invalidateQueries({ queryKey: ["client", id] });
     } catch (e: any) {
       toast.error(e?.message ?? "Failed", { id: t });
@@ -762,7 +759,7 @@ export function ClientProfileWorkspace({
               void qc.invalidateQueries({ queryKey: ["client", id] });
             }} />
           </Card>}
-          <ClientSetupStatus form={data ?? form} clientId={id} onGoToTab={setTab} onSendSetup={sendSetup} onCopySetup={copySetupLink} onTextSetup={smsLink("setup")} memberSetup={memberLink.data ?? (staffIntake.data?.setup ? { applies: staffIntake.data.setup.applicable, missing: staffIntake.data.setup.missing } : null)} memberSetupUnknown={memberLink.isError || staffIntake.isError} />
+          <ClientSetupStatus form={data ?? form} clientId={id} onGoToTab={setTab} onSendSetup={isAdminLogin ? sendSetup : emailLink("setup")} onCopySetup={copySetupLink} memberSetup={memberLink.data ?? (staffIntake.data?.setup ? { applies: staffIntake.data.setup.applicable, missing: staffIntake.data.setup.missing } : null)} memberSetupUnknown={memberLink.isError || staffIntake.isError} />
           {memberLink.data && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 flex items-center justify-between gap-3"><div><p className="text-xs text-muted-foreground">Membership</p><p className="text-sm font-semibold">{memberLink.data.type === "jf_member" ? "JF Membership" : memberLink.data.type === "program_only" ? "Program-only" : "App account"}</p><p className="text-xs text-muted-foreground">{memberLink.data.subscription || memberLink.data.status} · Membership access {memberLink.data.accessActive ? "on" : "off"}</p></div><Button size="sm" variant="outline" onClick={() => setTab("account")}>Manage</Button></Card>}
           {memberLink.isError && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 text-sm">Membership details couldn’t load. <button className="underline" onClick={() => memberLink.refetch()}>Retry</button></Card>}
           <Card className="md:col-span-3 space-y-3 p-4">
@@ -1275,8 +1272,8 @@ export function ClientProfileWorkspace({
                       </p>
                       <p className="text-xs text-muted-foreground">
                         {recovery
-                          ? "Locked out? Send a password reset by email or text."
-                          : `Text them their setup link: one tap opens their account and they pick a password. It works for ${SETUP_INVITE_DAYS} days until they've signed in, and sending it again never breaks the last one.`}
+                          ? "Locked out? Email them a password reset, or copy the link."
+                          : `Email them their setup link, or copy it and send it yourself: one tap opens their account and they pick a password. It works for ${SETUP_INVITE_DAYS} days until they've signed in, and sending it again never breaks the last one.`}
                       </p>
                     </div>
 
@@ -1293,28 +1290,22 @@ export function ClientProfileWorkspace({
                     </ol>
 
                     {recovery ? (
-                      <div className="grid gap-2 sm:grid-cols-3">
-                        <ActionButton className="min-h-[48px]" disabled={noEmail} onAction={sendReset} loadingLabel="Sending…" successLabel="Sent" successToast={false} errorToast={false} icon={<Mail className="h-4 w-4" />}>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <ActionButton className="min-h-[48px]" disabled={noEmail} onAction={isAdminLogin ? sendReset : emailLink("reset")} loadingLabel="Sending…" successLabel="Sent" successToast={false} errorToast={false} icon={<Mail className="h-4 w-4" />}>
                           Email reset link
-                        </ActionButton>
-                        <ActionButton className="min-h-[48px]" variant="outline" disabled={noPhone || noEmail} onAction={smsLink("reset")} loadingLabel="Texting…" successLabel="Texted" successToast={false} errorToast={false} icon={<MessageSquare className="h-4 w-4" />}>
-                          Text reset link
                         </ActionButton>
                         <ActionButton className="min-h-[48px]" variant="outline" disabled={noEmail} onAction={copyResetLink} loadingLabel="Copying…" successLabel="Copied" successToast={false} errorToast={false} icon={<Copy className="h-4 w-4" />}>
                           Copy reset link
                         </ActionButton>
                       </div>
                     ) : (
-                      // Text first: it's read within minutes and never lands in Junk.
-                      <div className="grid gap-2 sm:grid-cols-3">
-                        <ActionButton className="min-h-[48px]" variant={noPhone ? "outline" : "default"} disabled={noPhone} onAction={smsLink("setup")} loadingLabel="Texting…" successLabel="Texted" successToast={false} errorToast={false} icon={<MessageSquare className="h-4 w-4" />}>
-                          {lastSetup ? "Text it again" : "Text setup link"}
-                        </ActionButton>
-                        <ActionButton className="min-h-[48px]" variant={noPhone ? "default" : "outline"} onAction={copySetupLink} loadingLabel="Copying…" successLabel="Copied" successToast={false} errorToast={false} icon={<Copy className="h-4 w-4" />}>
-                          Copy setup link
-                        </ActionButton>
-                        <ActionButton className="min-h-[48px]" variant="outline" disabled={noEmail} onAction={sendSetup} loadingLabel="Sending…" successLabel="Sent" successToast={false} errorToast={false} icon={<Mail className="h-4 w-4" />}>
+                      // Texts are off (Dec 2026): email first, or copy it when there's no email.
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <ActionButton className="min-h-[48px]" variant={noEmail ? "outline" : "default"} disabled={noEmail} onAction={isAdminLogin ? sendSetup : emailLink("setup")} loadingLabel="Sending…" successLabel="Sent" successToast={false} errorToast={false} icon={<Mail className="h-4 w-4" />}>
                           {lastSetup ? "Email it again" : "Email setup link"}
+                        </ActionButton>
+                        <ActionButton className="min-h-[48px]" variant={noEmail ? "default" : "outline"} onAction={copySetupLink} loadingLabel="Copying…" successLabel="Copied" successToast={false} errorToast={false} icon={<Copy className="h-4 w-4" />}>
+                          Copy setup link
                         </ActionButton>
                       </div>
                     )}
@@ -1332,7 +1323,7 @@ export function ClientProfileWorkspace({
                         <p className="text-muted-foreground sm:col-span-2">
                           {noEmail
                             ? "No email needed: they add theirs when they open the link and confirm it with a code."
-                            : "Emailing a Hotmail or Outlook address? Text it too, those inboxes often send it to Junk."}
+                            : "Emailing a Hotmail or Outlook address? Those inboxes often send it to Junk: ask them to check, or copy the link and send it yourself."}
                         </p>
                       )}
                     </div>
@@ -1966,7 +1957,7 @@ function CommsToggleRow({ title, description, checked, onChange }: { title: stri
 
 /** Coach-facing progress from the same saved account, agreement, and intake records
  * used by the athlete's Home setup checklist. Unknown reads never count as complete. */
-function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup, onTextSetup, memberSetup, memberSetupUnknown }: { memberSetup?: { applies: boolean; missing: string[] } | null; memberSetupUnknown?: boolean; form: any; clientId: string; onGoToTab: (tab: TabValue) => void; onSendSetup: () => Promise<void>; onCopySetup: () => Promise<void>; onTextSetup: () => Promise<void> }) {
+function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup, memberSetup, memberSetupUnknown }: { memberSetup?: { applies: boolean; missing: string[] } | null; memberSetupUnknown?: boolean; form: any; clientId: string; onGoToTab: (tab: TabValue) => void; onSendSetup: () => Promise<void>; onCopySetup: () => Promise<void> }) {
   const coaching = form.service_tier !== "self_serve";
   const membershipAgreement = useProfileMembershipAgreement(clientId, !coaching && !!form.user_id);
   const agreementFn = useServerFn(adminClientAgreementDetail);
@@ -2083,7 +2074,6 @@ function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup
           {form.email && <ActionButton variant="outline" size="sm" onAction={onSendSetup} loadingLabel="Sending…" successLabel="Sent" successToast={false} errorToast={false} icon={<Mail className="h-4 w-4" />}>
             {invite ? "Resend setup email" : "Send setup email"}
           </ActionButton>}
-          {form.phone && <ActionButton variant="outline" size="sm" onAction={onTextSetup} loadingLabel="Texting…" successLabel="Texted" successToast={false} errorToast={false} icon={<MessageSquare className="h-4 w-4" />}>Text setup link</ActionButton>}
           <ActionButton variant="outline" size="sm" onAction={onCopySetup} loadingLabel="Copying…" successLabel="Copied" successToast={false} errorToast={false} icon={<Copy className="h-4 w-4" />}>Copy setup link</ActionButton>
         </div>
       )}

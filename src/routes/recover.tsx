@@ -59,7 +59,7 @@ function RecoverPage() {
                   <h1 className="text-xl font-bold tracking-tight">Recover Your Account</h1>
                   <p className="mt-2 text-sm text-muted-foreground">
                     Enter the email address or mobile number on your account and we'll
-                    send recovery instructions.
+                    email recovery instructions to your account's email.
                   </p>
                 </div>
                 <form onSubmit={submit} className="mt-6 space-y-4">

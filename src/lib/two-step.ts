@@ -4,7 +4,9 @@
  *
  * After their password a team login confirms it's them one of three ways:
  *   passkey  Face ID / Touch ID / the device's lock (webauthn.ts)
- *   sms      a 6-digit code texted to a phone number they confirmed
+ *   sms      a 6-digit code for a phone number they confirmed; texts are off
+ *            (Dec 2026), so it's emailed to the login's own confirmed email and
+ *            no new phone can be added
  *   totp     the authenticator app's code (Supabase's own, as before)
  * and can tick "Don't ask again on this device" for 30 days. A session
  * confirmed any of these ways counts everywhere aal2 does: the app's gate, the
@@ -341,6 +343,8 @@ export function sendRefusalText(reason: SendRefusal | string, waitS?: number | n
       return "Emails to your address are blocked. Use another way to confirm.";
     case "email_failed":
       return "The email didn't go. Try again in a minute, or use another way.";
+    case "email_none":
+      return "Your login has no confirmed email to send a code to. Use another way, or ask the owner to reset your two-step sign-in.";
     default:
       return "The text didn't go. Check the number, try again in a minute, or use another way.";
   }
@@ -373,12 +377,12 @@ export function checkRefusalText(
 
 export const KIND_TITLE: Record<TwoStepKind, string> = {
   passkey: "Face ID or Touch ID",
-  sms: "Text message",
+  sms: "Code by email",
   totp: "Authenticator app",
 };
 
 export const KIND_BLURB: Record<TwoStepKind, string> = {
   passkey: "Confirm with your face, fingerprint or device lock. The fastest.",
-  sms: "We text you a 6-digit code.",
+  sms: "We email you a 6-digit code.",
   totp: "A code from an app like Google Authenticator or the iPhone's Passwords app.",
 };

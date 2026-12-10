@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { ChevronRight, Loader2, MessageSquareText, ScanFace, Smartphone } from "lucide-react";
+import { ChevronRight, Loader2, Mail, ScanFace, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -88,7 +88,8 @@ function clock(ms: number): string {
  * fills in itself (an iPhone suggests it above the keyboard; Android reads it
  * in), a resend after 30 seconds, and the code's 10 minutes. With `channel`
  * "email" the code goes to the login's own email instead (the backup, sign-in
- * only): the same steps, an iPhone offering it from Mail.
+ * only): the same steps, an iPhone offering it from Mail. Texts are off (Dec
+ * 2026), so a phone's sign-in code is emailed too, and the words say so.
  */
 export function SmsCodeStep({
   purpose,
@@ -111,6 +112,8 @@ export function SmsCodeStep({
   channel?: "sms" | "email";
 }) {
   const byEmail = channel === "email";
+  // A phone's sign-in code goes to the login's email now that texts are off.
+  const emailed = byEmail || purpose === "sign_in";
   const send = useServerFn(sendTwoStepCode);
   const verify = useServerFn(verifyTwoStepCode);
   const [sent, setSent] = useState<{ to: string; resendAt: number; expiresAt: number } | null>(
@@ -143,7 +146,7 @@ export function SmsCodeStep({
     } catch (e: any) {
       setError(
         e?.message ??
-          (byEmail ? "The email didn't go. Try again." : "The text didn't go. Try again."),
+          (emailed ? "The email didn't go. Try again." : "The text didn't go. Try again."),
       );
     } finally {
       setBusy(null);
@@ -193,7 +196,7 @@ export function SmsCodeStep({
 
   // Android Chrome reads the text itself (WebOTP); stop when the step goes.
   useEffect(() => {
-    if (!sent || byEmail) return;
+    if (!sent || emailed) return;
     const ac = new AbortController();
     void listenForSmsCode(ac.signal).then((c) => {
       if (c && !ac.signal.aborted) {
@@ -209,9 +212,9 @@ export function SmsCodeStep({
     return (
       <div className="space-y-3" data-two-step-sms="send" data-two-step-channel={channel}>
         <p className="text-sm text-muted-foreground">
-          {byEmail ? "We'll email a 6-digit code to " : "We'll text a 6-digit code to "}
+          {emailed ? "We'll email a 6-digit code to " : "We'll text a 6-digit code to "}
           <span className="font-medium text-foreground">
-            {to ?? (phone ? maskPhone(phone) : byEmail ? "your email" : "your phone")}
+            {to ?? (emailed ? "your email" : phone ? maskPhone(phone) : "your phone")}
           </span>
           .
         </p>
@@ -219,7 +222,7 @@ export function SmsCodeStep({
         <Button className="h-12 w-full text-base" onClick={() => void doSend()} disabled={!!busy}>
           {busy === "send" ? (
             <Busy label="Sending…" />
-          ) : byEmail ? (
+          ) : emailed ? (
             "Email me a code"
           ) : (
             "Text me a code"
@@ -234,9 +237,9 @@ export function SmsCodeStep({
   return (
     <div className="space-y-3" data-two-step-sms="code" data-two-step-channel={channel}>
       <p className="text-sm text-muted-foreground">
-        Enter the code we {byEmail ? "emailed" : "texted"} to{" "}
+        Enter the code we {emailed ? "emailed" : "texted"} to{" "}
         <span className="font-medium text-foreground">{sent.to}</span>.
-        {byEmail && " It can take a minute. Check spam if it isn't there."}
+        {emailed && " It can take a minute. Check spam if it isn't there."}
       </p>
       <form
         className="space-y-3"
@@ -581,11 +584,11 @@ export function TotpConfirm({
 // ── Choosing a way to set up ────────────────────────────────────────────────
 export const KIND_ICON: Record<TwoStepKind, typeof ScanFace> = {
   passkey: ScanFace,
-  sms: MessageSquareText,
+  sms: Mail,
   totp: Smartphone,
 };
 
-/** Face ID first when this device has it, then a text, then an authenticator app. */
+/** Face ID first when this device has it, then an authenticator app (texts are off: no new phones). */
 export function useAddableKinds(): { kinds: TwoStepKind[]; ready: boolean } {
   const [passkey, setPasskey] = useState<boolean | null>(null);
   useEffect(() => {
@@ -595,7 +598,7 @@ export function useAddableKinds(): { kinds: TwoStepKind[]; ready: boolean } {
       off = true;
     };
   }, []);
-  return { kinds: passkey ? ["passkey", "sms", "totp"] : ["sms", "totp"], ready: passkey !== null };
+  return { kinds: passkey ? ["passkey", "totp"] : ["totp"], ready: passkey !== null };
 }
 
 export function WayChoices({

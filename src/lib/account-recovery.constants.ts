@@ -12,7 +12,7 @@ export const PER_IDENTIFIER_PER_HOUR = 5;
 export const PER_IP_PER_HOUR = 10;
 
 export const NEUTRAL_RESPONSE_MESSAGE =
-  "If an account matches that information, recovery instructions have been sent. Check your email and text messages.";
+  "If an account matches that information, recovery instructions have been sent to its email. Check your inbox.";
 
 // Branded SMS copy
 export function recoverySmsBody(link: string) {
