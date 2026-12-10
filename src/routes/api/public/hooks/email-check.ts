@@ -17,7 +17,12 @@ export const Route = createFileRoute("/api/public/hooks/email-check")({
           return Response.json({ error: "auth_unavailable" }, { status: 503 });
         }
         if (!auth.ok) return Response.json({ error: "unauthorized", why: auth.why }, { status: 401 });
-        return Response.json(await checkResend(process.env.RESEND_API_KEY));
+        const key = process.env.RESEND_API_KEY;
+        const body = (await request.json().catch(() => ({}))) as { sendTest?: boolean };
+        const check = await checkResend(key);
+        if (!body.sendTest) return Response.json(check);
+        const { sendResendTest } = await import("@/lib/email/resend-check.server");
+        return Response.json({ ...check, test: await sendResendTest(key, String(auth.claims.run_id ?? "manual")) });
       },
     },
   },

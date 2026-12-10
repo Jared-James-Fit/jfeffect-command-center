@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkResend } from "@/lib/email/resend-check.server";
+import { checkResend, sendResendTest } from "@/lib/email/resend-check.server";
 
 describe("Resend check", () => {
   it("counts what Resend sent from support@jfeffect.com, and its delivery events", async () => {
@@ -21,5 +21,18 @@ describe("Resend check", () => {
     expect(await checkResend(undefined)).toMatchObject({ keySet: false, error: expect.stringContaining("not set") });
     const refused = (async () => new Response('{"name":"restricted_api_key"}', { status: 401 })) as typeof fetch;
     expect(await checkResend("re_key", refused)).toMatchObject({ keySet: true, error: expect.stringContaining("401") });
+  });
+
+  it("sends one test email through Resend, support@ to support@, once per run", async () => {
+    const calls: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
+      return Response.json({ id: "email_123" });
+    }) as typeof fetch;
+    expect(await sendResendTest("re_key", "42", fetchImpl)).toEqual({ sent: true, id: "email_123", from: "JF Effect <support@jfeffect.com>", to: "support@jfeffect.com" });
+    expect(calls[0].url).toBe("https://api.resend.com/emails");
+    expect(calls[0].body).toMatchObject({ from: "JF Effect <support@jfeffect.com>", to: ["support@jfeffect.com"] });
+    expect(calls[0].headers["Idempotency-Key"]).toBe("email-check-42");
+    expect(await sendResendTest(undefined, "42")).toMatchObject({ sent: false, error: expect.stringContaining("not set") });
   });
 });

@@ -7,6 +7,11 @@ name: Email check (Resend)
 
 on:
   workflow_dispatch:
+    inputs:
+      send_test:
+        description: 'Also send one test email through Resend, support@jfeffect.com to support@jfeffect.com'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +27,10 @@ jobs:
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-email-check" | jq -r .value)
           echo "::add-mask::$token"
-          code=$(curl -sS -o out.json -w '%{http_code}' -X POST https://jfeffect.com/api/public/hooks/email-check -H "Authorization: Bearer $token")
+          code=$(curl -sS -o out.json -w '%{http_code}' -X POST https://jfeffect.com/api/public/hooks/email-check \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "{\"sendTest\": ${{ inputs.send_test }}}")
           echo "HTTP $code"; jq . out.json
-          [ "$code" = 200 ] && [ "$(jq -r '.error // empty' out.json)" = "" ] && [ "$(jq -r .fromSupport out.json)" -gt 0 ]
+          [ "$code" = 200 ] || exit 1
+          # a send-only key can't list; then the test send is the proof
+          if [ "$(jq -r '.test.sent // false' out.json)" = true ]; then echo "Resend accepted the test email from $(jq -r .test.from out.json) (id $(jq -r .test.id out.json))."; exit 0; fi
+          [ "$(jq -r '.error // empty' out.json)" = "" ] && [ "$(jq -r .fromSupport out.json)" -gt 0 ]

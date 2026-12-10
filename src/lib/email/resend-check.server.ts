@@ -4,7 +4,7 @@
  * subjects: the workflow log is public). Proves app email leaves through Resend
  * from support@jfeffect.com, not through Lovable.
  */
-import { RESEND_FROM_ADDRESS } from "@/lib/email/resend.server";
+import { RESEND_FROM_ADDRESS, sendResendText } from "@/lib/email/resend.server";
 
 export type ResendCheck = {
   keySet: boolean;
@@ -39,6 +39,36 @@ export async function checkResend(apiKey: string | undefined, fetchImpl: typeof 
     if (at && (!out.oldest || at < out.oldest)) out.oldest = at;
   }
   return out;
+}
+
+/**
+ * One test email through Resend, from support@jfeffect.com to support@jfeffect.com
+ * (the founder's own inbox, nobody else). A send-only key can't list what it sent,
+ * so Resend accepting this one (it answers with the email's id) is the proof.
+ */
+export async function sendResendTest(
+  apiKey: string | undefined,
+  runId: string,
+  fetchImpl?: typeof fetch,
+): Promise<{ sent: boolean; id: string | null; from: string; to: string; error?: string }> {
+  const from = `JF Effect <${RESEND_FROM_ADDRESS}>`;
+  const base = { from, to: RESEND_FROM_ADDRESS };
+  if (!apiKey) return { ...base, sent: false, id: null, error: "RESEND_API_KEY is not set on this Worker" };
+  try {
+    const { id } = await sendResendText(
+      {
+        to: RESEND_FROM_ADDRESS,
+        from,
+        subject: "JF Effect email check",
+        text: `This is the app's email check (GitHub run ${runId}). It was sent through Resend from ${RESEND_FROM_ADDRESS}. Nothing to do.`,
+        idempotencyKey: `email-check-${runId}`,
+      },
+      { apiKey, fetchImpl },
+    );
+    return { ...base, sent: true, id };
+  } catch (err) {
+    return { ...base, sent: false, id: null, error: String((err as Error)?.message ?? err).slice(0, 300) };
+  }
 }
 
 export const EMAIL_CHECK_WORKFLOW = {
