@@ -14,6 +14,8 @@ Status of each step: docs/migration-ledger.md.
 | Roll back | Actions → Deploy to Cloudflare → Run workflow → target `production`, rollback ✓ (runs `wrangler rollback --name jfeffect`) |
 | Roll back from a laptop | `npx wrangler@4 rollback --name jfeffect` |
 
+**Rollback restores the target version's secrets too.** A Worker version is a snapshot of code *and* secrets, and every later `wrangler deploy` copies the secrets of the version then live. So any secret added after the version you roll back to disappears, and stays gone through later deploys. Seen 2026-12-10: `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY` were added at 13:58 UTC (version `ee136fc4`); the pin to `ed37e6fd` that morning dropped them, so the backup kept answering `not_configured`. After any rollback: run Secret transfer → verify (target `apex`) and re-add every secret missing from its list with `npx wrangler secret put NAME --name jfeffect`.
+
 Builds run on GitHub (16 GB runner). Cloudflare's own builders (8 GB) can't build this app.
 
 ## One-time setup (the full ordered sequence is in docs/migration-ledger.md §16)
