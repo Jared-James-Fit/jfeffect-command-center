@@ -77,7 +77,9 @@ describe("the logger shows the cardio under its own heading", () => {
     expect(day).toContain("canMoveDown={canEditWorkoutStructure && !cardioRow && rowIndex < liftRows - 1}");
     expect(day).toContain("moveCount={canEditWorkoutStructure && !cardioRow ? liftRows : undefined}");
     expect(day).toContain("insertAt = liftRows,");
-    expect(day).toContain("{canEditWorkoutStructure && !storyOpen && !cardioRow && (");
+    // Add exercise on the cardio card (Focus view) inserts at the end of the lifting, never below the cardio
+    expect(day).toContain("{canEditWorkoutStructure && !readonly && (!cardioRow || storyOpen) && (");
+    expect(day).toContain("onAdd={(exercise) => addExerciseNow(exercise, Math.min(rowIndex + 1, liftRows))}");
   });
 
   it("the progress pill counts the lifts, with the cardio as a pulse line beside them (never a heart, which read as a favourite)", () => {
@@ -96,7 +98,7 @@ describe("cardio is done when it suits them: before, during, after or later that
     expect(day).toContain("startsWorkout={!cardioRow}");
     // every place a set starts the session clock checks it; the one left is the page's own (refresh's, the lifts')
     const unguarded = day.split("\n").filter((l) => l.includes("beginWorkoutSession(") && !l.includes("startsWorkout") && !l.includes("import"));
-    expect(unguarded).toEqual(["    beginWorkoutSession(dayId);"]);
+    expect(unguarded).toEqual(["    beginWorkoutSession(clockScope);"]);
     const refreshCardioBody = day.slice(day.indexOf("const refreshCardio = () => {"), day.indexOf("};", day.indexOf("const refreshCardio = () => {")));
     expect(refreshCardioBody).not.toContain("markInProgress");
     expect(refreshCardioBody).not.toContain("beginSessionOnAction");
