@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
+import { listenChannel } from "@/lib/realtime-channel";
 import { Button } from "@/components/ui/button";
 import { competitionFormsFn } from "@/lib/competition/workspace-forms.functions";
 import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
@@ -13,7 +14,7 @@ export function useCompetitionForms(competitionId: string | undefined) {
   const id = useId();
   useEffect(() => {
     if (!competitionId) return;
-    const channel = supabase.channel(`meet-forms-${id}`)
+    const channel = listenChannel(`meet-forms-${id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "nf_submissions", filter: `competition_id=eq.${competitionId}` }, () => {
         void qc.invalidateQueries({ queryKey: ["competition-forms", competitionId] });
         void qc.invalidateQueries({ queryKey: ["attempt-confirmation", competitionId] });

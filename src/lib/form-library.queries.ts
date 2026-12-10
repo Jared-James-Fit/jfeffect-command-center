@@ -7,6 +7,7 @@ import { CALLS_MEETINGS_RELEASED } from "@/lib/coaching-sessions/release";
 import { useEffect, useId } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { listenChannel } from "@/lib/realtime-channel";
 import { formSuggestions, type LibraryForm, type RecentSend, type Suggestion } from "@/lib/form-library";
 import { COMPETITION_FORM_ID } from "@/lib/competition-plan";
 import { MEET_CHECKLIST_FORM_ID } from "@/lib/meet-checklist";
@@ -105,7 +106,7 @@ export function useFormLibraryStats(enabled = true) {
   const id = useId();
   useEffect(() => {
     if (!enabled) return;
-    const channel = supabase.channel(`forms-library-${id}`)
+    const channel = listenChannel(`forms-library-${id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "nf_submissions" }, event => {
         const row = (event.eventType === "DELETE" ? event.old : event.new) as { form_id?: string };
         void qc.invalidateQueries({ queryKey: ["form-library-stats"] });

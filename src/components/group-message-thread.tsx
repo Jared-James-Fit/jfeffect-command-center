@@ -405,7 +405,7 @@ export function GroupMessageThread({
     if (att.source_message_id) {
       const { data: existing, error } = await (supabase.from("group_messages") as any)
         .select("id").eq("group_id", groupId).eq("sender_id", user.id)
-        .contains("attachments", [{ source_message_id: att.source_message_id }]).limit(1);
+        .contains("attachments", JSON.stringify([{ source_message_id: att.source_message_id }])).limit(1);
       if (error) throw error;
       if (existing?.length) {
         await qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
