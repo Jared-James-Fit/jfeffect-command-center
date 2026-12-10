@@ -365,6 +365,13 @@
       "when": 1796939671523,
       "tag": "0051_email_queue_follows_site_domain",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796944669191,
+      "tag": "0052_retire_drive_archive_jobs",
+      "breakpoints": true
     }
   ]
 }

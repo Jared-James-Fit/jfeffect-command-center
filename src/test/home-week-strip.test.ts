@@ -40,7 +40,6 @@ describe("every Home leads with its schedule", () => {
   };
   it("coach dashboard: the schedule is the first card, above the numbers and banners", () => {
     const src = readFileSync("src/routes/_authenticated/admin/index.tsx", "utf8");
-    expect(at(src, "<DashboardScheduleCard")).toBeLessThan(at(src, "<DriveSetupBanner />"));
     expect(at(src, "<DashboardScheduleCard")).toBeLessThan(at(src, "<SnapshotGrid"));
     expect(at(src, "<DashboardScheduleCard")).toBeLessThan(at(src, "<TrainingTodayCard"));
   });
