@@ -29,7 +29,7 @@ describe("the first tab is Crew: the feed and the rankings in one place", () => 
     expect(screen).not.toContain('<CrewBar label="Rankings"');
     expect(read("src/components/community/activity-heart.tsx")).toContain('aria-label={unread ? "Activity, new" : "Activity"}');
     // Find athletes (the members directory) opens from Activity's search or the top bar, and goes back where it came from
-    expect(screen).toContain('const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed" };');
+    expect(screen).toContain('const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed", ');
     expect(screen).toContain('const parent = scope.kind === "members" ? discoverBack : PARENT[scope.kind as Tab];');
     expect(read("src/components/community/crew-activity.tsx")).toContain('aria-label="Find people"');
     expect(crew).toContain("data-crew-me");
@@ -46,7 +46,7 @@ describe("the first tab is Crew: the feed and the rankings in one place", () => 
     expect(read("src/lib/push/app-events.server.ts")).toContain('url: () => "/portal/community#feed"');
   });
   it("only the feed clears the new-posts count (opening on Rankings doesn't)", () => {
-    expect(screen).toContain('if (markedRef.current || !ranked.isSuccess || scope.kind !== "feed") return;');
+    expect(screen).toContain('if (previewOnly || markedRef.current || !ranked.isSuccess || scope.kind !== "feed") return;');
   });
   it("a profile's back button returns to the tab you came from", () => {
     expect(screen).toContain('{TAB_LABEL[youAsPage ? "feed" : tab]}');
@@ -111,7 +111,7 @@ describe("Rankings", () => {
     // Milestones: a row under the board (one tap away), not inside it
     expect(card).toContain('<MyAchievementsRow catalog={catalog} earned={earned} metrics={stats} variant="row" />');
     expect(card.indexOf("<MyAchievementsRow")).toBeGreaterThan(card.indexOf("<PreviousMonthWinners"));
-    expect(card.indexOf("<MyAchievementsRow")).toBeLessThan(card.indexOf("<HowPointsWork />"));
+    expect(card.indexOf("<MyAchievementsRow")).toBeLessThan(card.indexOf("<HowPointsWork "));
     expect(read("src/components/records/workout-points-card.tsx")).not.toContain("TrendingUp");
   });
   it("new-milestone reveals pop on Home, once (not again on Rankings)", () => {

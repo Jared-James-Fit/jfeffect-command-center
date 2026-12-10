@@ -224,9 +224,10 @@ describe("sharing stays optional", () => {
 
   it("never posts or opens anything on its own: one tap to post, Done always right there", () => {
     const footer = read("src/components/community/recap-post.tsx");
-    expect(summary).toContain("useState(false);\n  const [shareMounted");
+    expect(summary).toContain("const [shareMounted, setShareMounted] = useState(false);");
     expect(summary).toContain("<RecapShare");
-    expect(summary).toContain("onStudio={(caption) => { setDraftCaption(caption); setShareMounted(true); setShareOpen(true); }}");
+    expect(summary).toContain("onStudio={openStudio}");
+    expect(summary).toContain("const openStudio = (caption: string, recapLook = false) => {\n    setDraftCaption(caption);\n    setShareRecapLook(recapLook);\n    setShareMounted(true);\n    setShareOpen(true);\n  };");
     expect(summary).not.toMatch(/useEffect\([^)]*setShareOpen\(true\)/);
     // posting only ever happens from the button, and the footer can take it back
     expect(footer).toContain("onClick={() => void shareStory()}");
@@ -406,7 +407,7 @@ describe("community is the first tab and a shelf on Home; Nutrition keeps its ta
     // its own tab now, so Home no longer lights up for it
     expect(shellSrc).not.toContain('(item.to === "/portal" && pathname === "/portal/community")');
     // a tab: no back arrow, no page header
-    expect(page).toContain("<CommunityScreen canShare previewOnly={isImpersonating} />");
+    expect(page).toContain("<CommunityScreen key={isImpersonating ? `pov:${client?.id}:${client?.pov?.id ?? \"pending\"}` : \"self\"} canShare previewOnly={isImpersonating} />");
     expect(page).not.toContain("PageHeader");
   });
   it("Home's Crew feed: the newest posts as cards, then one that opens the feed; a post opens in full over the feed", () => {
@@ -449,7 +450,7 @@ describe("community is the first tab and a shelf on Home; Nutrition keeps its ta
     expect(screen).toContain('label="Share your last workout"');
   });
   it("never lets a coach in View-as-client share for the athlete", () => {
-    expect(page).toContain("<CommunityScreen canShare previewOnly={isImpersonating}");
+    expect(page).toContain("canShare previewOnly={isImpersonating} />");
     expect(entry).toContain('label="Post" previewOnly={isImpersonating}');
     expect(read("src/components/community/share-nudge.tsx")).toContain("previewOnly={isImpersonating}");
   });
@@ -521,8 +522,8 @@ describe("community photos are the athlete's own", () => {
     // crew-photo-picker.tsx, any picture at all, never the account headshot
     const picker = read("src/components/community/crew-photo-picker.tsx");
     expect(profile).toContain("{story.state === \"none\" && profile.is_me && !profile.author.avatar_url ? (");
-    expect(profile).toMatch(/\{profile\.is_me && \(\s*<button[^>]*?\s*type="button"\s*disabled=\{photo\.pending\}\s*onClick=\{photo\.open\}\s*data-profile-photo-change/);
-    expect(profile).toContain("{profile.is_me && photo.element}");
+    expect(profile).toMatch(/\{profile\.is_me && \(\s*<button[^>]*?\s*type="button"\s*disabled=\{photo\.pending\}\s*onClick=\{isImpersonating \? \(\) => toast\.message\(PREVIEW_ONLY_MESSAGE\) : photo\.open\}\s*data-profile-photo-change/);
+    expect(profile).toContain("{profile.is_me && !isImpersonating && photo.element}");
     expect(picker).toContain("setAvatar.mutate(null");
     expect(picker).toContain('useFilmCamera({ purpose: "profile"');
     expect(picker).not.toMatch(/profile_picture_url|account-headshots/);
@@ -884,7 +885,7 @@ describe("Instagram-style post controls: edit, archive, delete", () => {
   const actions = read("src/components/community/post-actions.tsx");
   const card = read("src/components/community/post-card.tsx");
   const detail = read("src/components/community/post-detail.tsx");
-  const profile = read("src/components/community/profile-view.tsx");
+  const settings = read("src/components/community/crew-settings.tsx");
   it("only the author (either linked account) can edit or archive", () => {
     expect(sql).toContain("p.author_user_id = auth.uid() OR p.author_user_id = public.community_main_account(auth.uid())");
     expect(sql).toMatch(/community_edit_post[\s\S]*IF NOT public\.community_is_post_author\(_post_id\)/);
@@ -907,7 +908,9 @@ describe("Instagram-style post controls: edit, archive, delete", () => {
     expect(detail).toContain("<PostActions post={post} viewerIsStaff={viewerIsStaff} onGone={onClose}");
     expect(actions).toContain('{archived ? "Show on profile" : "Archive"}');
     expect(actions).toContain("Archive instead");
-    expect(profile).toContain("useMyArchived(showArchived)");
+    // Archived: your profile's gear (Crew settings) > Archive, only on your own (crew-settings.test.ts)
+    expect(settings).toContain('<SettingRow icon={Archive} label="Archive" onClick={() => onNavigate("archived")} />');
+    expect(settings).toContain("const q = useMyArchived(true);");
   });
 });
 

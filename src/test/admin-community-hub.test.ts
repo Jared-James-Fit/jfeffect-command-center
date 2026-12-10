@@ -21,7 +21,7 @@ describe("the coach's community, in one place", () => {
     expect(hub).toContain("manage: <CrewManage counts={counts} />,");
     // the shell's bar steps aside on Crew, like the clients' (not for the finance login)
     expect(read("src/routes/_authenticated/admin/route.tsx")).toContain('const CREW_OWN_BAR = ["/admin/community"] as const;');
-    expect(read("src/routes/_authenticated/admin/route.tsx")).toContain("ownTopBarOn={viewOnly ? undefined : CREW_OWN_BAR}");
+    expect(read("src/routes/_authenticated/admin/route.tsx")).toContain("ownTopBarOn={financeView ? undefined : CREW_OWN_BAR}");
     // no strip above admin pages at all (only the `?` shortcuts host), so nothing sits over Crew
     expect(read("src/components/admin-top-bar.tsx")).toContain("return <KeyboardShortcutsHost />;");
     // the bar: the coach's + (his composer), Manage beside it with a dot while something waits, Crew · Following · Rankings
@@ -32,7 +32,7 @@ describe("the coach's community, in one place", () => {
     expect(screen).not.toContain("data-crew-rankings");
     expect(screen).toContain("compact={!!coach}");
     // Manage: a page with ‹ back to the same spot in the feed, the League the trophy on its bar
-    expect(screen).toContain('const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed" };');
+    expect(screen).toContain('const PARENT: Partial<Record<Tab, Tab>> = { activity: "feed", members: "feed", manage: "feed", ');
     expect(screen).toContain('<BarButton label="League" onClick={() => void navigate({ to: "/admin/league" })} data-crew-league>');
     expect(screen).toContain('void navigate({ to: ".", hash: `tab=${coach.startTab}`, replace: true, resetScroll: false });');
     expect(screen).toContain('if (k === "feed" && /^#(rankings|league|you|tab=)/.test(window.location.hash)) void navigate({ to: ".", hash: "", replace: true, resetScroll: false });');
@@ -52,7 +52,7 @@ describe("the coach's community, in one place", () => {
     // Posts: one schedule of everything going out, then Recently out and Manage (posts-schedule.test.ts)
     expect(hub).toContain("<CoachPostsTab />");
     // Insights: the week in numbers, then each post's score (and each post's score on its own screen)
-    expect(hub).toContain("<WeekCard />\n          <PostScoreBoard />");
+    expect(hub).toContain("<WeekCard />\n          <PostReadingBoard />\n          <PostScoreBoard />");
     expect(read("src/components/community/post-card.tsx")).toContain("{viewerIsStaff && <PostScoreChip post={post} />}");
     // the finance login: the feed alone
     expect(hub).toContain("<CommunityScreen hideTabs />");
