@@ -70,6 +70,9 @@ Before: staging verified in a browser (sign in, workout, message, video) and by 
 4. GitHub variable `CF_PRODUCTION_URL=https://jfeffect.com`; re-run the workflow once to get the health check.
 5. Verify by hand: sign in, password reset email arrives and its link opens jfeffect.com, open a workout, send a message, upload a set video, Stripe → Webhooks → recent deliveries 200, cron jobs: `select status, count(*) from cron.job_run_details where start_time > now() - interval '15 min' group by 1`.
 
-**Rollback of step B:**
-- **Bad release (anything the app does wrong):** Actions → Deploy to Cloudflare → `production`, rollback ticked. Measured 35 s dispatch-to-done (run 48440220713). Lovable plays no part.
-- **Worker or route broken outright (last resort, slow):** DNS → each A record → DNS only → Save → **Confirm Change** (shown because the record points to a service provider; nothing applies until you confirm). Then re-add the domain in the Lovable project and wait for it to verify and issue a certificate. Lovable's time for that is not measured; expect minutes to hours. This is why steps 2 and 3 are separate.
+**Rollback of step B (plan decided 2026-12-10):** three layers, in this order.
+1. **Bad release (anything the app does wrong):** Actions → Deploy to Cloudflare → `production`, rollback ticked. Measured 35 s dispatch-to-done (run 48440220713). Lovable plays no part.
+2. **`www` canary before the apex:** step 2 moves only `www`. If it misbehaves, stop: re-add `www` in Lovable (layer 3, for `www` only) while the apex is still served by Lovable and untouched.
+3. **Last resort, slow (Worker or route broken outright):** DNS → each A record → DNS only → Save → **Confirm Change** (shown because the record points to a service provider; nothing applies until you confirm). Then re-add the domain in the Lovable project and wait for it to verify and issue a certificate. Lovable's time for that is not measured; expect minutes to hours.
+
+**No pass-through fallback to Lovable.** Considered and rejected: there is no Lovable address that serves the app to a proxy. `jfeffect-command-center.lovable.app` redirects to the primary domain (301 → `https://jfeffect.com/`) while the domain is attached, and `project--5f1f340c-5afa-4262-90c8-1f9406568c6c.lovable.app` answers browsers `403 Forbidden` (text/plain, noindex) on `/`, `/sw.js`, `/favicon.ico` and `/login` (founder's browser check, 2026-12-10).
