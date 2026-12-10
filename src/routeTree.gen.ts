@@ -348,6 +348,7 @@ import { Route as AuthenticatedAdminClientProgramsClientIdAnalyticsRouteImport }
 import { Route as AuthenticatedAdminClientProgramsClientIdHistoryRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.history'
 import { Route as AuthenticatedAdminClientProgramsClientIdIntelligenceRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.intelligence'
 import { Route as AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.next-program'
+import { Route as AuthenticatedAdminClientProgramsClientIdBuilderRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.builder'
 import { Route as AuthenticatedAdminClientsIdProgressRouteImport } from './routes/_authenticated/admin/clients.$id.progress'
 import { Route as AuthenticatedAdminClientsIdScheduleRouteImport } from './routes/_authenticated/admin/clients.$id.schedule'
 import { Route as AuthenticatedAdminCrmContactsIndexRouteImport } from './routes/_authenticated/admin/crm.contacts.index'
@@ -2316,6 +2317,12 @@ const AuthenticatedAdminClientProgramsClientIdNextProgramRoute =
     path: '/client-programs/$clientId/next-program',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminClientProgramsClientIdBuilderRoute =
+  AuthenticatedAdminClientProgramsClientIdBuilderRouteImport.update({
+    id: '/client-programs/$clientId/builder',
+    path: '/client-programs/$clientId/builder',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminClientsIdProgressRoute =
   AuthenticatedAdminClientsIdProgressRouteImport.update({
     id: '/progress',
@@ -2741,6 +2748,7 @@ export interface FileRoutesByFullPath {
   '/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   '/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   '/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  '/admin/client-programs/$clientId/builder': typeof AuthenticatedAdminClientProgramsClientIdBuilderRoute
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
@@ -3091,6 +3099,7 @@ export interface FileRoutesByTo {
   '/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   '/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   '/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  '/admin/client-programs/$clientId/builder': typeof AuthenticatedAdminClientProgramsClientIdBuilderRoute
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
@@ -3447,6 +3456,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   '/_authenticated/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   '/_authenticated/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  '/_authenticated/admin/client-programs/$clientId/builder': typeof AuthenticatedAdminClientProgramsClientIdBuilderRoute
   '/_authenticated/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/_authenticated/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/_authenticated/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
@@ -3803,6 +3813,7 @@ export interface FileRouteTypes {
     | '/admin/client-programs/$clientId/history'
     | '/admin/client-programs/$clientId/intelligence'
     | '/admin/client-programs/$clientId/next-program'
+    | '/admin/client-programs/$clientId/builder'
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
@@ -4153,6 +4164,7 @@ export interface FileRouteTypes {
     | '/admin/client-programs/$clientId/history'
     | '/admin/client-programs/$clientId/intelligence'
     | '/admin/client-programs/$clientId/next-program'
+    | '/admin/client-programs/$clientId/builder'
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
@@ -4508,6 +4520,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/client-programs/$clientId/history'
     | '/_authenticated/admin/client-programs/$clientId/intelligence'
     | '/_authenticated/admin/client-programs/$clientId/next-program'
+    | '/_authenticated/admin/client-programs/$clientId/builder'
     | '/_authenticated/admin/clients/$id/progress'
     | '/_authenticated/admin/clients/$id/schedule'
     | '/_authenticated/admin/crm/contacts/$id'
@@ -7032,6 +7045,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/client-programs/$clientId/builder': {
+      id: '/_authenticated/admin/client-programs/$clientId/builder'
+      path: '/client-programs/$clientId/builder'
+      fullPath: '/admin/client-programs/$clientId/builder'
+      preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdBuilderRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/clients/$id/progress': {
       id: '/_authenticated/admin/clients/$id/progress'
       path: '/progress'
@@ -7419,6 +7439,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminClientProgramsClientIdHistoryRoute: typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   AuthenticatedAdminClientProgramsClientIdIntelligenceRoute: typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   AuthenticatedAdminClientProgramsClientIdNextProgramRoute: typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  AuthenticatedAdminClientProgramsClientIdBuilderRoute: typeof AuthenticatedAdminClientProgramsClientIdBuilderRoute
   AuthenticatedAdminCrmContactsIdRoute: typeof AuthenticatedAdminCrmContactsIdRoute
   AuthenticatedAdminMeetingsSessionIdDeckRoute: typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
   AuthenticatedAdminMeetingsSessionIdPresentRoute: typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
@@ -7608,6 +7629,8 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
       AuthenticatedAdminClientProgramsClientIdIntelligenceRoute,
     AuthenticatedAdminClientProgramsClientIdNextProgramRoute:
       AuthenticatedAdminClientProgramsClientIdNextProgramRoute,
+    AuthenticatedAdminClientProgramsClientIdBuilderRoute:
+      AuthenticatedAdminClientProgramsClientIdBuilderRoute,
     AuthenticatedAdminCrmContactsIdRoute: AuthenticatedAdminCrmContactsIdRoute,
     AuthenticatedAdminMeetingsSessionIdDeckRoute:
       AuthenticatedAdminMeetingsSessionIdDeckRoute,

@@ -26,11 +26,12 @@ import { EquipmentManager, equipmentSummaryLine } from "@/components/equipment/e
 import { useAthleteEquipment } from "@/lib/equipment/equipment-queries";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useAuth } from "@/lib/auth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import {
   AlertTriangle, Archive, Trash2, BookOpen, CalendarDays, CalendarPlus, ChevronDown, ChevronRight,
-  Download, Dumbbell, Flame, FlagOff, HeartPulse, FilePlus2, Layers, LineChart, Loader2, Medal, MoreHorizontal, Pencil, PenLine, Plus, SlidersHorizontal, Trophy,
+  Download, Dumbbell, Flame, FlagOff, HeartPulse, FilePlus2, Layers, LineChart, Loader2, Medal, MoreHorizontal, Pencil, PenLine, Plus, Hammer, SlidersHorizontal, Trophy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
@@ -252,6 +253,8 @@ function ProgramQualityStrip({ clientId, dock, hasProgram, className }: { client
 /* ───────────────────────────── Program ───────────────────────────── */
 
 function ProgramCard({ clientId, clientName, hasLogin, trainingDays, onFocus }: { clientId: string; clientName: string | null; hasLogin: boolean; trainingDays: string[] | null; onFocus?: (blockId: string | null) => void }) {
+  // Program Intelligence is the admin's; coaches build with the program builder
+  const isAdmin = useAuth().role === "admin";
   const qc = useQueryClient();
   const placeWorkouts = useServerFn(rescheduleFromCommittedDays);
   const [placing, setPlacing] = useState(false);
@@ -401,9 +404,15 @@ function ProgramCard({ clientId, clientName, hasLogin, trainingDays, onFocus }: 
                   <DropdownMenuSeparator />
                 </>
               )}
-              <DropdownMenuItem asChild>
-                <Link to="/admin/client-programs/$clientId/intelligence" params={{ clientId }} search={{ scope: "program", from: "", to: "", tab: "summary" }}><LineChart className="mr-2 h-4 w-4" /> Program Intelligence</Link>
-              </DropdownMenuItem>
+              {isAdmin ? (
+                <DropdownMenuItem asChild>
+                  <Link to="/admin/client-programs/$clientId/intelligence" params={{ clientId }} search={{ scope: "program", from: "", to: "", tab: "summary" }}><LineChart className="mr-2 h-4 w-4" /> Program Intelligence</Link>
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem asChild>
+                  <Link to="/admin/client-programs/$clientId/builder" params={{ clientId }}><Hammer className="mr-2 h-4 w-4" /> Program builder</Link>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => setArchiveOpen(true)}><Archive className="mr-2 h-4 w-4" /> Workout archive</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setReportOpen(true)}>
                 <Download className="mr-2 h-4 w-4" /> Training PDF
@@ -473,9 +482,15 @@ function ProgramCard({ clientId, clientName, hasLogin, trainingDays, onFocus }: 
                 <PenLine className="mr-2 h-4 w-4" /> Build a new block
               </Button>
               <Button asChild variant="outline" className="min-h-[48px] sm:col-span-2" data-testid="training-write-with-ai">
-                <Link to="/admin/client-programs/$clientId/next-program" params={{ clientId }}>
-                  <FilePlus2 className="mr-2 h-4 w-4" /> Generate a program
-                </Link>
+                {isAdmin ? (
+                  <Link to="/admin/client-programs/$clientId/next-program" params={{ clientId }}>
+                    <FilePlus2 className="mr-2 h-4 w-4" /> Generate a program
+                  </Link>
+                ) : (
+                  <Link to="/admin/client-programs/$clientId/builder" params={{ clientId }}>
+                    <Hammer className="mr-2 h-4 w-4" /> Build a program
+                  </Link>
+                )}
               </Button>
             </div>
           </div>
@@ -573,6 +588,7 @@ function ProgramCard({ clientId, clientName, hasLogin, trainingDays, onFocus }: 
         onNew={() => { setAddOpen(false); setNewOpen(true); }}
         onSchedule={() => { setAddOpen(false); setScheduleBlock({ id: null }); }}
         clientId={clientId}
+        isAdmin={isAdmin}
       />
       <AssignProgramDialog open={assignOpen} onOpenChange={(v) => { setAssignOpen(v); if (!v) refresh(); }} clientId={clientId} clientName={clientName} />
       <NewBlockDialog
@@ -741,7 +757,7 @@ function RoadmapRow({
 
 /** One Add: a library program, one written with AI (Generate Next Program), a new block, or a built block onto the calendar. */
 function AddTrainingSheet({
-  open, onOpenChange, hasDrafts, onLibrary, onNew, onSchedule, clientId,
+  open, onOpenChange, hasDrafts, onLibrary, onNew, onSchedule, clientId, isAdmin,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -750,6 +766,7 @@ function AddTrainingSheet({
   onNew: () => void;
   onSchedule: () => void;
   clientId: string;
+  isAdmin: boolean;
 }) {
   const navigate = useNavigate();
   return (
@@ -761,7 +778,11 @@ function AddTrainingSheet({
         </SheetHeader>
         <div className="space-y-2">
           <ChoiceRow icon={<BookOpen className="h-5 w-5" />} title="From your library" text="A ready-made program, placed on their training days." onClick={onLibrary} />
-          <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />
+          {isAdmin ? (
+            <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />
+          ) : (
+            <ChoiceRow icon={<Hammer className="h-5 w-5" />} title="Build a program" text="Pick the days, the lifts and how many variations and accessories. It builds every block from your library; swap anything before it's theirs." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/builder", params: { clientId } }); }} />
+          )}
           <ChoiceRow icon={<PenLine className="h-5 w-5" />} title="Build a new block" text="Start blank and write it in the program builder." onClick={onNew} />
           {hasDrafts && (
             <ChoiceRow icon={<CalendarPlus className="h-5 w-5" />} title="Schedule a built block" text="Put a block you've already built onto the calendar." onClick={onSchedule} />

@@ -248,7 +248,6 @@ async function finish(admin: Db, id: string, patch: Record<string, unknown>, opt
 
 export async function assertCanCoach(sb: Db, userId: string, clientId: string): Promise<void> {
   const { data: isAdmin } = await sb.rpc("has_role", { _user_id: userId, _role: "admin" });
-  if (isAdmin) return;
-  const { data: assigned } = await sb.rpc("is_assigned_coach", { _client_id: clientId });
-  if (!assigned) throw new Error("Only this client's coach (or an admin) can use Program Intelligence.");
+  void clientId;
+  if (!isAdmin) throw new Error("Program Intelligence is for the JF Effect admin.");
 }

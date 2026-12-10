@@ -839,7 +839,7 @@ export function draftBlockName(name: string, index: number, count: number): stri
  * written out from its own prescription, later weeks' days linked to week 1's.
  * If anything fails, nothing is left behind.
  */
-export async function insertDraftProgram(admin: Db, x: { clientId: string; createdBy: string; program: BuiltProgram; jobId: string }): Promise<string[]> {
+export async function insertDraftProgram(admin: Db, x: { clientId: string; createdBy: string; program: BuiltProgram; jobId: string | null; note?: string }): Promise<string[]> {
   const { inferTimeProfileFromExercise } = await import("@/lib/pl-programs");
   const { defaultRestSeconds } = await import("@/lib/exercise-metadata");
   const ids = [...new Set(x.program.blocks.flatMap((b) => b.days.flatMap((d) => d.exercises.map((e) => e.exercise_id)).filter(Boolean)))] as string[];
@@ -862,7 +862,7 @@ export async function insertDraftProgram(admin: Db, x: { clientId: string; creat
           start_date: null,
           end_date: null,
           training_focus: (b.objective ?? null)?.slice(0, 500) ?? null,
-          coach_notes: `Draft from Program Intelligence (${x.program.program_name}). Not visible to the client until you assign it.${b.deload_rule ? ` Deload: ${b.deload_rule}` : ""}`,
+          coach_notes: `${x.note ?? `Draft from Program Intelligence (${x.program.program_name}). Not visible to the client until you assign it.`}${b.deload_rule ? ` Deload: ${b.deload_rule}` : ""}`,
           created_by: x.createdBy,
           sort_order: 1000 + bi,
         })

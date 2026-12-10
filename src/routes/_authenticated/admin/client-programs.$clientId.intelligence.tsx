@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ProgramIntelAdminOnly } from "@/components/program-intel/admin-only";
 import { z } from "zod";
 import { fallback, zodValidator } from "@tanstack/zod-adapter";
 import { ProgramIntelligencePage } from "@/components/program-intel/ProgramIntelligencePage";
@@ -18,5 +19,9 @@ export const Route = createFileRoute("/_authenticated/admin/client-programs/$cli
 function IntelligenceRoute() {
   const { clientId } = Route.useParams();
   const search = Route.useSearch();
-  return <ProgramIntelligencePage clientId={clientId} search={search} />;
+  return (
+    <ProgramIntelAdminOnly clientId={clientId}>
+      <ProgramIntelligencePage clientId={clientId} search={search} />
+    </ProgramIntelAdminOnly>
+  );
 }

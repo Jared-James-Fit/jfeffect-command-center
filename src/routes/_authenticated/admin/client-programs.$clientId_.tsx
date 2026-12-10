@@ -38,6 +38,7 @@ export const Route = createFileRoute("/_authenticated/admin/client-programs/$cli
 
 function ClientProgramsPage() {
   const { clientId } = Route.useParams();
+  const { role } = useAuth();
   const qc = useQueryClient();
   const [prepOpen, setPrepOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
@@ -99,9 +100,15 @@ function ClientProgramsPage() {
           <Link to="/admin/client-programs/$clientId/analytics" params={{ clientId }}>
             <Button variant="outline"><BarChart3 className="mr-2 h-4 w-4" /> Analytics & PRs</Button>
           </Link>
-          <Link to="/admin/client-programs/$clientId/intelligence" params={{ clientId }} search={{ scope: "program", from: "", to: "", tab: "summary" }}>
-            <Button variant="outline" data-testid="open-program-intelligence"><LineChart className="mr-2 h-4 w-4" /> Program Intelligence</Button>
-          </Link>
+          {role === "admin" ? (
+            <Link to="/admin/client-programs/$clientId/intelligence" params={{ clientId }} search={{ scope: "program", from: "", to: "", tab: "summary" }}>
+              <Button variant="outline" data-testid="open-program-intelligence"><LineChart className="mr-2 h-4 w-4" /> Program Intelligence</Button>
+            </Link>
+          ) : (
+            <Link to="/admin/client-programs/$clientId/builder" params={{ clientId }}>
+              <Button variant="outline"><LineChart className="mr-2 h-4 w-4" /> Program builder</Button>
+            </Link>
+          )}
         </div>
 
         <ClientTrainingIntelCard clientId={clientId} />
