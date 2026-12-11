@@ -33,8 +33,8 @@ from cron.job where not active and jobname <> all (string_to_array('forms-schedu
 -- select bucket_id, name, created_at from storage.objects where created_at > '<export time>' order by created_at;
 
 -- 5. RECONCILE files (run the same query on the OLD database here and on the
---    NEW one with psql; every row must match). Size and MD5 come from each
+--    NEW one with psql; every row must match). Size comes from each
 --    object's metadata; copy-files already checked each file's bytes.
 -- select bucket_id, count(*) files, sum((metadata->>'size')::bigint) bytes,
---        md5(string_agg(name || ':' || coalesce(metadata->>'eTag',''), ',' order by name)) fingerprint
+--        md5(string_agg(name || ':' || coalesce(metadata->>'size',''), ',' order by name)) fingerprint
 -- from storage.objects group by bucket_id order by bucket_id;

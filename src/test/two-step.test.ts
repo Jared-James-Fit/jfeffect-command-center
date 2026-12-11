@@ -243,7 +243,7 @@ describe("wired in", () => {
       fns.indexOf("export const removeTwoStepMethod"),
       fns.indexOf("export const setTwoStepPreferred"),
     );
-    expect(remove).toContain("if (required && methods.length <= 1)");
+    expect(remove).toContain("if (required && noStrongLeft)");
     expect(remove).toContain("requireConfirmed(context)");
   });
 

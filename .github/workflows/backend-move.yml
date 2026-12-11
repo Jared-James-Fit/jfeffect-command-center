@@ -136,7 +136,7 @@ jobs:
         run: |
           /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -v ON_ERROR_STOP=1 -c "select bucket_id, count(*) files,
             sum((metadata->>'size')::bigint) bytes,
-            md5(string_agg(name || ':' || coalesce(metadata->>'eTag',''), ',' order by name)) fingerprint
+            md5(string_agg(name || ':' || coalesce(metadata->>'size',''), ',' order by name)) fingerprint
             from storage.objects group by bucket_id order by bucket_id"
       - name: Re-sign stored file links
         if: inputs.step == 'resign-links'

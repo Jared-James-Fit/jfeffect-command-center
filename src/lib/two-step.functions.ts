@@ -35,10 +35,12 @@ import {
   checkRefusalText,
   maskEmail,
   maskPhone,
+  hasStrongMethod,
   normalizeSmsCode,
   sendRefusalText,
   smsCodeHash,
   smsLabel,
+  STRONG_KINDS,
   twoStepPhone,
   type EmailBackup,
   type TwoStepKind,
@@ -694,9 +696,12 @@ export const removeTwoStepMethod = createServerFn({ method: "POST" })
     const methods = await s.methodsFor(db, uid);
     const target = methods.find((m) => m.kind === data.kind && m.id === data.id);
     if (!target) throw new Error("That's already gone.");
-    if (required && methods.length <= 1) {
+    const left = methods.filter((m) => m !== target);
+    const noStrongLeft =
+      !hasStrongMethod(left) && (STRONG_KINDS.has(target.kind) || left.length === 0);
+    if (required && noStrongLeft) {
       throw new Error(
-        "Your login needs a way to confirm. Add another one first, then remove this.",
+        "Your login needs Face ID / Touch ID or an authenticator app. Add another one first, then remove this.",
       );
     }
     // Removing an authenticator app drops Supabase's aal2 from the sessions it
@@ -716,7 +721,6 @@ export const removeTwoStepMethod = createServerFn({ method: "POST" })
       if (error) throw new Error(`Couldn't remove it: ${error.message}`);
     }
     await s.recordEvent(db, uid, "method_removed");
-    const left = methods.filter((m) => !(m.kind === data.kind && m.id === data.id));
     const pref = await s.preferredOf(db, uid);
     if (pref && !left.some((m) => m.kind === pref)) {
       if (left[0]) await s.setPreferred(db, uid, left[0].kind);
