@@ -184,6 +184,7 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
       data: { code },
       idempotencyKey: `two_step:${issued.id}`,
       sensitive: true,
+      direct: true,
     });
     if (!sent.sent) {
       await db.rpc("two_step_code_unsent", { _id: issued.id });
@@ -231,6 +232,7 @@ async function emailCode(
     data: { code },
     idempotencyKey: `two_step:${issued.id}`,
     sensitive: true,
+    direct: true,
   });
   if (!sent.sent) {
     await db.rpc("two_step_code_unsent", { _id: issued.id });
