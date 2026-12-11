@@ -3,6 +3,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { withPageSecurityHeaders } from "./lib/security-headers";
+import { maintenanceResponse } from "./lib/maintenance";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -68,6 +69,8 @@ function withGeoHeaders(request: Request): Request {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const paused = maintenanceResponse(request, process.env.JF_MAINTENANCE);
+    if (paused) return paused;
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(withGeoHeaders(request), env, ctx);
