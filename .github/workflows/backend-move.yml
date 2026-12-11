@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, jobs, copy-files, resign-links, file-summary, check-target, jobs-off, wipe]
+        options: [inventory, restore, jobs, copy-files, resign-links, file-summary, migrations-check, check-target, jobs-off, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -115,7 +115,7 @@ jobs:
   # host (voice notes, chat sounds) get a link to the same file on the new
   # project (scripts/backend-move/resign-links.py). DRY_RUN signs nothing.
   resign-links:
-    if: inputs.step == 'resign-links' || inputs.step == 'file-summary'
+    if: inputs.step == 'resign-links' || inputs.step == 'file-summary' || inputs.step == 'migrations-check'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -129,6 +129,16 @@ jobs:
           sudo apt-get install -y -qq postgresql-common >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
           sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      # The new database's Drizzle ledger against this commit's journal
+      # (scripts/release/migrate.sh, dry run: nothing is written).
+      - name: Migrations check (dry run)
+        if: inputs.step == 'migrations-check'
+        env:
+          DB_URL: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PSQL: /usr/lib/postgresql/18/bin/psql
+          EXPECT_PENDING: none
+          APPLY: '0'
+        run: cd repo && scripts/release/migrate.sh
       - name: Files per bucket (compare with the old database, cutover-freeze.sql step 5)
         if: inputs.step == 'file-summary'
         env:
