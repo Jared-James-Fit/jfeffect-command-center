@@ -264,18 +264,6 @@ export function DailyPicturesCard() {
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't change the days"),
   });
-  const setLovable = useMutation({
-    mutationFn: async (on: boolean) => {
-      const { error } = await db.rpc("community_daily_visuals_set_lovable", { _on: on });
-      if (error) throw error;
-      return on;
-    },
-    onSuccess: (on) => {
-      void qc.invalidateQueries({ queryKey: KEY });
-      toast.success(on ? "Lovable AI allowed for Athlete Insights" : "Athlete Insights use OpenAI only");
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't change that"),
-  });
 
   if (isLoading) return <Skeleton className="h-40 w-full rounded-2xl" />;
   if (isError || !data) return null;
@@ -346,7 +334,7 @@ export function DailyPicturesCard() {
             <div className="font-semibold">New ones can't be made yet</div>
             <div className="text-muted-foreground">
               {isAdmin
-                ? `${maker.blocked} Add an OpenAI key (OPENAI_API_KEY) in Lovable → Cloud → Secrets, or allow Lovable AI below. Nothing already made is touched.`
+                ? `${maker.blocked} Add an OpenAI key (OPENAI_API_KEY) as a secret on the jfeffect Worker. Nothing already made is touched.`
                 : "An admin needs to finish setting this up. Nothing already made is touched."}
             </div>
           </div>
@@ -377,14 +365,6 @@ export function DailyPicturesCard() {
           {learned}
         </div>
       )}
-
-      {isAdmin && <label className="flex min-h-[48px] items-center gap-3 border-t border-border px-4 py-2 text-[13px]">
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">Use Lovable AI</div>
-          <div className="text-[12px] text-muted-foreground">Off: made on OpenAI only, never your Lovable balance.</div>
-        </div>
-        <Switch checked={data.lovable} disabled={setLovable.isPending} onCheckedChange={(v) => setLovable.mutate(v)} aria-label="Use Lovable AI for Athlete Insights" />
-      </label>}
 
       <DaySheet d={open} today={data.today} off={off} onClose={() => setOpenId(null)} />
     </div>

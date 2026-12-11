@@ -36,7 +36,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { supabase } from "../integrations/supabase/client";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
 // Side-effect import: registers the global beforeinstallprompt listener early
 // so the install prompt can be captured before the user reaches /install.
 import "@/hooks/use-pwa-install";
@@ -126,13 +125,6 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    reportLovableError(error, {
-      boundary: "tanstack_root_error_component",
-      errorId,
-      route: pathname + search,
-      role,
-      userId,
-    });
     // eslint-disable-next-line no-console
     console.error("[ErrorBoundary]", {
       errorId,

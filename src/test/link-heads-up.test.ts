@@ -20,7 +20,7 @@ describe("texts with an app link say it can take a minute to open", () => {
   it("only once, and only for links into the app", () => {
     const once = withLinkHeadsUp("Open https://jfeffect.com/portal");
     expect(withLinkHeadsUp(once)).toBe(once);
-    expect(withLinkHeadsUp("See https://jfeffect-command-center.lovable.app/book/x")).toContain(LINK_HEADS_UP);
+    expect(withLinkHeadsUp("See https://staging.jfeffect.com/book/x")).toContain(LINK_HEADS_UP);
     for (const plain of [
       "Join: https://meet.google.com/abc-defg-hij",
       "Watch https://youtu.be/xyz",

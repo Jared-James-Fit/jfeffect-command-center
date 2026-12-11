@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { isChunkLoadError, attemptChunkReload } from "@/lib/chunk-recovery";
-import { reportLovableError } from "@/lib/lovable-error-reporting";
 import { supabase } from "@/integrations/supabase/client";
 import { clearPersistedQueryCache } from "@/lib/query-persister";
 import { noteReloadReason } from "@/lib/demo-crumb";
@@ -41,13 +40,6 @@ export function RouterErrorFallback({ error, reset }: Props) {
   const chunkError = isChunkLoadError(error);
   /** The "Refresh App" screen is up (the one-time recovery reload was already spent). */
   const [chunkScreen, setChunkScreen] = useState(false);
-
-  useEffect(() => {
-    reportLovableError(error, {
-      boundary: "router_error_fallback",
-      retryCount,
-    });
-  }, [error, retryCount]);
 
   useEffect(() => {
     if (!chunkError) return;

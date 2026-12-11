@@ -3,8 +3,7 @@
 // frame-ancestors: no other site may show JF Effect inside a frame. Sign-in
 // lives in the page's own storage, so a framed jfeffect.com is a signed-in
 // one, and a hostile page could lay its own buttons over it (clickjacking).
-// The Lovable editor shows the preview builds in its own frame, so preview
-// hosts also allow Lovable; the published site allows only itself. The
+// Every host (the site, staging, workers.dev) frames only itself. The
 // iPhone app loads jfeffect.com as its top-level page, never in a frame.
 // (No X-Frame-Options: it can't name more than one origin, and every browser
 // the app supports reads frame-ancestors.)
@@ -13,13 +12,6 @@
 // script or embed can't ask for them. Camera and microphone are left alone:
 // the app films sets and records voice memos, and coach forms embedded from
 // Fillout take photos.
-
-const LOVABLE_EDITOR_ORIGINS = [
-  "https://lovable.dev",
-  "https://*.lovable.dev",
-  "https://*.lovable.app",
-  "https://*.lovableproject.com",
-];
 
 /** The published site (and its subdomains) frames only itself. */
 export function isProductionHost(hostname: string): boolean {
@@ -33,8 +25,8 @@ export function isIndexableHost(hostname: string): boolean {
   return h === "jfeffect.com" || h === "www.jfeffect.com";
 }
 
-export function frameAncestorsFor(hostname: string): string {
-  return ["'self'", ...(isProductionHost(hostname) ? [] : LOVABLE_EDITOR_ORIGINS)].join(" ");
+export function frameAncestorsFor(_hostname: string): string {
+  return "'self'";
 }
 
 export const PERMISSIONS_POLICY = "geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), midi=()";

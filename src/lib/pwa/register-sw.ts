@@ -1,5 +1,5 @@
-// Guarded service-worker registration. Never registers in dev, iframe previews,
-// Lovable preview hosts, or when ?sw=off. Keeps a small status (a newer build
+// Guarded service-worker registration. Never registers in dev, iframes,
+// preview hosts, or when ?sw=off. Keeps a small status (a newer build
 // is known); nothing shows it: a new build is picked up quietly by
 // app-freshness.ts, never with an "Update available" prompt.
 
@@ -47,9 +47,6 @@ function shouldRefuse(): boolean {
   }
   const host = window.location.hostname;
   if (host.startsWith("id-preview--") || host.startsWith("preview--")) return true;
-  if (host === "lovableproject.com" || host.endsWith(".lovableproject.com")) return true;
-  if (host === "lovableproject-dev.com" || host.endsWith(".lovableproject-dev.com")) return true;
-  if (host === "beta.lovable.dev" || host.endsWith(".beta.lovable.dev")) return true;
   if (new URLSearchParams(window.location.search).get("sw") === "off") return true;
   return false;
 }
@@ -94,7 +91,7 @@ export function registerServiceWorker() {
   // run of publishes. A new build is picked up by app-freshness.ts instead: on
   // reopen, and only on screens where nothing can be lost.
 
-  // Dynamic import keeps the virtual module out of SSR / Lovable preview bundles.
+  // Dynamic import keeps the virtual module out of SSR bundles.
   import("virtual:pwa-register")
     .then(({ registerSW }) => {
       registerSW({

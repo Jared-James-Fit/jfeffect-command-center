@@ -5,7 +5,7 @@ export { ANALYTICS_OFF_KEY, analyticsOffHere, setAnalyticsOffHere } from "./puls
  * root (`AppPulse`), loaded after the app has painted. Fire-and-forget: it never waits on anything
  * the person is doing and never throws.
  *
- * Not recorded at all: a coach viewing as a client (their visit isn't the client's), Lovable's
+ * Not recorded at all: a coach viewing as a client (their visit isn't the client's),
  * preview hosts and local development, and an anonymous public-site visitor whose browser sends
  * Global Privacy Control or Do Not Track. A signed-in person whose browser sends one is counted
  * without a place.
@@ -62,7 +62,7 @@ function uuid(): string {
 
 function blockedHost(): boolean {
   const h = window.location.hostname;
-  if (/(^|\.)lovableproject(-dev)?\.com$|^id-preview--|gpt-eng\.com$/.test(h)) return true;
+  if (/^id-preview--/.test(h)) return true;
   if ((h === "localhost" || h === "127.0.0.1") && !localStorage.getItem("jf_pulse_debug")) return true;
   return false;
 }

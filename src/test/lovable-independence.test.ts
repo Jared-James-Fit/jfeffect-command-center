@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Guards for the move off Lovable (docs/migration-ledger.md): nothing that
@@ -26,5 +26,12 @@ describe("independence from Lovable: build and install", () => {
       expect(read(lock)).not.toMatch(/lovable-core-prod/);
     for (const wf of readdirSync(".github/workflows"))
       expect(read(`.github/workflows/${wf}`)).not.toMatch(/lovable-core-prod/);
+  });
+
+  it("keeps Lovable's editor hooks out of the app (preview auth broker, error hook, editor framing)", () => {
+    expect(existsSync("src/integrations/supabase/previewAuthStorage.ts")).toBe(false);
+    expect(existsSync("src/lib/lovable-error-reporting.ts")).toBe(false);
+    expect(readFileSync("src/integrations/supabase/client.ts", "utf8")).toContain("browserAuthStorage()");
+    expect(readFileSync("src/lib/security-headers.ts", "utf8")).not.toMatch(/lovable\.(dev|app)/);
   });
 });
