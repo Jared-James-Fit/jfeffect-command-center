@@ -21,6 +21,7 @@ import { fileKindOf, MAX_FILE_BYTES, MAX_VIDEO_BYTES, RIGHTS_TEXT, safeName } fr
 import { uploadMimeFor, uploadProblem } from "./upload-mime";
 import { DEAD_SOURCE, loadFacts, rowToFact } from "./fact-store.server";
 import { inFlight } from "./source-status";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 type Db = any;
 
@@ -1194,7 +1195,7 @@ export async function loadIntel(sb: Db, clientId: string, competitionId: string 
 /* Contributor links                                                  */
 
 function linkSecret(): string {
-  const s = process.env.INTEL_LINK_SECRET || process.env.HANDLING_INVITE_SECRET || process.env.SETUP_INVITE_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const s = process.env.INTEL_LINK_SECRET || process.env.HANDLING_INVITE_SECRET || process.env.SETUP_INVITE_SECRET || linkSigningKey();
   if (!s) throw new Error("Links can't be made: no server secret configured.");
   return s;
 }

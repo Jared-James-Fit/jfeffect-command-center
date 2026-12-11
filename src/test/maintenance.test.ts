@@ -42,6 +42,10 @@ describe("maintenance mode", () => {
     expect(
       maintenanceResponse(req("/api/public/hooks/auth-email", { method: "POST" }), "on"),
     ).toBeNull();
+    for (const hook of ["storage-mirror", "storage-verify"])
+      expect(
+        maintenanceResponse(req(`/api/public/hooks/${hook}`, { method: "POST" }), "on"),
+      ).toBeNull();
     expect(
       maintenanceResponse(req("/api/public/hooks/backend-exportx", { method: "POST" }), "on")!
         .status,

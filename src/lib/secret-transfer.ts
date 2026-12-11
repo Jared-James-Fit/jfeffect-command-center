@@ -31,6 +31,7 @@ export const TARGET_SCRIPTS = ["jfeffect-staging", "jfeffect"] as const;
 /** Every name the app reads as a server secret or server-only setting (deploy/cloudflare/secrets.env.example). */
 export const SECRET_NAMES = [
   "SUPABASE_SERVICE_ROLE_KEY",
+  "LINK_SIGNING_KEY",
   "LOVABLE_API_KEY",
   "LOVABLE_SEND_URL",
   "STRIPE_SECRET_KEY",

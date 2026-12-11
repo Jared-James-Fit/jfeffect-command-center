@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 export type SwapFields = {
   exercise_id: string | null;
@@ -11,7 +12,7 @@ export type SwapReceiptRow = { id: string; dayId: string; version: string; befor
 type SwapReceipt = { userId: string; blockId: string; expiresAt: number; rows: SwapReceiptRow[] };
 
 function signature(body: string) {
-  return createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY!)
+  return createHmac("sha256", linkSigningKey()!)
     .update(`exercise-swap:v1:${body}`).digest();
 }
 
