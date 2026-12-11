@@ -1,0 +1,48 @@
+name: Temporary coach save check (rolled back)
+# Removed in the next commit. Read-only, except one rolled-back test insert as the coach.
+on:
+  pull_request:
+    paths: ['.github/workflows/verify-coach-save-tmp.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Coach login state and a rolled-back save as that coach
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          U: 37afb12e-8b02-4d9f-817a-aec383308d33
+          BLOCK: 836752ad-9ff0-4aee-bc9c-5822c9ba7cbe
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -A -F ' | ' -v ON_ERROR_STOP=0 -v u="$U" -v b="$BLOCK" <<'SQL'
+          begin read only;
+          select 'login confirmed, not banned', (email_confirmed_at is not null), (banned_until is null or banned_until < now()) from auth.users where id = :'u';
+          select 'last sign-in after cutover', last_sign_in_at > '2026-12-11 19:07+00' from auth.users where id = :'u';
+          select 'sessions since cutover', count(*) from auth.sessions where user_id = :'u' and created_at > '2026-12-11 19:07+00';
+          select 'app two-step methods (kind, active)', kind, removed_at is null from public.two_step_methods where user_id = :'u';
+          select 'program rows in the block', count(*) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = :'b';
+          rollback;
+
+          begin;
+          select set_config('request.jwt.claims', json_build_object('sub', :'u', 'role', 'authenticated')::text, true);
+          select set_config('request.jwt.claim.sub', :'u', true);
+          set local role authenticated;
+          select 'coach sees rows', count(*) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = :'b';
+          with t as (update public.pl_exercise_rows r set manual_override = r.manual_override
+                       from public.pl_days d join public.pl_weeks w on w.id = d.week_id
+                      where r.day_id = d.id and w.block_id = :'b' returning 1)
+          select 'coach update (no-op) rows', count(*) from t;
+          with t as (insert into public.pl_exercise_rows (day_id, manual_override, measurement_type, tracking_type)
+                     select d.id, false, 'reps', 'reps_weight' from public.pl_days d join public.pl_weeks w on w.id = d.week_id
+                      where w.block_id = :'b' limit 1 returning 1)
+          select 'coach insert with the fixed defaults', count(*) from t;
+          rollback;
+          SQL
