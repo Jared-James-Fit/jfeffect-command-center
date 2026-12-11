@@ -243,6 +243,14 @@ jobs:
       # its auth email hook must be off and no custom SMTP set (so its only
       # mail path is Supabase's built-in sender, which acts only on requests
       # to the new project's auth API, and nothing calls it).
+      - name: Sign-in settings for a rehearsal (staging only, sign-ups off, hook off)
+        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
+        env:
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          MODE: rehearsal
+        run: repo/scripts/backend-move/auth-config.sh
+
       - name: Isolation check (new project's auth email settings)
         if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
         env:

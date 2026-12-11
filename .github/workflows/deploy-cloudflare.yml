@@ -126,6 +126,40 @@ jobs:
       - name: Unit tests for the deploy config
         run: npx vitest run src/test/deploy-prepare-wrangler.test.ts src/test/security-hardening.test.ts
 
+      # Backend move: with the environment variable SUPABASE_BACKEND=own, this
+      # deploy points the Worker and the browser build at the founder's own
+      # Supabase project (OWN_SUPABASE_REF, default bxenedkkfefgfbenioei): its
+      # URL and public key go into the build and Worker vars, its service key
+      # rides with the same Worker version (--secrets-file). Rolling that
+      # version back returns all three to the previous backend. Not for PRs.
+      - name: Backend selection
+        id: backend
+        if: github.event_name != 'pull_request' && vars.SUPABASE_BACKEND == 'own'
+        env:
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ vars.OWN_SUPABASE_REF || 'bxenedkkfefgfbenioei' }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[a-z0-9]{20}$ ]] || { echo "::error::bad OWN_SUPABASE_REF"; exit 1; }
+          curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" > keys.json
+          anon=$(jq -r '[.[] | select(.name == "anon")][0].api_key // empty' keys.json)
+          service=$(jq -r '[.[] | select(.name == "service_role")][0].api_key // empty' keys.json)
+          shred -u keys.json
+          [ -n "$anon" ] && [ -n "$service" ] || { echo "::error::keys not returned for $REF"; exit 1; }
+          echo "::add-mask::$service"
+          url="https://$REF.supabase.co"
+          {
+            echo "VITE_SUPABASE_URL=$url"
+            echo "VITE_SUPABASE_PUBLISHABLE_KEY=$anon"
+            echo "VITE_SUPABASE_PROJECT_ID=$REF"
+            echo "BACKEND_SUPABASE_URL=$url"
+            echo "BACKEND_SUPABASE_PUBLISHABLE_KEY=$anon"
+          } >> "$GITHUB_ENV"
+          umask 077
+          jq -n --arg k "$service" '{SUPABASE_SERVICE_ROLE_KEY: $k}' > "$RUNNER_TEMP/backend-secrets.json"
+          echo "secrets_file=$RUNNER_TEMP/backend-secrets.json" >> "$GITHUB_OUTPUT"
+          echo "This deploy uses the backend at $url"
+
       - name: Build
         env:
           NODE_ENV: production
@@ -175,14 +209,18 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           EVENT: ${{ github.event_name }}
           TARGET: ${{ needs.plan.outputs.target }}
+          SECRETS_FILE: ${{ steps.backend.outputs.secrets_file }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             # A preview version of staging, never promoted to live traffic.
             npx --yes wrangler@4 versions upload --config .output/server/wrangler.json \
               --preview-alias "pr-${{ github.event.number }}" --message "PR #${{ github.event.number }} ${{ github.sha }}"
           else
-            npx --yes wrangler@4 deploy --config .output/server/wrangler.json --message "${{ github.sha }}"
+            extra=()
+            if [ -n "$SECRETS_FILE" ]; then extra=(--secrets-file "$SECRETS_FILE"); fi
+            npx --yes wrangler@4 deploy --config .output/server/wrangler.json --message "${{ github.sha }}" "${extra[@]}"
           fi
+          if [ -n "$SECRETS_FILE" ]; then shred -u "$SECRETS_FILE"; fi
 
       # Saved only after a successful deploy, so the archive never holds a build that didn't ship.
       - name: Save the assets archive

@@ -69,4 +69,25 @@ describe("Cloudflare deploy config", () => {
     expect(() => buildWranglerConfig(nitro, settings, "prod", dotenv)).toThrow();
     expect(() => buildWranglerConfig(nitro, settings, "production", {})).toThrow(/from-.env/);
   });
+
+  it("keeps the Lovable backend unless a deploy names another project", () => {
+    const keep = buildWranglerConfig(nitro, settings, "production", dotenv);
+    expect(keep.vars.SUPABASE_URL).toBe(settings.common.vars.SUPABASE_URL);
+    expect(keep.vars.SUPABASE_PUBLISHABLE_KEY).toBe("pub-key");
+    const own = buildWranglerConfig(nitro, settings, "staging", dotenv, {
+      backend: { url: "https://bxenedkkfefgfbenioei.supabase.co", publishableKey: "new-pub" },
+    });
+    expect(own.vars.SUPABASE_URL).toBe("https://bxenedkkfefgfbenioei.supabase.co");
+    expect(own.vars.SUPABASE_PUBLISHABLE_KEY).toBe("new-pub");
+    expect(own.vars.SITE_URL).toBe("https://staging.jfeffect.com");
+  });
+
+  it("refuses a malformed backend", () => {
+    for (const backend of [
+      { url: "https://evil.example.com", publishableKey: "k" },
+      { url: "http://bxenedkkfefgfbenioei.supabase.co", publishableKey: "k" },
+      { url: "https://bxenedkkfefgfbenioei.supabase.co", publishableKey: "" },
+    ])
+      expect(() => buildWranglerConfig(nitro, settings, "staging", dotenv, { backend })).toThrow();
+  });
 });

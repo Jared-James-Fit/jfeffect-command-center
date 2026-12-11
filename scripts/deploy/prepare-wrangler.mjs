@@ -40,7 +40,7 @@ export function buildWranglerConfig(
   settings,
   envName,
   dotenv,
-  { attachRoutes = false } = {},
+  { attachRoutes = false, backend = null } = {},
 ) {
   if (!["staging", "production"].includes(envName))
     throw new Error(`unknown environment: ${envName}`);
@@ -57,6 +57,15 @@ export function buildWranglerConfig(
     } else {
       vars[k] = v;
     }
+  }
+  // Backend move: a deploy can point this Worker at another Supabase project
+  // (the URL and its public key only; the service key travels as a secret).
+  if (backend) {
+    if (!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(backend.url ?? ""))
+      throw new Error(`backend url must be https://<ref>.supabase.co, got ${backend.url}`);
+    if (!backend.publishableKey) throw new Error("backend publishable key missing");
+    vars.SUPABASE_URL = backend.url;
+    vars.SUPABASE_PUBLISHABLE_KEY = backend.publishableKey;
   }
   const config = {
     ...nitroConfig,
@@ -105,7 +114,17 @@ function main() {
     fs.readFileSync(path.join(ROOT, "deploy/cloudflare/worker-settings.json"), "utf8"),
   );
   const dotenv = parseDotenv(fs.readFileSync(path.join(ROOT, ".env"), "utf8"));
-  const config = buildWranglerConfig(nitroConfig, settings, envName, dotenv, { attachRoutes });
+  const backend = process.env.BACKEND_SUPABASE_URL
+    ? {
+        url: process.env.BACKEND_SUPABASE_URL,
+        publishableKey: process.env.BACKEND_SUPABASE_PUBLISHABLE_KEY,
+      }
+    : null;
+  const config = buildWranglerConfig(nitroConfig, settings, envName, dotenv, {
+    attachRoutes,
+    backend,
+  });
+  if (backend) console.log(`backend: ${backend.url}`);
   fs.writeFileSync(wranglerPath, JSON.stringify(config, null, 2) + "\n");
   fs.copyFileSync(
     path.join(ROOT, "deploy/cloudflare/_headers"),
