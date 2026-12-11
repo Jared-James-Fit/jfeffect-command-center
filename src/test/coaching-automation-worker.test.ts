@@ -439,7 +439,10 @@ describe("missed sessions", () => {
 });
 
 describe("set videos", () => {
-  const day = () => dayIn("America/Winnipeg");
+  // The local day the videos were sent (40 minutes ago), not today: between local
+  // midnight and 00:40 those are different days, and the worker rightly looks at
+  // the item's day only (Winnipeg is UTC-5 all year from tzdata 2026e).
+  const day = () => dayIn("America/Winnipeg", -(40 * 60_000) / 86_400_000);
   const video = (id: string, body: string, opts: Record<string, any> = {}) => {
     tables.messages.push({ id: `m-${id}`, client_id: MARC, sender_id: "u-marc", sender_role: "client", body, is_automated: false, is_internal_note: false, deleted_at: null, created_at: iso(opts.ago ?? 40 * 60_000) });
     tables.pl_set_videos.push({ id, client_id: MARC, message_id: `m-${id}`, origin: "set", exercise_name: "Competition Squat", label: "x", set_index: 1, warmup_id: null, deleted_at: null, created_at: iso(opts.ago ?? 40 * 60_000), ...opts.row });
