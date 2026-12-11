@@ -83,7 +83,7 @@ with open(out, "w", encoding="utf-8") as o:
         o.write(f"""
 DO $m$
 DECLARE
-  pk text[]; pkj text; cl text; mcl text; xcl text; has_upd boolean; ins bigint := 0; upd bigint := 0;
+  pk text[]; pkj text; cl text; mcl text; xcl text; ucl text; umcl text; has_upd boolean; ins bigint := 0; upd bigint := 0;
   kept bigint := 0; nostamp bigint := 0; liveonly bigint := 0;
 BEGIN
   SELECT array_agg(quote_ident(a.attname) ORDER BY a.attnum) INTO pk
@@ -98,18 +98,23 @@ BEGIN
   SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.{t}'::regclass
                   AND attname = 'updated_at' AND NOT attisdropped) INTO has_upd;
   mcl := regexp_replace(cl, '([^, ]+)', 'm.\\1', 'g');
+  -- GENERATED ALWAYS identity columns can't be SET; the primary key match already makes them equal.
+  SELECT string_agg(c, ', ') INTO ucl FROM unnest(string_to_array(cl, ', ')) c
+   WHERE NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.{t}'::regclass
+                      AND quote_ident(attname) = c AND attidentity = 'a');
+  umcl := regexp_replace(ucl, '([^, ]+)', 'm.\\1', 'g');
   xcl := regexp_replace(cl, '([^, ]+)', 'x.\\1', 'g');
   IF has_upd THEN
     EXECUTE format($q$SELECT count(*) FROM public.{t} x JOIN pg_temp.{tmp} m ON %s
                       WHERE m.updated_at > x.updated_at AND x.updated_at >= %L$q$, pkj, '{cutover}') INTO kept;
     EXECUTE format($q$WITH u AS (UPDATE public.{t} x SET (%s) = ROW(%s) FROM pg_temp.{tmp} m
                       WHERE %s AND m.updated_at > x.updated_at AND x.updated_at < %L RETURNING 1)
-                      SELECT count(*) FROM u$q$, cl, mcl, pkj, '{cutover}') INTO upd;
+                      SELECT count(*) FROM u$q$, ucl, umcl, pkj, '{cutover}') INTO upd;
   ELSE
     EXECUTE format($q$SELECT count(*) FROM public.{t} x JOIN pg_temp.{tmp} m ON %s
                       WHERE ROW(%s)::text IS DISTINCT FROM ROW(%s)::text$q$, pkj, xcl, mcl) INTO nostamp;
   END IF;
-  EXECUTE format($q$WITH i AS (INSERT INTO public.{t} (%s) SELECT %s FROM pg_temp.{tmp} m
+  EXECUTE format($q$WITH i AS (INSERT INTO public.{t} (%s) OVERRIDING SYSTEM VALUE SELECT %s FROM pg_temp.{tmp} m
                     WHERE NOT EXISTS (SELECT 1 FROM public.{t} x WHERE %s) ON CONFLICT DO NOTHING RETURNING 1)
                     SELECT count(*) FROM i$q$, cl, mcl, pkj) INTO ins;
   {LIVEONLY_GAP if cols is None else LIVEONLY.format(t=t, tmp=tmp)}
