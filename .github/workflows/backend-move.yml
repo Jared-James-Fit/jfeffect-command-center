@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, jobs, copy-files, resign-links, check-target, jobs-off, wipe]
+        options: [inventory, restore, jobs, copy-files, resign-links, file-summary, check-target, jobs-off, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -115,7 +115,7 @@ jobs:
   # host (voice notes, chat sounds) get a link to the same file on the new
   # project (scripts/backend-move/resign-links.py). DRY_RUN signs nothing.
   resign-links:
-    if: inputs.step == 'resign-links'
+    if: inputs.step == 'resign-links' || inputs.step == 'file-summary'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -129,7 +129,17 @@ jobs:
           sudo apt-get install -y -qq postgresql-common >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
           sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Files per bucket (compare with the old database, cutover-freeze.sql step 5)
+        if: inputs.step == 'file-summary'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -v ON_ERROR_STOP=1 -c "select bucket_id, count(*) files,
+            sum((metadata->>'size')::bigint) bytes,
+            md5(string_agg(name || ':' || coalesce(metadata->>'eTag',''), ',' order by name)) fingerprint
+            from storage.objects group by bucket_id order by bucket_id"
       - name: Re-sign stored file links
+        if: inputs.step == 'resign-links'
         env:
           NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
           SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
