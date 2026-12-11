@@ -2,10 +2,11 @@
   "version": 1,
   "asset_id": "06ffade5-dea0-4c89-bfc1-6d25d92cd21f",
   "project_id": "5f1f340c-5afa-4262-90c8-1f9406568c6c",
-  "url": "/__l5e/assets-v1/06ffade5-dea0-4c89-bfc1-6d25d92cd21f/transformation-35.png",
+  "url": "/media/06ffade5-dea0-4c89-bfc1-6d25d92cd21f/transformation-35.webp",
   "r2_key": "a/v1/5f1f340c-5afa-4262-90c8-1f9406568c6c/06ffade5-dea0-4c89-bfc1-6d25d92cd21f/transformation-35.png",
   "original_filename": "transformation-35.png",
   "size": 994319,
-  "content_type": "image/png",
-  "created_at": "2026-06-20T01:08:52Z"
+  "content_type": "image/webp",
+  "created_at": "2026-06-20T01:08:52Z",
+  "source": "Lovable asset host, copied to public/media on 2026-12-11 (original r2_key kept for reference)"
 }

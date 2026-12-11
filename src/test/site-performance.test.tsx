@@ -6,26 +6,42 @@ import { HOSTED_WIDTHS, hostedImageProps, hostedImageUrl, hostedSrcSet, isHosted
 import { Reveal } from "@/components/sales/reveal";
 
 const read = (p: string) => readFileSync(p, "utf8");
-const PHOTO = "/__l5e/assets-v1/880af8e5-58d4-4447-b212-88fb88ea5702/transformation-1.png";
+const DIR = "/media/880af8e5-58d4-4447-b212-88fb88ea5702";
+const PHOTO = `${DIR}/transformation-1.webp`;
+const at = (w: number) => `${DIR}/transformation-1-${w}.webp`;
 
 describe("hosted photos are asked for at the size they're drawn", () => {
-  it("adds the host's width to an asset-host URL, and leaves anything else alone", () => {
+  it("picks the stored copy at the next width up, and leaves anything else alone", () => {
     expect(isHostedImage(PHOTO)).toBe(true);
-    expect(hostedImageUrl(PHOTO, 480)).toBe(`${PHOTO}?w=480`);
-    expect(hostedImageUrl(`${PHOTO}?v=2`, 480)).toBe(`${PHOTO}?v=2&w=480`);
+    expect(hostedImageUrl(PHOTO, 480)).toBe(at(480));
+    expect(hostedImageUrl(PHOTO, 500)).toBe(at(640));
+    expect(hostedImageUrl(PHOTO, 4000)).toBe(at(1280));
+    expect(hostedImageUrl(`${PHOTO}?v=2`, 320)).toBe(at(320));
     expect(hostedImageUrl("/assets/app-focus-CQybu712.webp", 480)).toBe("/assets/app-focus-CQybu712.webp");
     expect(isHostedImage("https://jaredjamesfit.com/assets/client.png")).toBe(false);
     expect(isHostedImage(null)).toBe(false);
   });
 
   it("a srcset over the shared widths, with sizes and a fallback for old browsers", () => {
-    expect(hostedSrcSet(PHOTO)).toBe(HOSTED_WIDTHS.map((w) => `${PHOTO}?w=${w} ${w}w`).join(", "));
+    expect(hostedSrcSet(PHOTO)).toBe(HOSTED_WIDTHS.map((w) => `${at(w)} ${w}w`).join(", "));
     expect(hostedImageProps(PHOTO, { sizes: "58vw", fallback: 480 })).toEqual({
-      src: `${PHOTO}?w=480`,
+      src: at(480),
       srcSet: hostedSrcSet(PHOTO),
       sizes: "58vw",
     });
     expect(hostedImageProps("/logo.png", { sizes: "28px" })).toEqual({ src: "/logo.png" });
+  });
+
+  it("every site photo and each of its widths is in public/media (none left on Lovable's host)", async () => {
+    const { globSync, existsSync } = await import("node:fs");
+    const files = globSync("src/assets/**/*.asset.json");
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) {
+      const { url } = JSON.parse(read(f)) as { url: string };
+      expect(url, f).toMatch(/^\/media\//);
+      for (const u of [url, ...HOSTED_WIDTHS.map((w) => hostedImageUrl(url, w))])
+        expect(existsSync(`public${u}`), `${f}: public${u}`).toBe(true);
+    }
   });
 
   it("every page that draws a hosted photo goes through it (never the 1–2 MB original)", () => {
