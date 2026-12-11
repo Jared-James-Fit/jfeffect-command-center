@@ -169,15 +169,16 @@ jobs:
       - name: Unit tests for the deploy config
         run: npx vitest run src/test/deploy-prepare-wrangler.test.ts src/test/security-hardening.test.ts
 
-      # Backend move: with the environment variable SUPABASE_BACKEND=own, this
-      # deploy points the Worker and the browser build at the founder's own
-      # Supabase project (OWN_SUPABASE_REF, default bxenedkkfefgfbenioei): its
-      # URL and public key go into the build and Worker vars, its service key
-      # rides with the same Worker version (--secrets-file). Rolling that
-      # version back returns all three to the previous backend. Not for PRs.
+      # Backend: every staging and production deploy points the Worker and the
+      # browser build at the founder's own Supabase project (OWN_SUPABASE_REF,
+      # default bxenedkkfefgfbenioei; Lovable Cloud was retired as the backend
+      # on 2026-12-11). Its URL and public key go into the build and Worker
+      # vars, its service key rides with the same Worker version
+      # (--secrets-file). An environment variable SUPABASE_BACKEND=lovable
+      # builds against the old backend instead. Not for PRs.
       - name: Backend selection
         id: backend
-        if: github.event_name != 'pull_request' && vars.SUPABASE_BACKEND == 'own'
+        if: github.event_name != 'pull_request' && vars.SUPABASE_BACKEND != 'lovable'
         env:
           SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           REF: ${{ vars.OWN_SUPABASE_REF || 'bxenedkkfefgfbenioei' }}
