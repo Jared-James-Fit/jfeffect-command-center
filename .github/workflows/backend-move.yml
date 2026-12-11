@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore]
+        options: [inventory, restore, check-target, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -44,7 +44,67 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Diagnoses NEW_SUPABASE_DB_URL without printing it: its user, host, port and
+  # database against what Supabase says the session pooler expects, and the
+  # password's shape (set, length, placeholder, characters that need encoding).
+  check-target:
+    if: inputs.step == 'check-target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check the new project's connection string
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+        run: |
+          set -uo pipefail
+          echo "Supabase says (session pooler):"
+          curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/config/database/pooler" \
+            | jq -r '.[] | "  \(.database_type) \(.pool_mode): user \(.db_user) host \(.db_host) port \(.db_port) db \(.db_name)"' \
+            || echo "  (management API refused: token or project ref)"
+          python3 -I - <<'PY'
+          import os, re, urllib.parse as u
+          s = os.environ.get("NEW_DB", "")
+          if not s:
+              raise SystemExit("NEW_SUPABASE_DB_URL is empty")
+          m = re.match(r"^([a-z]+)://([^:@/]*)(?::(.*))?@([^@:/?]+)(?::([0-9]+))?/?([^?]*)", s.strip())
+          if not m:
+              raise SystemExit("NEW_SUPABASE_DB_URL is not a postgresql://user:password@host:port/db URI")
+          scheme, user, pw, host, port, db = m.groups()
+          pw = pw or ""
+          print("NEW_SUPABASE_DB_URL has:")
+          print(f"  scheme {scheme}, user {u.unquote(user)}, host {host}, port {port}, db {db}")
+          print(f"  password set: {bool(pw)}, length {len(u.unquote(pw))}")
+          print(f"  placeholder left in: {'YOUR-PASSWORD' in s or '[' in pw}")
+          print(f"  raw @ : / # ? in password (must be %-encoded): {bool(re.search(r'[@:/#?]', pw))}")
+          print(f"  surrounding spaces or quotes: {s != s.strip() or s[:1] in chr(39) + chr(34)}")
+          PY
+
+  # Empties the new project again after a rehearsal (scripts/backend-move/wipe.sh).
+  wipe:
+    if: inputs.step == 'wipe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Wipe the rehearsal copy
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PG_BIN: /usr/lib/postgresql/18/bin
+        run: repo/scripts/backend-move/wipe.sh
+
   run:
+    if: inputs.step == 'inventory' || inputs.step == 'restore'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -141,6 +201,26 @@ jobs:
       # transaction: on any error nothing is kept. Scheduled jobs and vault
       # secrets are never restored, queues are re-created empty, so the new
       # project runs no job and sends nothing.
+      # Nothing may send from or point at the new project during a rehearsal:
+      # its auth email hook must be off and no custom SMTP set (so its only
+      # mail path is Supabase's built-in sender, which acts only on requests
+      # to the new project's auth API, and nothing calls it).
+      - name: Isolation check (new project's auth email settings)
+        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
+        env:
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+        run: |
+          set -euo pipefail
+          curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/config/auth" > auth.json
+          jq -r '"  send-email hook enabled: \(.hook_send_email_enabled // false)",
+                 "  custom SMTP host set: \((.smtp_host // "") != "")",
+                 "  site URL: \(.site_url // "-")",
+                 "  sign-ups open: \((.disable_signup // false) | not)"' auth.json
+          hook=$(jq -r '.hook_send_email_enabled // false' auth.json); smtp=$(jq -r '(.smtp_host // "") != ""' auth.json)
+          rm -f auth.json
+          if [ "$hook" = true ] || [ "$smtp" = true ]; then echo "::error::the new project could send email; refusing a rehearsal"; exit 1; fi
+
       - name: Restore into the new project and check row counts
         if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
         env:
