@@ -289,7 +289,10 @@ jobs:
           if [ "$TARGET" = production ]; then URL="$PRODUCTION_URL"; else URL="$STAGING_URL"; fi
           if [ -z "$URL" ]; then echo "::notice::No health-check URL set for $TARGET; skipped."; exit 0; fi
           for i in 1 2 3 4 5 6; do
-            html=$(curl -fsS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+            # No -f: in maintenance mode the page is a 503 that still names the
+            # build it came from (src/lib/maintenance.ts), so a deploy made
+            # during the backend move is checked the same way.
+            html=$(curl -sS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
             if echo "$html" | grep -q "name=\"jf-release-revision\" content=\"$SHA\""; then
               echo "Healthy: $URL serves $SHA"
               curl -fsS -o /dev/null --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/sw.js"

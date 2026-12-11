@@ -51,4 +51,17 @@ describe("maintenance mode", () => {
         .status,
     ).toBe(503);
   });
+
+  it("names the build it came from, so a deploy during maintenance can be health-checked", async () => {
+    const rev = "a".repeat(40);
+    const page = maintenanceResponse(req("/", { headers: { accept: "text/html" } }), "on", rev)!;
+    expect(page.headers.get("x-jf-release-revision")).toBe(rev);
+    expect(await page.text()).toContain(`name="jf-release-revision" content="${rev}"`);
+    const odd = maintenanceResponse(
+      req("/", { headers: { accept: "text/html" } }),
+      "on",
+      '"><script>',
+    )!;
+    expect(await odd.text()).toContain('content="unknown"');
+  });
 });

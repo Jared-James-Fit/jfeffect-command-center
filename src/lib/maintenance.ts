@@ -16,10 +16,21 @@ const ALLOWED = [
 ];
 export const MAINTENANCE_RETRY_AFTER_S = 600;
 
-const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>JF Effect: back shortly</title><style>body{font-family:system-ui,sans-serif;background:#0b0b0c;color:#f4f4f5;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}main{max-width:28rem}h1{font-size:1.4rem}p{color:#a1a1aa;line-height:1.5}</style></head><body><main><h1>We're upgrading JF Effect</h1><p>The app is briefly offline while we move it to new servers. Nothing you've logged is lost: workouts saved on this device will sync when we're back. Please try again in a few minutes.</p></main></body></html>`;
+const page = (revision: string) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="jf-release-revision" content="${revision}"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>JF Effect: back shortly</title><style>body{font-family:system-ui,sans-serif;background:#0b0b0c;color:#f4f4f5;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}main{max-width:28rem}h1{font-size:1.4rem}p{color:#a1a1aa;line-height:1.5}</style></head><body><main><h1>We're upgrading JF Effect</h1><p>The app is briefly offline while we move it to new servers. Nothing you've logged is lost: workouts saved on this device will sync when we're back. Please try again in a few minutes.</p></main></body></html>`;
 
-export function maintenanceResponse(request: Request, flag: string | undefined): Response | null {
+/**
+ * The page and headers carry the build's revision so a deploy made during
+ * maintenance can still be health-checked (the static assets, sw.js included,
+ * are served by Cloudflare before the Worker runs and stay 200).
+ */
+export function maintenanceResponse(
+  request: Request,
+  flag: string | undefined,
+  revision = "unknown",
+): Response | null {
   if (flag !== "on") return null;
+  const rev = /^[0-9a-f]{40}$/.test(revision) ? revision : "unknown";
   let path = "/";
   try {
     path = new URL(request.url).pathname;
@@ -33,11 +44,12 @@ export function maintenanceResponse(request: Request, flag: string | undefined):
     "retry-after": String(MAINTENANCE_RETRY_AFTER_S),
     "cache-control": "no-store",
     "x-robots-tag": "noindex",
+    "x-jf-release-revision": rev,
     "content-type": wantsHtml ? "text/html; charset=utf-8" : "application/json",
   };
   return new Response(
     wantsHtml
-      ? PAGE
+      ? page(rev)
       : JSON.stringify({ error: "maintenance", retryAfter: MAINTENANCE_RETRY_AFTER_S }),
     {
       status: 503,
