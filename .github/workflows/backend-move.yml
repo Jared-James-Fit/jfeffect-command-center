@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, cutover, jobs, merge-plan, merge, copy-files, resign-links, file-summary, migrations-check, check-target, jobs-off, wipe]
+        options: [inventory, restore, cutover, jobs, merge-plan, merge, gap-plan, gap-merge, copy-files, resign-links, file-summary, migrations-check, check-target, jobs-off, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -56,6 +56,90 @@ jobs:
   # Diagnoses NEW_SUPABASE_DB_URL without printing it: its user, host, port and
   # database against what Supabase says the session pooler expects, and the
   # password's shape (set, length, placeholder, characters that need encoding).
+  # The gap: rows the old Lovable database took after the export the new project
+  # was restored from (2026-12-10 23:43 UTC) and before the cutover (2026-12-11
+  # 19:07 UTC). Read page by page through the Worker (old-delta hook, the old
+  # service key never leaves the Worker), then merged by merge-delta.py: adds
+  # missing rows, updates a row only when the old copy is newer and the live row
+  # is unchanged since the cutover, never deletes, fires no triggers. gap-plan
+  # rolls back; gap-merge commits. Logs table names and counts only.
+  gap:
+    if: inputs.step == 'gap-plan' || inputs.step == 'gap-merge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP: https://jfeffect.com
+      SINCE: '2026-12-10T23:00:00+00:00'
+      UNTIL: '2026-12-11T19:07:00+00:00'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Read the gap from the old database
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          W="$RUNNER_TEMP/gap"; mkdir -p "$W"
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -A -t -c "
+            select c.table_name from information_schema.columns c
+              join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name
+             where c.table_schema = 'public' and c.column_name = 'created_at' and t.table_type = 'BASE TABLE'
+             order by 1" > "$W/tables.txt"
+          echo "Tables with created_at: $(wc -l < "$W/tables.txt")"
+          : > "$W/gap.tsv"
+          call() { # $1 json body -> page.json; fresh OIDC token, retried on hiccups
+            for try in 1 2 3; do
+              token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-backend-move" | jq -r .value) || token=""
+              echo "::add-mask::$token"
+              code=$(curl -sS -o "$W/page.json" -w '%{http_code}' --max-time 120 -X POST "$APP/api/public/hooks/old-delta" \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$1") || code=000
+              case "$code" in 200) return 0 ;; 401|5*|000) sleep $((try * 10)) ;; *) return 1 ;; esac
+            done
+            return 1
+          }
+          total=0
+          while read -r t; do
+            off=0; n=0
+            while :; do
+              body=$(jq -nc --arg t "$t" --arg s "$SINCE" --arg u "$UNTIL" --argjson o "$off" '{table: $t, since: $s, until: $u, offset: $o}')
+              if ! call "$body"; then echo "::error::$t: HTTP $code $(jq -c '{error, why}' "$W/page.json" 2>/dev/null)"; exit 1; fi
+              k=$(jq '.rows | length' "$W/page.json")
+              jq -r --arg t "$t" '.rows[] | $t + "\t" + (. | tojson)' "$W/page.json" >> "$W/gap.tsv"
+              n=$((n + k)); off=$((off + k))
+              [ "$(jq -r .done "$W/page.json")" = true ] && break
+            done
+            [ "$n" -gt 0 ] && echo "  $t: $n ($(jq -r .stamp "$W/page.json"))"
+            total=$((total + n))
+          done < "$W/tables.txt"
+          shred -u "$W/page.json"
+          echo "Rows in the gap: $total"
+      - name: Merge (plan rolls back, merge commits)
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          MODE: ${{ inputs.step == 'gap-merge' && 'apply' || 'plan' }}
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/gap"; cd "$W"; umask 077
+          python3 -I "$GITHUB_WORKSPACE/repo/scripts/backend-move/merge-delta.py" gap.tsv merge.sql "$UNTIL" "$MODE"
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -P pager=off -f merge.sql 2> err.txt \
+            || { echo "::error::merge failed and was rolled back; nothing changed"; sed -E "s/'[^']*'/'…'/g" err.txt | head -5; exit 1; }
+          echo "$MODE done ($([ "$MODE" = apply ] && echo committed || echo rolled back: nothing changed))"
+      - name: Delete local copies
+        if: always()
+        run: |
+          W="$RUNNER_TEMP/gap"
+          [ -d "$W" ] && find "$W" -type f -exec shred -u {} + || true
+
   check-target:
     if: inputs.step == 'check-target'
     runs-on: ubuntu-latest
