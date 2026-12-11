@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { readOwnTeamProfilePhoto, saveOwnTeamProfilePhoto, refreshOwnTeamPhoto } from "@/lib/team-profile-photo";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +13,7 @@ import { ProfilePictureCapture } from "@/components/profile-picture-capture";
 import { Camera, Trash2, X, Phone as PhoneIcon, AlertTriangle } from "lucide-react";
 import { useAutosave } from "@/hooks/use-autosave";
 import { SavedIndicator } from "@/components/saved-indicator";
+import { editCoachPovProfileFn } from "@/lib/pov/coach-pov-session.functions";
 
 /**
  * Self-serve profile card for admin and coach accounts.
@@ -26,8 +29,16 @@ export function AccountProfileSettings({
   title?: string;
   roleLabel?: string;
 }) {
-  const { user } = useAuth();
-  const [path, setPath] = useState<string | null>(null);
+  const { user, coachPov, preview } = useAuth();
+  const qc = useQueryClient();
+  const canEditProfile=!coachPov || (coachPov.mode==="edit" && Date.parse(coachPov.editUntil??"")>Date.now());
+  const { data: path = null, isPending: photoLoading } = useQuery({
+    queryKey: ["account-profile-photo", user?.id],
+    enabled: !!user && !coachPov,
+    queryFn: () => readOwnTeamProfilePhoto(user!.id),
+  });
+  const [povPath, setPovPath] = useState<string | null>(null);
+  const shownPath = coachPov ? povPath : path;
   const [fullName, setFullName] = useState("");
   const [originalName, setOriginalName] = useState("");
   const [phone, setPhone] = useState("");
@@ -42,10 +53,9 @@ export function AccountProfileSettings({
       supabase.from("profiles").select("full_name, phone").eq("id", user.id).maybeSingle(),
       supabase.from("coaches").select("id, profile_picture_url, full_name, phone").eq("user_id", user.id).maybeSingle(),
     ]);
-    const pic = coach?.profile_picture_url ?? null;
+    if (coachPov) setPovPath(coach?.profile_picture_url ?? null);
     const name = coach?.full_name || profile?.full_name || user.email || "";
     const ph = (coach?.phone ?? (profile as any)?.phone ?? "") as string;
-    setPath(pic);
     setFullName(name);
     setOriginalName(name);
     setPhone(ph);
@@ -59,26 +69,14 @@ export function AccountProfileSettings({
   }, [user?.id]);
 
   const persistPicture = async (storagePath: string | null) => {
-    if (!user) return;
-    // Always save to profiles for app-wide use
-    await supabase
-      .from("profiles")
-      .update({ avatar_url: storagePath })
-      .eq("id", user.id);
-    // Mirror to coaches row when the user has one
-    if (coachId) {
-      await supabase
-        .from("coaches")
-        .update({ profile_picture_url: storagePath })
-        .eq("id", coachId);
-    }
-    setPath(storagePath);
+    if (!user || coachPov || preview) throw new Error("Open your own account to change your photo.");
+    await saveOwnTeamProfilePhoto(user.id, storagePath);
+    refreshOwnTeamPhoto(qc, user.id, storagePath);
   };
 
   const onUploaded = async (storagePath: string) => {
     await persistPicture(storagePath);
     setEditing(false);
-    toast.success("Profile picture updated");
   };
 
   const onRemove = async () => {
@@ -87,8 +85,7 @@ export function AccountProfileSettings({
     setRemoving(true);
     try {
       await persistPicture(null);
-      // Best-effort cleanup of the storage object (RLS allows owner delete).
-      await supabase.storage.from("avatars").remove([path]).catch(() => {});
+      // Do not delete a stored photo that may still be referenced by another surface.
       toast.success("Profile picture removed");
     } catch (e: any) {
       toast.error(e?.message ?? "Could not remove picture");
@@ -100,14 +97,23 @@ export function AccountProfileSettings({
   const { state: nameSaveState } = useAutosave({
     key: user ? `acct-name-${user.id}` : null,
     value: fullName,
-    enabled: !!user && fullName.trim().length > 0 && fullName.trim() !== originalName.trim(),
+    enabled: !!user && canEditProfile && fullName.trim().length > 0 && fullName.trim() !== originalName.trim(),
     onSave: async (next) => {
       if (!user) return;
       const trimmed = next.trim();
       if (!trimmed) return;
-      await supabase.from("profiles").update({ full_name: trimmed }).eq("id", user.id);
+      if(coachPov){
+        if(!canEditProfile)throw Error("Switch on Edit in the coach POV banner first.");
+        await editCoachPovProfileFn({data:{sessionId:coachPov.id,field:"full_name",value:trimmed}});
+        setOriginalName(trimmed);
+        return;
+      }
+      // a failed write must show as failed (and retry), never as saved
+      const { error } = await supabase.from("profiles").update({ full_name: trimmed }).eq("id", user.id);
+      if (error) throw error;
       if (coachId) {
-        await supabase.from("coaches").update({ full_name: trimmed }).eq("id", coachId);
+        const { error: coachError } = await supabase.from("coaches").update({ full_name: trimmed }).eq("id", coachId);
+        if (coachError) throw coachError;
       }
       setOriginalName(trimmed);
     },
@@ -117,13 +123,21 @@ export function AccountProfileSettings({
   const { state: phoneSaveState } = useAutosave({
     key: user ? `acct-phone-${user.id}` : null,
     value: phone,
-    enabled: !!user && phone.trim() !== originalPhone.trim() && phoneValid(phone.trim()),
+    enabled: !!user && canEditProfile && phone.trim() !== originalPhone.trim() && phoneValid(phone.trim()),
     onSave: async (next) => {
       if (!user) return;
       const trimmed = next.trim();
-      await supabase.from("profiles").update({ phone: trimmed } as any).eq("id", user.id);
+      if(coachPov){
+        if(!canEditProfile)throw Error("Switch on Edit in the coach POV banner first.");
+        await editCoachPovProfileFn({data:{sessionId:coachPov.id,field:"phone",value:trimmed}});
+        setOriginalPhone(trimmed);
+        return;
+      }
+      const { error } = await supabase.from("profiles").update({ phone: trimmed } as any).eq("id", user.id);
+      if (error) throw error;
       if (coachId) {
-        await supabase.from("coaches").update({ phone: trimmed } as any).eq("id", coachId);
+        const { error: coachError } = await supabase.from("coaches").update({ phone: trimmed } as any).eq("id", coachId);
+        if (coachError) throw coachError;
       } else {
         // Create a coach row so call routing works (only if user is a coach/admin viewing this card)
         try {
@@ -153,19 +167,21 @@ export function AccountProfileSettings({
         </div>
       </div>
 
+      {coachPov && <p className="text-xs text-muted-foreground">Profile name and phone can be edited using the POV banner. Account credentials and photo uploads remain protected.</p>}
+
       {!editing ? (
         <div className="flex items-center gap-4">
-          <UserAvatar src={path} name={fullName} size={72} ring />
+          <UserAvatar src={shownPath} name={fullName} size={72} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-base font-bold">{fullName || user.email}</div>
             <div className="truncate text-xs text-muted-foreground">{user.email}</div>
             <div className="mt-3 flex flex-wrap gap-2">
-              <ActionButton size="sm" variant="outline" onClick={() => setEditing(true)}>
+              <ActionButton size="sm" variant="outline" disabled={!!coachPov || !!preview || photoLoading} onClick={() => setEditing(true)}>
                 <Camera className="mr-2 h-3.5 w-3.5" />
-                {path ? "Replace photo" : "Upload photo"}
+                {shownPath ? "Replace photo" : "Upload photo"}
               </ActionButton>
-              {path && (
-                <ActionButton size="sm" variant="ghost" onClick={onRemove} jobLabel="Removing profile picture" className="text-destructive hover:text-destructive">
+              {shownPath && (
+                <ActionButton size="sm" variant="ghost" disabled={!!coachPov || !!preview || photoLoading || removing} onClick={onRemove} jobLabel="Removing profile picture" className="text-destructive hover:text-destructive">
                   <Trash2 className="mr-2 h-3.5 w-3.5" />
                   Remove
                 </ActionButton>
@@ -199,6 +215,7 @@ export function AccountProfileSettings({
         </div>
         <Input
           id="acct-name"
+          readOnly={!canEditProfile}
           value={fullName}
           onChange={(e) => setFullName(e.target.value)}
           placeholder="Your name"
@@ -218,6 +235,7 @@ export function AccountProfileSettings({
         </div>
         <Input
           id="acct-phone"
+          readOnly={!canEditProfile}
           type="tel"
           inputMode="tel"
           value={phone}

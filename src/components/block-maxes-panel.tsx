@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,12 +11,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "sonner";
+import { fetchBuilderExerciseLibrary } from "@/lib/builder-exercise-library";
 import {
   listClientMaxes, upsertClientMax, deleteClientMax, effectiveMax, buildMaxIndex,
   defaultRoundingStep, type ClientMaxRow,
 } from "@/lib/pl-maxes";
 import { movementAccent } from "@/components/program-builder";
 import { cn } from "@/lib/utils";
+import { useClientWeightUnit } from "@/hooks/use-client-weight-unit";
+import { StrengthReference } from "@/components/strength-intel/strength-reference";
 
 const DEFAULT_LIFTS = ["Competition Squat", "Competition Bench Press", "Competition Deadlift"];
 const MORE_LIFTS = [
@@ -75,7 +77,7 @@ export function BlockMaxesButton({
   );
 }
 
-function BlockMaxesDialog({
+export function BlockMaxesDialog({
   clientId, blockId, onClose,
 }: { clientId: string; blockId: string; onClose: () => void }) {
   const qc = useQueryClient();
@@ -86,14 +88,8 @@ function BlockMaxesDialog({
   // Full exercise library for the "Add Exercise Max" picker.
   const { data: libraryExercises = [] } = useQuery<{ id: string; name: string; muscle_group: string | null; category: string | null }[]>({
     queryKey: ["pl-maxes-exercise-library"],
-    queryFn: async () => {
-      const { data, error } = await (supabase as any)
-        .from("exercises")
-        .select("id, name, muscle_group, category")
-        .order("name");
-      if (error) throw error;
-      return data ?? [];
-    },
+    // the whole library, page by page (one request stops at 1,000 of ~2,040)
+    queryFn: fetchBuilderExerciseLibrary,
   });
 
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -102,12 +98,15 @@ function BlockMaxesDialog({
   const [customMode, setCustomMode] = useState(false);
   const [customName, setCustomName] = useState("");
   // Main lift unit selector (applies to Squat/Bench/Deadlift rows only).
-  const [mainUnit, setMainUnit] = useState<"kg" | "lb">("kg");
+  // Starts on the unit the client logs in, never a blanket kg.
+  const { unit: clientUnit, ready: unitReady } = useClientWeightUnit(clientId);
+  const [mainUnit, setMainUnit] = useState<"kg" | "lb">("lb");
   const [applyExistingRows, setApplyExistingRows] = useState<"yes" | "no">("no");
 
   // Seed drafts from existing maxes once loaded.
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || !unitReady) return;
+    setMainUnit(clientUnit);
     const byLift = new Map<string, ClientMaxRow>();
     for (const m of maxes) if (m.active) byLift.set(m.lift, m);
     const initial: Draft[] = [];
@@ -123,7 +122,7 @@ function BlockMaxesDialog({
           variation_modifier: m.variation_modifier ?? "",
         });
       } else {
-        initial.push({ lift, one_rm: "", training_max: "", unit: "kg", scope: "profile" });
+        initial.push({ lift, one_rm: "", training_max: "", unit: clientUnit, scope: "profile" });
       }
     }
     // Any extra existing maxes the user added beyond the defaults.
@@ -139,7 +138,7 @@ function BlockMaxesDialog({
       });
     }
     setDrafts(initial);
-  }, [isLoading, maxes]);
+  }, [isLoading, maxes, unitReady, clientUnit]);
 
   const index = useMemo(() => buildMaxIndex(maxes), [maxes]);
 
@@ -255,6 +254,9 @@ function BlockMaxesDialog({
           <div className="text-sm text-muted-foreground">Loading…</div>
         ) : (
           <div className="space-y-2">
+            <div className="empty:hidden">
+              <StrengthReference clientId={clientId} blockId={blockId} />
+            </div>
             {/* Quick main-lift unit selector */}
             <div className="rounded-md border border-primary/30 bg-primary/5 p-2.5 space-y-2">
               <div className="flex items-center gap-2">
@@ -358,6 +360,15 @@ function BlockMaxesDialog({
                         </Button>
                       </div>
                     </div>
+                    {d.unit !== clientUnit && d.one_rm !== "" && Number(d.one_rm) > 0 && (
+                      <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-800 dark:text-amber-200">
+                        Client logs in <b>{clientUnit}</b>: {d.one_rm} {d.unit} ={" "}
+                        <b>
+                          {Math.round(Number(d.one_rm) * (d.unit === "kg" ? 2.20462262 : 1 / 2.20462262) * 10) / 10} {clientUnit}
+                        </b>
+                        . Meant {d.one_rm} {clientUnit}? Change this row's unit.
+                      </div>
+                    )}
                     {/* Variation mapping: "Use max from … modifier %" */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-muted-foreground">
                       <span className="font-semibold uppercase tracking-wide">Use max from</span>

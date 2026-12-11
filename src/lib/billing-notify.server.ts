@@ -33,6 +33,14 @@ async function sendEmailViaProvider(
   const replyTo = settings.reply_to_email;
   const LOVABLE_API_KEY = process.env.LOVABLE_API_KEY;
 
+  // The account's own Resend key, when set, sends every provider's mail.
+  const RESEND_KEY = process.env.RESEND_API_KEY;
+  if (RESEND_KEY) {
+    const { sendResendText } = await import("@/lib/email/resend.server");
+    await sendResendText({ to, from, replyTo, subject, text: body }, { apiKey: RESEND_KEY });
+    return;
+  }
+
   if (settings.provider === "gmail") {
     const GMAIL_KEY = process.env.GOOGLE_MAIL_API_KEY;
     if (!LOVABLE_API_KEY || !GMAIL_KEY) throw new Error("Gmail connector not linked");
@@ -53,21 +61,6 @@ async function sendEmailViaProvider(
     return;
   }
 
-  if (settings.provider === "resend") {
-    const RESEND_KEY = process.env.RESEND_API_KEY;
-    if (!LOVABLE_API_KEY || !RESEND_KEY) throw new Error("Resend connector not linked");
-    const res = await fetch("https://connector-gateway.lovable.dev/resend/emails", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "X-Connection-Api-Key": RESEND_KEY,
-      },
-      body: JSON.stringify({ from, to: [to], reply_to: replyTo, subject, text: body }),
-    });
-    if (!res.ok) throw new Error(`Resend send failed (${res.status})`);
-    return;
-  }
 
   throw new Error(`Provider ${settings.provider} not supported`);
 }

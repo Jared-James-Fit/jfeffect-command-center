@@ -39,7 +39,9 @@ export function DashboardTodayCard({ clientId }: { clientId: string }) {
   });
 
   const { data: items = [], isLoading } = useQuery({
-    queryKey: ["my-workouts", clientId],
+    // Its own entry under "my-workouts" (still refreshed with it): this is a
+    // lighter list than the Workouts screen's, so the two must never share one.
+    queryKey: ["my-workouts", clientId, "today"],
     queryFn: () => getClientTodayItems(clientId),
     enabled: !!clientId,
   });
@@ -53,7 +55,7 @@ export function DashboardTodayCard({ clientId }: { clientId: string }) {
 
 function DashboardTodaySkeleton() {
   return (
-    <div className="rounded-xl border border-border bg-card/40 animate-pulse h-24" />
+    <div className="rounded-xl border border-border bg-card/40 jf-skeleton h-24" />
   );
 }
 
@@ -74,7 +76,7 @@ function DashboardTodayCardInner({ state }: { state: TodayState }) {
           <Badge
             variant="outline"
             className={cn(
-              "text-[10px] font-black uppercase tracking-wider",
+              "text-[10px] font-bold uppercase tracking-wider",
               view.badgeClass,
             )}
           >
@@ -101,7 +103,7 @@ function buildView(state: TodayState) {
       if (it.week?.week_index != null) meta.push(`Week ${it.week.week_index + 1}`);
       return {
         eyebrow: "Training Day",
-        title: `${dayDisplayTitle(it)}${it.day?.focus ? ` — ${it.day.focus}` : ""}`,
+        title: dayDisplayTitle(it),
         subtitle: meta.join(" · ") || undefined,
         icon: <Play className="h-5 w-5" />,
         iconBg: "bg-primary",
@@ -120,7 +122,7 @@ function buildView(state: TodayState) {
       const it = state.item;
       return {
         eyebrow: "In Progress",
-        title: `${dayDisplayTitle(it)}${it.day?.focus ? ` — ${it.day.focus}` : ""}`,
+        title: dayDisplayTitle(it),
         subtitle: "Pick up where you left off.",
         icon: <RotateCcw className="h-5 w-5" />,
         iconBg: "bg-amber-500",
@@ -157,7 +159,7 @@ function buildView(state: TodayState) {
       const it = state.item;
       return {
         eyebrow: "Upcoming",
-        title: `${dayDisplayTitle(it)}${it.day?.focus ? ` — ${it.day.focus}` : ""}`,
+        title: dayDisplayTitle(it),
         subtitle: state.whenLabel,
         icon: <Crosshair className="h-5 w-5" />,
         iconBg: "bg-primary",
@@ -175,7 +177,7 @@ function buildView(state: TodayState) {
       const it = state.item;
       return {
         eyebrow: "Missed",
-        title: `${dayDisplayTitle(it)}${it.day?.focus ? ` — ${it.day.focus}` : ""}`,
+        title: dayDisplayTitle(it),
         subtitle: state.whenLabel,
         icon: <AlertCircle className="h-5 w-5" />,
         iconBg: "bg-destructive",

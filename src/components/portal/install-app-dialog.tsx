@@ -8,9 +8,10 @@ import { toast } from "sonner";
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  preview?: boolean;
 };
 
-export function InstallAppDialog({ open, onOpenChange }: Props) {
+export function InstallAppDialog({ open, onOpenChange, preview = false }: Props) {
   const info = usePwaInstall();
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,6 +44,8 @@ export function InstallAppDialog({ open, onOpenChange }: Props) {
       toast("Your browser didn't offer an install prompt. Follow the steps below.");
     }
   };
+
+  if (preview) return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>Install JF Effect</DialogTitle><DialogDescription>The client adds JF Effect to their phone home screen, then opens it from the icon. Only their own installed app launch verifies this step.</DialogDescription></DialogHeader><Button onClick={() => onOpenChange(false)}>Close preview</Button></DialogContent></Dialog>;
 
   // ── Already installed ────────────────────────────────────────────────
   if (info.isStandalone) {
@@ -84,7 +87,7 @@ export function InstallAppDialog({ open, onOpenChange }: Props) {
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <div className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-full bg-primary/15 text-primary">
+            <div className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-full bg-muted text-foreground">
               <Smartphone className="h-6 w-6" />
             </div>
             <DialogTitle className="text-center">Install JF Effect on iPhone</DialogTitle>
@@ -152,7 +155,7 @@ export function InstallAppDialog({ open, onOpenChange }: Props) {
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <div className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-full bg-primary/15 text-primary">
+            <div className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-full bg-muted text-foreground">
               <Download className="h-6 w-6" />
             </div>
             <DialogTitle className="text-center">Install JF Effect on Android</DialogTitle>
@@ -222,7 +225,7 @@ export function InstallAppDialog({ open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <div className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-full bg-primary/15 text-primary">
+          <div className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-full bg-muted text-foreground">
             <Smartphone className="h-6 w-6" />
           </div>
           <DialogTitle className="text-center">Install JF Effect on Your Phone</DialogTitle>

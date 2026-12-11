@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/command";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useAuth } from "@/lib/auth";
+import { CLIENT_VIEW_HOME } from "@/lib/launch-home";
 import { ChevronLeft, Eye, UserX } from "lucide-react";
 import { toast } from "sonner";
 
@@ -18,11 +19,11 @@ import { toast } from "sonner";
  * fuzzy-search active clients and jump straight into their portal POV.
  */
 export function ClientPovQuickPicker() {
-  const { role } = useAuth();
+  const { role, viewOnly } = useAuth();
   const navigate = useNavigate();
   const impersonation = useClientImpersonation();
   const [open, setOpen] = useState(false);
-  const canPov = role === "admin" || role === "coach";
+  const canPov = (role === "admin" || role === "coach") && !viewOnly;
 
   useEffect(() => {
     if (!canPov) return;
@@ -61,7 +62,7 @@ export function ClientPovQuickPicker() {
       toast.message("Entering POV preview — client account isn't set up yet, so personal data will be empty.");
     }
     setOpen(false);
-    navigate({ to: "/portal" });
+    navigate({ to: CLIENT_VIEW_HOME });
   };
 
   return (

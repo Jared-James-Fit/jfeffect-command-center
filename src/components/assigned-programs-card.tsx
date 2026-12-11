@@ -68,9 +68,9 @@ export function AssignedProgramsCard({ clientId, mode }: { clientId: string; mod
     if (!pending) return;
     setBusy(true);
     try {
-      if (pending.kind === "prep") await deletePrep(pending.id);
-      else await deleteBlock(pending.id);
-      toast.success(`Removed "${pending.label}"`);
+      const outcome = pending.kind === "prep" ? (await deletePrep(pending.id), "deleted") : await deleteBlock(pending.id);
+      if (outcome === "archived") toast.success(`Archived "${pending.label}"`, { description: "It has logged workouts, so its history stays." });
+      else toast.success(`Removed "${pending.label}"`);
       setPending(null);
       invalidate();
     } catch (e: any) {
@@ -82,15 +82,15 @@ export function AssignedProgramsCard({ clientId, mode }: { clientId: string; mod
 
   const confirmBulkRemove = async () => {
     setBusy(true);
-    let ok = 0, fail = 0;
+    let ok = 0, fail = 0, kept = 0;
     try {
       for (const id of selectedBlocks) {
-        try { await deleteBlock(id); ok++; } catch { fail++; }
+        try { if ((await deleteBlock(id)) === "archived") kept++; ok++; } catch { fail++; }
       }
       for (const id of selectedPreps) {
         try { await deletePrep(id); ok++; } catch { fail++; }
       }
-      if (ok) toast.success(`Removed ${ok} item${ok === 1 ? "" : "s"}`);
+      if (ok) toast.success(`Removed ${ok} item${ok === 1 ? "" : "s"}`, kept ? { description: `${kept} with logged workouts ${kept === 1 ? "was" : "were"} archived instead, so the history stays.` } : undefined);
       if (fail) toast.error(`${fail} failed to remove`);
       clearSelection();
       setBulkConfirm(false);
@@ -142,7 +142,7 @@ export function AssignedProgramsCard({ clientId, mode }: { clientId: string; mod
           {mode === "admin" && (
             <div className="flex gap-2">
               <Link to="/admin/program-library"><Button size="sm" variant="outline"><Layers className="mr-1 h-4 w-4" /> Program Library</Button></Link>
-              <Link to="/admin/client-programs/$clientId" params={{ clientId }}><Button size="sm"><Dumbbell className="mr-1 h-4 w-4" /> Open Programs</Button></Link>
+              <Link to="/admin/clients/$id" params={{ id: clientId }} search={{ tab: "training" } as any}><Button size="sm"><Dumbbell className="mr-1 h-4 w-4" /> Open Programs</Button></Link>
             </div>
           )}
         </div>
@@ -176,7 +176,7 @@ export function AssignedProgramsCard({ clientId, mode }: { clientId: string; mod
                 <Trash2 className="mr-1 h-4 w-4" /> Remove ({selectedCount})
               </Button>
             )}
-            <Link to="/admin/client-programs/$clientId" params={{ clientId }}>
+            <Link to="/admin/clients/$id" params={{ id: clientId }} search={{ tab: "training" } as any}>
               <Button size="sm" variant="outline"><Dumbbell className="mr-1 h-4 w-4" /> Manage Programs</Button>
             </Link>
           </div>

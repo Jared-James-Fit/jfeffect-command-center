@@ -9,6 +9,9 @@ const ALL_CLIENT_WORKSPACE_TABS = [
   "summary",
   "training",
   "nutrition",
+  "cardio",
+  "competition",
+  "meetings",
   "metrics",
   "documents",
   "sessions",
@@ -35,6 +38,9 @@ describe("client workspace tabs", () => {
       "summary",
       "training",
       "nutrition",
+      "cardio",
+      "competition",
+      "meetings",
       "metrics",
       "documents",
       "sessions",
@@ -46,6 +52,10 @@ describe("client workspace tabs", () => {
   it("redirects merged tabs to where their content lives now", () => {
     expect(LEGACY_WORKSPACE_TABS["program-setup"]).toBe("training");
     expect(LEGACY_WORKSPACE_TABS.analytics).toBe("metrics");
+    // a check-in push (?tab=check-ins) and old ?tab=forms links open the Forms tab
+    expect(LEGACY_WORKSPACE_TABS["check-ins"]).toBe("documents");
+    expect(LEGACY_WORKSPACE_TABS.forms).toBe("documents");
+    expect(LEGACY_WORKSPACE_TABS.files).toBe("documents");
     expect(LEGACY_WORKSPACE_TABS["lift-videos"]).toBe("metrics");
     expect(LEGACY_WORKSPACE_TABS.agreements).toBe("documents");
     expect(LEGACY_WORKSPACE_TABS.billing).toBe("purchases");
@@ -61,4 +71,10 @@ describe("client workspace tabs", () => {
     ];
     expect(tabValues).not.toContain("messages");
   });
+});
+
+import { memberWorkspaceTab } from "@/lib/member-workspace-routing";
+it("preserves legacy member links in the shared workspace", () => {
+  expect(["summary", "subscription", "access", "setup", "sms", "notes"].map(memberWorkspaceTab)).toEqual(["summary", "purchases", "account", "info", "account", "notes"]);
+  expect(memberWorkspaceTab("constructor")).toBe("summary");
 });

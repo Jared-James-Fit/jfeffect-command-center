@@ -25,14 +25,15 @@ export type FormLink = {
   active: boolean;
   archived: boolean;
   archived_at: string | null;
+  /** "unused" = archived by archive_unused_forms; "manual" = by the coach. */
+  archived_reason?: string | null;
   notes_admin: string | null;
   created_at: string;
   updated_at: string;
 };
 
-export async function listForms(opts: { includeArchived?: boolean } = {}) {
-  let q = supabase.from("forms" as any).select("*").order("updated_at", { ascending: false });
-  if (!opts.includeArchived) q = q.eq("archived", false);
+export async function listForms(opts: { archived?: boolean } = {}) {
+  const q = supabase.from("forms" as any).select("*").eq("archived", opts.archived ?? false).order("updated_at", { ascending: false });
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as unknown as FormLink[];
@@ -49,15 +50,24 @@ export async function upsertForm(input: Partial<FormLink> & { id?: string }) {
 }
 
 export async function archiveForm(id: string, archived: boolean) {
-  const { error } = await supabase.from("forms" as any).update({
-    archived, archived_at: archived ? new Date().toISOString() : null,
-  }).eq("id", id);
+  if (archived) {
+    const assignments = await listFormAssignments(id);
+    if (assignments.length > 0) throw new Error("Remove existing client assignments before archiving.");
+  }
+  const { data, error } = await supabase.from("forms" as any).update({
+    archived, archived_at: archived ? new Date().toISOString() : null, archived_reason: archived ? "manual" : null,
+  }).eq("id", id).eq("archived", !archived).select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error("This link has changed or you do not have permission.");
 }
 
 export async function deleteForm(id: string) {
-  const { error } = await supabase.from("forms" as any).delete().eq("id", id);
+  const assignments = await listFormAssignments(id);
+  if (assignments.length > 0) throw new Error("This link has client assignments. Keep it in the archive.");
+  const { data, error } = await supabase.from("forms" as any).delete()
+    .eq("id", id).eq("archived", true).eq("visible_to_client", false).is("used_on_path", null).select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error("This link is not eligible for permanent deletion.");
 }
 
 export async function listFormAssignments(formId: string) {
@@ -70,6 +80,10 @@ export async function listFormAssignments(formId: string) {
 }
 
 export async function assignFormToClient(formId: string, clientId: string) {
+  const { data: available, error: lookupError } = await supabase.from("forms" as any)
+    .select("id").eq("id", formId).eq("archived", false).maybeSingle();
+  if (lookupError) throw lookupError;
+  if (!available) throw new Error("Restore this link before assigning it to a client.");
   const { error } = await supabase
     .from("form_client_assignments" as any)
     .upsert({ form_id: formId, client_id: clientId } as any, { onConflict: "form_id,client_id" });

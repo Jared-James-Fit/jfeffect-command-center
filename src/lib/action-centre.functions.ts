@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { cadenceLabel, lastFridayOfMonth, nextLastFridayDate, nextSemiMonthlyDate } from "@/lib/task-cadence";
+import { readClientFor } from "@/lib/permissions.server";
 
 // ============================================================
 // Types
@@ -9,7 +10,6 @@ import { cadenceLabel, lastFridayOfMonth, nextLastFridayDate, nextSemiMonthlyDat
 
 export type TaskType =
   | "weekly_checkin"
-  | "nutrition_review"
   | "progress_photos"
   | "monthly_assessment"
   | "bodyweight"
@@ -53,6 +53,7 @@ export type ActionCentreItem = {
   chip: StatusChip;
   priority: number;
   metadata: Record<string, string | number | boolean | null>;
+  messenger_checkin_id?: string;
 };
 
 // ============================================================
@@ -290,7 +291,30 @@ export const listActionCentre = createServerFn({ method: "GET" })
     if (error) throw new Error(error.message);
 
     const now = new Date();
-    const items = (rows ?? []).map((r: any) => ({ ...r, chip: chipForOccurrence(r, now) })) as ActionCentreItem[];
+    const weekly = (rows ?? []).filter((r) => r.task_type === "weekly_checkin");
+    const { data: cards } = weekly.length ? await context.supabase.from("messenger_checkins")
+      .select("id,occurrence_id,created_at")
+      .eq("client_id", clientId).eq("task_type", "weekly_checkin").eq("status", "pending")
+      .gte("created_at", new Date(now.getTime() - 9 * 86_400_000).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(10) : { data: null };
+    const { localDateISO, addDaysISO } = await import("@/lib/schedule-time");
+    const items: ActionCentreItem[] = [];
+    for (const row of rows ?? []) {
+      const item = { ...row, chip: chipForOccurrence(row, now) } as ActionCentreItem;
+      if (item.task_type === "weekly_checkin") {
+        const today = localDateISO(now, item.client_tz);
+        const card = cards?.find((c) => c.occurrence_id === item.id) ??
+          cards?.find((c) => {
+            if (c.occurrence_id) return false;
+            const sent = localDateISO(new Date(c.created_at), item.client_tz);
+            return sent >= addDaysISO(item.due_local_date, -3) && sent <= item.due_local_date;
+          });
+        if (card && today >= addDaysISO(item.due_local_date, -3)) item.messenger_checkin_id = card.id;
+        else if (!item.metadata?.form_id) continue;
+      }
+      items.push(item);
+    }
 
     return items.sort((a, b) => {
       const rank = (it: ActionCentreItem) => {
@@ -306,6 +330,27 @@ export const listActionCentre = createServerFn({ method: "GET" })
     });
   });
 
+/**
+ * The next due time, never on or before the last one done or skipped
+ * (`lastLocalDate`). "A second after the last due time" alone isn't enough:
+ * when a client's timezone moves west (Winnipeg → Edmonton), that instant is
+ * still the same Sunday before its 23:59, so the "next" landed in the week
+ * just done. That row could never be sent (the week already had a check-in)
+ * and, being open, stopped every check-in after it.
+ */
+export function nextDueAfterLast(
+  sched: EffectiveSchedule,
+  tz: string,
+  after: Date,
+  lastLocalDate: string | null,
+): { dueAtUtc: Date; localDate: string } | null {
+  let next = computeNextDueUtc(sched, tz, after);
+  for (let i = 0; next && lastLocalDate && next.localDate <= lastLocalDate && i < 60; i++) {
+    next = computeNextDueUtc(sched, tz, new Date(next.dueAtUtc.getTime() + 1000));
+  }
+  return next && lastLocalDate && next.localDate <= lastLocalDate ? null : next;
+}
+
 export async function ensureNextOccurrence(
   supabase: any,
   clientId: string,
@@ -315,12 +360,21 @@ export async function ensureNextOccurrence(
   const sched = await loadEffectiveSchedule(supabase, clientId, taskType);
   if (!sched || !sched.enabled || sched.frequency === "manual") return;
   const tz = await resolveClientTz(supabase, clientId, sched);
-  const next = computeNextDueUtc(sched, tz, after);
-  if (!next) return;
   // Occurrence generation is a system-side write (client role has no INSERT
   // policy on client_task_occurrences). Use the admin client so bootstrap /
   // completion flows can seed the next row regardless of the caller.
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const { data: last } = await supabaseAdmin
+    .from("client_task_occurrences")
+    .select("due_local_date")
+    .eq("client_id", clientId)
+    .eq("task_type", taskType)
+    .in("status", ["completed", "skipped"])
+    .order("due_local_date", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const next = nextDueAfterLast(sched, tz, after, (last as any)?.due_local_date ?? null);
+  if (!next) return;
   const { error } = await supabaseAdmin.from("client_task_occurrences").insert({
     client_id: clientId,
     task_type: taskType,
@@ -384,6 +438,9 @@ export const generateNextOccurrence = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { clientId: string; taskType: string }) => d)
   .handler(async ({ data, context }) => {
+    // Only a client the caller can see (their own, or one they coach): the next row is written as the server.
+    const { data: visible } = await context.supabase.from("clients").select("id").eq("id", data.clientId).maybeSingle();
+    if (!visible) throw new Error("Client not found");
     await ensureNextOccurrence(context.supabase, data.clientId, data.taskType, new Date());
     return { ok: true };
   });
@@ -405,6 +462,11 @@ export const bootstrapClientOccurrences = createServerFn({ method: "POST" })
       clientId = (c as any)?.id;
     }
     if (!clientId) return { ok: false, reason: "no_client" as const };
+    // the coach's recurring tasks (check-ins, reviews): never for a JF member; and only a client
+    // the caller can see (their own, or one they coach), since the rows are written as the server
+    const { data: tierRow } = await context.supabase.from("clients").select("service_tier").eq("id", clientId).maybeSingle();
+    if (!tierRow) return { ok: false, reason: "no_client" as const };
+    if ((tierRow as any)?.service_tier === "self_serve") return { ok: false, reason: "self_serve" as const };
 
     const { data: defs } = await context.supabase
       .from("coach_task_definitions").select("task_type, enabled").eq("enabled", true);
@@ -476,9 +538,12 @@ export type TaskOverride = {
 export const listTaskDefinitions = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<TaskDefinition[]> => {
-    const { data, error } = await context.supabase
+    const { db } = await readClientFor(context as any);
+    const { data, error } = await db
       .from("coach_task_definitions")
       .select("*")
+      // Nutrition Review is retired: Nutrition Update Requests replace it.
+      .neq("task_type", "nutrition_review")
       .order("task_type", { ascending: true });
     if (error) throw new Error(error.message);
     return (data ?? []) as TaskDefinition[];
@@ -525,7 +590,8 @@ export const listClientOverrides = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { clientId: string }) => z.object({ clientId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }): Promise<TaskOverride[]> => {
-    const { data: rows, error } = await context.supabase
+    const { db } = await readClientFor(context as any);
+    const { data: rows, error } = await db
       .from("client_task_overrides")
       .select("*")
       .eq("client_id", data.clientId);

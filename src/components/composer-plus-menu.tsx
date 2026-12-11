@@ -4,16 +4,20 @@ import {
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import {
-  Plus, Camera, Image as ImageIcon, FileText, Sparkles,
-  ClipboardList, FileSignature, UtensilsCrossed, Video,
+  Plus, Camera, Image as ImageIcon, FileText,
+  ClipboardList, FileSignature, UtensilsCrossed, Video, CalendarPlus, ListChecks,
 } from "lucide-react";
+import { ScheduleSheet } from "@/components/messages/booking-invite";
+import type { BookingCard } from "@/lib/booking-cards";
+import { BookSessionFromChat, ChatBookingDialog } from "@/components/messages/book-session-from-chat";
 import { cn } from "@/lib/utils";
+import { preloadVideoEngine } from "@/lib/video-edit/pick";
 import { ChatSendMenu, type ChatSendAttachment } from "@/components/chat-send-menu";
 import { GifPicker } from "@/components/gif-picker";
 import { useServerFn } from "@tanstack/react-start";
 import { createMeetLink } from "@/lib/meet.functions";
 import { toast } from "sonner";
-import type { ChatGif } from "@/lib/chat-gifs";
+import type { MediaItem } from "@/lib/media/media";
 import type { ChatSound } from "@/lib/chat-sounds";
 import { MessengerCheckinRequestDialog } from "@/components/messages/messenger-checkin-request-dialog";
 
@@ -38,12 +42,15 @@ export function ComposerPlusMenu({
   canSendGifs,
   canSendSounds,
   onPickCamera,
+  onPickVideo,
   onPickPhotos,
   onPickFiles,
   onPickGif,
   onPickSound,
   onAttach,
+  onCheckinCreated,
   onInsertText,
+  clientName,
 }: {
   role: "admin" | "client" | "member";
   surface: "dm" | "group";
@@ -53,14 +60,20 @@ export function ComposerPlusMenu({
   canSendGifs?: boolean;
   canSendSounds?: boolean;
   onPickCamera: () => void;
+  /** Film a video in the app's own camera (use-film-camera.tsx); no tile without it. */
+  onPickVideo?: () => void;
   onPickPhotos: () => void;
   onPickFiles: () => void;
-  onPickGif?: (g: ChatGif) => void | Promise<void>;
+  onPickGif?: (m: MediaItem) => void | Promise<void>;
   onPickSound?: (s: ChatSound) => void | Promise<void>;
   /** Admin/coach-only — undefined hides the request tiles. */
   onAttach?: (att: ChatSendAttachment, body: string) => void | Promise<void>;
+  /** Personal staff DM: deliver the existing check-in request card in this thread. */
+  onCheckinCreated?: (att: import("@/lib/group-chats").GroupAttachment, body: string) => Promise<void>;
   /** Admin/coach-only — receives generated Google Meet URLs to append. */
   onInsertText?: (text: string) => void;
+  /** The client's first name (one client), for "Copy for Marc" in the form picker. */
+  clientName?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
@@ -68,10 +81,15 @@ export function ComposerPlusMenu({
   const [sigOpen, setSigOpen] = useState(false);
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [creatingMeet, setCreatingMeet] = useState(false);
+  const [bookOpen, setBookOpen] = useState(false);
+  const [bookCard, setBookCard] = useState<BookingCard | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const createMeet = useServerFn(createMeetLink);
 
   const isAdmin = role === "admin";
   const canSendRequests = !!onAttach && (isAdmin || surface === "group");
+  const canBook = isAdmin && surface === "dm" && !!defaultClientId;
 
   const tiles: Tile[] = [
     {
@@ -79,14 +97,24 @@ export function ComposerPlusMenu({
       section: "attach",
       label: "Camera",
       icon: <Camera className="h-6 w-6" />,
-      onClick: () => { setOpen(false); onPickCamera(); },
+      onClick: () => { setOpen(false); preloadVideoEngine(); onPickCamera(); },
+    },
+    {
+      // a video filmed in the app's own camera: 1080p with the phone's own mic and no call processing,
+      // where the Camera tile's iOS picker records 480 × 360 with squeezed sound
+      key: "video",
+      section: "attach",
+      label: "Video",
+      icon: <Video className="h-6 w-6" />,
+      onClick: () => { setOpen(false); preloadVideoEngine(); onPickVideo?.(); },
+      hidden: !onPickVideo,
     },
     {
       key: "photo",
       section: "attach",
       label: "Photos & Videos",
       icon: <ImageIcon className="h-6 w-6" />,
-      onClick: () => { setOpen(false); onPickPhotos(); },
+      onClick: () => { setOpen(false); preloadVideoEngine(); onPickPhotos(); },
     },
     {
       key: "file",
@@ -98,11 +126,25 @@ export function ComposerPlusMenu({
     {
       key: "gif",
       section: "attach",
-      label: "GIFs & Sounds",
-      icon: <Sparkles className="h-6 w-6" />,
+      label: "GIFs & Stickers",
+      icon: <span className="rounded-[5px] border-2 border-current px-[3px] text-[11px] font-bold leading-[16px] tracking-tight" aria-hidden>GIF</span>,
       onClick: () => { setOpen(false); setGifOpen(true); },
       hidden: !canSendGifs,
       tone: "accent",
+    },
+    {
+      // One place to get a time on the calendar: send a link they pick from, or book it yourself.
+      key: "schedule",
+      section: "send",
+      label: "Schedule",
+      icon: <CalendarPlus className="h-6 w-6" />,
+      onClick: () => {
+        setOpen(false);
+        if (onAttach) setScheduleOpen(true);
+        else { setBookCard(null); setBookOpen(true); }
+      },
+      hidden: !canBook,
+      tone: "primary",
     },
     {
       key: "checkin",
@@ -113,6 +155,16 @@ export function ComposerPlusMenu({
       hidden: !isAdmin || surface !== "dm" || !defaultClientId,
       tone: "primary",
       disabled: !defaultClientId,
+    },
+    {
+      key: "form",
+      section: "send",
+      label: "Send Form",
+      icon: <ListChecks className="h-6 w-6" />,
+      onClick: () => { setOpen(false); setFormOpen(true); },
+      hidden: !canSendRequests,
+      tone: "primary",
+      disabled: clientIds.length === 0,
     },
     {
       key: "sig",
@@ -171,7 +223,14 @@ export function ComposerPlusMenu({
 
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover
+        open={open}
+        onOpenChange={(o) => {
+          setOpen(o);
+          // Fetch the booking dialog while the menu is up, so Book Session opens at once.
+          if (o && canBook) void ChatBookingDialog.preload().catch(() => {});
+        }}
+      >
         <PopoverTrigger asChild>
           <Button
             type="button"
@@ -222,11 +281,16 @@ export function ComposerPlusMenu({
         </PopoverContent>
       </Popover>
 
+      {canBook && defaultClientId && (
+        <BookSessionFromChat clientId={defaultClientId} open={bookOpen} onOpenChange={setBookOpen} initialCard={bookCard} />
+      )}
+
       {isAdmin && surface === "dm" && defaultClientId && (
         <MessengerCheckinRequestDialog
           open={checkinOpen}
           onOpenChange={setCheckinOpen}
           clientId={defaultClientId}
+          onRequestCreated={onCheckinCreated}
         />
       )}
 
@@ -251,10 +315,25 @@ export function ComposerPlusMenu({
           clientIds={clientIds}
           disabled={disabled}
           onAttach={onAttach}
-          externalOpen={{ form: false, sig: sigOpen, recipe: recipeOpen }}
+          clientName={clientName}
+          externalOpen={{ form: formOpen, sig: sigOpen, recipe: recipeOpen }}
           onExternalOpenChange={(key, v) => {
-            if (key === "sig") setSigOpen(v);
+            if (key === "form") setFormOpen(v);
+            else if (key === "sig") setSigOpen(v);
             else if (key === "recipe") setRecipeOpen(v);
+          }}
+        />
+      )}
+
+      {canBook && defaultClientId && onAttach && (
+        <ScheduleSheet
+          open={scheduleOpen}
+          onOpenChange={setScheduleOpen}
+          clientId={defaultClientId}
+          onSendInChat={(att, body) => onAttach(att as any, body)}
+          onBookYourself={(t) => {
+            setBookCard(t as unknown as BookingCard);
+            setBookOpen(true);
           }}
         />
       )}

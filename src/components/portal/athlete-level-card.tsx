@@ -1,39 +1,47 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Info, Trophy, Medal, Zap, ChevronRight, Scale, Crown } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Scale } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
+import { useClientImpersonation } from "@/lib/client-impersonation";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { ATHLETE_LEVELS, XP_RULES, levelForXp } from "@/lib/athlete-level";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { AvatarPhoto } from "@/components/user-avatar";
 import { cn } from "@/lib/utils";
 import { useBadgeCatalog, useMyAchievements, usePublicAchievements, type AchievementMetrics } from "@/lib/athlete-achievements";
 import { AchievementCelebrations, MyAchievementsRow, PublicAchievements } from "@/components/portal/achievements-card";
-import { ArrowLeft } from "lucide-react";
-import { LEAGUE_RULES, LEAGUE_RECORDS_NOTE, formatLeaguePoints, leaguePointsFromEncoded } from "@/lib/league-points";
-import { RecordBadges } from "@/components/portal/record-badges";
+import { leagueRulesFor, LEAGUE_RECORDS_NOTE, formatLeaguePoints } from "@/lib/league-points";
+import { formatWeightLifted } from "@/lib/weight-lifted";
+import { useWeightUnit } from "@/lib/use-weight-unit";
+import { isFinalWeek, leagueToday } from "@/lib/league-boost";
+import { BoostHero, MonthBreakdown, RowBoost, ThreatBanner } from "@/components/portal/league-boost";
+import { VerifiedBadge } from "@/components/verified-badge";
+import { CoachFocus, PointsBar, PointsLegend, VsCard } from "@/components/portal/league-insights";
+import { inRecapWindow, monthName, previousLeagueMonth } from "@/lib/league-recap";
 import { LeagueRecapButton } from "@/components/portal/league-recap";
-import { isFinalWeek, leagueToday, type LeagueRow as BoostLeagueRow } from "@/lib/league-boost";
-import { BoostHero, BoostTeaser, MonthBreakdown, RowBoost, ThreatBanner } from "@/components/portal/league-boost";
+import { LeagueWeeklyCheckin } from "@/components/portal/league-weekly-checkin";
+import { LiveMark } from "@/components/live-indicator";
+import { LEAGUE_ONE_LINER, TIEBREAK_NOTE, boostProgress, monthClockLabel, rankedRows, standingOf, standingText } from "@/lib/league-standing";
+import { usePerformanceLeague, type PerformanceLeagueRow } from "@/lib/use-performance-league";
+import { boardMoves, moveMark, weekRange, type RankMove } from "@/lib/league-week";
+import { useLeagueWeek, useLeagueWeekBaseline } from "@/lib/league-week.queries";
+import { LeagueWeekSheet } from "@/components/community/league-week-card";
+import { onAudience, type RankingsAudience } from "@/lib/rankings-audience";
+import { useServiceTier } from "@/lib/service-tier";
 
 type XpEvent = { id: string; event_type: string; label: string | null; xp: number; occurred_at: string };
-type RankRow = { client_id: string; display_name: string; avatar_url: string | null; xp: number; rank: number; is_me: boolean };
-type LeagueRow = { client_id:string; display_name:string; avatar_url:string|null; monthly_xp:number; rank:number|null; is_me:boolean; qualified:boolean };
-const leagueScore=(r?:LeagueRow|null)=>leaguePointsFromEncoded(r?.monthly_xp);
+type Row = PerformanceLeagueRow;
 
-function useXpEvents(clientId: string) {
+function useXpEvents(clientId: string | null) {
   return useQuery({
     queryKey: ["athlete-xp", clientId],
+    enabled: !!clientId,
     staleTime: 60_000,
     queryFn: async () => {
       const { data, error } = await (supabase as any)
         .from("athlete_xp_events")
         .select("id, event_type, label, xp, occurred_at")
-        .eq("client_id", clientId)
+        .eq("client_id", clientId!)
         .order("occurred_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as XpEvent[];
@@ -41,197 +49,316 @@ function useXpEvents(clientId: string) {
   });
 }
 
-export function AthleteLevelCard({ clientId, defaultView = null }: { clientId: string; defaultView?: null | "rankings" }) {
-  const { data: events = [], isPending } = useXpEvents(clientId);
-  const [open, setOpen] = useState<null | "levels" | "rankings" | "powerlifting">(defaultView);
-  const [selectedLeagueAthlete, setSelectedLeagueAthlete] = useState<string | null>(null);
-  const total = events.reduce((s, e) => s + (e.xp || 0), 0);
-  const lvl = levelForXp(total);
+/** The scoreboard shows the Top 10 (and you, if you're below it), this month and last. */
+const SHOWN = 10;
+const MEDALS = ["🥇", "🥈", "🥉"];
+
+/**
+ * Crew → Rankings → Monthly: this month's League in one plain card. The
+ * title and one line saying what it is, then you (rank and how it moved this
+ * week, points and what you've added this week, the one line that says
+ * what's next, the boost; your breakdown one tap away), then the Top 10, each
+ * with how far they've moved since Monday (league_week_snapshots). Colour only
+ * where it means something (green: up / boost unlocked; amber: the final
+ * days). Last week's card, last month's final standings, Milestones and the
+ * rules are rows underneath, one tap away. Logging Level points still accrue
+ * (DB triggers) and feed Milestones; the level itself isn't shown to clients.
+ * New-milestone reveals pop on Home (LevelCelebrations). With no client (a
+ * coach looking at the crew's board) it's the board alone.
+ */
+export function AthleteLevelCard({ clientId, openPrevious = false, audience = "community", onShowCommunity }: {
+  clientId: string | null;
+  /** Open on last month's final standings (the Rankings spotlight's Champions podium). */
+  openPrevious?: boolean;
+  /** Whose League: JF Effect Athletes (active coaching clients) or Community (everyone). Ranks, moves and Last week follow it. */
+  audience?: RankingsAudience;
+  /** A member on JF Effect Athletes isn't on it: the note under the title offers Community. */
+  onShowCommunity?: () => void;
+}) {
+  const { data: events = [] } = useXpEvents(clientId);
   const stats = statsFromEvents(events);
   const { data: catalog = [] } = useBadgeCatalog();
-  const { data: earned = [] } = useMyAchievements(clientId);
-  const viewerId = usePortalUserId() ?? null;
-  const { data: leagueRows = [], isPending: leaguePending } = useQuery({
-    queryKey:["athlete-rankings-monthly-raw", viewerId],
-    staleTime:60_000,
-    queryFn:async()=>{ const {data,error}=await (supabase as any).rpc("get_monthly_athlete_rankings",{_limit:50, ...(viewerId ? { _as_user: viewerId } : {})}); if(error) throw error; return (data??[]) as LeagueRow[]; }
-  });
-  const leagueMe=leagueRows.find(r=>r.client_id===clientId) ?? leagueRows.find(r=>r.is_me);
-  const leagueTop=leagueRows.filter(r=>r.qualified && r.rank!=null).sort((a,b)=>Number(a.rank)-Number(b.rank)).slice(0,3);
-  useEffect(() => { const h=()=>setOpen("levels"); window.addEventListener("jf-open-athlete-levels",h); return () => window.removeEventListener("jf-open-athlete-levels",h); }, []);
+  const { data: earned = [] } = useMyAchievements(clientId ?? "");
+  const { data: rows = [], isPending, isError, isFetching, refetch } = usePerformanceLeague("current", audience);
+  const { data: previousRows = [], isPending: previousPending, isError: previousError } = usePerformanceLeague("previous", audience);
+  // ▲ / ▼ since Monday, and last week's card (one tap away under the board)
+  const { data: baseline } = useLeagueWeekBaseline(audience);
+  const moves = boardMoves(rows, baseline);
+  const { data: lastWeek } = useLeagueWeek(!!clientId, audience);
+  const { tier } = useServiceTier();
+  // a member reading JF Effect Athletes: they aren't on this board, so there is no "you", and the note says where they are
+  const notOnBoard = !!clientId && !onAudience(audience, tier) && tier === "self_serve";
+  const [weekOpen, setWeekOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  // The sheet holds only an athlete's details or last month's final standings.
+  const [sheet, setSheet] = useState<null | { kind: "athlete"; id: string; fromPrevious?: boolean } | { kind: "previous" }>(() => (openPrevious ? { kind: "previous" } : null));
+
+  const me = (clientId ? rows.find((r) => r.client_id === clientId) : null) ?? rows.find((r) => r.is_me) ?? null;
+  const ranked = rankedRows(rows);
+  // The scoreboard is the Top 10 (and you, if you're below it): never the whole roster.
+  const shown = showAll ? ranked : ranked.filter((r) => Number(r.rank) <= SHOWN);
+  const meBelow = !showAll && me?.qualified && me.rank != null && me.rank > SHOWN ? me : null;
+  const finalWeek = me?.is_final_week ?? isFinalWeek();
+  const monthStart = rows[0]?.month_start ?? `${leagueToday().slice(0, 7)}-01`;
+  const prevName = monthName(previousLeagueMonth());
+  const openAthlete = (id: string) => setSheet({ kind: "athlete", id });
+  // from last month's standings, Back goes back to them
+  const openFromPrevious = (id: string) => setSheet({ kind: "athlete", id, fromPrevious: true });
 
   return (
     <>
-      <AchievementCelebrations clientId={clientId} catalog={catalog} />
-      <Card className="overflow-hidden">
-        <button
-          type="button"
-          onClick={() => { setSelectedLeagueAthlete(null); setOpen("rankings"); }}
-          className="flex w-full items-start gap-3 px-5 pb-3 pt-5 text-left transition-colors active:bg-muted/30"
-        >
-          <span className="min-w-0 flex-1">
-            <span className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{format(new Date(),"MMMM")} Performance League</span>
-            <span className="mt-1 flex items-center gap-2 text-xl font-bold tracking-tight">Top 10 <span className="inline-flex items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-emerald-600"><span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-60" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" /></span>Live</span></span>
-            {isFinalWeek() && <span className="mt-1 inline-flex w-fit items-center rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">🔥 Final week · Boost live</span>}
-          </span>
-          {!leaguePending && leagueMe?.qualified && (() => {
-            const top10 = leagueRows.filter(r=>r.qualified && r.rank!=null && Number(r.rank)<=10).sort((a,b)=>Number(a.rank)-Number(b.rank));
-            const tenth = top10.at(-1);
-            const outside = Number(leagueMe.rank) > 10;
-            const gap = outside && tenth ? Math.max(0, leagueScore(tenth)-leagueScore(leagueMe)) : 0;
-            return <span className="shrink-0 text-right">
-              <span className="block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{outside ? "Your score" : "Your rank"}</span>
-              <span className="block text-lg font-bold leading-tight text-primary">{outside ? formatLeaguePoints(leagueScore(leagueMe)) : "#"+leagueMe.rank}</span>
-              <span className="block text-xs font-bold text-muted-foreground">{outside ? formatLeaguePoints(gap)+" pts to Top 10" : formatLeaguePoints(leagueScore(leagueMe))+" pts"}</span>
-            </span>;
-          })()}
-          <ChevronRight className="mt-3 h-4 w-4 shrink-0 text-muted-foreground"/>
-        </button>
-
-        {!leaguePending && !leagueMe?.qualified && (
-          <button type="button" onClick={() => { setSelectedLeagueAthlete(null); setOpen("rankings"); }} className="mx-5 mb-3 flex w-[calc(100%-2.5rem)] items-center gap-2 rounded-xl bg-muted/50 px-3 py-2 text-left">
-            <Scale className="h-4 w-4 text-muted-foreground"/>
-            <span className="text-[11px] font-medium">Log bodyweight to enter the league</span>
-          </button>
-        )}
-
-        {leagueTop.length > 0 && (
-          <div className="grid grid-cols-3 border-t">
-            {leagueTop.map((r) => {
-              const place=Number(r.rank);
-              const medal=place===1?"🥇":place===2?"🥈":"🥉";
-              const ordinal=place===1?"1st":place===2?"2nd":"3rd";
-              return (
-                <button
-                  type="button"
-                  onClick={() => { setSelectedLeagueAthlete(r.client_id); setOpen("rankings"); }}
-                  key={r.client_id}
-                  className="min-w-0 border-r px-2 py-3 text-center transition-colors last:border-r-0 active:bg-muted/40"
-                >
-                  <div className="text-lg leading-none">{medal}</div>
-                  <div className="mt-1 text-[10px] font-black uppercase tracking-wide text-muted-foreground">{ordinal}</div>
-                  <div className="mt-1 truncate text-xs font-semibold">{r.display_name}</div>
-                  <div className="mt-0.5 text-[11px] font-bold text-primary">{formatLeaguePoints(leagueScore(r))} pts</div>
+      <div className="space-y-3">
+        <section data-standing="league" className="overflow-hidden rounded-2xl border bg-card">
+          <div className="px-4 pt-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="text-base font-semibold">{monthName(monthStart)} League</h3>
+              {/* live, and how long is left */}
+              <span className="flex shrink-0 items-center gap-1.5 text-[12px] font-medium">
+                {!me?.month_closed && <><LiveMark size={6}>Live</LiveMark><span className="text-muted-foreground">·</span></>}
+                <span className={finalWeek ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}>{monthClockLabel(finalWeek)}</span>
+              </span>
+            </div>
+            {/* what it is, in one line: nobody has to open the rules to get it */}
+            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{LEAGUE_ONE_LINER}{audience === "following" && " · Following"}</p>
+          </div>
+          {notOnBoard && (
+            <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-xl bg-muted/60 px-3 py-2.5 text-[12px] leading-snug text-muted-foreground" data-league-not-on-board>
+              <span className="min-w-0 flex-1">This board is for JF Effect coaching clients. You rank in Community.</span>
+              {onShowCommunity && (
+                <button type="button" onClick={onShowCommunity} className="min-h-9 shrink-0 rounded-full border border-border px-3 text-[12px] font-semibold text-foreground active:bg-muted">
+                  See Community
                 </button>
-              );
-            })}
-          </div>
-        )}
-        <button type="button" onClick={() => { setSelectedLeagueAthlete(null); setOpen("rankings"); }} className="flex w-full items-center justify-center gap-1 border-t px-4 py-2.5 text-xs font-bold text-primary transition-colors active:bg-muted/40">
-          View Top 10 <ChevronRight className="h-3.5 w-3.5" />
-        </button>
-      </Card>
+              )}
+            </div>
+          )}
 
-      <Card className="overflow-hidden">
-        <button type="button" onClick={() => setOpen("levels")} className="flex w-full items-center gap-4 px-5 py-4 text-left transition-colors active:bg-muted/30">
-          <span className="min-w-0 flex-1">
-            <span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Logging Level</span>
-            <span className="mt-0.5 flex items-center justify-between gap-3">
-              <span className="text-base font-bold uppercase tracking-tight">{isPending ? "—" : lvl.current.name}</span>
-              <span className="text-[11px] text-muted-foreground">{lvl.next ? Number(lvl.remaining ?? 0).toLocaleString()+" pts to "+lvl.next.name : "Top level"}</span>
-            </span>
-            <Progress value={Number(lvl.pct ?? 0)} className="mt-2 h-1" />
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground"/>
-        </button>
+          {isError && !rows.length ? (
+            <div role="alert" className="space-y-2 px-4 py-5 text-center text-sm text-muted-foreground">
+              <p>Rankings couldn’t load.</p>
+              <button type="button" disabled={isFetching} onClick={() => void refetch()} className="min-h-11 rounded-lg border border-border px-4 font-semibold text-foreground">{isFetching ? "Retrying…" : "Try again"}</button>
+            </div>
+          ) : isPending ? (
+            <div className="space-y-2 px-3 py-3">
+              <div className="h-[60px] jf-skeleton rounded-xl bg-muted/50" />
+              {[0, 1, 2, 3].map((i) => <div key={i} className="h-10 jf-skeleton rounded-lg bg-muted/40" />)}
+            </div>
+          ) : (
+            <>
+              <YouPanel me={me} rows={rows} finalWeek={finalWeek} week={me ? moves.get(me.client_id) : undefined} />
 
-        <div className="grid grid-cols-2 border-t">
-          <div className="min-w-0 px-3 py-2 [&>button]:mt-0 [&>button]:border-0 [&>button]:px-1 [&>button]:py-1"><MyAchievementsRow catalog={catalog} earned={earned} metrics={stats} /></div>
-          <button type="button" onClick={() => setOpen("powerlifting")} className="flex min-w-0 items-center gap-2 border-l px-3 py-3.5 text-left transition-colors active:bg-muted/30"><Medal className="h-4 w-4 shrink-0 text-primary"/><span className="truncate text-xs font-semibold">Powerlifting Records</span><ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground"/></button>
-        </div>
-      </Card>
+              {/* Final week: the boost race, in one plain card under you */}
+              {me?.qualified && finalWeek && (
+                <div className="space-y-2 px-3 pt-2">
+                  <BoostHero me={me} rows={rows} />
+                  <ThreatBanner rows={rows} me={me} />
+                </div>
+              )}
 
-      <Sheet open={open === "levels" || open === "rankings"} onOpenChange={(o) => { if (!o) { setOpen(null); setSelectedLeagueAthlete(null); } }}>
-        <SheetContent side="bottom" hideCloseButton={open === "rankings" && !!selectedLeagueAthlete} className="max-h-[88vh] overflow-y-auto rounded-t-2xl px-5 pb-safe-bottom pt-5">
-          {open === "levels" ? <LevelsView total={total} events={events} />
-            : open === "rankings" ? <RankingsView myStats={stats} myBadgeCount={earned.length} selected={selectedLeagueAthlete} onSelectedChange={setSelectedLeagueAthlete} />
-            : null}
+              {ranked.length === 0 ? (
+                <p className="mx-3 my-3 rounded-xl border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
+                  {notOnBoard ? "Nobody on this board is ranked yet this month." : "Nobody's ranked yet this month. Log your bodyweight and a workout to be first."}
+                </p>
+              ) : (
+                <ol className="mt-3 divide-y divide-border/60 border-t border-border/60" aria-label="Standings">
+                  {[...shown, ...(meBelow ? [meBelow] : [])].map((r) => (
+                    <li key={r.client_id}>
+                      <BoardRow row={r} finalWeek={finalWeek} move={moves.get(r.client_id)?.move ?? null} onOpen={() => openAthlete(r.client_id)} />
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {ranked.length > SHOWN && <button type="button" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)} className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-border/60 text-sm font-semibold text-muted-foreground active:bg-muted">{showAll ? "Show top 10" : "View all rankings"} <ChevronDown className={cn("size-4", showAll && "rotate-180")} /></button>}
+            </>
+          )}
+        </section>
+
+        {/* last month's recap: above the tabs in recap week, here the rest of the month */}
+        {!inRecapWindow() && <LeagueRecapButton />}
+
+        <PreviousMonthWinners rows={previousRows} pending={previousPending} failed={previousError} month={prevName} audience={audience} onOpen={() => setSheet({ kind: "previous" })} />
+
+        {/* everything else, one tap away */}
+        <section className="divide-y divide-border/60 overflow-hidden rounded-2xl border bg-card">
+          {/* last week's card (Crew shows it once on Monday): here all week */}
+          {lastWeek && (
+            <button
+              type="button"
+              onClick={() => setWeekOpen(true)}
+              className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-[14px] font-medium active:bg-muted"
+              data-league-last-week
+            >
+              Last week
+              <span className="flex shrink-0 items-center gap-1 text-[13px] font-normal tabular-nums text-muted-foreground">
+                {weekRange(lastWeek.week_start, lastWeek.week_end)}
+                <ChevronRight className="h-4 w-4" />
+              </span>
+            </button>
+          )}
+          {clientId && <MyAchievementsRow catalog={catalog} earned={earned} metrics={stats} variant="row" />}
+          {clientId && <LeagueWeeklyCheckin enabled={!!me?.scoring_starts && monthStart >= me.scoring_starts} />}
+          <HowPointsWork month={monthStart} starts={me?.scoring_starts ?? rows[0]?.scoring_starts} />
+        </section>
+      </div>
+
+      <Sheet open={!!sheet} onOpenChange={(o) => { if (!o) setSheet(null); }}>
+        <SheetContent side="bottom" hideCloseButton={sheet?.kind === "athlete"} className="max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-2xl px-5 pb-safe-bottom pt-5">
+          {sheet?.kind === "athlete" ? (
+            <CompareView
+              key={sheet.id}
+              clientId={sheet.id}
+              myStats={stats}
+              myBadgeCount={earned.length}
+              me={sheet.fromPrevious ? previousRows.find((r) => r.is_me || r.client_id === clientId) ?? null : me}
+              them={(sheet.fromPrevious ? previousRows : rows).find((r) => r.client_id === sheet.id) ?? null}
+              live={!sheet.fromPrevious && !me?.month_closed}
+              historical={!!sheet.fromPrevious}
+              onBack={() => setSheet(sheet.fromPrevious ? { kind: "previous" } : null)}
+            />
+          ) : sheet?.kind === "previous" ? (
+            <FinalStandings audience={audience} onOpenAthlete={openFromPrevious} />
+          ) : null}
         </SheetContent>
       </Sheet>
-
-      <Sheet open={open === "powerlifting"} onOpenChange={(o) => !o && setOpen(null)}>
-        <SheetContent side="bottom" className="max-h-[88vh] overflow-y-auto rounded-t-2xl px-5 pb-safe-bottom pt-5">
-          <div className="min-h-[320px]">
-            <PowerliftingRecordsView />
-          </div>
-        </SheetContent>
-      </Sheet>
+      <LeagueWeekSheet week={lastWeek ?? null} open={weekOpen} onOpenChange={setWeekOpen} />
     </>
   );
 }
 
-function LevelsView({ total, events }: { total: number; events: XpEvent[] }) {
-  const lvl = levelForXp(total);
+/** You, at the top of the board: rank, points, what's next, the boost; your points breakdown one tap away. */
+function YouPanel({ me, rows, finalWeek, week }: { me: Row | null; rows: Row[]; finalWeek: boolean; week?: { move: RankMove; weekPoints: number | null } }) {
+  const [open, setOpen] = useState(false);
+  if (!me) return null;
+  if (!me.qualified) {
+    return (
+      <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-xl bg-muted/60 px-3 py-2.5">
+        <Scale className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0">
+          <div className="text-[14px] font-semibold">Log your bodyweight to join</div>
+          <div className="text-[12px] text-muted-foreground">Your latest entry is used. Points you've earned this month count once you're in.</div>
+        </div>
+      </div>
+    );
+  }
+  const standing = standingOf(rows, me);
+  const mark = moveMark(week?.move ?? null);
+  const gained = week?.weekPoints ?? 0;
   return (
-    <div className="space-y-5">
-      <SheetHeader className="text-left">
-        <SheetTitle>Logging Levels</SheetTitle>
-        <SheetDescription>Your Logging Level reflects how consistently and completely you track your journey. Milestones are managed separately.</SheetDescription>
-      </SheetHeader>
-      <div className="grid grid-cols-4 gap-1.5 text-center">
-        {["Train", "Log", "Earn points", "Level up"].map((t, i) => (
-          <div key={t} className="rounded-xl border bg-muted/30 px-1 py-2">
-            <div className="text-[10px] font-black text-primary">{i + 1}</div>
-            <div className="text-[11px] font-bold leading-tight">{t}</div>
-          </div>
-        ))}
+    <div data-league-you className="mx-3 mt-3 rounded-xl bg-muted/60">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full items-center gap-3 px-3 py-3 text-left">
+        <span className="w-11 shrink-0 text-center">
+          <span className="block text-[22px] font-semibold leading-none tabular-nums">#{me.rank}</span>
+          {/* how far you've moved since Monday */}
+          {mark && (
+            <span className={cn("mt-1 block text-[11px] font-semibold leading-none tabular-nums", week?.move?.dir === "up" ? "text-success" : "text-muted-foreground")} data-you-move={week?.move?.dir}>
+              {mark}
+            </span>
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-baseline gap-x-1.5 text-[15px] font-semibold leading-tight tabular-nums">
+            <span>
+              You · {formatLeaguePoints(me.total_points)} <span className="text-[12px] font-medium text-muted-foreground">pts</span>
+            </span>
+            {gained > 0 && <span className="text-[12px] font-medium text-success" data-you-week-points>+{formatLeaguePoints(gained)} this week</span>}
+          </span>
+          <span className="block truncate text-[12px] leading-snug text-muted-foreground">{standingText(standing)}</span>
+        </span>
+        {/* the whole panel opens your breakdown; the chevron says so */}
+        <ChevronDown className={cn("h-5 w-5 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {/* before the final week the boost is one line in here, not a box of its own */}
+      {!finalWeek && <BoostProgressLine me={me} />}
+      {open && (
+        <div className="space-y-3 border-t border-border/60 px-3 pb-3 pt-1">
+          <MonthBreakdown me={me} />
+          {!me.month_closed && <CoachFocus me={me} title="Your next moves" />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Before the final week: how close you are to the 90% that unlocks the boost. */
+function BoostProgressLine({ me }: { me: Row | null }) {
+  const p = me?.qualified ? boostProgress(me) : null;
+  if (!p) return null;
+  const ready = me?.boost_status === "ready";
+  return (
+    <div data-boost-line className="border-t border-border/60 px-3 py-2.5">
+      <div className="flex items-baseline justify-between gap-2 text-[12px]">
+        <span className="truncate font-medium">Final Week Boost</span>
+        <span className={cn("shrink-0 tabular-nums", ready ? "font-medium text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+          {ready ? "Unlocked" : `${p.done} / ${p.target} workouts`}
+        </span>
       </div>
-      <div className="rounded-xl border border-primary/30 bg-primary/5 p-3">
-        <div className="flex items-baseline justify-between"><span className="text-sm font-black uppercase">{lvl.current.name}</span><span className="text-xs text-muted-foreground">{Number(lvl.xp ?? 0).toLocaleString()} pts</span></div>
-        <Progress value={lvl.pct} className="mt-2 h-2" />
-        <div className="mt-1 text-[11px] text-muted-foreground">{lvl.next ? `${Number(lvl.remaining ?? 0).toLocaleString()} points to ${lvl.next.name}` : "Top level reached."}</div>
-      </div>
-      <ul className="space-y-1.5">
-        {[...ATHLETE_LEVELS].reverse().map((l) => {
-          const here = l.index === lvl.current.index;
-          const reached = total >= l.min;
-          return (
-            <li key={l.name} className={cn("flex items-center justify-between rounded-lg border px-3 py-2 text-sm",
-              here ? "border-primary bg-primary/10" : "border-border", !reached && "opacity-60")}>
-              <div className="flex items-center gap-2">
-                <span className="font-bold uppercase">{l.name}</span>
-                {here && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-primary-foreground">YOU'RE HERE</span>}
-              </div>
-              <span className="text-xs text-muted-foreground">{Number(l.min ?? 0).toLocaleString()} pts</span>
-            </li>
-          );
-        })}
-      </ul>
-      <div>
-        <div className="mb-2 text-sm font-semibold">How to earn points</div>
-        <ul className="space-y-1.5 text-sm">
-          {XP_RULES.map((r) => (
-            <li key={r.label} className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">{r.label}{r.cap && <span className="ml-1 text-[10px]">({r.cap})</span>}</span>
-              <span className="shrink-0 font-bold text-primary">+{r.xp}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-[11px] text-muted-foreground">Editing a record never earns extra points. Monthly Performance League and Powerlifting Records are scored separately.</p>
-      </div>
-      <div>
-        <div className="mb-2 text-sm font-semibold">Points history</div>
-        {events.length === 0 ? (
-          <div className="text-sm text-muted-foreground">Finish a workout or log something to earn your first points.</div>
-        ) : (
-          <ul className="divide-y text-sm">
-            {events.slice(0, 25).map((e) => (
-              <li key={e.id} className="flex items-center justify-between py-2">
-                <div className="flex items-center gap-2">
-                  <Zap className="h-3.5 w-3.5 text-primary" />
-                  <span>{e.label ?? e.event_type}</span>
-                </div>
-                <div className="text-right">
-                  <div className="font-bold">+{e.xp}</div>
-                  <div className="text-[10px] text-muted-foreground">{format(new Date(e.occurred_at), "MMM d, yyyy")}</div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-background">
+        <div className={cn("h-full rounded-full", ready ? "bg-emerald-500" : "bg-foreground/70")} style={{ width: `${p.pct}%` }} />
       </div>
     </div>
   );
+}
+
+function BoardRow({ row: r, finalWeek, move, onOpen }: { row: Row; finalWeek: boolean; move: RankMove; onOpen: () => void }) {
+  const place = Number(r.rank);
+  const mark = moveMark(move);
+  return (
+    <button type="button" onClick={onOpen} aria-label={`View ${r.is_me ? "your" : r.display_name + "’s"} league profile`} className={cn("flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left active:bg-muted focus-visible:outline-2 focus-visible:outline-inset", r.is_me && "bg-muted/60")}>
+      <span className="w-5 shrink-0 text-center text-[13px] font-medium tabular-nums text-muted-foreground">{MEDALS[place - 1] ?? place}</span>
+      <RankAvatar row={r} size="h-8 w-8" />
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={cn("truncate text-[14px]", r.is_me ? "font-semibold" : "font-medium")}>{r.is_me ? "You" : r.display_name}</span>
+          {r.is_coach && <VerifiedBadge />}
+        </span>
+        {finalWeek && <RowBoost row={r} />}
+      </span>
+      {/* since Monday: green up, quiet down, nothing when unchanged (the column keeps the points lined up) */}
+      <span
+        className={cn("w-7 shrink-0 text-right text-[11px] font-semibold tabular-nums", move?.dir === "up" ? "text-success" : "text-muted-foreground")}
+        aria-label={mark ? `${move?.dir === "up" ? "Up" : "Down"} ${move?.spots} since Monday` : undefined}
+        data-row-move={mark ? move?.dir : undefined}
+      >
+        {mark}
+      </span>
+      <span className="w-10 shrink-0 text-right text-[14px] font-semibold tabular-nums">{formatLeaguePoints(r.total_points)}</span>
+    </button>
+  );
+}
+
+/** The rules, folded: open when you want them. */
+function HowPointsWork({ month, starts }: { month?: string; starts?: string | null }) {
+  return (
+    <details className="group px-4 py-1">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-[14px] font-medium [&::-webkit-details-marker]:hidden">
+        How points work
+        <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" />
+      </summary>
+      <ul className="space-y-1.5 pb-1">
+        {leagueRulesFor(month, starts).map((rule) => (
+          <li key={rule.key} className="flex items-baseline justify-between gap-3 text-[13px]">
+            <span>{rule.label}{"note" in rule && rule.note ? <span className="text-muted-foreground"> · {rule.note}</span> : null}</span>
+            <span className="shrink-0 font-semibold tabular-nums">+{rule.points}</span>
+          </li>
+        ))}
+      </ul>
+      {/* the tie rule gets its own line, so nobody has to dig for it */}
+      <div data-tiebreak-rule className="mt-2.5 rounded-lg bg-muted/60 px-2.5 py-2 text-[12px]">
+        <span className="font-semibold">Ties</span> · {TIEBREAK_NOTE}
+      </div>
+      <p className="mt-2 text-[12px] leading-snug text-muted-foreground">
+        Final Week Boost: finish 90%+ of your prescribed workouts and your workout points are matched to the month's highest.
+      </p>
+      <p className="mt-1.5 pb-3 text-[12px] leading-snug text-muted-foreground">
+        {LEAGUE_RECORDS_NOTE} Resets on the 1st; log your bodyweight once to join.
+      </p>
+    </details>
+  );
+}
+
+/** New-milestone reveals, for a page that doesn't show the standings themselves (Home). */
+export function LevelCelebrations({ clientId }: { clientId: string }) {
+  const { data: catalog = [] } = useBadgeCatalog();
+  return <AchievementCelebrations clientId={clientId} catalog={catalog} />;
 }
 
 type BadgeStats = AchievementMetrics;
@@ -258,27 +385,54 @@ function statsFromEvents(events: XpEvent[]): BadgeStats {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-type LeagueStat = { workouts_completed: number; rank: number; qualified: boolean; xp: number };
+type WeightLifted = { month_lb: number; lifetime_lb: number; month_sessions: number; lifetime_sessions: number };
+
+function useWeightLifted(clientId: string | null | undefined) {
+  return useQuery({
+    queryKey: ["athlete-weight-lifted", clientId],
+    enabled: !!clientId,
+    staleTime: 5 * 60_000,
+    queryFn: async (): Promise<WeightLifted | null> => {
+      const { data, error } = await (supabase as any).rpc("get_athlete_weight_lifted", { _client_id: clientId });
+      if (error) throw error;
+      const r = (data ?? [])[0];
+      if (!r) return null;
+      return {
+        month_lb: Number(r.month_lb ?? 0),
+        lifetime_lb: Number(r.lifetime_lb ?? 0),
+        month_sessions: Number(r.month_sessions ?? 0),
+        lifetime_sessions: Number(r.lifetime_sessions ?? 0),
+      };
+    },
+  });
+}
 
 function StatTile({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-2xl border bg-card px-3 py-2.5">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-xl font-black tabular-nums leading-tight">{value}</div>
+      <div className="text-[12px] text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-xl font-semibold tabular-nums leading-tight">{value}</div>
       {sub && <div className="truncate text-[11px] text-muted-foreground">{sub}</div>}
     </div>
   );
 }
 
-function CompareView({ clientId, myStats, myBadgeCount, theirLeague, myLeague, onBack }: {
+/**
+ * One athlete, tapped on the board: this month head to head with you (and
+ * what would close the gap), their month and lifetime numbers, their badges.
+ */
+function CompareView({ clientId, myStats, myBadgeCount, me, them, live, historical = false, onBack }: {
   clientId: string;
   myStats: BadgeStats;
   myBadgeCount: number;
-  theirLeague?: LeagueStat;
-  myLeague?: LeagueStat;
+  me: Row | null;
+  them: Row | null;
+  /** The month is still running, so coaching tips make sense. */
+  live: boolean;
+  historical?: boolean;
   onBack: () => void;
 }) {
-  const { data: p, isPending } = useQuery({
+  const { data: p, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ["athlete-public-profile", clientId],
     staleTime: 5 * 60_000,
     queryFn: async () => {
@@ -289,297 +443,164 @@ function CompareView({ clientId, myStats, myBadgeCount, theirLeague, myLeague, o
   });
   // In coach "View as client" the session isn't the client, so match on id too.
   const povClientId = useClientImpersonation().client?.id ?? null;
-  const isMe = !!p?.is_me || (!!povClientId && clientId === povClientId);
-  const theirXp = Number(p?.xp ?? 0);
+  const isMe = !!p?.is_me || (!!povClientId && clientId === povClientId) || !!them?.is_me;
+  const { unit } = useWeightUnit();
+  const { data: theirWeight, isPending: weightPending } = useWeightLifted(clientId);
   const { data: publicBadges = [] } = usePublicAchievements(clientId);
-  const monthName = format(new Date(), "MMMM");
+  const month = historical ? monthName(previousLeagueMonth()) : format(new Date(), "MMMM");
   const lifetimeWorkouts = Number(p?.workouts_completed ?? 0);
-  const monthWorkouts = Number(p?.month_workouts_completed ?? theirLeague?.workouts_completed ?? 0);
-  const fullyLogged = Number(p?.workouts_fully_logged ?? 0);
-  const loggedPct = lifetimeWorkouts > 0 ? Math.round((Math.min(fullyLogged, lifetimeWorkouts) / lifetimeWorkouts) * 100) : 0;
+  const monthWorkouts = Number(historical ? them?.workouts_completed ?? 0 : p?.month_workouts_completed ?? them?.workouts_completed ?? 0);
   const since = p?.first_workout_at ? format(new Date(p.first_workout_at), "MMM yyyy") : null;
-  const lastWorkout = p?.last_workout_at ? format(new Date(p.last_workout_at), "MMM d") : null;
-  const leagueSub = theirLeague?.qualified && theirLeague.rank < 999
-    ? `#${theirLeague.rank} · ${formatLeaguePoints(theirLeague.xp)} pts`
-    : undefined;
-
-  return (
-    <div className="space-y-5">
-      <button type="button" onClick={onBack} className="flex min-h-10 items-center gap-1 text-xs font-semibold text-muted-foreground">
-        <ArrowLeft className="h-3.5 w-3.5" /> Rankings
-      </button>
-      {isPending ? <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div> : !p ? (
-        <div className="py-8 text-center text-sm text-muted-foreground">Athlete not available.</div>
-      ) : (
-        <>
-          <div className="flex items-center gap-3 rounded-2xl border bg-card p-4">
-            <RankAvatar row={{ client_id: p.client_id, display_name: p.display_name, avatar_url: p.avatar_url, xp: theirXp, rank: 0, is_me: isMe }} size="h-14 w-14" />
-            <div className="min-w-0">
-              <div className="truncate text-lg font-black">{p.display_name}</div>
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Logging level</div><div className="text-sm font-black uppercase tracking-wide text-primary">{levelForXp(theirXp).current.name}</div>
-              <div className="mt-0.5 text-[11px] text-muted-foreground">{Number(theirXp ?? 0).toLocaleString()} lifetime points · {publicBadges.length} milestones</div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <StatTile label="Lifetime workouts" value={lifetimeWorkouts.toLocaleString()} sub={since ? `Training since ${since}` : undefined} />
-            <StatTile label={`${monthName} workouts`} value={monthWorkouts.toLocaleString()} sub={leagueSub} />
-            <StatTile label="Fully logged" value={fullyLogged.toLocaleString()} sub={lifetimeWorkouts > 0 ? `${loggedPct}% of workouts` : undefined} />
-            <StatTile label="Last workout" value={lastWorkout ?? "—"} sub={p?.month_workouts_fully_logged != null ? `${p.month_workouts_fully_logged} fully logged in ${monthName}` : undefined} />
-          </div>
-
-          {!isMe && (
-            <div className="overflow-hidden rounded-2xl border bg-card text-sm">
-              <div className="grid grid-cols-3 bg-muted/40 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-muted-foreground">
-                <span /><span className="text-center">You</span><span className="truncate text-center">{p.display_name}</span>
-              </div>
-              {[
-                ["Level", levelForXp(myStats.xp).current.name, levelForXp(theirXp).current.name],
-                ["Lifetime points", Number(myStats?.xp ?? 0).toLocaleString(), Number(theirXp ?? 0).toLocaleString()],
-                ["Lifetime workouts", Number(myStats?.workouts_completed ?? 0).toLocaleString(), lifetimeWorkouts.toLocaleString()],
-                [`${monthName} workouts`, myLeague ? String(myLeague.workouts_completed) : "—", String(monthWorkouts)],
-                ["Badges", String(myBadgeCount), String(publicBadges.length)],
-              ].map(([k, a, b]) => (
-                <div key={k} className="grid grid-cols-3 border-t px-3 py-2.5">
-                  <span className="text-xs text-muted-foreground">{k}</span>
-                  <span className="text-center text-xs font-bold">{a}</span>
-                  <span className="text-center text-xs font-bold">{b}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <PublicAchievements badges={publicBadges} name={p.display_name} />
-        </>
-      )}
-    </div>
-  );
-}
-const levelAccent = (xp:number) => { const n=levelForXp(xp).current.name; return n.includes("LEGEND")?"border-amber-400":n.includes("ELITE")?"border-violet-400":n.includes("ADVANCED")?"border-sky-400":n.includes("TRAINED")?"border-emerald-400":"border-slate-300"; };
-
-function RankingsView({ myStats, myBadgeCount, selected, onSelectedChange }: {
-  myStats: BadgeStats;
-  myBadgeCount: number;
-  selected: string | null;
-  onSelectedChange: (id: string | null) => void;
-}) {
-  // "This month" or last month's final standings (with boost awards).
-  const [view, setView] = useState<"current" | "previous">("current");
-  const previousMonth = (() => {
-    const [y, m] = leagueToday().split("-").map(Number);
-    const d = new Date(Date.UTC(y, m - 2, 1));
-    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
-  })();
-  const viewerId = usePortalUserId() ?? null;
-  const { data = [], isPending } = useQuery({
-    queryKey: ["athlete-rankings-monthly-view", view, viewerId],
-    staleTime: 60_000,
-    queryFn: async () => {
-      const { data, error } = await (supabase as any).rpc("get_performance_league", {
-        _month: view === "previous" ? previousMonth : null,
-        ...(viewerId ? { _as_user: viewerId } : {}),
-      });
-      if (error) throw error;
-      return ((data ?? []) as any[]).map((r) => ({
-        ...r,
-        xp: Number(r.total_points ?? 0),
-        rank: r.rank == null ? 999 : Number(r.rank),
-        qualified: Boolean(r.qualified),
-        workouts_completed: Number(r.workouts_completed ?? 0),
-        fully_logged: Number(r.fully_logged ?? 0),
-        strength_score: Number(r.improvement_points ?? 0) * 1000,
-      })) as Array<RankRow & BoostLeagueRow & { strength_score: number }>;
-    },
-  });
-  const qualified = data.filter((r) => r.qualified && r.rank <= 10);
-  const podium = qualified.slice(0, 3);
-  const rest = qualified.slice(3);
-  const me = data.find((r) => r.is_me);
-  const monthLabelDate = view === "previous" ? new Date(previousMonth + "T12:00:00") : new Date();
-  const monthName = format(monthLabelDate, "MMMM");
-  const finalWeek = view === "current" && (me?.is_final_week ?? isFinalWeek());
-  // Boost rows need the RPC shape; null rank -> skip in threat math.
-  const boostRows = data.map((r) => ({ ...r, rank: r.rank === 999 ? null : r.rank })) as BoostLeagueRow[];
-  const boostMe = boostRows.find((r) => r.is_me);
-
-  if (selected) {
-    const toStat = (r?: (typeof data)[number]): LeagueStat | undefined =>
-      r ? { workouts_completed: r.workouts_completed, rank: r.rank, qualified: r.qualified, xp: r.xp } : undefined;
-    return (
-      <CompareView
-        clientId={selected}
-        myStats={myStats}
-        myBadgeCount={myBadgeCount}
-        theirLeague={toStat(data.find((r) => r.client_id === selected))}
-        myLeague={toStat(me)}
-        onBack={() => onSelectedChange(null)}
-      />
-    );
-  }
+  const weightValue = (lb?: number) => (theirWeight ? formatWeightLifted(lb ?? 0, unit) : weightPending ? "…" : "—");
+  const weightSub = (n?: number) => (theirWeight ? plural(n ?? 0, "session") : undefined);
+  const rankLine = them?.qualified && them.rank != null ? `#${them.rank} · ${formatLeaguePoints(them.total_points)} pts${historical ? ` in ${month}` : " this month"}` : null;
 
   return (
     <div className="space-y-4">
-      <SheetHeader className="text-left">
-        <SheetTitle>{monthName} {view === "previous" ? "Final Standings" : "Performance League"}</SheetTitle>
-        <SheetDescription>{view === "previous" ? "Final results, including Final Week Boost awards." : "Earn points all month. Tap anyone to see their profile."}</SheetDescription>
-      </SheetHeader>
-
-      <div className="grid grid-cols-2 rounded-xl bg-muted/50 p-1 text-xs font-bold">
-        {(["current", "previous"] as const).map((v) => (
-          <button key={v} type="button" onClick={() => setView(v)}
-            className={cn("min-h-9 rounded-lg transition", view === v ? "bg-background shadow-sm" : "text-muted-foreground")}>
-            {v === "current" ? "This month" : format(new Date(previousMonth + "T12:00:00"), "MMMM")}
-          </button>
-        ))}
-      </div>
-
-      <LeagueRecapButton />
-
-      {view === "current" && boostMe?.qualified && (finalWeek
-        ? <><BoostHero me={boostMe} rows={boostRows} /><ThreatBanner rows={boostRows} me={boostMe} /></>
-        : <BoostTeaser me={boostMe} />)}
-      {view === "current" && !boostMe?.qualified && <BoostTeaser />}
-
-      {me && !me.qualified && (
-        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
-          <div className="text-sm font-black">Bodyweight required to rank</div>
-          <div className="mt-1 text-xs leading-relaxed">Log a bodyweight in the app to unlock your leaderboard score. Your latest entry is always used.</div>
-        </div>
-      )}
-
-      {view === "current" && !finalWeek && <div className="rounded-2xl border bg-muted/20 p-3">
-        <div className="text-xs font-black">How to earn points</div>
-        <ul className="mt-2 space-y-1">
-          {LEAGUE_RULES.map((rule) => (
-            <li key={rule.key} className="flex items-baseline justify-between gap-3 text-xs">
-              <span>{rule.label}{"note" in rule && rule.note ? <span className="text-muted-foreground"> · {rule.note}</span> : null}</span>
-              <span className="shrink-0 font-black text-primary">+{rule.points}</span>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-2 text-[11px] text-muted-foreground">{LEAGUE_RECORDS_NOTE} Resets on the 1st. Log your bodyweight once to join.</div>
-      </div>}
-
-      {isPending ? <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div> : qualified.length === 0 ? (
-        <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No athletes have qualified for {monthName} yet. Log a bodyweight and complete training to get on the board.</div>
+      <SheetTitle className="sr-only">Athlete league profile</SheetTitle>
+      <SheetDescription className="sr-only">League standing, workout statistics and public milestones.</SheetDescription>
+      <button type="button" onClick={onBack} className="flex min-h-10 items-center gap-1 text-xs font-semibold text-muted-foreground">
+        <ArrowLeft className="h-3.5 w-3.5" /> Rankings
+      </button>
+      {isError && !p ? <div role="alert" className="space-y-2 py-8 text-center text-sm text-muted-foreground"><p>Profile couldn’t load.</p><button type="button" disabled={isFetching} onClick={() => void refetch()} className="min-h-11 rounded-lg border px-4 font-semibold text-foreground">{isFetching ? "Retrying…" : "Try again"}</button></div> : isPending ? <div role="status" className="py-8 text-center text-sm text-muted-foreground">Loading…</div> : !p ? (
+        <div className="py-8 text-center text-sm text-muted-foreground">Athlete not available.</div>
       ) : (
         <>
-          <div className="grid grid-cols-3 items-end gap-2">
-            {[podium[1], podium[0], podium[2]].map((r, i) => r ? (
-              <button type="button" onClick={() => onSelectedChange(r.client_id)} key={r.client_id} className={cn("flex flex-col items-center rounded-xl border p-2 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-md", r.rank === 1 ? "pb-4 bg-amber-50/70 ring-2 ring-amber-300" : r.rank === 2 ? "bg-slate-50/80" : "bg-orange-50/40", r.is_me && "ring-2 ring-primary")}>
-                <div className="mb-1 flex flex-col items-center gap-0.5"><Medal className={cn("h-5 w-5", r.rank === 1 ? "text-yellow-500" : r.rank === 2 ? "text-slate-400" : "text-amber-700")} /><span className="text-[11px] font-black">{r.rank === 1 ? "1ST" : r.rank === 2 ? "2ND" : "3RD"}</span></div>
-                <RankAvatar row={r} size={r.rank === 1 ? "h-14 w-14" : "h-11 w-11"} />
-                <div className="mt-1 w-full truncate text-xs font-bold">{r.display_name}</div>
-                <div className="text-[10px] text-muted-foreground">{r.bodyweight_value ? `${Number(r.bodyweight_value).toFixed(1)} ${r.bodyweight_unit ?? "lb"}` : ""}</div>
-                <div className="text-xs font-black text-primary">{formatLeaguePoints(r.xp)} pts</div>
-                <RecordBadges row={r} size="xs" center className="mt-1" />
-                {finalWeek && <RowBoost row={{ ...r, rank: r.rank } as BoostLeagueRow} />}
-              </button>
-            ) : <div key={i} />)}
+          <div className="flex items-center gap-3">
+            <RankAvatar row={{ display_name: p.display_name, avatar_url: p.avatar_url }} size="h-14 w-14" />
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-lg font-semibold">{isMe ? "You" : p.display_name}</span>{p.is_coach && <VerifiedBadge />}</div>
+              <div className="mt-0.5 text-[12px] font-semibold text-muted-foreground">{rankLine ?? `${publicBadges.length} milestones`}</div>
+            </div>
           </div>
-          <ul className="divide-y overflow-hidden rounded-xl border">
-            {rest.map((r) => (
-              <li key={r.client_id} onClick={() => onSelectedChange(r.client_id)} className={cn("flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm", r.is_me && "bg-primary/5")}>
-                <span className="w-7 text-center font-black text-muted-foreground">#{r.rank}</span>
-                <RankAvatar row={r} size="h-9 w-9" />
-                <div className="min-w-0 flex-1"><div className="truncate font-bold">{r.display_name}{r.is_me ? " (You)" : ""}</div><div className="text-[10px] text-muted-foreground">{plural(r.workouts_completed, "workout")} · {r.bodyweight_value ? `${Number(r.bodyweight_value).toFixed(1)} ${r.bodyweight_unit ?? "lb"}` : "BW verified"}</div><RecordBadges row={r} size="xs" className="mt-1" />{finalWeek && <RowBoost row={r as BoostLeagueRow} />}</div>
-                <span className="text-xs font-black text-primary">{formatLeaguePoints(r.xp)} pts</span>
-              </li>
-            ))}
-          </ul>
+
+          {!isMe && me?.qualified && them?.qualified && (
+            <VsCard me={me} them={them} themName={p.display_name} live={live && !historical} />
+          )}
+          {isMe && them && <MonthBreakdown me={them} />}
+
+          {isMe ? (
+            <div className="grid grid-cols-2 gap-2">
+            <StatTile label={`${month} workouts`} value={monthWorkouts.toLocaleString()} sub={!isMe ? `You: ${me?.workouts_completed ?? 0}` : undefined} />
+            {!historical && <StatTile label={`${month} lifted`} value={weightValue(theirWeight?.month_lb)} sub={weightSub(theirWeight?.month_sessions)} />}
+            <StatTile label="Lifetime workouts" value={lifetimeWorkouts.toLocaleString()} sub={since ? `Since ${since}` : !isMe ? `You: ${Number(myStats.workouts_completed ?? 0).toLocaleString()}` : undefined} />
+            <StatTile label="Lifetime lifted" value={weightValue(theirWeight?.lifetime_lb)} sub={weightSub(theirWeight?.lifetime_sessions)} />
+          </div>
+          ) : (
+            <details className="group rounded-2xl border bg-card">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                Athlete stats
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+              </summary>
+              <div className="border-t p-3">
+                <div className="grid grid-cols-2 gap-2">
+            <StatTile label={`${month} workouts`} value={monthWorkouts.toLocaleString()} sub={!isMe ? `You: ${me?.workouts_completed ?? 0}` : undefined} />
+            {!historical && <StatTile label={`${month} lifted`} value={weightValue(theirWeight?.month_lb)} sub={weightSub(theirWeight?.month_sessions)} />}
+            <StatTile label="Lifetime workouts" value={lifetimeWorkouts.toLocaleString()} sub={since ? `Since ${since}` : !isMe ? `You: ${Number(myStats.workouts_completed ?? 0).toLocaleString()}` : undefined} />
+            <StatTile label="Lifetime lifted" value={weightValue(theirWeight?.lifetime_lb)} sub={weightSub(theirWeight?.lifetime_sessions)} />
+          </div>
+              </div>
+            </details>
+          )}
+
+          <PublicAchievements badges={publicBadges} name={isMe ? "You" : p.display_name} />
+          {!isMe && <p className="text-center text-[11px] text-muted-foreground">You have {plural(myBadgeCount, "milestone")}.</p>}
         </>
       )}
-
-      {me?.qualified && (
-        <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4">
-          <div className="flex items-center justify-between"><span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Your {monthName}</span><span className="text-lg font-black">#{me.rank}</span></div>
-          <div className="mt-1 text-2xl font-black text-primary">{formatLeaguePoints(me.xp)} <span className="text-sm">pts</span></div>
-          <MonthBreakdown me={me as BoostLeagueRow} />
-          {(() => {
-            const tenth = data.filter((r) => r.qualified && r.rank <= 10).sort((a,b)=>a.rank-b.rank).at(-1);
-            const gap = me.rank > 10 && tenth ? Math.max(0, Number(tenth.xp ?? 0) - Number(me.xp ?? 0)) : 0;
-            return me.rank > 10 ? (
-              <div className="mt-3 rounded-xl bg-background/80 px-3 py-2 text-sm font-bold text-primary">
-                {formatLeaguePoints(gap)} pts to crack the Top 10
-              </div>
-            ) : null;
-          })()}
-        </div>
-      )}
-
-      {view === "current" && finalWeek && <div className="rounded-2xl border bg-muted/20 p-3">
-        <div className="text-xs font-black">How to earn points</div>
-        <ul className="mt-2 space-y-1">
-          {LEAGUE_RULES.map((rule) => (
-            <li key={rule.key} className="flex items-baseline justify-between gap-3 text-xs">
-              <span>{rule.label}{"note" in rule && rule.note ? <span className="text-muted-foreground"> · {rule.note}</span> : null}</span>
-              <span className="shrink-0 font-black text-primary">+{rule.points}</span>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-2 text-[11px] text-muted-foreground">{LEAGUE_RECORDS_NOTE} Resets on the 1st. Log your bodyweight once to join.</div>
-      </div>}
-
     </div>
   );
 }
 
-function RankAvatar({ row, size }: { row: RankRow; size: string }) {
+/** A quiet, static recap: no timer, repeated boards, or duplicate standings link. */
+function PreviousMonthWinners({ rows, pending, failed, month, audience, onOpen }: {
+  rows: Row[]; pending: boolean; failed: boolean; month: string; audience: RankingsAudience; onOpen: () => void;
+}) {
+  const winners = rankedRows(rows).slice(0, 3);
+  const final = winners.length > 0 && winners.every((r) => r.finalized);
+  const title = audience === "following" ? `${month} · Following` : final ? `${month} winners` : `${month} standings`;
   return (
-    <Avatar className={cn(size, "border border-border")}>
-      {row.avatar_url && <AvatarImage src={row.avatar_url} alt={row.display_name} />}
-      <AvatarFallback className="text-xs font-bold">{row.display_name.slice(0, 1).toUpperCase()}</AvatarFallback>
+    <button type="button" onClick={onOpen} aria-label={`View ${month} final standings`} data-previous-month-winners
+      className="block w-full overflow-hidden rounded-2xl border bg-card p-3.5 text-left active:bg-muted/40">
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-[14px] font-semibold">{title}</span>
+        <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-muted-foreground">Full standings <ChevronRight className="h-3.5 w-3.5" /></span>
+      </span>
+      {pending ? <span className="mt-2 block h-10 jf-skeleton rounded-lg bg-muted/40" /> : failed ? (
+        <span className="mt-2 block text-xs text-muted-foreground">Results couldn't load. Tap to open standings.</span>
+      ) : winners.length === 0 ? (
+        <span className="mt-2 block text-xs text-muted-foreground">No ranked athletes last month.</span>
+      ) : (
+        <span className="mt-2 block space-y-1">
+          {winners.map((r) => (
+            <span key={r.client_id} className="flex min-h-8 items-center gap-2">
+              <span className="w-5 shrink-0 text-center text-[13px]" aria-label={`Rank ${r.rank}`}>{MEDALS[Number(r.rank) - 1] ?? r.rank}</span>
+              <RankAvatar row={r} size="h-6 w-6" />
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{r.display_name}</span>
+              <span className="shrink-0 text-[13px] font-semibold tabular-nums">{formatLeaguePoints(r.total_points)} <span className="text-[11px] font-normal text-muted-foreground">pts</span></span>
+            </span>
+          ))}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** Last month's final standings (Final Week Boost awards included), in the sheet. */
+function FinalStandings({ audience, onOpenAthlete }: { audience: RankingsAudience; onOpenAthlete: (id: string) => void }) {
+  const { data = [], isPending } = usePerformanceLeague("previous", audience);
+  const ranked = rankedRows(data);
+  const top = Math.max(0, ...ranked.map((r) => r.total_points));
+  const me = data.find((r) => r.is_me);
+  const name = monthName(previousLeagueMonth());
+  const listed = [
+    ...ranked.filter((r) => Number(r.rank) <= SHOWN),
+    ...(me?.qualified && me.rank != null && me.rank > SHOWN ? [me] : []),
+  ];
+  return (
+    <div className="space-y-4">
+      <SheetHeader className="text-left">
+        <SheetTitle>{name} final standings{audience === "following" ? " · Following" : ""}</SheetTitle>
+        <SheetDescription>Final results, Final Week Boost included. Tap anyone to see their month.</SheetDescription>
+      </SheetHeader>
+      {isPending ? <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div> : ranked.length === 0 ? (
+        <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">Nobody was ranked in {name}.</div>
+      ) : (
+        <>
+          {me?.qualified && me.rank != null && (
+            <div className="flex items-center justify-between rounded-xl bg-muted/60 px-3 py-2.5 text-[14px] font-semibold">
+              <span>You finished #{me.rank}</span>
+              <span className="tabular-nums">{formatLeaguePoints(me.total_points)} pts</span>
+            </div>
+          )}
+          <PointsLegend rows={ranked} />
+          <ol className="divide-y overflow-hidden rounded-xl border">
+            {listed.map((r) => (
+              <li key={r.client_id}>
+                <button type="button" onClick={() => onOpenAthlete(r.client_id)} className={cn("flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm active:bg-muted", r.is_me && "bg-muted/60")}>
+                  <span className="w-7 shrink-0 text-center font-medium text-muted-foreground">{MEDALS[Number(r.rank) - 1] ?? `#${r.rank}`}</span>
+                  <RankAvatar row={r} size="h-9 w-9" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-semibold">{r.is_me ? "You" : r.display_name}</span>{r.is_coach && <VerifiedBadge />}</span>
+                    <span className="block text-[11px] text-muted-foreground">{plural(r.workouts_completed, "workout")}</span>
+                    <PointsBar row={r} max={top} className="mt-1.5" />
+                  </span>
+                  <span className="shrink-0 text-[13px] font-semibold tabular-nums">{formatLeaguePoints(r.total_points)} pts</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
+function RankAvatar({ row, size }: { row: { display_name: string; avatar_url: string | null }; size: string }) {
+  return (
+    <Avatar className={cn(size, "shrink-0 border border-border")}>
+      <AvatarPhoto src={row.avatar_url} alt={row.display_name} />
+      <AvatarFallback className="text-[11px] font-bold">{(row.display_name || "?").slice(0, 1).toUpperCase()}</AvatarFallback>
     </Avatar>
   );
 }
 
-function RankLine({ row, onSelect }: { row: RankRow; onSelect: (id: string) => void }) {
-  return (
-    <li role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onSelect(row.client_id)} onClick={() => onSelect(row.client_id)} className={cn("flex cursor-pointer items-center gap-3 border-l-4 px-3 py-2 text-sm transition hover:brightness-[0.98]", "border-border bg-card", levelAccent(row.xp), row.is_me && "bg-sky-50/60 ring-1 ring-inset ring-sky-300")}>
-      <span className="w-6 text-center font-bold text-muted-foreground">{row.rank}</span>
-      <RankAvatar row={row} size="h-8 w-8" />
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold">{row.display_name}{row.is_me ? " (You)" : ""}</div>
-        <div className="text-[10px] font-bold uppercase text-muted-foreground">{levelForXp(row.xp).current.name}</div>
-      </div>
-      <span className="text-xs text-muted-foreground">{Number(row?.xp ?? 0).toLocaleString()} XP</span>
-    </li>
-  );
-}
-
-
-function PowerliftingRecordsView() {
-  const [tab, setTab] = useState<"gl"|"dots"|"total"|"squat"|"bench"|"deadlift">("gl");
-  const [division, setDivision] = useState<"male"|"female">("male");
-  const [selectedAthlete, setSelectedAthlete] = useState<any|null>(null);
-  const { data = [], isPending, error } = useQuery({
-    queryKey: ["powerlifting-rankings"], staleTime: 5 * 60_000,
-    queryFn: async () => { const { data, error } = await (supabase as any).rpc("get_powerlifting_rankings"); if (error) throw error; return (data ?? []) as any[]; },
-  });
-  const { data: roster = [] } = useQuery({
-    queryKey: ["powerlifting-athlete-roster"], staleTime: 5 * 60_000,
-    queryFn: async () => { const { data, error } = await (supabase as any).rpc("get_powerlifting_athlete_roster"); if (error) throw error; return (data ?? []) as any[]; },
-  });
-  const pointSystem = (r:any) => String(r.points_system||"").toUpperCase();
-  const value = (r:any) => tab==="gl" ? Number(r.gl_points??0) : tab==="dots" ? Number(r.dots_points??0) : Number(r[tab==="total"?"total_kg":tab+"_kg"]??0);
-  const eligible = data.filter((r:any)=> String(r.sex).toLowerCase()===division);
-  const ordered=[...eligible].filter((r:any)=>value(r)>0).sort((a:any,b:any)=>value(b)-value(a));
-  const seen=new Set<string>();
-  const sorted=ordered.filter((r:any)=>{const key=r.athlete_id||r.client_id||String(r.athlete_name||"").toLowerCase();if(seen.has(key))return false;seen.add(key);return true}).slice(0,10);
-  const represented=new Set(data.map((r:any)=>r.athlete_id).filter(Boolean));
-  const awaiting=roster.filter((a:any)=>!represented.has(a.athlete_id));
-  const tabs=[["gl","GL Points"],["dots","DOTS"],["total","Total"],["squat","Squat"],["bench","Bench"],["deadlift","Deadlift"]] as const;
-  return <div className="space-y-4">
-    <SheetHeader className="text-left">
-      <SheetTitle>JF Powerlifting Records</SheetTitle>
-      <SheetDescription>Verified JF-coached meet records. One athlete, one spot. Tap a category for their best.</SheetDescription>
-    </SheetHeader>
-    <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">{([["male","Men"],["female","Women"]] as const).map(([k,label])=><button key={k} type="button" onClick={()=>setDivision(k)} className={cn("rounded-lg px-2 py-2 text-xs font-bold",division===k?"bg-background text-foreground shadow-sm":"text-muted-foreground")}>{label}</button>)}</div>
-    <div className="flex items-center justify-between px-1"><span className="text-[10px] font-black uppercase tracking-[0.16em] text-muted-foreground">Top 10</span><span className="text-[10px] font-semibold text-muted-foreground">{division==="male"?"Men":"Women"} · {tab==="gl"?"GL Points":tab==="dots"?"DOTS":tab[0].toUpperCase()+tab.slice(1)}</span></div>
-    <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-6">{tabs.map(([k,label])=><button key={k} type="button" onClick={()=>setTab(k)} className={cn("rounded-lg px-2 py-2 text-[11px] font-bold",tab===k?"bg-background shadow-sm":"text-muted-foreground")}>{label}</button>)}</div>
-    {(tab==="gl"||tab==="dots")&&<div className="rounded-xl border bg-muted/20 px-3 py-2 text-xs text-muted-foreground"><b className="text-foreground">{tab==="gl"?"GL Points":"DOTS"}:</b> a bodyweight-adjusted score used to compare powerlifting performances across different bodyweights. Higher is better.</div>}
-    {isPending?<div className="py-8 text-center text-sm text-muted-foreground">Loading records…</div>:error?<div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm"><div className="font-bold text-destructive">Records could not load</div><div className="mt-1 text-xs text-muted-foreground">Please try again. If this continues, staff can manage the saved athlete data from Athlete Records.</div></div>:sorted.length===0?<div className="rounded-xl border p-6 text-center text-sm text-muted-foreground">No saved {tab==="gl"?"GL Points":tab==="dots"?"DOTS":tab} results are available for qualifying JF meets yet.</div>:<div className="overflow-hidden rounded-2xl border bg-card">{sorted.map((r:any,i)=><div key={r.id} className="flex items-center gap-3 border-b p-3 last:border-0"><div className="w-6 text-center text-sm font-black text-muted-foreground">{i+1}</div><div className="min-w-0 flex-1"><div className="flex items-center gap-1.5"><button type="button" onClick={()=>setSelectedAthlete(r)} className="truncate text-left text-sm font-bold hover:text-primary hover:underline">{r.athlete_name}</button>{r.arenapl_url&&<a href={r.arenapl_url} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()} className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[8px] font-black tracking-wide text-muted-foreground hover:text-primary" aria-label={`Open ${r.athlete_name} on ArenaPL`}>ARENA ↗</a>}</div><div className="text-[10px] font-bold uppercase text-primary">{r.weight_class_kg?`${r.weight_class_kg} KG · `:""}{r.sex} · {r.competition_level||"competitor"}</div><div className="truncate text-[10px] text-muted-foreground">{r.meet_location||r.meet_name||"Meet"}{r.meet_date?` · ${new Date(r.meet_date+"T00:00:00").getFullYear()}`:""}</div></div><div className="text-right"><div className="text-sm font-black">{tab==="gl"||tab==="dots"?`${value(r).toFixed(2)} ${tab==="gl"?"GL":"DOTS"}`:`${Number(r[tab==="total"?"total_kg":tab+"_kg"])} kg`}</div><div className="text-[10px] text-muted-foreground">S {r.squat_kg} · B {r.bench_kg} · D {r.deadlift_kg}</div></div></div>)}</div>}
-    <Sheet open={!!selectedAthlete} onOpenChange={(o)=>!o&&setSelectedAthlete(null)}><SheetContent side="bottom" className="max-h-[88vh] overflow-y-auto rounded-t-2xl pb-safe-bottom"><button type="button" onClick={()=>setSelectedAthlete(null)} className="mb-3 inline-flex min-h-11 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-bold shadow-sm"><ArrowLeft className="h-4 w-4" /> Back to records</button>{selectedAthlete&&(()=>{const athleteRows=data.filter((x:any)=>(x.athlete_id||x.client_id)===(selectedAthlete.athlete_id||selectedAthlete.client_id));const classes=[...new Set(athleteRows.map((x:any)=>x.weight_class_kg).filter(Boolean))];return <div className="space-y-4"><SheetHeader className="text-left"><SheetTitle>{selectedAthlete.athlete_name}</SheetTitle><SheetDescription>JF-coached competition bests by weight class.</SheetDescription></SheetHeader>{selectedAthlete.arenapl_url&&<a href={selectedAthlete.arenapl_url} target="_blank" rel="noreferrer" className="inline-flex rounded-lg border px-3 py-2 text-xs font-black text-primary">Open Arena Powerlifting ↗</a>}{classes.map((wc:any)=>{const rows=athleteRows.filter((x:any)=>x.weight_class_kg===wc);const best=(key:string)=>rows.reduce((a:any,b:any)=>Number(b[key]||0)>Number(a?.[key]||0)?b:a,null);return <div key={wc} className="rounded-2xl border bg-card p-4"><div className="mb-3 text-sm font-black">{wc} kg class</div><div className="grid grid-cols-3 gap-2 text-center">{[["Squat","squat_kg"],["Bench","bench_kg"],["Deadlift","deadlift_kg"],["Total","total_kg"],["GL","gl_points"],["DOTS","dots_points"]].map(([label,key])=>{const r=best(key);return <div key={key} className="rounded-xl bg-muted/40 p-2"><div className="text-[9px] font-bold uppercase text-muted-foreground">{label}</div><div className="text-sm font-black">{r?Number(r[key]).toFixed(key.includes("points")?2:1):"—"}{r&&!key.includes("points")?" kg":""}</div><div className="truncate text-[8px] text-muted-foreground">{r?.meet_date?new Date(r.meet_date+"T00:00:00").getFullYear():""}</div></div>})}</div></div>})}</div>})()}</SheetContent></Sheet>
-    {!isPending&&roster.length>0&&<div className="rounded-2xl border bg-card p-4"><div className="text-xs font-black uppercase tracking-[0.16em] text-muted-foreground">JF Powerlifting Roster</div><div className="mt-1 text-sm font-semibold">{roster.length} athletes tracked</div>{awaiting.length>0&&<div className="mt-3 border-t pt-3"><div className="mb-2 text-[11px] font-bold text-muted-foreground">Athletes still needing qualifying meet data</div><div className="flex flex-wrap gap-1.5">{awaiting.map((a:any)=><span key={a.athlete_id} className="rounded-full border bg-muted/30 px-2 py-1 text-[10px] font-semibold">{a.athlete_name}</span>)}</div></div>}</div>}
-  </div>;
-}

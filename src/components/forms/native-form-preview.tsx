@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { ChecklistSection, UnitNumberInput } from "@/components/forms/checklist-input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -10,6 +11,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Eye, Monitor, Smartphone, Upload } from "lucide-react";
+import { QuestionReferenceImage, getQuestionReferenceImage } from "@/components/forms/question-reference-image";
+import { GroupedChoice, MeetsInput, RankingInput } from "@/components/forms/form-field-inputs";
+import { meetItems } from "@/lib/form-fields";
+import { AcknowledgementInput, ExerciseInput, SetsInput, SignatureInput, SliderInput, TimeInput } from "@/components/forms/extra-field-inputs";
 import {
   shouldShowQuestion,
   type NfForm,
@@ -45,11 +50,14 @@ export function NativeFormPreviewDialog({
         id: `preview-${q.id}`,
         submission_id: "preview",
         question_id: q.id,
-        value_text: typeof raw === "string" ? raw : raw == null ? null : String(raw),
+        // lists (checkboxes, a checklist) and a number in its unit read like the real form's answers
+        value_text: typeof raw === "string" && q.question_type !== "number" && q.question_type !== "rating" ? raw : typeof raw === "number" ? String(raw) : null,
         value_number: q.question_type === "number" || q.question_type === "rating"
-          ? raw === "" || raw == null ? null : Number(raw)
+          ? raw && typeof raw === "object" && !Array.isArray(raw)
+            ? raw.value === "" ? null : Number(raw.value)
+            : raw === "" || raw == null ? null : Number(raw)
           : null,
-        value_json: Array.isArray(raw) ? raw : null,
+        value_json: Array.isArray(raw) ? raw : raw && typeof raw === "object" && typeof raw.unit === "string" ? { unit: raw.unit } : null,
       };
     }
     return m;
@@ -65,8 +73,10 @@ export function NativeFormPreviewDialog({
       if (!q.required) continue;
       if (!shouldShowQuestion(q, answersMap)) continue;
       const v = values[q.id];
-      if (q.question_type === "file" || q.question_type === "video") {
+      if (q.question_type === "file" || q.question_type === "video" || q.question_type === "image") {
         if (!(fakeFiles[q.id]?.length)) m.push(q.label);
+      } else if (q.question_type === "signature" ? !v?.name : q.question_type === "acknowledgement" ? !v?.agreed : false) {
+        m.push(q.label);
       } else if (Array.isArray(v) ? v.length === 0 : v === undefined || v === null || v === "") {
         m.push(q.label);
       }
@@ -109,13 +119,25 @@ export function NativeFormPreviewDialog({
             )}
             {visible
               .filter((q) => shouldShowQuestion(q, answersMap))
-              .map((q, idx) => (
+              .map((q, idx) =>
+                q.question_type === "checklist" ? (
+                  // the athlete's own checklist rows, on preview answers (nothing saved)
+                  <ChecklistSection key={q.id} q={q} value={values[q.id]} answers={answersMap} readOnly={false} onChange={(v) => setVal(q.id, v)} />
+                ) : q.question_type === "info" ? (
+                  <div key={q.id} className="px-1 pt-2">
+                    <p className="text-base font-semibold">{q.label}</p>
+                    {q.help_text && <p className="mt-1 text-xs text-muted-foreground">{q.help_text}</p>}
+                  </div>
+                ) : (
                 <Card key={q.id} className="border-border bg-card p-4">
                   <Label className="text-base font-bold">
                     {idx + 1}. {q.label}
                     {q.required && <span className="ml-1 text-destructive">*</span>}
                   </Label>
                   {q.help_text && <p className="mt-1 text-xs text-muted-foreground">{q.help_text}</p>}
+                  {getQuestionReferenceImage(q) && (
+                    <QuestionReferenceImage src={getQuestionReferenceImage(q)!} label={q.label} />
+                  )}
                   <div className="mt-3">
                     <PreviewInput
                       q={q}
@@ -125,10 +147,12 @@ export function NativeFormPreviewDialog({
                         setFakeFiles((s) => ({ ...s, [q.id]: [...(s[q.id] ?? []), name] }))
                       }
                       files={fakeFiles[q.id] ?? []}
+                      sourceItems={typeof (q.validation as any)?.options_from === "string" ? meetItems(values[(q.validation as any).options_from]) : null}
                     />
                   </div>
                 </Card>
-              ))}
+                ),
+              )}
             {visible.length === 0 && (
               <Card className="border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
                 No questions yet — add some, then preview again.
@@ -139,7 +163,7 @@ export function NativeFormPreviewDialog({
                 <div className="text-xs text-muted-foreground">
                   Submit is simulated. No record is created.
                 </div>
-                <Button onClick={trySubmit} className="bg-gradient-primary font-bold">
+                <Button onClick={trySubmit} className="bg-primary font-semibold">
                   Try Submit
                 </Button>
               </div>
@@ -167,17 +191,52 @@ function PreviewInput({
   onChange,
   onFakeFile,
   files,
+  sourceItems,
 }: {
   q: NfQuestion;
   value: any;
   onChange: (v: any) => void;
   onFakeFile: (name: string) => void;
   files: string[];
+  sourceItems?: Array<{ key: string; label: string }> | null;
 }) {
   const opts = (q.options ?? []) as string[];
+  const v = (q.validation ?? {}) as Record<string, any>;
+  if (q.question_type === "competitions") {
+    return <MeetsInput options={opts} noneLabel={typeof v.none_option === "string" ? v.none_option : null} value={value} readOnly={false} onChange={(next) => onChange(next)} />;
+  }
+  if (q.question_type === "ranking") {
+    return <RankingInput items={sourceItems ?? opts.map((o) => ({ key: o, label: o }))} value={value} readOnly={false} emptyText="Pick meets above first." onChange={onChange} />;
+  }
+  if ((q.question_type === "single_choice" || q.question_type === "dropdown") && sourceItems) {
+    return (
+      <RadioGroup value={value ?? ""} onValueChange={onChange}>
+        {sourceItems.map((o) => (
+          <div key={o.key} className="flex items-center gap-2">
+            <RadioGroupItem value={o.label} id={`prev-${q.id}-${o.key}`} />
+            <Label htmlFor={`prev-${q.id}-${o.key}`} className="font-normal">{o.label}</Label>
+          </div>
+        ))}
+      </RadioGroup>
+    );
+  }
+  if ((q.question_type === "single_choice" || q.question_type === "dropdown") && Array.isArray(v.group_prefixes) && v.group_prefixes.length) {
+    return <GroupedChoice options={opts} prefixes={v.group_prefixes} value={value ?? ""} sex={null} readOnly={false} onChange={onChange} />;
+  }
+  // the newer types draw with the client's own inputs (extra-field-inputs.tsx)
+  if (q.question_type === "time") return <TimeInput value={value} readOnly={false} onChange={onChange} />;
+  if (q.question_type === "slider") return <SliderInput validation={v} value={value} readOnly={false} label={q.label} onChange={onChange} />;
+  if (q.question_type === "acknowledgement") return <AcknowledgementInput value={value} readOnly={false} label={q.label} onChange={onChange} />;
+  if (q.question_type === "signature") return <SignatureInput value={value} readOnly={false} onChange={onChange} />;
+  if (q.question_type === "exercise") return <ExerciseInput value={value} readOnly={false} onChange={onChange} />;
+  if (q.question_type === "sets") return <SetsInput validation={v} value={value} readOnly={false} unit={Array.isArray(v.units) && v.units[0] === "lb" ? "lb" : "kg"} onChange={onChange} />;
   if (q.question_type === "short_text") return <Input value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
   if (q.question_type === "long_text") return <Textarea rows={4} value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
-  if (q.question_type === "number") return <Input type="number" value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
+  if (q.question_type === "number" && Array.isArray(v.units) && v.units.length) {
+    const cur = value && typeof value === "object" ? value : { value: value ?? "", unit: v.units[0] };
+    return <UnitNumberInput value={cur} units={v.units} readOnly={false} onChange={(next) => onChange(next)} onDone={() => {}} />;
+  }
+  if (q.question_type === "number") return <Input type="text" inputMode="decimal" value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
   if (q.question_type === "date") return <Input type="date" value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
   if (q.question_type === "rating") {
     const n = Number(value) || 0;
@@ -233,7 +292,7 @@ function PreviewInput({
       </div>
     );
   }
-  if (q.question_type === "file" || q.question_type === "video") {
+  if (q.question_type === "file" || q.question_type === "video" || q.question_type === "image") {
     return (
       <div className="space-y-2">
         {files.length > 0 && (
@@ -245,7 +304,7 @@ function PreviewInput({
         )}
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-sm">
           <Upload className="h-4 w-4" />
-          <span>Choose {q.question_type === "video" ? "video" : "file"} (preview)</span>
+          <span>Choose {q.question_type === "video" ? "video" : q.question_type === "image" ? "photos" : "file"} (preview)</span>
           <input
             type="file"
             className="hidden"

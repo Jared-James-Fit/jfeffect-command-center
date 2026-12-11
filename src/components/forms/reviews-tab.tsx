@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { formAnswerText } from "@/lib/form-answer-text";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -9,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  Sparkles, Send, Save, Clock, AlertTriangle, RefreshCw, Inbox,
+  PenLine, Send, Save, Clock, AlertTriangle, RefreshCw, Inbox,
   Loader2, CheckCircle2, XCircle, ChevronRight, Archive, FileText,
   CheckCheck, RotateCcw, UserCog, Ban, FileIcon, History, Eye,
   Download, FileImage, FileVideo, FileAudio, X as XIcon,
@@ -27,6 +28,7 @@ import {
   type ReviewStatus, type ReviewPriority,
 } from "@/lib/submission-reviews";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
 import { formatDistanceToNow, format } from "date-fns";
 import { AiAssistanceLabel, deriveAiAssistance } from "@/components/legal/ai-assistance-label";
 
@@ -286,7 +288,7 @@ export function ReviewsTab() {
                         </Badge>
                         {r.ai_status && r.ai_status !== "pending" && (
                           <Badge variant="outline" className="text-[10px] py-0">
-                            AI: {AI_STATUS_LABELS[r.ai_status as keyof typeof AI_STATUS_LABELS] ?? r.ai_status}
+                            Draft: {AI_STATUS_LABELS[r.ai_status as keyof typeof AI_STATUS_LABELS] ?? r.ai_status}
                           </Badge>
                         )}
                         {r.priority && r.priority !== "normal" && (
@@ -315,9 +317,9 @@ export function ReviewsTab() {
         ) : (
           <div className="grid h-full place-items-center p-8 text-center text-sm text-muted-foreground">
             <div>
-              <Sparkles className="mx-auto h-8 w-8 opacity-60" />
+              <FileText className="mx-auto h-8 w-8 opacity-60" />
               <div className="mt-2 font-medium">Select a submission to review.</div>
-              <p className="mt-1 text-xs">AI will draft a coach-editable response you can approve or schedule.</p>
+              <p className="mt-1 text-xs">A draft reply is written for you to edit, approve or schedule.</p>
             </div>
           </div>
         )}
@@ -332,6 +334,8 @@ export function ReviewsTab() {
 
 function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coaches: any[]; onDeleted: () => void }) {
   const qc = useQueryClient();
+  // Which model wrote a draft, and its config versions, are AI infrastructure: the admin's only.
+  const isAdmin = useAuth().role === "admin";
   const fetchDetail = useServerFn(getSubmissionReviewDetail);
   const generate = useServerFn(generateSubmissionDraft);
   const saveDraft = useServerFn(saveCoachDraft);
@@ -384,25 +388,35 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
     qc.invalidateQueries({ queryKey: ["submission-reviews-list"] });
   };
 
-  // Internal-notes autosave (debounced)
+  // Internal-notes autosave (debounced). Notes belong to the review they were
+  // typed in: switching review or leaving saves them there, never drops them.
   const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (notesLocal == null) return;
+  const notesPending = useRef<{ reviewId: string; notes: string } | null>(null);
+  const saveNotesRef = useRef(saveNotes);
+  saveNotesRef.current = saveNotes;
+  const shownReviewRef = useRef(reviewId);
+  shownReviewRef.current = reviewId;
+  const flushNotes = useCallback(() => {
+    if (notesTimer.current) { clearTimeout(notesTimer.current); notesTimer.current = null; }
+    const pending = notesPending.current;
+    notesPending.current = null;
+    if (!pending) return;
+    saveNotesRef.current({ data: pending }).then(
+      () => { if (shownReviewRef.current === pending.reviewId) setNotesSavedAt(new Date()); },
+      (e: any) => toast.error(e?.message ?? "Notes save failed"),
+    );
+  }, []);
+  const typeNotes = (notes: string) => {
+    setNotesLocal(notes);
+    notesPending.current = { reviewId, notes };
     if (notesTimer.current) clearTimeout(notesTimer.current);
-    notesTimer.current = setTimeout(async () => {
-      try {
-        await saveNotes({ data: { reviewId, notes: notesLocal } });
-        setNotesSavedAt(new Date());
-      } catch (e: any) {
-        toast.error(e?.message ?? "Notes save failed");
-      }
-    }, 800);
-    return () => { if (notesTimer.current) clearTimeout(notesTimer.current); };
-  }, [notesLocal, reviewId, saveNotes]);
+    notesTimer.current = setTimeout(flushNotes, 800);
+  };
+  useEffect(() => flushNotes, [reviewId, flushNotes]);
 
   const generateMutation = useMutation({
     mutationFn: () => generate({ data: { reviewId, submissionInstruction: instruction || undefined } }),
-    onSuccess: () => { toast.success("AI draft generated"); setInstruction(""); setDraftLocal(null); invalidate(); },
+    onSuccess: () => { toast.success("Draft written"); setInstruction(""); setDraftLocal(null); invalidate(); },
     onError: (e: any) => toast.error(e?.message ?? "Generation failed"),
   });
 
@@ -509,7 +523,7 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
             <Badge variant="outline" className={cn("text-[10px]", REVIEW_STATUS_TONE[review.review_status as ReviewStatus])}>
               {REVIEW_STATUS_LABELS[review.review_status as ReviewStatus] ?? review.review_status}
             </Badge>
-            <Badge variant="outline" className="text-[10px]">AI: {AI_STATUS_LABELS[review.ai_status as keyof typeof AI_STATUS_LABELS]}</Badge>
+            <Badge variant="outline" className="text-[10px]">Draft: {AI_STATUS_LABELS[review.ai_status as keyof typeof AI_STATUS_LABELS]}</Badge>
             <AiAssistanceLabel
               state={deriveAiAssistance({
                 ai_used: ["draft_ready","approved","sent","scheduled","processing"].includes(review.ai_status),
@@ -568,9 +582,9 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
         {review.source_type === "native" ? (
           <div className="space-y-3 text-sm">
             {questions.length === 0 && <div className="text-muted-foreground">No questions found.</div>}
-            {questions.map((q: any) => {
+            {questions.filter((q: any) => q.question_type !== "info").map((q: any) => {
               const a = answers.find((x: any) => x.question_id === q.id);
-              const val = a?.value_text ?? a?.value_json ?? a?.value_number ?? a?.value_boolean ?? null;
+              const val = a ? formAnswerText(a) || null : null;
               return (
                 <div key={q.id}>
                   <div className="text-xs font-semibold text-muted-foreground">{q.label}</div>
@@ -601,11 +615,11 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
         </Card>
       )}
 
-      {/* AI Analysis */}
+      {/* Analysis */}
       <Card className="p-4 border-primary/30">
         <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
           <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            <Sparkles className="inline h-3.5 w-3.5 mr-1" /> AI Analysis (internal)
+            Analysis (internal)
           </div>
           <div className="flex items-center gap-2">
             <Input value={instruction} onChange={(e) => setInstruction(e.target.value)}
@@ -613,7 +627,7 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
             <Button size="sm" onClick={() => generateMutation.mutate()} disabled={isProcessing || generateMutation.isPending}>
               {isProcessing || generateMutation.isPending
                 ? (<><Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> Generating…</>)
-                : (<><Sparkles className="h-3.5 w-3.5 mr-1" /> {latestGen ? "Regenerate" : "Generate"}</>)}
+                : (<><PenLine className="h-3.5 w-3.5 mr-1" /> {latestGen ? "Regenerate" : "Generate"}</>)}
             </Button>
           </div>
         </div>
@@ -627,7 +641,7 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
           <AnalysisView output={latestGen.structured_output} />
         ) : (
           <div className="text-sm text-muted-foreground italic">
-            {isProcessing ? "AI is analysing this submission…" : "No AI analysis yet. Click Generate to produce a draft."}
+            {isProcessing ? "Reading this submission…" : "No analysis yet. Tap Generate to write a draft."}
           </div>
         )}
       </Card>
@@ -652,11 +666,11 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
                     <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
                       <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
                         <span className="font-mono">{format(new Date(g.created_at), "yyyy-MM-dd HH:mm")}</span>
-                        {g.model && <Badge variant="outline" className="text-[10px]">{g.model}</Badge>}
-                        {g.global_config_version != null && (
+                        {isAdmin && g.model && <Badge variant="outline" className="text-[10px]">{g.model}</Badge>}
+                        {isAdmin && g.global_config_version != null && (
                           <Badge variant="outline" className="text-[10px]">g-v{g.global_config_version}</Badge>
                         )}
-                        {g.form_config_version != null && (
+                        {isAdmin && g.form_config_version != null && (
                           <Badge variant="outline" className="text-[10px]">f-v{g.form_config_version}</Badge>
                         )}
                         {isCurrent
@@ -700,7 +714,7 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
       <Card className="p-4">
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Internal notes (staff only — never sent to client or AI)
+            Internal notes (staff only: never sent to the client or put in a draft)
           </div>
           <div className="text-[10px] text-muted-foreground">
             {notesSavedAt
@@ -714,7 +728,7 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
         </div>
         <Textarea
           value={currentNotes}
-          onChange={(e) => setNotesLocal(e.target.value)}
+          onChange={(e) => typeNotes(e.target.value)}
           placeholder="Anything the team should know about this submission. Not visible to the client."
           className="min-h-[100px] text-sm"
         />
@@ -734,7 +748,7 @@ function ReviewDetail({ reviewId, coaches, onDeleted }: { reviewId: string; coac
         <Textarea
           value={currentDraft}
           onChange={(e) => setDraftLocal(e.target.value)}
-          placeholder="The AI draft will appear here. Edit as needed before sending."
+          placeholder="The draft will appear here. Edit as needed before sending."
           className="min-h-[180px] text-sm"
           disabled={isNoResponse || isSent}
         />

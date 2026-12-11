@@ -8,11 +8,13 @@ const source = readFileSync(
 );
 
 describe("Jared workout display boundary", () => {
-  it("derives the page header from the selected calendar workout before falling back", () => {
-    expect(source).toContain("const selectedItems = byDate.get(toLocalISO(selectedDate)) ?? [];");
-    expect(source).toContain("const selectedHeaderItem = selectedPrimaryItems[0] ?? null;");
-    expect(source).toContain("const headerItem = selectedHeaderItem ?? fallbackHeaderItem;");
-    expect(source).toContain("const headerWeek = headerItem?.week ?? null;");
+  it("the day's card reads the picked date; the block is the Program card's, so the header derives nothing", () => {
+    expect(source).toContain("items={byDate.get(toLocalISO(selectedDate)) ?? []}");
+    // a workout from another block than the current one names its own block on its card
+    expect(source).toContain("const currentBlockId = todayItem?.block?.id ?? pickCurrentBlock(allBlocks, today)?.id ?? null;");
+    expect(source).toContain("pageBlockId={currentBlockId}");
+    expect(source).not.toContain("const headerItem =");
+    expect(source).not.toContain("subtitle={subtitle");
   });
 
   it("does not infer Continue Workout from an empty completion row", () => {
@@ -22,6 +24,10 @@ describe("Jared workout display boundary", () => {
     expect(source).toContain('if (status === "in_progress")');
     expect(source).toContain('case "missed":');
     expect(source).toContain('label: "View Workout"');
-    expect(source).toContain('secondary: { label: "Start Workout", search: { start: 1 } }');
+    // A missed workout leads with Start (one main button; View went to the same page).
+    const cta = source.slice(source.indexOf("function primaryCtaFor("));
+    const missed = cta.slice(cta.indexOf('case "missed":'), cta.indexOf('case "today":'));
+    expect(missed).toContain('label: "Start Workout"');
+    expect(missed).not.toContain("View Workout");
   });
 });

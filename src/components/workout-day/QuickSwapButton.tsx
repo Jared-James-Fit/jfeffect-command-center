@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ExerciseDemoVideo } from "@/components/exercise-demo-video";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -15,8 +16,6 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Sheet,
   SheetContent,
@@ -25,9 +24,20 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { applySwap, getSwapImpact } from "@/lib/quick-swap.functions";
-import { searchEligibleExercises } from "@/lib/exercise-search";
+import { applySwap, getSwapImpact, undoExerciseSwap } from "@/lib/quick-swap.functions";
+import { typedExerciseTerms } from "@/lib/exercise-search";
+import { resultsNote, useExerciseSearch } from "@/hooks/use-exercise-search";
+import { DescribedMatches } from "@/components/exercise-search/described-matches";
 import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
+import {
+  classifyExercise,
+  COMPATIBLE_PATTERNS,
+  isDifferentTarget,
+  NON_VOLUME_PATTERNS,
+  swapScore,
+  type MovementPattern,
+  type SwapCandidateMeta,
+} from "@/lib/exercise-classifier";
 import {
   applyMemberSwap,
   getMemberSwapImpact,
@@ -47,7 +57,42 @@ type ExerciseLite = {
   common_mistakes?: string | null;
   default_measurement_type?: string | null;
   primary_movement_pattern?: string | null;
+  muscle_groups?: string[] | null;
+  secondary_muscle_groups?: string[] | null;
+  counts_toward_volume?: boolean | null;
+  exercise_family?: string | null;
 };
+
+const MUSCLE_LABEL: Record<string, string> = {
+  chest: "Chest", lats: "Lats", upper_back: "Upper Back", traps: "Traps", front_delts: "Front Delts",
+  side_delts: "Side Delts", rear_delts: "Rear Delts", biceps: "Biceps", triceps: "Triceps", forearms: "Forearms",
+  quads: "Quads", hamstrings: "Hamstrings", glutes: "Glutes", adductors: "Adductors", calves: "Calves",
+  core: "Core", lower_back: "Lower Back",
+};
+
+/**
+ * Swap metadata: the library's tagged primary/secondary muscles and movement
+ * pattern, falling back to the name classifier for anything untagged. This is
+ * what decides "same target" — never the legacy free-text muscle_group.
+ */
+function metaOf(e: ExerciseLite): SwapCandidateMeta {
+  const cls = classifyExercise(e.name ?? "", e.category);
+  const primary = e.muscle_groups?.length ? e.muscle_groups : cls.primary;
+  return {
+    // The classifier's fine pattern (hip_abduction vs hip_adduction, chest_fly vs
+    // press) beats the DB's coarse one; "other" is no pattern at all.
+    pattern: cls.matched ? cls.pattern : (e.primary_movement_pattern && e.primary_movement_pattern !== "other" ? e.primary_movement_pattern : null),
+    primary,
+    secondary: e.secondary_muscle_groups?.length ? e.secondary_muscle_groups : cls.secondary,
+    equipment: e.equipment,
+  };
+}
+
+function muscleLabel(e: ExerciseLite): string | null {
+  const keys = (e.muscle_groups?.length ? e.muscle_groups : metaOf(e).primary).filter((k) => k !== "other");
+  const labels = keys.map((k) => MUSCLE_LABEL[k] ?? k).slice(0, 2);
+  return labels.length ? labels.join(", ") : e.muscle_group;
+}
 
 type RankedSuggestion = { ex: ExerciseLite; reason: string };
 
@@ -120,11 +165,11 @@ const MOVEMENT_GROUPS: { label: string; keywords: string[]; synonyms: string[] }
     keywords: ["calf raise","standing calf","seated calf","donkey calf"],
     synonyms: ["calf"] },
   { label: "Adductor / Copenhagen",
-    keywords: ["copenhagen","adductor","hip adduction"],
-    synonyms: ["copenhagen","adductor","hip adduction","side plank"] },
+    keywords: ["copenhagen","adductor","adduction","groin"],
+    synonyms: ["copenhagen","adductor","adduction","groin","side plank"] },
   { label: "Abductor",
-    keywords: ["abductor","hip abduction","banded walk","monster walk"],
-    synonyms: ["abductor","hip abduction","banded walk","monster walk","clam"] },
+    keywords: ["abductor","abduction","banded walk","monster walk","clamshell","fire hydrant"],
+    synonyms: ["abductor","abduction","banded walk","monster walk","clam","fire hydrant"] },
   { label: "Side plank / oblique",
     keywords: ["side plank","oblique","copenhagen","windshield wiper","russian twist"],
     synonyms: ["side plank","oblique","copenhagen","windshield wiper","russian twist"] },
@@ -158,17 +203,12 @@ function equipmentFamily(equipment: string | null | undefined): string {
   return "other";
 }
 
-function rankSuggestions(src: ExerciseLite, pool: ExerciseLite[]): RankedSuggestion[] {
+// eslint-disable-next-line react-refresh/only-export-components -- exported for tests
+export function rankSuggestions(src: ExerciseLite, pool: ExerciseLite[]): RankedSuggestion[] {
   const cand = pool.filter((e) => e.id !== src.id);
   const byName = (a: ExerciseLite, b: ExerciseLite) =>
     (a.name ?? "").toLowerCase().localeCompare((b.name ?? "").toLowerCase());
-  const srcTokens = new Set(tokenize(src.muscle_group));
-  const kw = distinctiveKeyword(src.name);
-  const sameCat = (e: ExerciseLite) => !!src.category && e.category === src.category;
-  const sharedMuscles = (e: ExerciseLite) => {
-    if (srcTokens.size === 0) return false;
-    return tokenize(e.muscle_group).some((t) => srcTokens.has(t));
-  };
+  const srcMeta = metaOf(src);
   const srcGroups = matchMovementGroups(src);
   const srcGroupKey = new Set(srcGroups.map((g) => g.label));
   const inSameGroup = (e: ExerciseLite) => {
@@ -182,40 +222,50 @@ function rankSuggestions(src: ExerciseLite, pool: ExerciseLite[]): RankedSuggest
     !!src.default_measurement_type &&
     e.default_measurement_type === src.default_measurement_type;
 
-  const buckets: Array<[ExerciseLite[], string]> = [
-    // Movement-group matches come first — these are the curated synonyms
-    // (Leg Press ↔ Hack/Pendulum/Belt Squat, Copenhagen ↔ side plank, etc.)
-    [cand.filter((e) => inSameGroup(e) && sameFamily(e) && sameTracking(e)).sort(byName), "Same pattern · same equipment"],
-    [cand.filter((e) => inSameGroup(e) && sameFamily(e)).sort(byName), "Same pattern · similar equipment"],
-    [cand.filter((e) => inSameGroup(e) && sameTracking(e)).sort(byName), "Same pattern"],
-    [cand.filter(inSameGroup).sort(byName), "Same pattern"],
-    [cand.filter((e) => sameCat(e) && e.equipment === src.equipment).sort(byName), "Closest match"],
-    [cand.filter((e) => sameCat(e) && sameFamily(e)).sort(byName), "Same category · similar equipment"],
-    [cand.filter(sameCat).sort(byName), "Same movement"],
-    [cand.filter((e) => sharedMuscles(e) && sameTracking(e)).sort(byName), "Same muscles"],
-    [cand.filter(sharedMuscles).sort(byName), "Same muscles"],
-    [
-      kw
-        ? cand
-            .filter((e) => (e.name ?? "").toLowerCase().includes(kw))
-            .sort(byName)
-        : [],
-      "Similar",
-    ],
-  ];
+  // Stretches / cardio are never a substitute for a training exercise.
+  const isTraining = (e: ExerciseLite, m: SwapCandidateMeta) =>
+    e.counts_toward_volume !== false && !NON_VOLUME_PATTERNS.includes(m.pattern as MovementPattern);
+  const srcTraining = isTraining(src, srcMeta);
+  const srcKeyword = distinctiveKeyword(src.name);
+  const srcPrimary = srcMeta.primary.filter((m) => m !== "other");
+  const compatiblePattern = (p: string | null) =>
+    !!srcMeta.pattern &&
+    !!p &&
+    (p === srcMeta.pattern || !!COMPATIBLE_PATTERNS[srcMeta.pattern as MovementPattern]?.includes(p as MovementPattern));
 
-  const out: RankedSuggestion[] = [];
-  const seen = new Set<string>();
-  for (const [bucket, reason] of buckets) {
-    for (const e of bucket) {
-      if (out.length >= 16) break;
-      if (seen.has(e.id)) continue;
-      seen.add(e.id);
-      out.push({ ex: e, reason });
-    }
-    if (out.length >= 16) break;
-  }
-  return out;
+  // Score every candidate on what actually makes a substitute: same movement
+  // pattern + same primary muscles (swapScore), then curated synonyms, the
+  // same equipment family and the same tracking type as tie-breakers.
+  const scored = cand.flatMap((e) => {
+    const m = metaOf(e);
+    if (srcTraining && !isTraining(e, m)) return [];
+    const base = swapScore(srcMeta, m);
+    const samePattern = !!srcMeta.pattern && m.pattern === srcMeta.pattern;
+    // Shares the source's key movement word ("plank", "pushdown"): breaks ties
+    // so Side Plank variants beat oblique crunches for a Side Plank.
+    const sameWord = !!srcKeyword && (e.name ?? "").toLowerCase().includes(srcKeyword);
+    const score = base + (inSameGroup(e) ? 15 : 0) + (sameFamily(e) ? 8 : 0) + (sameTracking(e) ? 4 : 0) + (sameWord ? 5 : 0);
+    const reason = samePattern && sameFamily(e)
+      ? "Same pattern · same equipment"
+      : samePattern
+        ? "Same pattern"
+        : inSameGroup(e)
+          ? "Same movement"
+          : base >= 40
+            ? "Same muscles"
+            : "Similar";
+    // Its main muscle is one of the source's main muscles (Cossack squat for a
+    // Copenhagen) — unlike a back squat, which only lists adductors third.
+    const dominant = srcPrimary.includes(m.primary[0]);
+    return [{ e, score, base, different: isDifferentTarget(srcMeta, m), reason, related: dominant || compatiblePattern(m.pattern) }];
+  });
+  scored.sort((a, b) => b.score - a.score || byName(a.e, b.e));
+  // Real substitutes first, then close relatives. An untagged source has no
+  // muscles to compare, so it falls back to curated / equipment matches.
+  const known = srcPrimary.length > 0 || !!srcMeta.pattern;
+  const good = scored.filter((x) => !x.different && x.base >= 25);
+  const rest = scored.filter((x) => !good.includes(x) && (known ? x.related : x.score >= 20));
+  return [...good, ...rest].slice(0, 16).map((x) => ({ ex: x.e, reason: x.reason }));
 }
 
 /** Map equipment chip → predicate over an exercise's free-text equipment field. */
@@ -249,7 +299,7 @@ function matchesChip(chip: EquipmentChip, equipment: string | null): boolean {
   }
 }
 
-const SELECT_COLS = "id,name,muscle_group,category,equipment,difficulty,vimeo_embed_url,youtube_url,thumbnail_url,cues,common_mistakes,default_measurement_type,primary_movement_pattern";
+const SELECT_COLS = "id,name,muscle_group,category,equipment,difficulty,vimeo_embed_url,youtube_url,thumbnail_url,cues,common_mistakes,default_measurement_type,primary_movement_pattern,muscle_groups,secondary_muscle_groups,counts_toward_volume,exercise_family";
 const PAGE_SIZE = 20;
 const LIBRARY_FETCH_PAGE_SIZE = 1000;
 
@@ -261,6 +311,7 @@ async function fetchEligibleExerciseLibrary(): Promise<ExerciseLite[]> {
       .select(SELECT_COLS)
       .eq("archived", false)
       .order("name")
+      .order("id")
       .range(from, from + LIBRARY_FETCH_PAGE_SIZE - 1);
     if (error) throw error;
     const pageRows = (data ?? []) as ExerciseLite[];
@@ -269,69 +320,51 @@ async function fetchEligibleExerciseLibrary(): Promise<ExerciseLite[]> {
   }
 }
 
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
-
-/** Highlight every matched keyword (order-agnostic, alias-aware). */
-function HighlightedName({ text, tokens }: { text: string; tokens: readonly string[] }) {
-  if (tokens.length === 0) return <>{text}</>;
-  return <HighlightedExerciseName text={text} terms={tokens} />;
-}
-
-function youtubeEmbed(url: string | null | undefined): string | null {
-  if (!url) return null;
-  // Match v=ID or youtu.be/ID or /embed/ID
-  const m = url.match(/(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,})/);
-  return m ? `https://www.youtube.com/embed/${m[1]}?autoplay=1&rel=0&modestbranding=1` : null;
-}
-
-function vimeoAutoplay(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}autoplay=1&title=0&byline=0&portrait=0`;
-}
-
 function ExerciseRowCard({
   ex,
   reason,
   onSelect,
-  highlightTokens,
+  highlightTokens = [],
+  typedTerms = [],
 }: {
   ex: ExerciseLite;
   reason?: string;
   onSelect: () => void;
   highlightTokens?: readonly string[];
+  typedTerms?: readonly string[];
 }) {
   const [playing, setPlaying] = useState(false);
-  const meta = [ex.muscle_group, ex.equipment].filter(Boolean).join(" · ");
-  const vimeoSrc = vimeoAutoplay(ex.vimeo_embed_url);
-  const ytSrc = !vimeoSrc ? youtubeEmbed(ex.youtube_url) : null;
-  const hasVideo = !!(vimeoSrc || ytSrc);
+  const meta = [muscleLabel(ex), ex.equipment].filter(Boolean).join(" · ");
+  // The demo plays on a tap of its own play button, with sound (an iOS
+  // autoplay inside the preview is always muted).
+  const demoUrl = [ex.vimeo_embed_url, ex.youtube_url].find((u) => typeof u === "string" && u.trim()) ?? null;
+  const hasVideo = !!demoUrl;
   const cues = (ex.cues ?? "").trim();
   const mistakes = (ex.common_mistakes ?? "").trim();
 
   return (
     <div className="rounded-md border border-border bg-card">
-      <div className="flex items-center justify-between gap-2 px-3 py-2">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">
-            <HighlightedName text={ex.name} tokens={highlightTokens ?? []} />
+      <div className="flex items-center justify-between gap-2 py-1 pl-1 pr-3">
+        {/* The whole row picks it (a tap on the name is the natural one); Use
+            stays for anyone looking for a button. */}
+        <button
+          type="button"
+          onClick={onSelect}
+          className="min-w-0 flex-1 rounded-md px-2 py-1 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+          data-swap-pick={ex.id}
+        >
+          <div className={highlightTokens.length ? "line-clamp-2 text-sm font-medium" : "truncate text-sm font-medium"}>
+            <HighlightedExerciseName text={ex.name} terms={highlightTokens} />
           </div>
-          {reason && <div className="mt-0.5 text-[11px] font-medium text-primary/80">{reason}</div>}
-          {meta && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{meta}</div>}
-        </div>
+          {reason && <div className="mt-0.5 text-[11px] font-medium text-muted-foreground"><HighlightedExerciseName text={reason} terms={typedTerms} /></div>}
+          {meta && <div className="mt-0.5 truncate text-[11px] text-muted-foreground"><HighlightedExerciseName text={meta} terms={typedTerms} /></div>}
+        </button>
         <div className="flex shrink-0 items-center gap-1.5">
           {hasVideo && (
             <Button
               size="sm"
               variant="outline"
-              className="h-7 w-7 p-0"
+              className="h-8 w-8 p-0"
               onClick={(e) => { e.stopPropagation(); setPlaying((p) => !p); }}
               aria-label={playing ? `Hide ${ex.name} video` : `Play ${ex.name} video`}
               aria-pressed={playing}
@@ -339,23 +372,14 @@ function ExerciseRowCard({
               {playing ? <X className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
             </Button>
           )}
-          <Button size="sm" variant="default" className="h-7 px-2 text-xs" onClick={onSelect}>
+          <Button size="sm" variant="secondary" className="h-8 px-2.5 text-xs" onClick={onSelect} tabIndex={-1} aria-hidden="true">
             Use
           </Button>
         </div>
       </div>
       {playing && hasVideo && (
         <div className="border-t border-border px-3 pb-3 pt-2">
-          <div className="relative w-full overflow-hidden rounded-md bg-black" style={{ aspectRatio: "16 / 9" }}>
-            <iframe
-              src={(vimeoSrc ?? ytSrc) as string}
-              title={`${ex.name} demonstration`}
-              loading="lazy"
-              allow="autoplay; fullscreen; picture-in-picture"
-              allowFullScreen
-              className="absolute inset-0 h-full w-full"
-            />
-          </div>
+          <ExerciseDemoVideo url={demoUrl as string} title={`${ex.name} demonstration`} className="rounded-md border-0" />
           {(cues || mistakes) && (
             <div className="mt-2 space-y-1.5 text-[12px] leading-snug">
               {cues && (
@@ -396,6 +420,8 @@ export function QuickSwapButton({
   open: controlledOpen,
   onOpenChange,
   hideTrigger = false,
+  loggedSets = 0,
+  onAddInstead,
 }: {
   rowId: string;
   exerciseId: string | null;
@@ -425,24 +451,27 @@ export function QuickSwapButton({
   onOpenChange?: (open: boolean) => void;
   /** Hide the built-in trigger when an outer lazy boundary owns the first tap. */
   hideTrigger?: boolean;
+  /** Sets already saved on this exercise today: they keep it, so today's swap becomes an add. */
+  loggedSets?: number;
+  /** Add the pick to today's workout (after this exercise) instead of swapping it. */
+  onAddInstead?: (exercise: { id: string; name: string; muscle_group: string | null; equipment: string | null; category: string | null }) => Promise<void>;
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = onOpenChange ?? setUncontrolledOpen;
   const [mode, setMode] = useState<ViewMode>("suggestions");
   const [pending, setPending] = useState<ExerciseLite | null>(null);
-  const [scope, setScope] = useState<"today" | "future">("today");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [chip, setChip] = useState<EquipmentChip>("Best Match");
-  // Local ranking — a short debounce is enough to keep typing smooth.
-  const debouncedSearch = useDebounced(search.trim(), 120);
+  const query = search.trim();
   const qc = useQueryClient();
   const isMember = swapContext?.kind === "member";
   const getImpactFnClient = useServerFn(getSwapImpact);
   const applySwapFnClient = useServerFn(applySwap);
+  const undoSwapFn = useServerFn(undoExerciseSwap);
   const getImpactFnMember = useServerFn(getMemberSwapImpact);
   const applySwapFnMember = useServerFn(applyMemberSwap);
 
@@ -451,7 +480,6 @@ export function QuickSwapButton({
     if (open) {
       setMode("suggestions");
       setPending(null);
-      setScope("today");
       setSearch("");
       setPage(0);
       setChip("Best Match");
@@ -460,7 +488,7 @@ export function QuickSwapButton({
 
   useEffect(() => {
     setPage(0);
-  }, [debouncedSearch, chip]);
+  }, [query, chip]);
 
   // Focus once, on the frame after entering search mode. Radix's own
   // open-autofocus has already settled by then, so the keyboard opens a
@@ -472,6 +500,7 @@ export function QuickSwapButton({
   }, [open, mode]);
 
 
+  const srcMetaRef = useRef<SwapCandidateMeta | null>(null);
   const {
     data: suggestions = [],
     isLoading,
@@ -549,6 +578,21 @@ export function QuickSwapButton({
         ingest(data as ExerciseLite[]);
       }
 
+      // Tier 1b: same primary muscles (tagged library), so a good substitute is
+      // found even when names and categories share nothing.
+      const srcPrimary = metaOf(src).primary.filter((m) => m !== "other");
+      if (srcPrimary.length) {
+        const { data } = await supabase
+          .from("exercises")
+          .select(SELECT_COLS)
+          .eq("archived", false)
+          .overlaps("muscle_groups", srcPrimary)
+          .neq("id", exerciseId)
+          .limit(200);
+        ingest((data ?? []) as ExerciseLite[]);
+      }
+      srcMetaRef.current = metaOf(src);
+
       // Tier 2: keyword fallback on the distinctive movement noun
       const kw = distinctiveKeyword(src.name);
       if (kw && pool.size < 24) {
@@ -583,7 +627,7 @@ export function QuickSwapButton({
   // The searchable pool is fetched once per sheet session and cached, so
   // keystrokes never hit the network — ranking happens locally and feels
   // instant on mobile.
-  const { data: searchPool = [], isFetching: isPoolLoading, refetch: refetchSearchPool } = useQuery({
+  const { data: searchPool = [], isFetching: isPoolLoading, isError: poolFailed, refetch: refetchSearchPool } = useQuery({
     queryKey: ["exercise-search-pool"],
     enabled: open && mode === "search",
     staleTime: 10 * 60_000,
@@ -599,15 +643,14 @@ export function QuickSwapButton({
 
   // Active text search always ranks the complete eligible library. The
   // browsing-only Best Match/equipment chips never restrict this pool.
-  const searchOutcome = useMemo(() => {
-    if (debouncedSearch.length < 2) return null;
-    return searchEligibleExercises(searchPool, debouncedSearch, {
-      excludeId: exerciseId,
-      limit: 300,
-    });
-  }, [searchPool, debouncedSearch, exerciseId]);
-
-  const searchRows = searchOutcome?.results ?? [];
+  const { local: searchOutcome, described, describeState } = useExerciseSearch(searchPool, search, {
+    excludeId: exerciseId,
+    limit: 300,
+    describe: open && mode === "search" && searchPool.length > 0,
+  });
+  const typedTerms = typedExerciseTerms(searchOutcome?.parsed);
+  const describedIds = useMemo(() => new Set(described.map((d) => d.exercise.id)), [described]);
+  const searchRows = (searchOutcome?.results ?? []).filter((r) => !describedIds.has(r.exercise.id));
   const searchTotal = searchRows.length;
   // Cumulative windowing — "Show more" appends instead of paging, so the
   // result list never jumps under the sticky search header.
@@ -617,10 +660,12 @@ export function QuickSwapButton({
 
   const startSelect = (ex: ExerciseLite) => {
     setPending(ex);
-    setScope("today");
-    const diff =
-      (muscleGroup && ex.muscle_group && ex.muscle_group !== muscleGroup) ||
-      (category && ex.category && ex.category !== category);
+    // Warn only when the pick trains a genuinely different target (no shared
+    // primary muscle, or opposite hip action like abduction vs adduction).
+    const srcMeta = srcMetaRef.current;
+    const diff = srcMeta
+      ? isDifferentTarget(srcMeta, metaOf(ex))
+      : !!(category && ex.category && ex.category !== category);
     setMode(diff ? "warning" : "scope");
   };
 
@@ -644,6 +689,22 @@ export function QuickSwapButton({
     },
   });
 
+  const [adding, setAdding] = useState(false);
+  const addInstead = async (ex: ExerciseLite) => {
+    if (!onAddInstead) return;
+    setAdding(true);
+    try {
+      await onAddInstead({ id: ex.id, name: ex.name, muscle_group: ex.muscle_group ?? null, equipment: ex.equipment ?? null, category: ex.category ?? null });
+      setOpen(false);
+    } catch {
+      // the add says what went wrong itself
+    } finally {
+      setAdding(false);
+    }
+  };
+  // Today's sets are logged: today stays, so the only "today" is adding it.
+  const todayLogged = loggedSets > 0 || !!(impact as any)?.todayLogged;
+
   const swapMutation = useMutation({
     mutationFn: async (vars: { newExerciseId: string; scope: "today" | "future" }) => {
       if (isMember && swapContext && swapContext.kind === "member") {
@@ -660,24 +721,44 @@ export function QuickSwapButton({
       }
       return applySwapFnClient({ data: { rowId, ...vars } });
     },
-    onSuccess: (res: { count: number }, vars) => {
-      toast.success(
-        vars.scope === "future"
-          ? `Swapped across ${res.count} workout${res.count === 1 ? "" : "s"}`
-          : `Swapped for today`,
-      );
-      // Refresh any cached workout-day data so the new exercise appears
-      // immediately. We refetch (not just invalidate) so the row card
-      // re-renders before the sheet closes — otherwise users saw the old
-      // exercise name lingering and assumed the swap didn't apply.
-      qc.refetchQueries({
-        type: "active",
-        predicate: (q) => {
-          const k = q.queryKey?.[0];
-          return typeof k === "string" && k.startsWith("pl-");
-        },
-      });
+    onSuccess: (res: { count: number; keptToday?: boolean; undoToken?: string | null; notesNeedReview?: boolean; skipped?: number }, vars) => {
       setOpen(false);
+      const refresh = () => qc.invalidateQueries({
+        predicate: (q) => typeof q.queryKey[0] === "string" && (
+          q.queryKey[0].startsWith("pl-") || q.queryKey[0] === "quick-swap-impact"
+        ),
+      });
+      void refresh();
+      if (!res.count) {
+        toast.info("No eligible workouts changed");
+        return;
+      }
+      const summary = vars.scope === "future"
+        ? `Swapped in ${res.count} workout${res.count === 1 ? "" : "s"}`
+        : "Swapped for today";
+      const description = [res.keptToday && "Today’s logged work was kept.", res.notesNeedReview && "Old cues are held for coach review.", !!res.skipped && `${res.skipped} changed or unavailable rows were skipped.`].filter(Boolean).join(" ");
+      const token = res.undoToken;
+      toast.success(summary, {
+        description,
+        ...(token && {
+          id: `exercise-swap:${rowId}`,
+          action: { label: "Undo", onClick: async () => {
+            try {
+              const result = await undoSwapFn({ data: { token } });
+              void refresh();
+              if (result.skipped) {
+                toast.warning(result.restored ? "Swap partly undone" : "Swap could not be undone", {
+                  description: `${result.skipped} exercise rows changed or now have logged work.`,
+                });
+              } else {
+                toast.success("Exercise swap undone");
+              }
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : "Couldn’t undo the swap");
+            }
+          } },
+        }),
+      });
     },
     onError: (err: any) => {
       toast.error(err?.message ?? "Swap failed");
@@ -724,7 +805,7 @@ export function QuickSwapButton({
                   : mode === "warning"
                   ? "Confirm different target."
                   : mode === "scope"
-                  ? "Choose where to apply."
+                  ? "Just today, or your program too."
                   : "Pick an alternate exercise."}
               </SheetDescription>
             </SheetHeader>
@@ -749,8 +830,9 @@ export function QuickSwapButton({
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
+                  aria-label="Search exercises"
                   name="exercise-search"
-                  placeholder="Search exercises…"
+                  placeholder="Search or describe an exercise…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => {
@@ -813,7 +895,7 @@ export function QuickSwapButton({
                       className={
                         "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors " +
                         (chip === c
-                          ? "border-primary bg-primary text-primary-foreground"
+                          ? "border-foreground bg-foreground text-background"
                           : "border-border bg-card text-muted-foreground hover:text-foreground")
                       }
                     >
@@ -841,28 +923,42 @@ export function QuickSwapButton({
 
           {mode === "search" && (
             <div className="mt-3 space-y-2 pb-2">
-              {debouncedSearch.length < 2 && (
+              {query.length < 2 && (
                 <p className="px-1 text-xs text-muted-foreground">Type at least 2 characters.</p>
               )}
-              {debouncedSearch.length >= 2 && isSearching && (
+              {query.length >= 2 && isSearching && (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> Searching…
                 </div>
               )}
-              {debouncedSearch.length >= 2 && !isSearching && searchTotal === 0 && (
+              {query.length >= 2 && poolFailed && !isSearching && searchPool.length === 0 && (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                  Couldn’t load the exercise library.
+                  <Button variant="outline" size="sm" onClick={() => void refetchSearchPool()}>Retry</Button>
+                </div>
+              )}
+              {query.length >= 2 && (!poolFailed || searchPool.length > 0) && !isSearching && searchTotal === 0 && described.length === 0 && describeState !== "loading" && (
                 <p className="text-sm text-muted-foreground">No matches.</p>
               )}
-              {searchOutcome && !searchOutcome.hasExactMatches && searchTotal > 0 && (
-                <p className="px-1 text-xs text-muted-foreground">
-                  No exact matches. Showing closest results.
-                </p>
+              {query.length >= 2 && (
+                <DescribedMatches
+                  state={describeState}
+                  matches={described}
+                  renderRow={(m, hint) => (
+                    <ExerciseRowCard ex={m.exercise} reason={hint} highlightTokens={typedTerms} typedTerms={typedTerms} onSelect={() => startSelect(m.exercise)} />
+                  )}
+                />
               )}
-              {pagedRows.map(({ exercise: ex, reason }) => (
+              {resultsNote(searchOutcome, described.length) && searchTotal > 0 && (
+                <p className="px-1 text-xs text-muted-foreground">{resultsNote(searchOutcome, described.length)}</p>
+              )}
+              {pagedRows.map(({ exercise: ex, reason, highlights }) => (
                 <ExerciseRowCard
                   key={ex.id}
                   ex={ex}
                   reason={reason}
-                  highlightTokens={searchOutcome?.highlightTerms ?? []}
+                  highlightTokens={highlights}
+                  typedTerms={typedTerms}
                   onSelect={() => startSelect(ex)}
                 />
               ))}
@@ -899,65 +995,60 @@ export function QuickSwapButton({
           )}
 
           {mode === "scope" && pending && (
-            <div className="mt-4 space-y-3">
-              <div className="rounded-md border border-border bg-card px-3 py-2">
-                <div className="text-[11px] uppercase tracking-wide text-muted-foreground">New exercise</div>
-                <div className="mt-0.5 truncate text-sm font-medium">{pending.name}</div>
+            // One tap: today only, or today and the rest of this block. Sets
+            // already logged today stay on the exercise they were logged as.
+            <div className="mt-4 space-y-3" data-swap-scope>
+              <div className="rounded-lg border border-border bg-card px-3 py-2">
+                <div className="text-xs text-muted-foreground">New exercise</div>
+                <div className="mt-0.5 truncate text-sm font-semibold">{pending.name}</div>
               </div>
-              <div>
-                <div className="mb-2 text-sm font-medium">Where should this swap apply?</div>
-                <RadioGroup
-                  value={scope}
-                  onValueChange={(v) => setScope(v as "today" | "future")}
-                  className="space-y-2"
-                >
-                  <div className="flex items-start gap-2 rounded-md border border-border px-3 py-2">
-                    <RadioGroupItem value="today" id="swap-scope-today" className="mt-0.5" />
-                    <Label htmlFor="swap-scope-today" className="flex-1 cursor-pointer">
-                      <div className="text-sm font-medium">Today only</div>
-                      <div className="text-xs text-muted-foreground">Just this workout.</div>
-                    </Label>
-                  </div>
-                  <div
-                    className={
-                      "flex items-start gap-2 rounded-md border border-border px-3 py-2 " +
-                      (impact?.isTemplate ? "opacity-50" : "")
-                    }
+              {todayLogged && (
+                <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground" data-swap-logged>
+                  You've logged {loggedSets > 0 ? `${loggedSets} set${loggedSets === 1 ? "" : "s"}` : "sets"} of {exerciseName} today. They stay as you logged them.
+                </p>
+              )}
+              <div className="space-y-2">
+                {todayLogged ? (
+                  onAddInstead && (
+                    <Button className="h-12 w-full" disabled={adding} onClick={() => void addInstead(pending)} data-swap-add-instead>
+                      {adding && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Add it to today's workout
+                    </Button>
+                  )
+                ) : (
+                  <Button
+                    className="h-12 w-full"
+                    disabled={swapMutation.isPending}
+                    onClick={() => swapMutation.mutate({ newExerciseId: pending.id, scope: "today" })}
+                    data-swap-today
                   >
-                    <RadioGroupItem
-                      value="future"
-                      id="swap-scope-future"
-                      className="mt-0.5"
-                      disabled={!!impact?.isTemplate}
-                    />
-                    <Label htmlFor="swap-scope-future" className="flex-1 cursor-pointer">
-                      <div className="text-sm font-medium">Future workouts in this block</div>
-                      <div className="text-xs text-muted-foreground">
-                        {impactLoading
-                          ? "Counting…"
-                          : impact?.isTemplate
-                          ? "Not available on template blocks."
-                          : `${impact?.futureCount ?? 0} uncompleted workout${(impact?.futureCount ?? 0) === 1 ? "" : "s"} affected.`}
-                      </div>
-                    </Label>
-                  </div>
-                </RadioGroup>
+                    {swapMutation.isPending && swapMutation.variables?.scope === "today" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Swap for today
+                  </Button>
+                )}
+                {!impact?.isTemplate && (
+                  <Button
+                    variant="outline"
+                    className="h-auto min-h-12 w-full flex-col gap-0 py-2"
+                    disabled={swapMutation.isPending || impactLoading || (impact?.futureCount ?? 0) === 0}
+                    onClick={() => swapMutation.mutate({ newExerciseId: pending.id, scope: "future" })}
+                    data-swap-future
+                  >
+                    <span className="inline-flex items-center">
+                      {swapMutation.isPending && swapMutation.variables?.scope === "future" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      {impactLoading
+                        ? "Counting upcoming workouts…"
+                        : (impact?.futureCount ?? 0) === 0
+                          ? "Not in any upcoming workout"
+                          : `${todayLogged ? "Swap" : "Today +"} ${impact?.futureCount} upcoming workout${impact?.futureCount === 1 ? "" : "s"}`}
+                    </span>
+                    <span className="text-[11px] font-normal text-muted-foreground">Changes your program for the rest of this block</span>
+                  </Button>
+                )}
               </div>
-              <div className="flex items-center gap-2 pt-1">
-                <Button variant="ghost" onClick={() => setMode("suggestions")} className="flex-1">
-                  <ArrowLeft className="mr-2 h-4 w-4" /> Back
-                </Button>
-                <Button
-                  onClick={() => swapMutation.mutate({ newExerciseId: pending.id, scope })}
-                  disabled={swapMutation.isPending}
-                  className="flex-1"
-                >
-                  {swapMutation.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : null}
-                  Confirm Swap
-                </Button>
-              </div>
+              <Button variant="ghost" onClick={() => setMode("suggestions")} className="w-full">
+                <ArrowLeft className="mr-2 h-4 w-4" /> Back
+              </Button>
             </div>
           )}
           </div>

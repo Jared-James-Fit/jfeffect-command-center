@@ -1,0 +1,316 @@
+/**
+ * Pictures for automated posts from an image model (server only).
+ *
+ * Only Saturday's scene gets a made photo by itself (picturedByItself): it's
+ * made as soon as Saturday's next library post is up next (it rides along as
+ * the item's photo, so the coach sees it in Crew → Posts ahead of time and
+ * can ask for another), and for a Saturday post that went out without one.
+ * Every other automated post leads with its own diagram, chart or type card;
+ * the coach can still ask for a photo on any of them (New picture, any
+ * automated post's ⋯). Runs from the post-pictures-tick hook (pg_cron) and
+ * makePostPicture.
+ *
+ * Model: OpenAI's image model (ChatGPT's), on OPENAI_API_KEY. (Google's image
+ * model through the Lovable AI gateway went with the gateway, Dec 2026.)
+ */
+import { AUTO_PICTURE_KINDS, imageSize, pictureKind, picturedByItself, postPicturePrompt, type PictureKind } from "@/lib/post-pictures";
+import { isSpiritScene } from "@/components/community/spirit-scenes";
+
+type Admin = any;
+export type Picture = { bytes: Uint8Array; mime: string; width: number; height: number; provider: string };
+export type Made = { ok: true; picture: Picture } | { ok: false; reason: string };
+export type PictureResult = { ok: true; path: string; provider: string; queued?: boolean } | { ok: false; reason: string };
+
+const BUCKET = "community-media";
+const STATUS_KEY = "post_pictures_status";
+/** After a failed try the tick waits this long before spending another call. */
+const BACKOFF_MS = 2 * 60 * 60 * 1000;
+/** Posts out this recently without a photo come first (they're at the top of the feed). */
+const RECENT_MS = 36 * 60 * 60 * 1000;
+/** Older posts are caught up too, back this far. */
+const CATCH_UP_MS = 21 * 24 * 60 * 60 * 1000;
+/** The days with a library of posts, each with its picture made ahead. */
+const LIBRARY_DAYS = ["monday_motivation", "tuesday_tips", "try_it_thursday", "finish_strong_friday", "saturday_spirit"] as const;
+const DAY_OF: Record<(typeof LIBRARY_DAYS)[number], number> = { monday_motivation: 1, tuesday_tips: 2, try_it_thursday: 4, finish_strong_friday: 5, saturday_spirit: 6 };
+
+function fromBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function picture(bytes: Uint8Array, provider: string): Made {
+  const size = imageSize(bytes);
+  if (!size || size.width < 256 || size.height < 256) return { ok: false, reason: `${provider} sent something that isn't a picture` };
+  return { ok: true, picture: { bytes, ...size, provider } };
+}
+
+const OPENAI_API = "https://api.openai.com/v1";
+const OPENAI_IMAGE_MODELS = ["gpt-image-2", "gpt-image-1.5", "gpt-image-1", "gpt-image-1-mini"];
+
+async function openAIImageModels(key: string): Promise<string[]> {
+  const configured = process.env.OPENAI_IMAGE_MODEL?.trim();
+  const preferred = [...new Set([...(configured ? [configured] : []), ...OPENAI_IMAGE_MODELS])];
+  try {
+    const res = await fetch(`${OPENAI_API}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (res.ok) {
+      const { data } = await res.json() as { data?: { id: string }[] };
+      const listed = (data ?? []).map((model) => model.id);
+      const imageModels = listed.filter((model) => /^gpt-image-\d+(?:\.\d+)?(?:-[a-z0-9-]+)?$/.test(model));
+      // Prefer stable models in the key's catalog, then try its newest image models.
+      const available = preferred.filter((model) => listed.includes(model));
+      const candidates = [...new Set([...available, ...imageModels.sort((a, b) => b.localeCompare(a, "en", { numeric: true }))])];
+      if (candidates.length) return candidates.slice(0, 6);
+    }
+  } catch {
+    // The list may be unavailable or scoped out while image generation still works.
+  }
+  return preferred;
+}
+
+async function viaOpenAI(key: string, prompt: string, tag = "post_picture", references?: { images: RefImage[]; prompt: string }): Promise<Made> {
+  const { pausedReason, recordAiCall, usageOf } = await import("@/lib/ai/ai-health.server");
+  const held = await pausedReason("openai");
+  if (held) return { ok: false, reason: held };
+  const deadline = Date.now() + 165_000;
+  const models = await openAIImageModels(key);
+  const options = { size: "1024x1536", quality: "high", output_format: "jpeg", output_compression: 88, n: 1 };
+  let last = "OpenAI didn't answer";
+
+  for (const refs of references ? [references, undefined] : [undefined]) {
+    for (const model of models) {
+      const t0 = Date.now();
+      if (deadline <= t0) return { ok: false, reason: "OpenAI image request timed out" };
+
+      const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
+      let body: FormData | string;
+      if (refs) {
+        const form = new FormData();
+        for (const [name, value] of Object.entries({ ...options, model, prompt: refs.prompt })) form.append(name, String(value));
+        refs.images.forEach((r, i) => {
+          const ext = r.mime === "image/png" ? "png" : r.mime === "image/webp" ? "webp" : "jpg";
+          form.append("image[]", new Blob([r.bytes as BlobPart], { type: r.mime }), `reference-${i + 1}.${ext}`);
+        });
+        body = form;
+      } else {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify({ ...options, model, prompt });
+      }
+
+      const provider = `openai:${model}`;
+      const res = await fetch(`${OPENAI_API}/images/${refs ? "edits" : "generations"}`, {
+        method: "POST",
+        headers,
+        body,
+        signal: AbortSignal.timeout(deadline - t0),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok) {
+        const message = String(j?.error?.message ?? "").slice(0, 180);
+        const code = String(j?.error?.code ?? "");
+        last = `OpenAI ${model} (${res.status})${message ? `: ${message}` : ""}`;
+        await recordAiCall({ model: provider, task: tag, ok: false, error: last, ms: Date.now() - t0 });
+        const modelUnavailable = code === "model_not_found" || res.status === 404 ||
+          ([400, 403].includes(res.status) && /model|verif/i.test(message));
+        const referenceUnsupported = refs && res.status === 400 && /(?:image|input).*(?:unsupported|invalid|format|size)|(?:unsupported|invalid).*(?:image|input)/i.test(message);
+        if (modelUnavailable || referenceUnsupported) continue;
+        return { ok: false, reason: last };
+      }
+
+      const b64 = j?.data?.[0]?.b64_json;
+      const made = typeof b64 === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(b64) && b64.length % 4 !== 1
+        ? picture(fromBase64(b64), refs ? `${provider}+ref` : provider)
+        : { ok: false as const, reason: `${provider} didn't send a picture back` };
+      await recordAiCall({ model: provider, task: tag, ok: made.ok, usage: usageOf(j), error: made.ok ? undefined : made.reason, ms: Date.now() - t0 });
+      if (made.ok) return made;
+      last = made.reason;
+    }
+  }
+  return { ok: false, reason: last };
+}
+
+/**
+ * One picture from OpenAI's image model. `use.lovable` is kept for callers that pass
+ * `false`; there is no other image model to fall back to now.
+ */
+export async function generatePicture(prompt: string, use: { lovable?: boolean; tag?: string } = {}): Promise<Made> {
+  const openai = process.env.OPENAI_API_KEY;
+  if (!openai) return { ok: false, reason: "No OpenAI key (OPENAI_API_KEY) is set up." };
+  try {
+    return await viaOpenAI(openai, prompt, use.tag);
+  } catch (e: any) {
+    return { ok: false, reason: `OpenAI: ${String(e?.message ?? e).slice(0, 120)}` };
+  }
+}
+
+export type RefImage = { bytes: Uint8Array; mime: string };
+
+/** Try the coach's style reference first and keep the plain prompt available for OpenAI generation. */
+export async function generatePictureWithRefs(prompt: string, refs: RefImage[], referencePrompt: string, tag = "daily_visual"): Promise<Made> {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return { ok: false, reason: "No OpenAI key (OPENAI_API_KEY) is set up." };
+  return viaOpenAI(key, prompt, tag, refs.length ? { images: refs, prompt: referencePrompt } : undefined);
+}
+
+/** Saves a picture to the post photos bucket under its owner (so it edits like any photo of theirs). */
+export async function storePicture(admin: Admin, ownerId: string, name: string, pic: Picture) {
+  const ext = pic.mime === "image/jpeg" ? "jpg" : pic.mime === "image/webp" ? "webp" : "png";
+  const path = `${ownerId}/post-pictures/${name}-${Date.now()}.${ext}`;
+  const { error } = await admin.storage.from(BUCKET).upload(path, pic.bytes, { contentType: pic.mime, upsert: false });
+  if (error) throw new Error(`Couldn't save the picture: ${error.message}`);
+  return { path, type: "image", width: pic.width, height: pic.height };
+}
+
+/** A picture this module made earlier, which a new one replaces (anything the coach uploaded stays). */
+const madeHere = (path: unknown): path is string => typeof path === "string" && path.includes("/post-pictures/");
+
+async function removeOld(admin: Admin, paths: unknown[]) {
+  const mine = paths.filter(madeHere);
+  if (mine.length) await admin.storage.from(BUCKET).remove(mine);
+}
+
+/** The prompt for a post or library item: its kind's shot and its own words. */
+function promptFor(kind: PictureKind, caption: string | null, data: any): string {
+  const scene = isSpiritScene(data?.scene) ? data.scene : null;
+  const title = typeof data?.lesson?.title === "string" ? data.lesson.title : null;
+  return postPicturePrompt(kind, caption, { scene, title });
+}
+
+/** A new photo on an automated post (replacing one made here; never one the coach put on). */
+export async function pictureForPost(admin: Admin, postId: string): Promise<PictureResult> {
+  const { data: post } = await admin
+    .from("community_posts")
+    .select("id, kind, series, series_data, caption, author_user_id, media_path, extra_media, story_only")
+    .eq("id", postId)
+    .maybeSingle();
+  if (!post) return { ok: false, reason: "Post not found" };
+  const kind = post.kind === "note" && !post.story_only ? pictureKind(post) : null;
+  if (!kind) return { ok: false, reason: "Only the app's own posts get a made picture." };
+  if (post.media_path && !madeHere(post.media_path)) return { ok: false, reason: "This post has your own photo on it. Remove it first to get a made picture." };
+  // a daily picture is made again from its own day's scene and look
+  if (kind === "daily_visual") {
+    const { repictureDailyPost } = await import("@/lib/daily-visuals.server");
+    return repictureDailyPost(admin, post.id);
+  }
+  const made = await generatePicture(promptFor(kind, post.caption, post.series_data), { lovable: false });
+  if (!made.ok) return made;
+  const entry = await storePicture(admin, post.author_user_id, `post-${post.id}`, made.picture);
+  // the made photo is the cover; anything else already on the post stays after it
+  const rest = (Array.isArray(post.extra_media) ? post.extra_media : []) as unknown[];
+  const { error } = await admin.rpc("community_apply_media", { _post_id: post.id, _media: [entry, ...(post.media_path ? rest : [])] });
+  if (error) return { ok: false, reason: error.message };
+  await removeOld(admin, [post.media_path]);
+  return { ok: true, path: entry.path, provider: made.picture.provider };
+}
+
+/** A new photo on a day's next library post: it goes out with it (once), like a photo the coach added. */
+export async function pictureForItem(admin: Admin, itemId: string): Promise<PictureResult> {
+  const { data: item } = await admin.from("community_series_items").select("id, series, data, body, media").eq("id", itemId).maybeSingle();
+  if (!item) return { ok: false, reason: "That post isn't in the library." };
+  const kind = pictureKind({ series: item.series });
+  if (!kind) return { ok: false, reason: "This kind of post doesn't get a made picture." };
+  const media = (Array.isArray(item.media) ? item.media : []) as { path?: string }[];
+  if (media.some((m) => !madeHere(m?.path))) return { ok: false, reason: "This post has your own photo on it. Remove it first to get a made picture." };
+  const { data: settings } = await admin.from("community_series_settings").select("author_user_id").maybeSingle();
+  if (!settings?.author_user_id) return { ok: false, reason: "No account to post as yet." };
+  const made = await generatePicture(promptFor(kind, item.body, item.data), { lovable: false });
+  if (!made.ok) return made;
+  const entry = await storePicture(admin, settings.author_user_id, `item-${item.id}`, made.picture);
+  const { error } = await admin.from("community_series_items").update({ media: [entry] }).eq("id", item.id);
+  if (error) return { ok: false, reason: error.message };
+  await removeOld(admin, media.map((m) => m?.path));
+  return { ok: true, path: entry.path, provider: made.picture.provider };
+}
+
+type TickStatus = { at: string; ok: boolean; what?: string; reason?: string; provider?: string };
+
+async function readStatus(admin: Admin): Promise<TickStatus | null> {
+  const { data } = await admin.from("app_settings").select("value").eq("key", STATUS_KEY).maybeSingle();
+  try {
+    return data?.value ? (JSON.parse(data.value) as TickStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeStatus(admin: Admin, status: TickStatus) {
+  const value = JSON.stringify(status);
+  const { data } = await admin.from("app_settings").update({ value, updated_at: status.at }).eq("key", STATUS_KEY).select("id");
+  if (!data?.length) await admin.from("app_settings").insert({ key: STATUS_KEY, value });
+}
+
+/** The app's own posts out since `since` with no photo yet, newest first. */
+async function postsWithoutPicture(admin: Admin, since: string, limit: number): Promise<{ id: string }[]> {
+  const { data } = await admin
+    .from("community_posts")
+    .select("id, kind, series, series_data, story_only")
+    .eq("kind", "note")
+    .is("media_path", null)
+    .is("archived_at", null)
+    .gte("created_at", since)
+    // only the kinds that get a picture by themselves (Saturday's scene), asked for in the query so a newer lesson can't hide one
+    .in("series", [...AUTO_PICTURE_KINDS])
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  return (data ?? []).filter((p: any) => !p.story_only && picturedByItself(pictureKind(p)));
+}
+
+/** The library days that are on, the soonest first (today counts if it hasn't gone out). */
+export function libraryDaysInOrder(on: string[], todayIsoDow: number): (typeof LIBRARY_DAYS)[number][] {
+  const ahead = (d: (typeof LIBRARY_DAYS)[number]) => (DAY_OF[d] - todayIsoDow + 7) % 7;
+  return LIBRARY_DAYS.filter((d) => on.includes(d)).sort((a, b) => ahead(a) - ahead(b));
+}
+
+/**
+ * One picture per run, most visible first, for the kinds that get one by
+ * themselves (Saturday's scene): such a post out in the last day and a half
+ * without a photo; else its day's next library post (while it's on and
+ * posting isn't paused); else an older one from the last three weeks. A
+ * failure waits BACKOFF_MS.
+ */
+export async function runPostPicturesTick(admin: Admin): Promise<Record<string, unknown>> {
+  const last = await readStatus(admin);
+  if (last && !last.ok && Date.now() - Date.parse(last.at) < BACKOFF_MS) return { skipped: "waiting after a failed try", last };
+
+  let what: string | null = null;
+  let result: PictureResult | null = null;
+  const [recent] = await postsWithoutPicture(admin, new Date(Date.now() - RECENT_MS).toISOString(), 1);
+  if (recent) {
+    what = `post ${recent.id}`;
+    result = await pictureForPost(admin, recent.id);
+  } else {
+    const { data: settings } = await admin.from("community_series_settings").select("paused, series_on").maybeSingle();
+    if (settings && !settings.paused) {
+      const on = (settings.series_on ?? []).filter((s: string) => picturedByItself(pictureKind({ series: s })));
+      for (const series of libraryDaysInOrder(on, isoDowIn("America/Winnipeg"))) {
+        const { data: next } = await admin.rpc("community_series_next", { _series: series });
+        const item = Array.isArray(next) ? next[0] : next;
+        if (!item?.id || (Array.isArray(item.media) && item.media.length)) continue;
+        what = `item ${item.id}`;
+        result = await pictureForItem(admin, item.id);
+        break;
+      }
+    }
+    if (!result) {
+      const [older] = await postsWithoutPicture(admin, new Date(Date.now() - CATCH_UP_MS).toISOString(), 1);
+      if (!older) return { skipped: "every post has its picture" };
+      what = `post ${older.id}`;
+      result = await pictureForPost(admin, older.id);
+    }
+  }
+  const status: TickStatus = result.ok
+    ? { at: new Date().toISOString(), ok: true, what: what ?? undefined, provider: result.provider }
+    : { at: new Date().toISOString(), ok: false, what: what ?? undefined, reason: result.reason };
+  await writeStatus(admin, status);
+  return status;
+}
+
+/** Monday = 1 … Sunday = 7, in `tz`. */
+function isoDowIn(tz: string): number {
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(new Date());
+  return ({ Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 } as Record<string, number>)[day] ?? 1;
+}

@@ -6,6 +6,8 @@
 //   adminCancelMember, adminFreezeMember, adminHoldPlanMember, adminReactivateMember,
 //   adminCompAccess.
 import { createServerFn } from "@tanstack/react-start";
+import { povTargetInput } from "@/lib/pov/pov-target";
+import { requirePovTarget } from "@/lib/pov/require-pov-target.server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { stripeFetch, formEncode, getStripeKeyForMode, getStripeKeyDiagnostics, detectStripeKeyMode, type StripeMode } from "@/lib/stripe.server";
@@ -88,7 +90,8 @@ async function applyStripeStateToMember(memberId: string, sub: any, holdPriceId:
 
 async function findMemberByUser(userId: string) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data } = await supabaseAdmin.from("app_members").select("*").eq("user_id", userId).maybeSingle();
+  const { data, error } = await supabaseAdmin.from("app_members").select("*").eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(error.message);
   return data;
 }
 
@@ -208,6 +211,7 @@ const SignupInputWithCodes = SignupInput.extend({
 });
 
 import { normalizePhoneToE164 } from "@/lib/phone-e164";
+import { assertAdminView } from "@/lib/permissions.server";
 
 /**
  * Strict E.164 normalization. 10 digits → +1XXXXXXXXXX, '+' prefix preserved,
@@ -217,9 +221,17 @@ function normalizePhoneE164(raw: string): string | null {
   return normalizePhoneToE164(raw);
 }
 
+/** The paid sign-up is retired (JF Effect is free to join). Never turn it back on without fixing its login reuse and sign-in link. */
+const PAID_SIGNUP_ENABLED = false;
+const PAID_SIGNUP_RETIRED = "JF Effect is free to join now. Create your account at jfeffect.com/join.";
+
 export const createJfSignupCheckout = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => SignupInputWithCodes.parse(d))
   .handler(async ({ data }) => {
+    // Retired: JF Effect is free to join (/join). This reused any existing
+    // login with the typed email and, once a checkout finished, handed back a
+    // sign-in link for it, so it stays off (20270423090000_security_hardening.sql).
+    if (!PAID_SIGNUP_ENABLED) throw new Error(PAID_SIGNUP_RETIRED);
     const s = await loadSettings();
     if (!s.monthly_price_id) throw new Error("Membership pricing isn't configured yet. Please contact support.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -508,6 +520,9 @@ const CompleteInput = z.object({ session_id: z.string().min(5) });
 export const completeJfSignup = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => CompleteInput.parse(d))
   .handler(async ({ data }) => {
+    // Retired with createJfSignupCheckout: it returned a sign-in link for the
+    // checkout's email, whoever finished the checkout.
+    if (!PAID_SIGNUP_ENABLED) throw new Error(PAID_SIGNUP_RETIRED);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const s = await loadSettings();
 
@@ -675,13 +690,14 @@ export const completeJfSignup = createServerFn({ method: "POST" })
 
 export const getMyJfBilling = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { userId } = context as any;
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
     let member: any = await findMemberByUser(userId);
     if (!member) return { member: null, settings: null, lifecycle: null };
     // Server-side lazy enforcement: if grace expired, restrict access now.
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    member = await enforceGraceIfExpired(supabaseAdmin, member);
+    member = await enforceGraceIfExpired(supabaseAdmin, member, { preview: !!pov });
     const s = await loadSettings();
     const graceDays = Number(s.grace_period_days ?? 5);
     // Resolve the canonical lifecycle so the UI gets one consistent action.
@@ -751,7 +767,14 @@ export const getMyJfBilling = createServerFn({ method: "GET" })
     };
   });
 
+async function assertPersonalBillingSession() {
+  const { getRequestHeader } = await import("@tanstack/react-start/server");
+  const { POV_SESSION_HEADER } = await import("@/lib/pov/pov-rules");
+  if (getRequestHeader(POV_SESSION_HEADER)) throw new Error("Only the account holder can manage billing.");
+}
+
 async function assertMyMember(userId: string) {
+  await assertPersonalBillingSession();
   const m = await findMemberByUser(userId);
   if (!m) throw new Error("No member account.");
   if (!m.stripe_subscription_id) throw new Error("No subscription on file.");
@@ -839,6 +862,7 @@ export const restartMembership = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { userId } = context as any;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await assertPersonalBillingSession();
     const member = await findMemberByUser(userId);
     if (!member) throw new Error("No member account found.");
     if (member.cross_account_locked) {
@@ -880,8 +904,8 @@ export const restartMembership = createServerFn({ method: "POST" })
       mode: "subscription",
       "line_items[0][price]": s.monthly_price_id!,
       "line_items[0][quantity]": "1",
-      success_url: `${data.origin}/m/billing?restarted=1`,
-      cancel_url: `${data.origin}/m/billing?restart_cancelled=1`,
+      success_url: `${data.origin}/portal/membership?restarted=1`,
+      cancel_url: `${data.origin}/portal/membership?restart_cancelled=1`,
       allow_promotion_codes: "true",
       "automatic_tax[enabled]": "true",
       billing_address_collection: "required",
@@ -1028,6 +1052,7 @@ export const openBillingPortal = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => PortalInput.parse(d))
   .handler(async ({ data, context }) => {
     const { userId } = context as any;
+    await assertPersonalBillingSession();
     const member = await findMemberByUser(userId);
     if (!member?.stripe_customer_id) throw new Error("No billing account found.");
     const s = await loadSettings();
@@ -1063,7 +1088,7 @@ async function assertAdmin(ctx: any) {
 export const adminGetJfSettings = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data } = await supabaseAdmin.from("jf_membership_settings").select("*").eq("id", true).maybeSingle();
     const diagnostics = getStripeKeyDiagnostics();

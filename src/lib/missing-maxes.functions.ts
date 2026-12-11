@@ -2,20 +2,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-const GATEWAY_URL = "https://connector-gateway.lovable.dev/twilio";
-
 function b64url(s: string) {
   return Buffer.from(s, "utf8").toString("base64")
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function normalizePhone(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = String(raw).replace(/[^\d+]/g, "");
-  if (!cleaned) return null;
-  if (cleaned.startsWith("+")) return cleaned;
-  if (/^\d{10}$/.test(cleaned)) return "+1" + cleaned;
-  return "+" + cleaned;
 }
 
 const Input = z.object({
@@ -24,7 +13,7 @@ const Input = z.object({
 });
 
 /**
- * Sends an email + SMS to the admin notifying that a client is missing their
+ * Sends an email + push to the admin notifying that a client is missing their
  * 1RM / Training Max. Also logs a support_alerts row so it surfaces in the
  * admin support inbox. All channels are best-effort: a failure on one does
  * not abort the others.
@@ -86,7 +75,12 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
       const to = emailSettings?.reply_to_email;
       if (to && emailSettings) {
         const from = `${emailSettings.sender_name} <${emailSettings.sender_email}>`;
-        if (emailSettings.provider === "gmail") {
+        const RESEND_KEY = process.env.RESEND_API_KEY;
+        if (RESEND_KEY) {
+          const { sendResendText } = await import("@/lib/email/resend.server");
+          await sendResendText({ to, from, replyTo: to, subject, text: body }, { apiKey: RESEND_KEY });
+          channels.push("email");
+        } else if (emailSettings.provider === "gmail") {
           const GMAIL_KEY = process.env.GOOGLE_MAIL_API_KEY;
           if (LOVABLE_API_KEY && GMAIL_KEY) {
             const raw = [
@@ -105,19 +99,6 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
           } else {
             errors.push("email: Gmail connector not linked");
           }
-        } else if (emailSettings.provider === "resend") {
-          const RESEND_KEY = process.env.RESEND_API_KEY;
-          if (LOVABLE_API_KEY && RESEND_KEY) {
-            const res = await fetch("https://connector-gateway.lovable.dev/resend/emails", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}`, "X-Connection-Api-Key": RESEND_KEY },
-              body: JSON.stringify({ from, to: [to], reply_to: to, subject, text: body }),
-            });
-            if (!res.ok) throw new Error(`Resend ${res.status}`);
-            channels.push("email");
-          } else {
-            errors.push("email: Resend connector not linked");
-          }
         }
       } else {
         errors.push("email: no admin email configured");
@@ -126,41 +107,26 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
       errors.push(`email: ${e?.message ?? e}`);
     }
 
-    // Best-effort: SMS via Twilio (requires admin_notify_phone)
+    // Best-effort: a push to every admin (a text to the Admin notify phone
+    // until texts were switched off in Dec 2026), once per client a day.
     try {
-      const { data: smsSettings } = await supabase
-        .from("sms_settings").select("*").eq("singleton", true).maybeSingle();
-      const target = normalizePhone(smsSettings?.admin_notify_phone);
-      const from = normalizePhone(smsSettings?.from_phone);
-      const LOVABLE_API_KEY = process.env.LOVABLE_API_KEY;
-      const TWILIO_API_KEY = process.env.TWILIO_API_KEY;
-      if (!target) {
-        errors.push("sms: set Admin Notify Phone in SMS settings");
-      } else if (!from) {
-        errors.push("sms: configure From Phone in SMS settings");
-      } else if (!smsSettings?.enabled) {
-        errors.push("sms: SMS sending disabled in settings");
-      } else if (!LOVABLE_API_KEY || !TWILIO_API_KEY) {
-        errors.push("sms: Twilio connector not linked");
-      } else {
-        const smsBody = `JF Effect: ${clientName} is missing their 1RM/Training Max. Please add it in their profile.`;
-        const res = await fetch(`${GATEWAY_URL}/Messages.json`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${LOVABLE_API_KEY}`,
-            "X-Connection-Api-Key": TWILIO_API_KEY,
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-          body: new URLSearchParams({ To: target, From: from, Body: smsBody }).toString(),
-        });
-        if (!res.ok) {
-          const t = await res.text().catch(() => "");
-          throw new Error(`Twilio ${res.status}: ${t.slice(0, 200)}`);
-        }
-        channels.push("sms");
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { sendWebPushToUser } = await import("@/lib/push/push.server");
+      const { data: admins } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin");
+      const eventKey = `missing_maxes:${data.clientId}:${new Date().toISOString().slice(0, 10)}`;
+      let pushed = 0;
+      for (const a of (admins ?? []) as Array<{ user_id: string }>) {
+        const r = await sendWebPushToUser(supabaseAdmin as any, a.user_id, {
+          title: "Missing 1RM / Training Max",
+          body: `${clientName} is missing their maxes. Tap to add them in their profile.`,
+          url: `/admin/clients/${data.clientId}`,
+          tag: eventKey,
+        }, { eventKey, priority: "urgent" });
+        pushed += r.sent;
       }
+      if (pushed > 0) channels.push("push");
     } catch (e: any) {
-      errors.push(`sms: ${e?.message ?? e}`);
+      errors.push(`push: ${e?.message ?? e}`);
     }
 
     return { ok: true, channels, errors };

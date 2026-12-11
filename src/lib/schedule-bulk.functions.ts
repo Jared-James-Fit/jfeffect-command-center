@@ -31,14 +31,15 @@ function weekdayFromDate(dateISO: string): WeekDay | null {
 
 type Role = "client" | "member" | "coach" | "admin";
 
-async function resolveActorAccess(
+/** Who is changing this client's schedule (admin, their coach, or the client), or throws. */
+export async function resolveActorAccess(
   ctx: { supabase: any; userId: string },
   clientId: string,
 ): Promise<{ role: Role; client: any }> {
   const { supabase, userId } = ctx;
   const { data: client } = await supabase
     .from("clients")
-    .select("id, user_id, schedule_locked, assigned_coach_id, full_name, timezone")
+    .select("id, user_id, schedule_locked, assigned_coach_id, full_name, timezone, committed_training_days")
     .eq("id", clientId)
     .maybeSingle();
   if (!client) throw new Error("Client not found.");
@@ -55,12 +56,8 @@ async function resolveActorAccess(
       .maybeSingle();
     if (coach?.user_id && coach.user_id === userId) return { role: "coach", client };
   }
-  if (client.user_id === userId) {
-    if (client.schedule_locked) {
-      throw new Error("Schedule editing is locked for this account.");
-    }
-    return { role: "client", client };
-  }
+  // the client themselves can always move their own workouts (no account or coach lock)
+  if (client.user_id === userId) return { role: "client", client };
   throw new Error("You don't have permission to change this schedule.");
 }
 
@@ -93,13 +90,13 @@ export const getClientSchedule = createServerFn({ method: "GET" })
       return { client, blocks: [], weeks: [], days: [], completions: [] };
     }
     const { data: weeks } = await supabase
-      .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date")
+      .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date, archived, deleted_at")
       .in("block_id", blockIds).order("week_index");
     const weekIds = (weeks ?? []).map((w: any) => w.id);
     const { data: days } = weekIds.length
       ? await supabase
           .from("pl_days")
-          .select("id, day_index, title, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived")
+          .select("id, day_index, title, subtitle, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived, is_optional, deleted_at")
           .in("week_id", weekIds)
           .eq("archived", false)
           .order("day_index")
@@ -170,11 +167,6 @@ export const applyBulkScheduleChange = createServerFn({ method: "POST" })
     }
     const clientId = clientIds[0];
     const { role } = await resolveActorAccess({ supabase, userId }, clientId);
-
-    if (role !== "coach" && role !== "admin") {
-      const locked = dayRows.find((d: any) => d.schedule_locked);
-      if (locked) throw new Error("One of these workouts is date-locked by your coach.");
-    }
 
     // Slice 2d: reject the entire batch if any day is instance-backed.
     // Bulk moves write pl_days.scheduled_date; when an instance exists the
@@ -289,35 +281,13 @@ export const coachOverrideCompletedMove = createServerFn({ method: "POST" })
   });
 
 // ───────────────────────────────────────────────────────────────────────────
-// setScheduleLock — coach/admin toggles a client's schedule lock.
-// ───────────────────────────────────────────────────────────────────────────
-
-export const setScheduleLock = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((i: unknown) =>
-    z.object({ clientId: z.string().uuid(), locked: z.boolean() }).parse(i),
-  )
-  .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
-    const { role } = await resolveActorAccess(
-      { supabase, userId }, data.clientId,
-    );
-    if (role !== "coach" && role !== "admin") {
-      throw new Error("Only a coach or admin can change the schedule lock.");
-    }
-    const { error } = await supabase
-      .from("clients").update({ schedule_locked: data.locked }).eq("id", data.clientId);
-    if (error) throw new Error(error.message);
-    return { ok: true as const, locked: data.locked };
-  });
-
-// ───────────────────────────────────────────────────────────────────────────
 // rescheduleFromCommittedDays — realign future auto-scheduled workouts onto
 // the client's currently committed training days. Canonical instance dates
 // win over legacy pl_days dates. Always preserves:
 //   • workouts already in the past
 //   • workouts that have a completion row (started, in-progress, or completed)
-// Coach-locked dates remain protected from client overrides. Manual future
+// Hand-placed dates (a coach's plan, a manual move) stay put unless the person
+// asks to move them too (includePinned), client or coach alike. Manual future
 // placements may be explicitly realigned when includePinned=true.
 // Preserved workouts consume their ordinal committed-day slot so completed
 // history never shifts the remaining workout order within a week.
@@ -341,7 +311,8 @@ export type RealignResult = {
 export async function realignClientToCommittedDays(args: {
   clientId: string;
   userId: string;
-  role: Role;
+  /** "system": the background schedule sync (pl_schedule_sync_queue), never a person's request */
+  role: Role | "system";
   includePinned: boolean;
 }): Promise<RealignResult> {
   const { clientId, userId, role, includePinned } = args;
@@ -358,13 +329,13 @@ export async function realignClientToCommittedDays(args: {
 
   const { data: blocks } = await supabaseAdmin
     .from("pl_blocks")
-    .select("id, start_date, week_duration_days, status, archived, source_template_block_key")
+    .select("id, start_date, week_duration_days, status, archived, completed_at, source_template_block_key")
     .eq("client_id", clientId)
     .neq("status", "Archived");
   // Primary program blocks only (reserved At-Home Backup blocks are excluded),
   // including Draft / hidden blocks that haven't started yet.
   const blockList = filterPrimaryProgramBlocks(
-    (blocks ?? []).filter((b: any) => b.start_date && !b.archived),
+    (blocks ?? []).filter((b: any) => b.start_date && !b.archived && b.status !== "Completed" && !b.completed_at),
   );
   if (blockList.length === 0) return empty;
 
@@ -380,7 +351,7 @@ export async function realignClientToCommittedDays(args: {
   if (weekIds.length === 0) return empty;
   const { data: days } = await supabaseAdmin
     .from("pl_days")
-    .select("id, day_index, week_id, scheduled_date, schedule_source, schedule_locked, archived")
+    .select("id, day_index, week_id, scheduled_date, schedule_source, schedule_locked, archived, is_optional")
     .in("week_id", weekIds)
     .eq("archived", false)
     .is("deleted_at", null)
@@ -549,10 +520,119 @@ export const rescheduleFromCommittedDays = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { role } = await resolveActorAccess({ supabase, userId }, data.clientId);
-    return realignClientToCommittedDays({
+    const res = await realignClientToCommittedDays({
       clientId: data.clientId, userId, role, includePinned: data.includePinned,
     });
+    // workouts that just got a date get the cardio plan's session, as on assign
+    if (res.applied > 0) await syncProgramCardio(data.clientId);
+    return res;
   });
+
+async function syncProgramCardio(clientId: string): Promise<void> {
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await (supabaseAdmin as any).rpc("program_cardio_sync", { p_client: clientId });
+  } catch (e) {
+    console.warn("[schedule] cardio sync failed", e);
+  }
+}
+
+/** How long a queued change waits so every write of one save has landed before the sync reads it. */
+export const SCHEDULE_SYNC_SETTLE_MS = 20_000;
+const SCHEDULE_SYNC_BATCH = 25;
+const SCHEDULE_SYNC_MAX_ATTEMPTS = 3;
+/** changed_by on the history rows when nobody signed in caused the change */
+const SYSTEM_USER = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * The safety net behind every way a program's dates or a client's training days change: the
+ * database queues the client (`pl_schedule_sync_queue`, 20270220090000_program_follows_training_days.sql)
+ * when their training days, a block's dates / visibility, or a program's weeks / workouts change,
+ * and this (the `schedule-sync` hook, pg_cron every minute while something waits) puts their
+ * upcoming, unstarted workouts on their training days and syncs cardio. The screens that change
+ * them already do this at once; this catches every other path (the builder adding a week, Cleo,
+ * a member's own app, SQL). Same engine and rules: done, started and past workouts and ones placed
+ * by hand never move. Idempotent, so a client a screen already placed is a no-op.
+ */
+export async function runScheduleSyncQueue(): Promise<{ processed: number; placed: number; failed: number }> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const admin = supabaseAdmin as any;
+  const cutoff = new Date(Date.now() - SCHEDULE_SYNC_SETTLE_MS).toISOString();
+  const { data: rows, error } = await admin
+    .from("pl_schedule_sync_queue")
+    .select("client_id, queued_at, queued_by, attempts")
+    .lt("queued_at", cutoff)
+    .order("queued_at")
+    .limit(SCHEDULE_SYNC_BATCH);
+  if (error) throw new Error(error.message);
+  let processed = 0;
+  let placed = 0;
+  let failed = 0;
+  for (const r of (rows ?? []) as Array<{ client_id: string; queued_at: string; queued_by: string | null; attempts: number | null }>) {
+    // claim it: only while nothing re-queued it since it was read (then it waits to settle again)
+    const { data: claimed } = await admin
+      .from("pl_schedule_sync_queue")
+      .delete()
+      .eq("client_id", r.client_id)
+      .eq("queued_at", r.queued_at)
+      .select("client_id");
+    if (!claimed?.length) continue;
+    processed++;
+    try {
+      const res = await realignClientToCommittedDays({
+        clientId: r.client_id,
+        userId: r.queued_by ?? SYSTEM_USER,
+        role: "system",
+        includePinned: false,
+      });
+      placed += res.applied;
+      await syncProgramCardio(r.client_id);
+    } catch (e: any) {
+      failed++;
+      console.error("[schedule-sync] realign failed", r.client_id, e?.message ?? e);
+      const attempts = (r.attempts ?? 0) + 1;
+      if (attempts < SCHEDULE_SYNC_MAX_ATTEMPTS) {
+        await admin
+          .from("pl_schedule_sync_queue")
+          .upsert({ client_id: r.client_id, queued_by: r.queued_by, attempts, last_error: String(e?.message ?? e).slice(0, 500) }, { onConflict: "client_id", ignoreDuplicates: true });
+      }
+    }
+  }
+  return { processed, placed, failed };
+}
+
+/**
+ * Save someone's committed training days (frequency = the number of days) the
+ * way the Training Schedule card does, with its activity-log line. Callers
+ * realign afterwards. A DB trigger mirrors the days onto their app_members row.
+ */
+export async function writeCommittedDays(args: {
+  clientId: string;
+  userId: string;
+  role: Role;
+  days: WeekDay[];
+}): Promise<void> {
+  const { clientId, userId, role, days } = args;
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const { error } = await supabaseAdmin
+    .from("clients")
+    .update({
+      committed_training_frequency: days.length,
+      committed_training_days: days,
+      training_schedule_completed: true,
+      training_schedule_last_updated: new Date().toISOString(),
+      training_schedule_updated_by: userId,
+    })
+    .eq("id", clientId);
+  if (error) throw new Error(error.message);
+  await supabaseAdmin.from("client_activity_log").insert({
+    client_id: clientId,
+    actor_user_id: userId,
+    actor_role: role,
+    action: "training_schedule_updated",
+    details: { committed_training_frequency: days.length, committed_training_days: days },
+  });
+}
 
 // ───────────────────────────────────────────────────────────────────────────
 // saveCommittedSchedule — ONE call that saves the committed training days and
@@ -584,26 +664,7 @@ export const saveCommittedSchedule = createServerFn({ method: "POST" })
       throw new Error(`Select exactly ${data.frequency} valid training day${data.frequency === 1 ? "" : "s"}.`);
     }
 
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { error: saveErr } = await supabaseAdmin
-      .from("clients")
-      .update({
-        committed_training_frequency: data.frequency,
-        committed_training_days: days,
-        training_schedule_completed: true,
-        training_schedule_last_updated: new Date().toISOString(),
-        training_schedule_updated_by: userId,
-      })
-      .eq("id", data.clientId);
-    if (saveErr) throw new Error(saveErr.message);
-
-    await supabaseAdmin.from("client_activity_log").insert({
-      client_id: data.clientId,
-      actor_user_id: userId,
-      actor_role: role,
-      action: "training_schedule_updated",
-      details: { committed_training_frequency: data.frequency, committed_training_days: days },
-    });
+    await writeCommittedDays({ clientId: data.clientId, userId, role, days });
 
     try {
       // Changing the committed schedule is the explicit instruction to realign

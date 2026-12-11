@@ -2,11 +2,12 @@ import { useState, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { COMMON_TIMEZONES } from "@/lib/pt-sessions";
 import { calcAge, cmToFtIn, ftInToCm } from "@/lib/basic-info";
 import { todayLocalISO } from "@/lib/today";
+import { SexChoice } from "@/components/athlete-sex";
+import { SEX_REASON, type AthleteSex } from "@/lib/athlete-sex";
 
 const COUNTRIES = ["Canada", "United States", "United Kingdom", "Australia", "New Zealand", "Other"];
 
@@ -16,6 +17,8 @@ export type BasicInfoValues = {
   preferred_name?: string | null;
   phone?: string | null;
   date_of_birth?: string | null;
+  /** male | female | unspecified ("Prefer not to say"). Optional. */
+  sex?: AthleteSex | null;
   height_cm?: number | null;
   preferred_height_unit?: "imperial" | "metric";
   address?: string | null;
@@ -83,11 +86,11 @@ export function BasicInfoForm({
       <div className="grid gap-3 md:grid-cols-2">
         <div>
           <Label>First name *</Label>
-          <Input value={values.first_name ?? ""} onChange={(e) => onChange({ first_name: e.target.value })} />
+          <Input autoComplete="given-name" value={values.first_name ?? ""} onChange={(e) => onChange({ first_name: e.target.value })} />
         </div>
         <div>
           <Label>Last name *</Label>
-          <Input value={values.last_name ?? ""} onChange={(e) => onChange({ last_name: e.target.value })} />
+          <Input autoComplete="family-name" value={values.last_name ?? ""} onChange={(e) => onChange({ last_name: e.target.value })} />
         </div>
         {showOptional && (
           <div className="md:col-span-2">
@@ -104,7 +107,7 @@ export function BasicInfoForm({
         )}
         <div>
           <Label>Phone number *</Label>
-          <Input value={values.phone ?? ""} onChange={(e) => onChange({ phone: e.target.value })} placeholder="(555) 123-4567" />
+          <Input type="tel" inputMode="tel" autoComplete="tel" value={values.phone ?? ""} onChange={(e) => onChange({ phone: e.target.value })} placeholder="(555) 123-4567" />
         </div>
         <div>
           <Label>Time zone *</Label>
@@ -150,22 +153,32 @@ export function BasicInfoForm({
         </div>
       </div>
 
+      <div>
+        <Label>Sex</Label>
+        <SexChoice
+          className="mt-1.5"
+          value={values.sex ?? null}
+          onChange={(v) => onChange({ sex: v })}
+        />
+        <p className="mt-1 text-[11px] text-muted-foreground">{SEX_REASON}</p>
+      </div>
+
       <div className="grid gap-3 md:grid-cols-2">
         <div className="md:col-span-2">
           <Label>Mailing address *</Label>
-          <Input value={values.address ?? ""} onChange={(e) => onChange({ address: e.target.value })} placeholder="Street address" />
+          <Input autoComplete="street-address" value={values.address ?? ""} onChange={(e) => onChange({ address: e.target.value })} placeholder="Street address" />
         </div>
         <div>
           <Label>City *</Label>
-          <Input value={values.city ?? ""} onChange={(e) => onChange({ city: e.target.value })} />
+          <Input autoComplete="address-level2" value={values.city ?? ""} onChange={(e) => onChange({ city: e.target.value })} />
         </div>
         <div>
           <Label>Province / State</Label>
-          <Input value={values.province ?? ""} onChange={(e) => onChange({ province: e.target.value })} />
+          <Input autoComplete="address-level1" value={values.province ?? ""} onChange={(e) => onChange({ province: e.target.value })} />
         </div>
         <div>
           <Label>Postal / ZIP code</Label>
-          <Input value={values.postal_code ?? ""} onChange={(e) => onChange({ postal_code: e.target.value })} />
+          <Input autoComplete="postal-code" autoCapitalize="characters" value={values.postal_code ?? ""} onChange={(e) => onChange({ postal_code: e.target.value })} />
         </div>
         <div>
           <Label>Country *</Label>
@@ -176,28 +189,21 @@ export function BasicInfoForm({
         </div>
       </div>
 
-      <div className="space-y-3 rounded-md border border-border bg-secondary/20 p-4">
+      <div className="space-y-3 rounded-md border border-border bg-secondary/20 p-3 sm:p-4">
         <div className="text-xs uppercase tracking-widest text-muted-foreground">Emergency contact *</div>
         <p className="text-[11px] text-muted-foreground">Required — someone we can reach if anything urgent happens during training.</p>
         <div className="grid gap-3 md:grid-cols-2">
           <div>
             <Label>Contact name *</Label>
-            <Input value={values.emergency_contact_name ?? ""} onChange={(e) => onChange({ emergency_contact_name: e.target.value })} />
+            <Input autoComplete="off" value={values.emergency_contact_name ?? ""} onChange={(e) => onChange({ emergency_contact_name: e.target.value })} />
           </div>
           <div>
             <Label>Contact phone *</Label>
-            <Input value={values.emergency_contact_phone ?? ""} onChange={(e) => onChange({ emergency_contact_phone: e.target.value })} placeholder="(555) 123-4567" />
+            <Input type="tel" inputMode="tel" autoComplete="off" value={values.emergency_contact_phone ?? ""} onChange={(e) => onChange({ emergency_contact_phone: e.target.value })} placeholder="(555) 123-4567" />
           </div>
         </div>
       </div>
 
-      {showOptional && (
-        <div>
-          <Label>Profile notes <span className="text-muted-foreground">(optional)</span></Label>
-          <Textarea rows={3} value={values.notes ?? ""} onChange={(e) => onChange({ notes: e.target.value })} placeholder="Contact or profile details you want to keep here." />
-          <p className="mt-1 text-[11px] text-muted-foreground">Training, nutrition, injuries, availability and goals are collected once in Goals &amp; Setup.</p>
-        </div>
-      )}
     </div>
   );
 }

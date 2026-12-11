@@ -1,0 +1,227 @@
+name: Deploy to Cloudflare
+
+# Builds on GitHub's 16 GB runner (the build needs ~7-12 GB; Cloudflare's own
+# builders have 8 GB) and deploys the Worker with wrangler.
+#
+# Nothing happens until the repository has a CLOUDFLARE_API_TOKEN secret and a
+# CLOUDFLARE_ACCOUNT_ID variable. Staging deploys and PR previews also need the
+# repository variable CF_STAGING_ENABLED = true (set once staging is behind
+# Cloudflare Access). Production deploys need CF_PRODUCTION_ENABLED = true,
+# CF_ATTACH_ROUTES = true adds the zone routes jfeffect.com/* and
+# www.jfeffect.com/*; they do nothing until the DNS record is proxied, and
+# turning the proxy on is the cutover (docs/runbooks/deploy-and-rollback.md).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "staging or production"
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      rollback:
+        description: "Roll production back instead of deploying (works even with CF_PRODUCTION_ENABLED off)"
+        type: boolean
+        default: false
+      version_id:
+        description: "Rollback only: the Worker version to go back to (default: the previous one)"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-cloudflare-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.p.outputs.enabled }}
+      target: ${{ steps.p.outputs.target }}
+      rollback: ${{ steps.p.outputs.rollback }}
+    steps:
+      - id: p
+        env:
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PROD_ON: ${{ vars.CF_PRODUCTION_ENABLED }}
+          STAGING_ON: ${{ vars.CF_STAGING_ENABLED }}
+          EVENT: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_ROLLBACK: ${{ inputs.rollback }}
+        run: |
+          target=staging
+          if [ "$EVENT" = "push" ]; then target=production; fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then target="$INPUT_TARGET"; fi
+          enabled=true
+          if [ "$HAS_TOKEN" != "true" ] || [ -z "$ACCOUNT" ]; then
+            enabled=false
+            echo "::notice::Cloudflare deploy skipped: add the CLOUDFLARE_API_TOKEN secret and CLOUDFLARE_ACCOUNT_ID variable."
+          fi
+          if [ "$target" = "staging" ] && [ "$STAGING_ON" != "true" ]; then
+            enabled=false
+            echo "::notice::Staging deploy skipped: CF_STAGING_ENABLED is not true."
+          fi
+          # CF_PRODUCTION_ENABLED gates deploys only: a rollback must always work.
+          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ] && [ "$INPUT_ROLLBACK" != "true" ]; then
+            enabled=false
+            echo "::notice::Production deploy skipped: CF_PRODUCTION_ENABLED is not true."
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "rollback=${INPUT_ROLLBACK:-false}" >> "$GITHUB_OUTPUT"
+
+  rollback:
+    needs: plan
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback == 'true' && needs.plan.outputs.target == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Roll back to the previous version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          VERSION_ID: ${{ inputs.version_id }}
+        run: |
+          if [ -n "$VERSION_ID" ] && ! echo "$VERSION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+            echo "::error::version_id must be a Worker version id (UUID)"; exit 1
+          fi
+          npx --yes wrangler@4 rollback $VERSION_ID --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+          npx --yes wrangler@4 deployments status --name jfeffect
+
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback != 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.target }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      # Same install as web-build-check.yml: bun.lock's tarballs point at
+      # Lovable's private npm mirror; the identical files (same integrity
+      # hashes) are on the public registry.
+      - name: Install dependencies (exactly as locked)
+        run: |
+          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
+          bun install --frozen-lockfile --ignore-scripts
+
+      - name: Unit tests for the deploy config
+        run: npx vitest run src/test/deploy-prepare-wrangler.test.ts src/test/security-hardening.test.ts
+
+      - name: Build
+        env:
+          NODE_ENV: production
+          APP_RELEASE_REVISION: ${{ github.sha }}
+        run: npm run build
+
+      # Each Worker deploy serves only its own static files, so a phone still
+      # running the previous build asked for code files that were gone and
+      # crashed (Dec 10 2026: six deploys in a day). Keep every build's hashed
+      # /assets files online for 7 days: restore the archive, refresh it with
+      # this build, drop files older than 7 days, upload the union. Hashed
+      # names never collide; this build's files are never overwritten.
+      - name: Restore previous builds' assets
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .asset-archive
+          key: cf-assets-${{ needs.plan.outputs.target }}-${{ github.run_id }}
+          restore-keys: cf-assets-${{ needs.plan.outputs.target }}-
+
+      - name: Keep previous builds' assets
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p .asset-archive
+          find .asset-archive -type f -mtime +7 -delete
+          cp -r .output/public/assets/. .asset-archive/
+          before=$(find .output/public/assets -type f | wc -l)
+          cp -rn .asset-archive/. .output/public/assets/
+          after=$(find .output/public/assets -type f | wc -l)
+          echo "This build: $before asset files; uploading $after (previous builds' kept: $((after - before)))"
+
+      - name: Prepare the Worker config
+        env:
+          ATTACH: ${{ vars.CF_ATTACH_ROUTES }}
+          TARGET: ${{ needs.plan.outputs.target }}
+        run: |
+          if [ "$TARGET" = "production" ] && [ "$ATTACH" = "true" ]; then
+            node scripts/deploy/prepare-wrangler.mjs production --attach-routes
+          else
+            node scripts/deploy/prepare-wrangler.mjs "$TARGET"
+          fi
+
+      - name: Deploy
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ needs.plan.outputs.target }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            # A preview version of staging, never promoted to live traffic.
+            npx --yes wrangler@4 versions upload --config .output/server/wrangler.json \
+              --preview-alias "pr-${{ github.event.number }}" --message "PR #${{ github.event.number }} ${{ github.sha }}"
+          else
+            npx --yes wrangler@4 deploy --config .output/server/wrangler.json --message "${{ github.sha }}"
+          fi
+
+      # Saved only after a successful deploy, so the archive never holds a build that didn't ship.
+      - name: Save the assets archive
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: .asset-archive
+          key: cf-assets-${{ needs.plan.outputs.target }}-${{ github.run_id }}
+
+      - name: Health check
+        if: github.event_name != 'pull_request'
+        env:
+          TARGET: ${{ needs.plan.outputs.target }}
+          PRODUCTION_URL: ${{ vars.CF_PRODUCTION_URL }}
+          STAGING_URL: ${{ vars.CF_STAGING_URL }}
+          ACCESS_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          ACCESS_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          SHA: ${{ github.sha }}
+        run: |
+          # Each target checks only its own URL. (`a && b || c` in an expression
+          # falls through to c when b is empty, which once checked staging for a
+          # production deploy.)
+          if [ "$TARGET" = production ]; then URL="$PRODUCTION_URL"; else URL="$STAGING_URL"; fi
+          if [ -z "$URL" ]; then echo "::notice::No health-check URL set for $TARGET; skipped."; exit 0; fi
+          for i in 1 2 3 4 5 6; do
+            html=$(curl -fsS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+            if echo "$html" | grep -q "name=\"jf-release-revision\" content=\"$SHA\""; then
+              echo "Healthy: $URL serves $SHA"
+              curl -fsS -o /dev/null --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/sw.js"
+              exit 0
+            fi
+            sleep 10
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code} -> %{redirect_url}' --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+          echo "Last answer from $URL/: HTTP $code"
+          case "$code" in 302*cloudflareaccess*|403*) echo "::warning::Looks like Cloudflare Access refused the check: set CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET (a service token allowed on this app).";; esac
+          if [ "$TARGET" = production ]; then
+            echo "::error::$URL does not serve $SHA. Roll back: run this workflow with target=production, rollback=true."
+          else
+            echo "::error::$URL does not serve $SHA."
+          fi
+          exit 1

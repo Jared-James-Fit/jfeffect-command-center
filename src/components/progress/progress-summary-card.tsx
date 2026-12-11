@@ -1,9 +1,10 @@
 import { type ReactNode, type ComponentType } from "react";
+import { HomeCardHeader } from "@/components/home/home-card-header";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
-import { Camera, Scale, Ruler, ArrowRight, Video, MessageSquare, Dumbbell, ClipboardCheck, ChevronRight, History } from "lucide-react";
+import { Camera, Images, Scale, Ruler, ArrowRight, Video, MessageSquare, Dumbbell, ClipboardCheck, ChevronRight, History } from "lucide-react";
 import { CoachCheckinReplies } from "./coach-checkin-replies";
 
 /**
@@ -111,9 +112,9 @@ export function ProgressSummaryCard({
   type Primary = { label: string; icon: ComponentType<{ className?: string }>; action: "bodyweight" | "photo" | "video" | "measure" };
   const primary: Primary[] = progressHref.kind === "portal"
     ? [
+        // Measurements (2 ever) live on the Progress page, not on Home.
         { label: "Add Photos", icon: Camera, action: "photo" },
         { label: "Add Video", icon: Video, action: "video" },
-        { label: "Measurements", icon: Ruler, action: "measure" },
       ]
     : [
         { label: "Log Weight", icon: Scale, action: "bodyweight" },
@@ -123,17 +124,15 @@ export function ProgressSummaryCard({
       ];
 
   if (progressHref.kind === "portal") {
-    const lastFor: Record<string, string | null> = { photo: latestPhotoAt, video: latestVideoAt, measure: latestMeasAt };
+    const lastFor: Record<string, string | null> = { photo: latestPhotoAt, video: latestVideoAt };
     const lastAny = [latestPhotoAt, latestVideoAt, latestMeasAt, latestBw?.logged_date ?? null]
       .filter((d): d is string => !!d)
       .sort()
       .pop() ?? null;
     return (
       <Card className="overflow-hidden">
-        <div className="border-b border-border px-4 py-3">
-          <h3 className="text-sm font-bold">Progress</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">Add an update in one tap.</p>
-        </div>
+        {/* the same header as Home's Bodyweight and Water cards, which sit right above it */}
+        <HomeCardHeader icon={Images} title="Progress" className="border-b border-border px-5 py-3" />
         <div className="divide-y divide-border">
           {primary.map((p) => {
             const Icon = p.icon;
@@ -143,10 +142,10 @@ export function ProgressSummaryCard({
                 key={p.action}
                 to="/portal/progress"
                 search={{ action: p.action } as never}
-                className="flex min-h-14 items-center gap-3 px-4 py-3 transition active:bg-secondary/60 hover:bg-secondary/30"
+                className="flex min-h-14 items-center gap-3 px-5 py-3 transition active:bg-secondary/60 hover:bg-secondary/30"
               >
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10">
-                  <Icon className="h-4.5 w-4.5 text-primary" />
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted text-foreground">
+                  <Icon className="h-4.5 w-4.5" />
                 </span>
                 <span className="flex-1 text-sm font-semibold">{p.label}</span>
                 {last ? <span className="text-xs text-muted-foreground">Last {fmtDate(last)}</span> : null}
@@ -156,13 +155,13 @@ export function ProgressSummaryCard({
           })}
           <Link
             to="/portal/progress"
-            className="flex min-h-14 items-center gap-3 bg-primary/[0.04] px-4 py-3 transition active:bg-secondary/60 hover:bg-secondary/30"
+            className="flex min-h-14 items-center gap-3 px-5 py-3 transition active:bg-secondary/60 hover:bg-secondary/30"
           >
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted text-foreground">
               <History className="h-4.5 w-4.5" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold">View Your Progress</span>
+              <span className="block text-sm font-semibold">View Progress</span>
               <span className="block truncate text-xs text-muted-foreground">
                 {lastAny ? `Your full history · updated ${fmtDate(lastAny)}` : "Every photo, video & measurement"}
               </span>
@@ -183,7 +182,7 @@ export function ProgressSummaryCard({
       </div>
     );
     if (progressHref.kind === "member") {
-      return <Link to="/m/progress" search={{ action: p.action } as never}>{inner}</Link>;
+      return <Link to="/portal/progress" search={{ action: p.action } as never}>{inner}</Link>;
     }
     return (
       <Link to="/admin/clients/$id/progress" params={{ id: progressHref.clientId }} search={{ action: p.action } as never}>
@@ -208,7 +207,7 @@ export function ProgressSummaryCard({
 
   const progressHubHref =
     progressHref.kind === "member"
-      ? "/m/progress"
+      ? "/portal/progress"
       : `/admin/clients/${progressHref.clientId}/progress`;
 
   type SecondaryAction = { label: string; icon: ComponentType<{ className?: string }>; to: string };

@@ -1,4 +1,11 @@
+import { copyFormBehavior } from "@/lib/form-connections";
+import { competitionFormContext } from "@/lib/competition/attempt-confirmation";
+import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { supabase } from "@/integrations/supabase/client";
+import { sentSinceAsked } from "@/lib/form-request-state";
+import { conditionsPass, remapQuestionRefs } from "@/lib/form-logic";
+import type { PickedVideo } from "@/lib/video-edit/pick";
+import { createVideoSend, videoErrorMessage } from "@/lib/video-edit/pipeline";
 
 const db = supabase as any;
 
@@ -13,6 +20,17 @@ export const NF_QUESTION_TYPES = [
   "date",
   "file",
   "video",
+  "competitions",
+  "ranking",
+  "checklist",
+  "info",
+  "time",
+  "slider",
+  "image",
+  "exercise",
+  "sets",
+  "signature",
+  "acknowledgement",
 ] as const;
 export type NfQuestionType = (typeof NF_QUESTION_TYPES)[number];
 
@@ -27,7 +45,21 @@ export const NF_QUESTION_TYPE_LABEL: Record<NfQuestionType, string> = {
   date: "Date",
   file: "File upload",
   video: "Video upload",
+  competitions: "Competitions (meets)",
+  ranking: "Ranking (put in order)",
+  checklist: "Checklist (Ready · Still need · N/A)",
+  info: "Heading / info text",
+  time: "Time",
+  slider: "Slider (scale)",
+  image: "Photos (camera or library)",
+  exercise: "Exercise (from the library)",
+  sets: "Sets table (weight · reps · RPE)",
+  signature: "Signature",
+  acknowledgement: "Acknowledgement (I agree)",
 };
+
+/** Answered with a list (value_json), not words or a number. */
+export const NF_JSON_TYPES: ReadonlySet<NfQuestionType> = new Set(["multi_choice", "competitions", "ranking", "checklist", "sets", "signature", "acknowledgement"]);
 
 export type NfRecurrence = "none" | "weekly" | "biweekly" | "monthly";
 export type NfSubmissionStatus = "in_progress" | "submitted" | "pending_review" | "reviewed";
@@ -45,6 +77,9 @@ export type NfForm = {
   recurrence_day: string | null;
   active: boolean;
   archived: boolean;
+  archived_at?: string | null;
+  /** "unused" = archived by archive_unused_forms (no submission, send or edit in 60 days); "manual" = by the coach. */
+  archived_reason?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -61,6 +96,18 @@ export type NfForm = {
   popup_end_time?: string | null;
   popup_start_date?: string | null;
   popup_end_date?: string | null;
+  /** The login that made it; null = the organization's (form-library.ts). */
+  owner_id?: string | null;
+  /** A coach's form their colleagues can use too. */
+  shared?: boolean;
+  /** An organization template: never archived for going unused. */
+  is_template?: boolean;
+  /** The coach's own grouping in the library ("Powerlifting & Competitions"). */
+  category?: string | null;
+  /** The athlete can keep changing it after it's sent (a meet checklist). */
+  allow_updates?: boolean;
+  /** The form's own setup: readiness areas, reminders. */
+  settings?: Record<string, unknown> | null;
 };
 
 export type NfConditionalRule = {
@@ -102,6 +149,7 @@ export type NfSubmission = {
   client_id: string;
   status: NfSubmissionStatus;
   period_start: string | null;
+  competition_id?: string | null;
   started_at: string;
   submitted_at: string | null;
   reviewed_at: string | null;
@@ -167,37 +215,87 @@ export async function upsertForm(input: Partial<NfForm> & { id?: string }) {
   return data.id as string;
 }
 
+/** Materialize a customized lift request only after the coach finishes the builder. */
+export async function createLiftRequestDraft(draft: import("@/lib/lift-request-template").LiftRequestDraft) {
+  const { liftRequestQuestions, LIFT_REQUEST_CATEGORY, isExpandableFinalPrepDraft, materializeExpandableFinalPrep } = await import("@/lib/lift-request-template");
+  const expandable = isExpandableFinalPrepDraft(draft);
+  const questions = liftRequestQuestions(materializeExpandableFinalPrep(draft));
+  const id = await upsertForm({
+    title: draft.title.trim(),
+    description: draft.instructions.trim() || null,
+    form_type: "check_in", recurrence: "none", active: false, kind: "native", open_style: "embed",
+    visibility: "selected", category: LIFT_REQUEST_CATEGORY, allow_updates: true,
+    button_label: "Submit available lifts", requires_client_identity: true, settings: { lift_request: true, ...(expandable ? { dynamic_final_prep: true } : {}) },
+  });
+  const { error } = await db.from("nf_questions").insert(questions.map(q=>({...q,form_id:id})));
+  if (error) {
+    // Never activate or send an incomplete draft.
+    await db.from("nf_forms").delete().eq("id",id);
+    throw error;
+  }
+  return id;
+}
+
 export async function duplicateForm(formId: string) {
   const form = await getForm(formId);
   if (!form) throw new Error("Form not found");
+  // A copy is its maker's own draft (the owner is set on insert): everything about
+  // the form comes with it but who it's sent to and whether it's a template.
   const newId = await upsertForm({
     title: `${form.title} (copy)`,
     description: form.description ?? undefined,
-    form_type: form.form_type,
+    ...copyFormBehavior(form),
     recurrence: form.recurrence,
     recurrence_day: form.recurrence_day ?? undefined,
+    kind: form.kind,
+    external_url: form.external_url ?? undefined,
+    button_label: form.button_label ?? undefined,
+    open_style: form.open_style,
+    requires_client_identity: form.requires_client_identity,
+    category: form.category ?? undefined,
+    allow_updates: form.allow_updates ?? false,
     active: false,
   });
   const qs = await listQuestions(formId);
   if (qs.length) {
-    await db.from("nf_questions").insert(qs.map((q) => ({
-      form_id: newId,
-      order_index: q.order_index,
-      question_type: q.question_type,
-      label: q.label,
-      help_text: q.help_text,
-      required: q.required,
-      options: q.options,
-      validation: q.validation,
-      conditional_logic: q.conditional_logic,
-    })));
+    // New ids up front, so follow-up rules point at the copy's own questions.
+    const ids = new Map(qs.map((q) => [q.id, crypto.randomUUID()]));
+    const { error: qErr } = await db.from("nf_questions").insert(qs.map((q) => {
+      const r = remapQuestionRefs(q, ids);
+      const validation = { ...r.validation };
+      for (const key of ["meet_prep", "lift_request", "competition_cue", "competition_profile", "plan_key",
+        "session_key", "attempt_confirmation", "area"]) delete validation[key];
+      if (validation.prefill === "sex") delete validation.prefill;
+
+      return {
+        id: ids.get(q.id),
+        form_id: newId,
+        order_index: q.order_index,
+        question_type: q.question_type,
+        label: q.label,
+        help_text: q.help_text,
+        required: q.required,
+        options: q.options,
+        validation,
+        conditional_logic: r.conditional_logic,
+      };
+    }));
+    if (qErr) throw qErr;
   }
   return newId;
 }
 
-export async function archiveForm(id: string, archived: boolean) {
-  const { error } = await db.from("nf_forms").update({ archived, active: archived ? false : true }).eq("id", id);
+/**
+ * When each form was last used: its latest submission, send in chat,
+ * assignment or Fillout entry (nf_form_last_used, staff only). Forms never
+ * used are missing from the map.
+ */
+export async function listFormLastUsed(): Promise<Map<string, string>> {
+  const { data, error } = await (db as any).rpc("nf_form_last_used");
   if (error) throw error;
+  return new Map(((data ?? []) as Array<{ form_id: string; last_used_at: string | null }>)
+    .filter((r) => r.last_used_at)
+    .map((r) => [r.form_id, r.last_used_at as string]));
 }
 
 export async function deleteForm(id: string) {
@@ -403,27 +501,75 @@ function dayToNum(day: string): number {
   return map[day] ?? 1;
 }
 
-export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string) {
-  const period = form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string): Promise<NfSubmission>;
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly: boolean, requestedCompetitionId?: string | null): Promise<NfSubmission | null>;
+export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly = false, requestedCompetitionId?: string | null): Promise<NfSubmission | null> {
+  const { data: assignment, error: assignmentError } = await db.from("nf_assignments")
+    .select("created_at, updated_at, settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle();
+  if (assignmentError) throw assignmentError;
+  const settings = assignment?.settings ?? {};
+  const prepForm = isCompetitionForm(form.settings) || !!settings.competition_id || !!settings.prep_competitions;
+  const current = settings.competition_id ?? null;
+  const competitionId = prepForm ? requestedCompetitionId === undefined ? current : requestedCompetitionId : null;
+  if (requestedCompetitionId && requestedCompetitionId !== current &&
+      !Object.hasOwn(settings.prep_competitions ?? {}, requestedCompetitionId)) {
+    // The original response may still exist even if the general assignment was removed.
+    const { data: historical, error } = await db.from("nf_submissions").select("*").eq("form_id", form.id)
+      .eq("client_id", clientId).eq("competition_id", requestedCompetitionId).maybeSingle();
+    if (error) throw error;
+    if (historical) return historical as NfSubmission;
+    throw new Error("This request was not assigned for that competition.");
+  }
+  const period = competitionId || form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
+  const assignedVersion = competitionId ? competitionFormContext(settings, competitionId) : null;
+  if (prepForm) {
+    if (competitionId) {
+      const { data: existing, error: readError } = await db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).eq("competition_id", competitionId).maybeSingle();
+      if (readError) throw readError;
+      if (existing) return existing as NfSubmission;
+    }
+  }
+  // A one-off form they were asked for (the Nutrition Update Request): once
+  // it's sent it stays sent, shown as submitted, until it's asked for again.
+  // A blank copy right after Submit read as "it didn't go through", so people
+  // filled it in twice.
+  if (!period && !competitionId) {
+    const { data: lastRows, error: lastErr } = await db.from("nf_submissions").select("*")
+      .eq("form_id", form.id).eq("client_id", clientId).is("competition_id", null)
+      .order("created_at", { ascending: false }).limit(1);
+    if (lastErr) throw lastErr;
+    const asked = assignment;
+    const last = lastRows?.[0];
+    if (last && last.status !== "in_progress") {
+      // A form they keep updating (a meet checklist) stays the same copy when it's sent again
+      // (a nudge), until the coach sends it for something new (another meet: settings.new_copy_since).
+      if (prepForm) return last as NfSubmission;
+      if (form.allow_updates) {
+        const fresh = (asked as any)?.settings?.new_copy_since;
+        if (!fresh || String(last.created_at) >= String(fresh)) return last as NfSubmission;
+      } else if (sentSinceAsked(last, asked)) return last as NfSubmission;
+    }
+  }
   let q = db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId);
   if (period) q = q.eq("period_start", period);
   else q = q.in("status", ["in_progress"]);
-  const { data: existing } = await q.order("created_at", { ascending: false }).limit(1);
+  if (prepForm) q = competitionId ? q.eq("competition_id", competitionId) : q.is("competition_id", null);
+  const { data: existing,error:existingErr } = await q.order("created_at", { ascending: false }).limit(1);
+  if(existingErr)throw existingErr;
   const found = existing?.[0];
   if (found && (found.status === "in_progress" || form.recurrence !== "none")) return found as NfSubmission;
 
+  if (previewOnly) return null;
+  if (form.archived) throw new Error("This form is archived.");
+
   // Stamp current published form version (if any) onto the submission.
-  let formVersionId: string | null = null;
-  let formVersionNumber: number | null = null;
-  const { data: vrows } = await db
-    .from("nf_form_versions")
-    .select("id, version_number")
-    .eq("form_id", form.id)
-    .order("version_number", { ascending: false })
-    .limit(1);
-  if (vrows && vrows[0]) {
-    formVersionId = vrows[0].id;
-    formVersionNumber = vrows[0].version_number;
+  let formVersionId: string | null = assignedVersion?.version_id ?? null;
+  let formVersionNumber: number | null = assignedVersion?.version_number ?? null;
+  if (!formVersionId) {
+    const { data: versions } = await db.from("nf_form_versions").select("id, version_number")
+      .eq("form_id", form.id).order("version_number", { ascending: false }).limit(1);
+    formVersionId = versions?.[0]?.id ?? null;
+    formVersionNumber = versions?.[0]?.version_number ?? null;
   }
 
   const { data: created, error } = await db
@@ -435,9 +581,15 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
       status: "in_progress",
       form_version_id: formVersionId,
       form_version_number: formVersionNumber,
+      ...(competitionId ? {competition_id:competitionId} : {}),
     })
     .select("*")
     .single();
+  if (error?.code === "23505" && competitionId) {
+    const {data: winner, error: retryError} = await db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id",clientId).eq("competition_id",competitionId).single();
+    if (retryError) throw retryError;
+    return winner as NfSubmission;
+  }
   if (error) throw error;
   return created as NfSubmission;
 }
@@ -526,26 +678,49 @@ export async function listFiles(submissionId: string) {
   return (data ?? []) as NfFile[];
 }
 
+/**
+ * A check-in video: only the part picked in the trimmer goes, shrunk on the
+ * phone when that pays, uploaded resumably and checked by the server (it's for
+ * the coach: up to 10 minutes). Other files upload as they are.
+ */
+async function putFormFile(stem: string, file: File, video: PickedVideo | null | undefined, userId: string): Promise<{ path: string; type: string; size: number }> {
+  if (video) {
+    const send = createVideoSend({ file: video.file, info: video.info, canEncode: video.canEncode, trim: video.trim, context: "coach", bucket: "form-uploads", userId, stem });
+    try {
+      const sent = await send.run();
+      return { path: sent.path, type: sent.file.type || "video/mp4", size: sent.file.size };
+    } catch (e) {
+      throw new Error(videoErrorMessage(e));
+    }
+  }
+  const ext = file.name.split(".").pop() || "bin";
+  const path = `${stem}.${ext}`;
+  const { error: upErr } = await supabase.storage.from("form-uploads").upload(path, file, {
+    upsert: false,
+    contentType: file.type || undefined,
+  });
+  if (upErr) throw upErr;
+  return { path, type: file.type, size: file.size };
+}
+
 export async function uploadFormFile(opts: {
   clientId: string;
   submissionId: string;
   questionId: string;
   file: File;
+  /** A video picked through pickVideo (its trimmed part goes). */
+  video?: PickedVideo | null;
 }) {
-  const ext = opts.file.name.split(".").pop() || "bin";
-  const path = `${opts.clientId}/${opts.submissionId}/${opts.questionId}-${Date.now()}.${ext}`;
-  const { error: upErr } = await supabase.storage.from("form-uploads").upload(path, opts.file, {
-    upsert: false,
-    contentType: opts.file.type || undefined,
-  });
-  if (upErr) throw upErr;
+  const { data: auth } = await supabase.auth.getUser();
+  const up = await putFormFile(`${opts.clientId}/${opts.submissionId}/${opts.questionId}-${Date.now()}`, opts.file, opts.video, auth.user?.id ?? opts.clientId);
+  const path = up.path;
   const { error } = await db.from("nf_files").insert({
     submission_id: opts.submissionId,
     question_id: opts.questionId,
     storage_path: path,
     original_name: opts.file.name,
-    mime_type: opts.file.type,
-    size_bytes: opts.file.size,
+    mime_type: up.type,
+    size_bytes: up.size,
   });
   if (error) {
     // Roll back the orphan storage object if the DB row insert was rejected.
@@ -601,15 +776,12 @@ export async function replaceFormFile(opts: {
   fileId: string;
   clientId: string;
   file: File;
+  video?: PickedVideo | null;
 }) {
   const old = await assertEditableOwnedFile(opts.fileId);
-  const ext = opts.file.name.split(".").pop() || "bin";
-  const path = `${opts.clientId}/${old.submission_id}/${old.question_id}-${Date.now()}.${ext}`;
-
-  const { error: upErr } = await supabase.storage
-    .from("form-uploads")
-    .upload(path, opts.file, { upsert: false, contentType: opts.file.type || undefined });
-  if (upErr) throw upErr;
+  const { data: auth } = await supabase.auth.getUser();
+  const up = await putFormFile(`${opts.clientId}/${old.submission_id}/${old.question_id}-${Date.now()}`, opts.file, opts.video, auth.user?.id ?? opts.clientId);
+  const path = up.path;
 
   // Update the existing row in place (no duplicate rows).
   const { error: updErr } = await db
@@ -617,8 +789,8 @@ export async function replaceFormFile(opts: {
     .update({
       storage_path: path,
       original_name: opts.file.name,
-      mime_type: opts.file.type,
-      size_bytes: opts.file.size,
+      mime_type: up.type,
+      size_bytes: up.size,
     })
     .eq("id", opts.fileId);
   if (updErr) {
@@ -695,32 +867,8 @@ export function statusTone(s: NfSubmissionStatus | "not_started") {
 }
 
 export function shouldShowQuestion(q: NfQuestion, answers: Record<string, NfAnswer | undefined>): boolean {
-  const cl = q.conditional_logic ?? {};
-  const match = cl.match ?? "all";
-  const evalRule = (r: NfConditionalRule): boolean => {
-    const ans = answers[r.question_id];
-    const raw = ans?.value_text ?? (ans?.value_number != null ? String(ans.value_number) : "")
-      ?? (Array.isArray(ans?.value_json) ? (ans!.value_json as any[]).join(",") : "");
-    const v = String(raw ?? "");
-    switch (r.op) {
-      case "equals": return v === String(r.value);
-      case "not_equals": return v !== String(r.value);
-      case "contains": return v.toLowerCase().includes(String(r.value).toLowerCase());
-      case "not_contains": return !v.toLowerCase().includes(String(r.value).toLowerCase());
-      case "gt": return Number(v) > Number(r.value);
-      case "lt": return Number(v) < Number(r.value);
-      case "is_empty": return v.trim() === "";
-      case "is_not_empty": return v.trim() !== "";
-      default: return true;
-    }
-  };
-  const combine = (rules: NfConditionalRule[]) =>
-    match === "all" ? rules.every(evalRule) : rules.some(evalRule);
-  const showRules = cl.show_if ?? [];
-  const hideRules = cl.hide_if ?? [];
-  if (showRules.length > 0 && !combine(showRules)) return false;
-  if (hideRules.length > 0 && combine(hideRules)) return false;
-  return true;
+  // One reading for questions and checklist items (form-logic.ts).
+  return conditionsPass(q.conditional_logic as any, answers);
 }
 
 /* -------------------------- Versions -------------------------- */

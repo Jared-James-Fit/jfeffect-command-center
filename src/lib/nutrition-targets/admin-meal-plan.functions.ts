@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
+import { assertAdminView } from "@/lib/permissions.server";
 
 /**
  * Admin/coach: fetch the active, client-visible meal plan for a specific
@@ -14,12 +15,16 @@ export const getClientMealPlanForCoach = createServerFn({ method: "GET" })
     z.object({ clientId: z.string().uuid() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
+    let { supabase } = context as any;
+    const { userId } = context;
     const [{ data: isAdmin }, { data: isCoach }] = await Promise.all([
       supabase.rpc("has_role", { _user_id: userId, _role: "admin" }),
       supabase.rpc("has_role", { _user_id: userId, _role: "coach" }),
     ]);
-    if (!isAdmin && !isCoach) throw new Error("Forbidden");
+    if (!isAdmin && !isCoach) {
+      // A view-only login (finance) reads what the admin would.
+      supabase = (await assertAdminView(context as any).catch(() => { throw new Error("Forbidden"); })).db;
+    }
 
     const { data: client } = await supabase
       .from("clients")
@@ -31,7 +36,7 @@ export const getClientMealPlanForCoach = createServerFn({ method: "GET" })
     const { data: target } = await supabase
       .from("nutrition_targets")
       .select(
-        "id, phase, custom_phase, goal, custom_goal, structure, status, start_date, end_date, water, client_notes, food_weighing_rules, pdf_url, pdf_name, visible_to_client, updated_at, last_updated_at, assigned_coach_id, nutrition_target_days(id, day_label, calories, protein, carbs, fats, fibre, notes, sort_order)",
+        "id, phase, custom_phase, goal, custom_goal, structure, status, start_date, end_date, water, client_notes, food_weighing_rules, supplements, pdf_url, pdf_name, visible_to_client, updated_at, last_updated_at, assigned_coach_id, nutrition_target_days(id, day_label, calories, protein, carbs, fats, fibre, steps, notes, sort_order, use_on, weekdays)",
       )
       .eq("client_id", client.id)
       .eq("visible_to_client", true)
@@ -87,6 +92,8 @@ export const getClientMealPlanForCoach = createServerFn({ method: "GET" })
       water: (target as any).water ?? null,
       client_notes: (target as any).client_notes ?? null,
       food_weighing_rules: (target as any).food_weighing_rules ?? null,
+      // what the coach published (supplements.ts): { items, notes }
+      supplements: (target as any).supplements ?? null,
       days: days.map((d) => ({
         id: d.id,
         day_label: d.day_label,
@@ -95,7 +102,10 @@ export const getClientMealPlanForCoach = createServerFn({ method: "GET" })
         carbs: d.carbs ?? null,
         fats: d.fats ?? null,
         fibre: d.fibre ?? null,
+        steps: d.steps ?? null,
         notes: d.notes ?? null,
+        use_on: d.use_on ?? null,
+        weekdays: d.weekdays ?? null,
       })),
     };
   });

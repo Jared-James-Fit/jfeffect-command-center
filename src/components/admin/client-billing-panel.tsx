@@ -1,575 +1,653 @@
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+/**
+ * A client's Billing tab: money, read in the order a coach needs it.
+ *
+ *  1. The glance (package-snapshot.tsx): the package they're training on and
+ *     the one being paid off, the same block as the Summary and Sessions tabs.
+ *  2. What's owed: one number, outstanding, split by when it's due (overdue,
+ *     due now, scheduled, no dates yet) in one bar; then, kept apart because
+ *     it's not a due date, the training already delivered that payments
+ *     haven't covered, with how it's worked out one tap away.
+ *  3. Payment plans: each way money comes in and which packages it pays, in
+ *     order, with the real dates (one auto-pay pays one package at a time).
+ *  4. What needs the coach (a balance with no dates, training not billed).
+ *  5. The packages (package-list.tsx), then links out and payment history.
+ *
+ * Everything reads payment-schedule.ts (useClientPayments), so the tabs never
+ * disagree. Amounts are in the dollars the client pays. Nothing here charges
+ * anyone.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { AlertTriangle, Banknote, CalendarClock, ChevronDown, Repeat, Wallet } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { toast } from "sonner";
-import { todayLocalISO } from "@/lib/today";
-import { resolvePaymentDisplay } from "@/lib/payment-display";
-import {
-  getClientBillingOverview,
-  recordPayment,
-  voidLedgerRow,
-  recordRefund,
-  issueClientCredit,
-  applyClientCredit,
-  convertClientService,
-  grantSessionsManually,
-  runExpireSessions,
-} from "@/lib/billing.functions";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { CardHeader } from "@/components/nutrition/nutrition-ui";
+import { RecordPaymentDialog } from "@/components/admin/sale-payment-dialogs";
+import { TermDateEditor } from "@/components/purchase-records-panel";
+import { useClientPayments } from "@/components/billing/use-client-payments";
+import { ClientPackageSnapshot } from "@/components/billing/package-snapshot";
+import { InstallmentRow, PackageList, PaymentHistory, payDay } from "@/components/billing/package-list";
+import { renewSessionPackage, setPaymentDates } from "@/lib/billing.functions";
+import { useAuth } from "@/lib/auth";
+import { formatMoney } from "@/lib/payment-display";
+import { billingPeriod, salePayments } from "@/lib/sale-money";
+import { addPeriod } from "@/lib/session-packages";
+import { paymentPlans, type PaymentPlan } from "@/lib/package-view";
+import { saleLabels, type ClientPayments, type SaleSchedule } from "@/lib/payment-schedule";
+import { cn } from "@/lib/utils";
+import { billingRange } from "@/lib/date-range";
+import { clientTaxRate } from "@/lib/client-billing-summary";
+import { AutoPaySheet, PendingAutoPayRow, usePendingAutoPay } from "@/components/billing/auto-pay-sheet";
+import { OfflineState, SlowNote, useQueryView } from "@/components/loading";
+import { useClientPlan } from "@/components/plans/use-client-plan";
 
-function fmt(amountMinor: number | null | undefined, currency = "CAD") {
-  if (amountMinor === null || amountMinor === undefined) return "—";
-  return new Intl.NumberFormat("en-CA", { style: "currency", currency }).format(amountMinor / 100);
-}
+export { payDay };
 
-const PAYMENT_METHODS = ["stripe","etransfer","cash","debit","credit_card","bank_transfer","cheque","credit_balance","other"] as const;
-
-export function ClientBillingPanel({ clientId }: { clientId: string }) {
+export function ClientBillingPanel({ clientId, onOpenSessions }: { clientId: string; onOpenSessions?: () => void }) {
   const qc = useQueryClient();
-  const overview = useServerFn(getClientBillingOverview);
-  const { data, isLoading } = useQuery({
-    queryKey: ["client-billing", clientId],
-    queryFn: () => overview({ data: { client_id: clientId } }),
-  });
+  const { role } = useAuth();
+  const isAdmin = role === "admin";
+  const { data: plan } = useClientPlan(clientId);
+  const billingQ = useClientPayments(clientId, plan?.cancellation);
+  const { data, payments, refetch, isFetching } = billingQ;
+  // Waiting, offline and failed are each said (an offline first read used to leave only the header)
+  const billingState = useQueryView(billingQ).kind;
+  const isLoading = billingState === "loading";
+  const isError = billingState === "error";
+  const [recording, setRecording] = useState<string | null>(null);
+  const [dating, setDating] = useState<string | null>(null);
+  const [termOf, setTermOf] = useState<string | null>(null);
+  const [autoPayFor, setAutoPayFor] = useState<{ saleId: string | null } | null>(null);
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["client-billing", clientId] });
-
-  if (isLoading) return <Card className="p-6 md:col-span-3 text-sm text-muted-foreground">Loading billing…</Card>;
-  if (!data?.ok) return <Card className="p-6 md:col-span-3 text-sm text-destructive">Failed to load billing.</Card>;
-
-  // Stripe charges are gross (subtotal + tax); contract values are pre-tax.
-  // Net the tax out so "paid" and "outstanding" compare like for like.
-  const paidRows = (data.ledger as any[]).filter(
-    (l) => !l.voided && ["payment", "deposit", "legacy_backfill"].includes(l.txn_type),
-  );
-  const grossPaid = paidRows.reduce((s, l) => s + Number(l.amount_minor ?? 0), 0);
-  const taxPaid = paidRows.reduce((s, l) => s + Number(l.tax_minor ?? 0), 0);
-  const totalPaid = Math.max(grossPaid - taxPaid, 0);
-  const totalRefunded = (data.ledger as any[])
-    .filter((l) => !l.voided && ["refund","partial_refund"].includes(l.txn_type))
-    .reduce((s, l) => s + Number(l.amount_minor), 0);
-  const PAID_STATUSES = new Set(["paid", "paid in full", "active subscription", "completed"]);
-  const isPurchasePaid = (p: any) =>
-    PAID_STATUSES.has(String(p.payment_status ?? "").toLowerCase());
-  const netPaidFor = (purchaseId: string) => {
-    const rows = (data.ledger as any[]).filter(
-      (l) => l.purchase_id === purchaseId && !l.voided && ["payment", "deposit", "legacy_backfill"].includes(l.txn_type),
-    );
-    if (rows.length === 0) return null;
-    return rows.reduce((s, l) => s + Number(l.amount_minor ?? 0) - Number(l.tax_minor ?? 0), 0);
+  const invalidate = () => {
+    for (const key of [["client-billing", clientId], ["client-purchases", clientId], ["pt-balance", clientId], ["pt-pack-purchases", clientId], ["pt-client-ledger", clientId], ["pt-payment-ledger", clientId]]) {
+      qc.invalidateQueries({ queryKey: key });
+    }
   };
-  const totalOutstanding = (data.purchases as any[])
-    .filter((p) => !isPurchasePaid(p))
-    .reduce((s, p) => {
-      const contract = Number(p.contract_value_cents ?? Math.round(Number(p.full_payable_amount ?? 0) * 100));
-      const net = netPaidFor(p.id);
-      const paid = net ?? Number(p.amount_paid_cents ?? 0);
-      const out = net != null
-        ? Math.max(0, contract - net)
-        : p.amount_outstanding_cents != null
-          ? Number(p.amount_outstanding_cents)
-          : Math.max(0, contract - paid);
-      return s + out;
-    }, 0);
 
-
-  return (
-    <div className="md:col-span-3 space-y-6">
-      {/* Summary tiles */}
-      <div className="grid gap-4 md:grid-cols-4">
-        <SummaryTile label="Total paid (before tax)" value={fmt(totalPaid)} sub={taxPaid > 0 ? `+ ${fmt(taxPaid)} tax · ${fmt(grossPaid)} charged` : undefined} />
-        <SummaryTile label="Total refunded" value={fmt(totalRefunded)} />
-        <SummaryTile label="Outstanding" value={fmt(totalOutstanding)} highlight={totalOutstanding > 0} />
-        <SummaryTile label="Credit balance" value={fmt(data.credit_balance_minor)} />
-      </div>
-
-
-      <Tabs defaultValue="purchases">
-        <TabsList>
-          <TabsTrigger value="purchases">Purchases</TabsTrigger>
-          <TabsTrigger value="sessions">PT sessions</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="purchases" className="space-y-3">
-          {(data.purchases as any[]).length === 0 && (
-            <p className="text-sm text-muted-foreground py-4">No purchases yet.</p>
-          )}
-          {(data.purchases as any[]).map((p) => (
-            <PurchaseRow
-              key={p.id}
-              purchase={p}
-              clientId={clientId}
-              onChanged={invalidate}
-              ledger={(data.ledger as any[]).filter((l) => l.purchase_id === p.id)}
-              isPaid={isPurchasePaid(p)}
-            />
-          ))}
-        </TabsContent>
-
-        <TabsContent value="sessions" className="space-y-3">
-          <ExpireButton onDone={invalidate} />
-          <SessionBalanceTable balance={data.session_balance as any[]} events={data.session_events as any[]} />
-        </TabsContent>
-      </Tabs>
-    </div>
-  );
-}
-
-function SummaryTile({ label, value, highlight, sub }: { label: string; value: string; highlight?: boolean; sub?: string }) {
-  return (
-    <Card className={`p-4 ${highlight ? "border-destructive/40 bg-destructive/5" : ""}`}>
-      <div className="text-xs uppercase tracking-widest text-muted-foreground">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
-      {sub && <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">{sub}</div>}
-    </Card>
-  );
-}
-
-function PurchaseRow({ purchase, clientId, onChanged, ledger, isPaid }: { purchase: any; clientId: string; onChanged: () => void; ledger: any[]; isPaid: boolean }) {
-  const currency = purchase.currency ?? "CAD";
-  const contract = Number(purchase.contract_value_cents ?? Math.round(Number(purchase.full_payable_amount ?? 0) * 100));
-  const paidRows = ledger.filter((l) => !l.voided && ["payment", "deposit", "legacy_backfill"].includes(l.txn_type));
-  const grossPaid = paidRows.reduce((s, l) => s + Number(l.amount_minor ?? 0), 0);
-  const taxPaid = paidRows.reduce((s, l) => s + Number(l.tax_minor ?? 0), 0);
-  const paid = paidRows.length > 0 ? Math.max(grossPaid - taxPaid, 0) : Number(purchase.amount_paid_cents ?? 0);
-  const outstandingRaw = paidRows.length > 0
-    ? Math.max(0, contract - paid)
-    : Number(purchase.amount_outstanding_cents ?? Math.max(0, contract - paid));
-  const outstanding = isPaid ? 0 : outstandingRaw;
-
-  const renewal = resolvePaymentDisplay(purchase).renewal;
-
-  return (
-    <Card className="p-4 space-y-3">
-      <div className="flex justify-between items-start gap-4 flex-wrap">
-        <div>
-          <div className="font-medium">{purchase.offer_name}</div>
-          <div className="text-xs text-muted-foreground">
-            {purchase.payment_structure ?? "—"} · {purchase.term_start_date ?? "?"} → {purchase.term_end_date ?? "?"}
-            {purchase.sessions_purchased > 0 && ` · ${purchase.sessions_purchased} sessions`}
-          </div>
-          {renewal.kind !== "none" && (
-            <div className="text-xs mt-1">
-              <span className="text-muted-foreground">{renewal.label}:</span>{" "}
-              <span className={`font-semibold ${renewal.tone}`}>{renewal.valueText}</span>
-              {renewal.helper && (
-                <span className="ml-2 text-[11px] text-muted-foreground">({renewal.helper})</span>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="text-right text-sm">
-          <div>Contract <span className="font-mono">{fmt(contract, currency)}</span></div>
-          <div>Paid <span className="font-mono">{fmt(paid, currency)}</span> <span className="text-[11px] text-muted-foreground">before tax</span></div>
-          {taxPaid > 0 && (
-            <div className="text-[11px] text-muted-foreground">
-              Tax <span className="font-mono">{fmt(taxPaid, currency)}</span> · charged <span className="font-mono">{fmt(grossPaid, currency)}</span>
-            </div>
-          )}
-          <div className={isPaid || outstanding <= 0 ? "text-green-600" : "text-destructive"}>
-            {isPaid || outstanding <= 0 ? "Paid in full" : `Owes ${fmt(outstanding, currency)}`}
-          </div>
-        </div>
-
-      </div>
-      <div className="flex gap-2 flex-wrap">
-        <RecordPaymentDialog purchase={purchase} onDone={onChanged} />
-        <RecordRefundDialog purchase={purchase} onDone={onChanged} />
-        <IssueCreditDialog purchase={purchase} clientId={clientId} onDone={onChanged} />
-        <ApplyCreditDialog purchase={purchase} clientId={clientId} onDone={onChanged} />
-        <ConvertDialog purchase={purchase} onDone={onChanged} />
-        {purchase.sessions_purchased > 0 && (
-          <GrantSessionsDialog purchase={purchase} onDone={onChanged} />
-        )}
-      </div>
-      {ledger.length > 0 && (
-        <details className="text-xs">
-          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-            Payment history ({ledger.length})
-          </summary>
-          <div className="mt-2 overflow-x-auto rounded border border-border">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/40 text-xs uppercase">
-                <tr>
-                  <th className="p-2 text-left">Date</th>
-                  <th className="p-2 text-left">Type</th>
-                  <th className="p-2 text-left">Method</th>
-                  <th className="p-2 text-right">Amount</th>
-                  <th className="p-2 text-left">Note</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {ledger.map((l) => (
-                  <tr key={l.id} className={l.voided ? "opacity-50 line-through" : ""}>
-                    <td className="p-2">{l.transaction_date}</td>
-                    <td className="p-2">{l.txn_type}</td>
-                    <td className="p-2">{l.method}</td>
-                    <td className="p-2 text-right font-mono">{fmt(l.amount_minor, l.currency)}</td>
-                    <td className="p-2 text-xs text-muted-foreground">{l.internal_note ?? l.external_reference ?? ""}</td>
-                    <td className="p-2 text-right">
-                      {!l.voided && (
-                        <VoidButton
-                          ledgerId={l.id}
-                          amount={fmt(l.amount_minor, l.currency)}
-                          date={l.transaction_date}
-                          onDone={onChanged}
-                        />
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      )}
-    </Card>
-  );
-}
-
-function RecordPaymentDialog({ purchase, onDone }: { purchase: any; onDone: () => void }) {
-  const fn = useServerFn(recordPayment);
-  const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState("");
-  const [method, setMethod] = useState("etransfer");
-  const [date, setDate] = useState(todayLocalISO());
-  const [ref, setRef] = useState("");
-  const [note, setNote] = useState("");
-  const m = useMutation({
-    mutationFn: async () => fn({ data: {
-      purchase_id: purchase.id,
-      method: method as any, amount_minor: Math.round(parseFloat(amount) * 100),
-      currency: purchase.currency ?? "CAD", transaction_date: date,
-      external_reference: ref || undefined, internal_note: note || undefined,
-    } }),
-    onSuccess: () => { toast.success("Payment recorded"); setOpen(false); onDone(); },
-    onError: (e: any) => toast.error(e.message),
-  });
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm">Record payment</Button></DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Record payment · {purchase.offer_name}</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>Amount ({purchase.currency ?? "CAD"})</Label><Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="3000.00" /></div>
-          <div><Label>Method</Label>
-            <Select value={method} onValueChange={setMethod}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>{PAYMENT_METHODS.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div><Label>Date received</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-          <div><Label>External reference (optional)</Label><Input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="e-transfer confirmation #" /></div>
-          <div><Label>Internal note (optional)</Label><Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} /></div>
-        </div>
-        <DialogFooter><Button onClick={() => m.mutate()} disabled={!amount || m.isPending}>Save</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function RecordRefundDialog({ purchase, onDone }: { purchase: any; onDone: () => void }) {
-  const fn = useServerFn(recordRefund);
-  const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("");
-  const m = useMutation({
-    mutationFn: async () => fn({ data: {
-      purchase_id: purchase.id, amount_minor: Math.round(parseFloat(amount) * 100), reason,
-      method: "etransfer",
-    } }),
-    onSuccess: () => { toast.success("Refund recorded"); setOpen(false); onDone(); },
-    onError: (e: any) => toast.error(e.message),
-  });
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" variant="outline">Refund</Button></DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Record refund</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>Amount</Label><Input value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
-          <div><Label>Reason</Label><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} /></div>
-        </div>
-        <DialogFooter><Button onClick={() => m.mutate()} disabled={!amount || m.isPending}>Save</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function IssueCreditDialog({ purchase, clientId, onDone }: { purchase: any; clientId: string; onDone: () => void }) {
-  const fn = useServerFn(issueClientCredit);
-  const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("");
-  const m = useMutation({
-    mutationFn: async () => fn({ data: {
-      client_id: clientId, amount_minor: Math.round(parseFloat(amount) * 100),
-      currency: purchase.currency ?? "CAD", reason,
-    } }),
-    onSuccess: () => { toast.success("Credit issued"); setOpen(false); onDone(); },
-    onError: (e: any) => toast.error(e.message),
-  });
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" variant="outline">Issue credit</Button></DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Issue account credit</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>Amount</Label><Input value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
-          <div><Label>Reason</Label><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} /></div>
-        </div>
-        <DialogFooter><Button onClick={() => m.mutate()} disabled={!amount || m.isPending}>Save</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ApplyCreditDialog({ purchase, clientId, onDone }: { purchase: any; clientId: string; onDone: () => void }) {
-  const fn = useServerFn(applyClientCredit);
-  const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("");
-  const m = useMutation({
-    mutationFn: async () => fn({ data: {
-      purchase_id: purchase.id,
-      amount_minor: Math.round(parseFloat(amount) * 100), reason,
-    } }),
-    onSuccess: () => { toast.success("Credit applied"); setOpen(false); onDone(); },
-    onError: (e: any) => toast.error(e.message),
-  });
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" variant="outline">Apply credit</Button></DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Apply credit to this purchase</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>Amount</Label><Input value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
-          <div><Label>Note</Label><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} /></div>
-        </div>
-        <DialogFooter><Button onClick={() => m.mutate()} disabled={!amount || m.isPending}>Apply</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ConvertDialog({ purchase, onDone }: { purchase: any; onDone: () => void }) {
-  const fn = useServerFn(convertClientService);
-  const [open, setOpen] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [date, setDate] = useState(todayLocalISO());
-  const [delivered, setDelivered] = useState("0");
-  const [newPrice, setNewPrice] = useState("");
-  const [credit, setCredit] = useState("");
-  const [disp, setDisp] = useState<"ended"|"partially_replaced"|"continues">("ended");
-  const [reason, setReason] = useState("");
-  const m = useMutation({
-    mutationFn: async () => fn({ data: {
-      original_purchase_id: purchase.id,
-      new_offer_name: newName,
-      effective_date: date,
-      value_delivered_cents: Math.round(parseFloat(delivered || "0") * 100),
-      new_price_cents: Math.round(parseFloat(newPrice || "0") * 100),
-      credit_applied_cents: Math.round(parseFloat(credit || "0") * 100),
-      original_disposition: disp,
-      reason,
-    } }),
-    onSuccess: () => { toast.success("Service converted"); setOpen(false); onDone(); },
-    onError: (e: any) => toast.error(e.message),
-  });
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" variant="outline">Convert</Button></DialogTrigger>
-      <DialogContent className="max-w-lg">
-        <DialogHeader><DialogTitle>Convert · {purchase.offer_name}</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>New service name</Label><Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Online Coaching - 6 months" /></div>
-          <div className="grid grid-cols-2 gap-3">
-            <div><Label>Effective date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-            <div><Label>Original disposition</Label>
-              <Select value={disp} onValueChange={(v: any) => setDisp(v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ended">Ended</SelectItem>
-                  <SelectItem value="partially_replaced">Partially replaced</SelectItem>
-                  <SelectItem value="continues">Continues</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div><Label>Value delivered</Label><Input value={delivered} onChange={(e) => setDelivered(e.target.value)} /></div>
-            <div><Label>New price</Label><Input value={newPrice} onChange={(e) => setNewPrice(e.target.value)} /></div>
-            <div><Label>Credit applied</Label><Input value={credit} onChange={(e) => setCredit(e.target.value)} /></div>
-          </div>
-          <div><Label>Reason / notes</Label><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} /></div>
-        </div>
-        <DialogFooter><Button onClick={() => m.mutate()} disabled={!newName || !newPrice || m.isPending}>Convert</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function GrantSessionsDialog({ purchase, onDone }: { purchase: any; onDone: () => void }) {
-  const fn = useServerFn(grantSessionsManually);
-  const [open, setOpen] = useState(false);
-  const [count, setCount] = useState("");
-  const [note, setNote] = useState("");
-  const m = useMutation({
-    mutationFn: async () => fn({ data: { purchase_id: purchase.id, count: parseInt(count, 10), note } }),
-    onSuccess: () => { toast.success("Sessions granted"); setOpen(false); onDone(); },
-    onError: (e: any) => toast.error(e.message),
-  });
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" variant="outline">Grant sessions</Button></DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Grant additional sessions</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>Count</Label><Input value={count} onChange={(e) => setCount(e.target.value)} /></div>
-          <div><Label>Note</Label><Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} /></div>
-        </div>
-        <DialogFooter><Button onClick={() => m.mutate()} disabled={!count || m.isPending}>Grant</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function VoidButton({ ledgerId, amount, date, onDone }: { ledgerId: string; amount?: string; date?: string; onDone: () => void }) {
-  const fn = useServerFn(voidLedgerRow);
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const VOID_REASONS = [
-    "Duplicate entry",
-    "Entered in error",
-    "Test transaction",
-    "Refunded outside system",
-    "Other",
-  ];
-  const m = useMutation({
-    mutationFn: async () => {
-      if (!reason.trim()) throw new Error("Please select or enter a reason");
-      return fn({ data: { ledger_id: ledgerId, reason: reason.trim() } });
+  const renewFn = useServerFn(renewSessionPackage);
+  const renew = useMutation({
+    mutationFn: (purchaseId: string) => renewFn({ data: { purchase_id: purchaseId } }),
+    onSuccess: () => {
+      toast.success("Next package added", { description: "It's on this page until it's paid. Nothing was charged." });
+      invalidate();
     },
-    onSuccess: () => { toast.success("Transaction voided"); setOpen(false); setReason(""); onDone(); },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: any) => toast.error(e?.message ?? "Couldn't add the renewal"),
   });
+
+  const sales = (data?.purchases ?? []) as any[];
+  const saleOf = (id: string | null) => sales.find((s) => s.id === id) ?? null;
+  const recordingSale = saleOf(recording);
+  const datingSale = saleOf(dating);
+  const termSale = saleOf(termOf);
+
+  return (
+    <Card className="space-y-4 border-border bg-card p-3 md:col-span-3 md:p-6" data-billing-overview>
+      <CardHeader
+        icon={Wallet}
+        title="Billing"
+        actions={isAdmin && payments && payments.balances.length > 0 ? (
+          <RecordButton balances={payments.balances} onPick={setRecording} />
+        ) : null}
+      />
+      {isLoading && (
+        <div className="space-y-3" aria-busy="true">
+          <div className="h-32 jf-skeleton rounded-xl bg-muted" />
+          <div className="h-24 jf-skeleton rounded-xl bg-muted" />
+          <SlowNote active onRetry={() => refetch()} what="billing" />
+        </div>
+      )}
+      {billingState === "offline" && <OfflineState what="their billing" />}
+      {isError && (
+        <div className="space-y-2 rounded-xl border border-destructive/40 p-4 text-center">
+          <p className="text-[14px] text-destructive">Billing couldn't be loaded.</p>
+          <Button size="sm" variant="outline" className="h-10" disabled={isFetching} onClick={() => refetch()}>Try again</Button>
+        </div>
+      )}
+      {payments && data && (
+        <>
+          {(payments.packages.length > 0 || payments.coaching.length > 0) && <ClientPackageSnapshot clientId={clientId} onOpenSessions={onOpenSessions} money={false} cancellation={plan?.cancellation} />}
+          <BillingOverview
+            p={payments}
+            ledger={data.ledger ?? []}
+            labels={saleLabels(sales)}
+            isAdmin={isAdmin}
+            clientId={clientId}
+            renewing={renew.isPending}
+            onOpenSessions={onOpenSessions}
+            onRecord={setRecording}
+            onSetDates={setDating}
+            onEditDates={setTermOf}
+            onRenew={(id) => renew.mutate(id)}
+            sales={sales}
+            cancellationSaleId={plan?.cancellation?.saleId}
+            onAutoPay={isAdmin ? (saleId) => setAutoPayFor({ saleId: saleId ?? null }) : undefined}
+          />
+        </>
+      )}
+      {autoPayFor && payments && (
+        <AutoPaySheet
+          clientId={clientId}
+          p={payments}
+          sales={sales}
+          open
+          preferSaleId={autoPayFor.saleId}
+          onOpenChange={(o) => { if (!o) setAutoPayFor(null); }}
+        />
+      )}
+
+      {recordingSale && payments && (
+        <RecordPaymentDialog
+          sale={recordingSale}
+          money={payments.money.get(recordingSale.id)!}
+          open
+          onOpenChange={(o) => { if (!o) setRecording(null); }}
+          onDone={invalidate}
+        />
+      )}
+      {datingSale && payments && (
+        <SetPaymentDatesDialog
+          sale={datingSale}
+          balance={payments.balances.find((b) => b.saleId === datingSale.id) ?? null}
+          open
+          onOpenChange={(o) => { if (!o) setDating(null); }}
+          onDone={invalidate}
+        />
+      )}
+      {termSale && <TermDateEditor purchase={termSale} clientId={clientId} onClose={() => { setTermOf(null); invalidate(); }} />}
+    </Card>
+  );
+}
+
+/** Record a payment: straight to the one balance, or pick which one. */
+function RecordButton({ balances, onPick }: { balances: SaleSchedule[]; onPick: (saleId: string) => void }) {
+  if (balances.length === 1) {
+    return (
+      <Button size="sm" variant="outline" className="h-10 px-3" onClick={() => onPick(balances[0].saleId)}>
+        <Banknote className="mr-1.5 h-4 w-4" /> Record payment
+      </Button>
+    );
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="outline" className="h-10 px-3"><Banknote className="mr-1.5 h-4 w-4" /> Record payment<ChevronDown className="ml-1 h-4 w-4" /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64">
+        {balances.map((b) => (
+          <DropdownMenuItem key={b.saleId} onSelect={() => onPick(b.saleId)}>
+            <span className="min-w-0 flex-1 truncate">{b.label}</span>
+            <span className="ml-2 tabular-nums text-muted-foreground">{formatMoney(b.money.leftCents / 100, b.money.currency)} left</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The overview under the glance. Pure view over the payments model, so it can
+ * be checked with fixture data (Marc's real records are the reference).
+ */
+export function BillingOverview({ p, ledger, labels, isAdmin, clientId, renewing, onOpenSessions, onRecord, onSetDates, onEditDates, onRenew, sales = [], cancellationSaleId, onAutoPay }: {
+  sales?: any[];
+  cancellationSaleId?: string;
+  /** Open Auto-pay (change, set up on a package, stop). */
+  onAutoPay?: (saleId?: string) => void;
+  p: ClientPayments;
+  ledger: any[];
+  labels: Map<string, string>;
+  isAdmin: boolean;
+  clientId?: string;
+  renewing?: boolean;
+  onOpenSessions?: () => void;
+  onRecord: (saleId: string) => void;
+  onSetDates: (saleId: string) => void;
+  onEditDates?: (saleId: string) => void;
+  onRenew: (fromSaleId: string) => void;
+}) {
+  const money = (c: number) => formatMoney(c / 100, p.currency);
+  const history = useMemo(() => salePayments(ledger), [ledger]);
+  const needsDates = p.balances.filter((b) => b.how === "none");
+  const ended = p.recurring.filter((r) => r.state === "cancelling" && r.saleId !== cancellationSaleId);
+  // A paid coaching term the app can't place in time (its end and time left are the glance's).
+  const undated = p.coaching.filter((c) => c.kind === "term" && c.timing === "no_dates");
+  const plans = useMemo(() => paymentPlans(p.balances), [p.balances]);
+  const dueAuto = p.upcoming.some((i) => (i.state === "due_today" || i.state === "unconfirmed") && i.auto);
+  const somethingOwed = p.outstandingCents > 0 || p.unpaidDeliveredCents > 0;
+  // On online coaching alone the glance above already says it's paid (in full, or renewing).
+  const coachingOnly = p.packages.length === 0 && p.coaching.length > 0;
+  const pending = usePendingAutoPay(clientId);
+  const rate = useMemo(() => clientTaxRate(sales as any), [sales]);
+
   return (
     <>
-      <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setOpen(true)}>Void</Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Void Transaction</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            {(amount || date) && (
-              <div className="rounded-md bg-muted/50 border border-border px-3 py-2 text-sm">
-                {date && <div className="text-muted-foreground text-xs">{date}</div>}
-                {amount && <div className="font-semibold">{amount}</div>}
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <Label className="text-sm font-semibold">Reason <span className="text-destructive">*</span></Label>
-              <Select value={reason} onValueChange={setReason}>
-                <SelectTrigger><SelectValue placeholder="Select a reason…" /></SelectTrigger>
-                <SelectContent>
-                  {VOID_REASONS.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              {reason === "Other" && (
-                <Input
-                  placeholder="Describe the reason\u2026"
-                  autoFocus
-                  onChange={e => setReason(e.target.value || "Other")}
-                />
-              )}
+      {somethingOwed ? (
+        <OwedSection p={p} money={money} dueAuto={dueAuto} />
+      ) : coachingOnly ? null : (
+        <section className="flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-3" data-billing-totals>
+          <span className="text-[15px] font-semibold">{p.paidCents > 0 ? "Paid up" : "Nothing billed yet"}</span>
+          {p.paidCents > 0 && <span className="text-[13px] tabular-nums text-muted-foreground">Paid so far <span className="font-semibold text-foreground" data-paid>{money(p.paidCents)}</span></span>}
+        </section>
+      )}
+
+      {p.overdue.length > 0 && (
+        <section className="space-y-1 rounded-xl border border-destructive/40 p-3" data-billing-overdue>
+          <h4 className="flex items-center gap-1.5 text-[15px] font-semibold text-destructive"><AlertTriangle className="h-4 w-4" /> Overdue</h4>
+          <ul className="divide-y divide-border">
+            {p.overdue.map((i) => (
+              <InstallmentRow key={i.key} i={i} money={money} action={isAdmin && !i.auto ? <Button size="sm" variant="outline" className="h-9" onClick={() => onRecord(i.saleId)}>Record</Button> : null} />
+            ))}
+          </ul>
+          {p.overdue.some((i) => i.state === "failed") && (
+            <p className="text-[13px] text-muted-foreground">Stripe couldn't charge the card and retries on its own. If it keeps failing, ask them to update their card, or record what they pay you directly.</p>
+          )}
+        </section>
+      )}
+
+      {pending.data && clientId && (
+        <PendingAutoPayRow clientId={clientId} change={pending.data} money={money} rate={rate} labels={labels} isAdmin={isAdmin} />
+      )}
+
+      {plans.length > 0 && <PaymentPlans plans={plans} p={p} money={money} isAdmin={isAdmin} onRecord={onRecord} onAutoPay={onAutoPay} />}
+
+      {(p.notBilled || needsDates.length > 0 || ended.length > 0 || undated.length > 0) ? (
+        <section className="space-y-2" data-billing-attention>
+          {p.notBilled && (
+            <AttentionRow
+              title={p.notBilled.kind === "renewal"
+                ? `${p.notBilled.trained} session${p.notBilled.trained === 1 ? "" : "s"} trained past their last package`
+                : `${p.notBilled.sessions} session${p.notBilled.sessions === 1 ? "" : "s"} trained past what was bought`}
+              text={p.notBilled.kind === "renewal"
+                ? `Not billed yet. The next package is ${money(p.notBilled.eachCents)}${p.taxIncluded ? "" : " + tax"}.`
+                : "Not billed yet, and there's no package to renew. Sell them one."}
+              action={isAdmin && p.notBilled.kind === "renewal" && p.notBilled.fromSaleId ? (
+                <Button size="sm" className="h-10" disabled={renewing} onClick={() => onRenew((p.notBilled as any).fromSaleId)}>
+                  <Repeat className="mr-1.5 h-4 w-4" /> {renewing ? "Adding…" : "Add the next package"}
+                </Button>
+              ) : null}
+            />
+          )}
+          {needsDates.map((b) => (
+            <div key={b.saleId} data-no-payment-method={b.saleId}>
+              <AttentionRow
+                title={`${b.label}: no payment method for ${money(b.unscheduledCents)}`}
+                text="Not overdue: nothing collects it and nothing says when it's due. Set up auto-pay, or set dates and record what they pay you."
+                action={isAdmin ? (
+                  <div className="flex flex-wrap gap-2">
+                    {/* never a second setup link while we can't tell whether one is already out */}
+                    {onAutoPay && !pending.data && pending.isSuccess && (
+                      <Button size="sm" variant="outline" className="h-10" onClick={() => onAutoPay(b.saleId)}><Repeat className="mr-1.5 h-4 w-4" /> Set up auto-pay</Button>
+                    )}
+                    {b.canSetDates
+                      ? <Button size="sm" variant="outline" className="h-10" onClick={() => onSetDates(b.saleId)}><CalendarClock className="mr-1.5 h-4 w-4" /> Set dates</Button>
+                      : <Button size="sm" variant="outline" className="h-10" onClick={() => onRecord(b.saleId)}>Record</Button>}
+                  </div>
+                ) : null}
+              />
             </div>
-            <p className="text-xs text-muted-foreground">This marks the transaction as voided and inserts an offsetting reversal. The original record is preserved for audit purposes.</p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setOpen(false); setReason(""); }}>Cancel</Button>
-            <Button variant="destructive" onClick={() => m.mutate()} disabled={!reason.trim() || m.isPending}>
-              {m.isPending ? "Voiding…" : "Void Transaction"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          ))}
+          {ended.map((r) => (
+            <AttentionRow key={r.saleId} tone="neutral" title={`${r.name} ends ${payDay(r.next)}`} text="No new renewal charge for this subscription." />
+          ))}
+          {undated.map((c) => (
+            <div key={c.saleId} data-coaching-no-dates>
+              <AttentionRow
+                title={`${c.name} has no start or end date`}
+                text={`Paid${c.duration ? ` for ${c.duration.toLowerCase()}` : ""}. Set when it started so the app knows when it ends.`}
+                action={isAdmin && onEditDates ? (
+                  <Button size="sm" variant="outline" className="h-10" onClick={() => onEditDates(c.saleId)}><CalendarClock className="mr-1.5 h-4 w-4" /> Set dates</Button>
+                ) : null}
+              />
+            </div>
+          ))}
+
+        </section>
+      ) : null}
+
+      {p.packages.length > 0 && (
+        <PackageList
+          packages={p.packages}
+          ledger={ledger}
+          money={money}
+          mode="billing"
+          isAdmin={isAdmin}
+          clientId={clientId}
+          onOpenSessions={onOpenSessions}
+          onRecord={onRecord}
+          onSetDates={onSetDates}
+          onEditDates={onEditDates}
+        />
+      )}
+
+      {p.waiting.length > 0 && (
+        <Folder title="Payment links out" summary={`${p.waiting.length}`} data-billing-waiting>
+          <p className="text-[13px] text-muted-foreground">Nothing paid on these yet, so they aren't counted as owed.</p>
+          <ul className="divide-y divide-border">
+            {p.waiting.map((w) => (
+              <li key={w.saleId} className="flex items-center justify-between gap-2 py-2 text-[14px]">
+                <span className="min-w-0 truncate">{w.name}{w.since ? <span className="text-muted-foreground"> · since {payDay(w.since)}</span> : null}</span>
+                <span className="shrink-0 tabular-nums">{money(w.cents)}</span>
+              </li>
+            ))}
+          </ul>
+        </Folder>
+      )}
+
+      {history.length > 0 && (
+        <Folder title="Payment history" summary={`${history.filter((h) => !h.voided).length}`} data-billing-history>
+          <PaymentHistory rows={history} labels={labels} money={money} />
+        </Folder>
+      )}
     </>
   );
 }
 
-function ExpireButton({ onDone }: { onDone: () => void }) {
-  const fn = useServerFn(runExpireSessions);
-  const m = useMutation({
-    mutationFn: async () => fn({}),
-    onSuccess: (d: any) => { toast.success(`Expired ${d.expired} package(s)`); onDone(); },
-    onError: (e: any) => toast.error(e.message),
-  });
-  return <Button size="sm" variant="outline" onClick={() => m.mutate()} disabled={m.isPending}>Run expiry sweep</Button>;
-}
-
-function SessionBalanceTable({ balance, events }: { balance: any[]; events: any[] }) {
-  if (balance.length === 0) return <p className="text-sm text-muted-foreground py-4">No session entitlements.</p>;
+/**
+ * What's owed, one number first: outstanding, and a bar of when it's due.
+ * Training delivered and not paid for sits apart under it: it's the value of
+ * sessions already done, never a payment that's due (it's paid as the plan's
+ * dates come), so it never adds to the outstanding.
+ */
+function OwedSection({ p, money, dueAuto }: { p: ClientPayments; money: (c: number) => string; dueAuto: boolean }) {
+  const [how, setHow] = useState(false);
+  const parts = [
+    { key: "overdue", label: "Overdue", cents: p.overdueCents, bar: "bg-destructive", text: "text-destructive" },
+    { key: "due", label: dueAuto ? "Due now · auto-pay" : "Due now", cents: p.dueNowCents, bar: "bg-warning", text: dueAuto ? "" : "text-warning" },
+    { key: "scheduled", label: "Scheduled", cents: p.scheduledCents, bar: "bg-foreground/35", text: "" },
+    { key: "undated", label: "No dates yet", cents: p.unscheduledCents, bar: "bg-warning/50", text: "text-warning" },
+  ];
+  const shown = parts.filter((x) => x.cents > 0 || x.key === "overdue" || x.key === "due");
+  const total = Math.max(1, p.outstandingCents);
+  const unpaid = p.packages.filter((x) => x.unpaidDeliveredCents > 0);
   return (
-    <div className="space-y-4">
-      <div className="overflow-x-auto rounded border border-border">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/40 text-xs uppercase">
-            <tr>
-              <th className="p-2 text-left">Package</th>
-              <th className="p-2 text-right">Granted</th>
-              <th className="p-2 text-right">Used</th>
-              <th className="p-2 text-right">Expired</th>
-              <th className="p-2 text-right">Transferred</th>
-              <th className="p-2 text-right font-bold">Remaining</th>
-              <th className="p-2 text-left">Expires</th>
-            </tr>
-          </thead>
-          <tbody>
-            {balance.map((b) => (
-              <tr key={b.purchase_id}>
-                <td className="p-2">{b.offer_name}</td>
-                <td className="p-2 text-right">{b.granted}</td>
-                <td className="p-2 text-right">{b.used}</td>
-                <td className="p-2 text-right">{b.expired}</td>
-                <td className="p-2 text-right">{b.transferred}</td>
-                <td className="p-2 text-right font-bold">{b.remaining}</td>
-                <td className="p-2 text-xs">{b.expires_at ?? "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <section className="space-y-3 rounded-xl border border-border p-3" data-billing-totals>
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <div className="text-[13px] text-muted-foreground">Outstanding</div>
+          <div className={cn("text-[26px] font-semibold leading-tight tabular-nums", p.overdueCents > 0 && "text-destructive")} data-outstanding>{money(p.outstandingCents)}</div>
+        </div>
+        <div className="text-right text-[12px] text-muted-foreground">
+          <div>Paid so far <span className="font-semibold tabular-nums text-foreground" data-paid>{money(p.paidCents)}</span></div>
+          <div>{p.taxIncluded ? "Tax included" : "Before tax (no tax on file yet)"}</div>
+        </div>
       </div>
 
-      <details className="text-xs">
-        <summary className="cursor-pointer text-muted-foreground">Show session ledger ({events.length} events)</summary>
-        <div className="mt-2 overflow-x-auto rounded border border-border">
-          <table className="w-full">
-            <thead className="bg-muted/40 uppercase">
-              <tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Event</th><th className="p-2 text-right">Count</th><th className="p-2 text-left">Source</th><th className="p-2 text-left">Note</th></tr>
-            </thead>
-            <tbody>
-              {events.map((e) => (
-                <tr key={e.id}>
-                  <td className="p-2">{e.effective_date}</td>
-                  <td className="p-2">{e.event_type}</td>
-                  <td className="p-2 text-right">{e.session_count}</td>
-                  <td className="p-2">{e.source}</td>
-                  <td className="p-2 text-muted-foreground">{e.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {p.outstandingCents > 0 && (
+        <div className="space-y-2" data-billing-split>
+          <div className="flex h-2 w-full overflow-hidden rounded-full bg-border" role="img" aria-label={shown.map((x) => `${x.label} ${money(x.cents)}`).join(", ")}>
+            {parts.filter((x) => x.cents > 0).map((x) => (
+              <span key={x.key} className={cn("h-full border-l-2 border-card first:border-l-0", x.bar)} style={{ width: `${(x.cents / total) * 100}%` }} />
+            ))}
+          </div>
+          <dl className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+            {shown.map((x) => (
+              <div key={x.key} className="flex items-center gap-1.5 whitespace-nowrap" data-split={x.label}>
+                <dt className="flex items-center gap-1.5 text-muted-foreground">
+                  <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", x.cents > 0 ? x.bar : "bg-border")} />
+                  {x.label}
+                </dt>
+                <dd className={cn("font-semibold tabular-nums", x.cents > 0 ? x.text : "text-muted-foreground")}>{money(x.cents)}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
-      </details>
+      )}
+
+      {p.unpaidDeliveredCents > 0 && (
+        <div className="space-y-2 border-t border-border pt-3" data-unpaid-delivered>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[14px] font-medium">
+                <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-warning" />
+                Unpaid training delivered
+              </div>
+              <p className="text-[12px] text-muted-foreground">Sessions already done that payments haven't covered yet. Not a payment that's due: it's paid as the plan's dates come.</p>
+            </div>
+            <div className="shrink-0 text-[15px] font-semibold tabular-nums">{money(p.unpaidDeliveredCents)}</div>
+          </div>
+          <button type="button" aria-expanded={how} onClick={() => setHow((v) => !v)} className="flex min-h-9 items-center gap-1 text-[13px] text-muted-foreground">
+            How it's worked out<ChevronDown className={cn("h-4 w-4 transition-transform", how && "rotate-180")} />
+          </button>
+          {how && (
+            <ul className="space-y-1 rounded-lg bg-muted/50 p-2.5 text-[13px] tabular-nums" data-unpaid-how>
+              {unpaid.map((x) => {
+                const done = Math.min(x.sessions.completed, x.sessions.purchased);
+                const each = x.coverage?.perSessionCents ?? 0;
+                return (
+                  <li key={x.saleId} className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 text-muted-foreground">
+                      <span className="text-foreground">{x.label}</span> · {done} done × {money(each)}{x.paidCents > 0 ? ` − ${money(x.paidCents)} paid` : ""}
+                    </span>
+                    <span className="shrink-0 font-semibold">{money(x.unpaidDeliveredCents)}</span>
+                  </li>
+                );
+              })}
+              {p.notBilledDeliveredCents > 0 && (
+                <li className="flex items-baseline justify-between gap-3">
+                  <span className="text-muted-foreground">Past the last package, not billed yet</span>
+                  <span className="shrink-0 font-semibold">{money(p.notBilledDeliveredCents)}</span>
+                </li>
+              )}
+              <li className="pt-1 text-[12px] text-muted-foreground">A package's price is split evenly over the sessions it sold; booked sessions aren't counted until they're done.</li>
+            </ul>
+          )}
+        </div>
+      )}
+
+      <AutoPayLine p={p} money={money} />
+    </section>
+  );
+}
+
+/** Each way money comes in, and which packages it pays, in order, on the real dates. */
+function PaymentPlans({ plans, p, money, isAdmin, onRecord, onAutoPay }: {
+  plans: PaymentPlan[];
+  p: ClientPayments;
+  money: (c: number) => string;
+  isAdmin: boolean;
+  onRecord: (saleId: string) => void;
+  onAutoPay?: (saleId?: string) => void;
+}) {
+  const [dates, setDates] = useState(false);
+  const per = p.autoPay?.per ?? null;
+  return (
+    <section className="space-y-2" data-payment-plans>
+      <h4 className="px-0.5 text-[15px] font-semibold">{plans.length === 1 ? "Payment plan" : "Payment plans"}</h4>
+      {plans.map((plan) => (
+        <div key={plan.key} className={cn("rounded-xl border p-3", plan.late ? "border-destructive/40" : "border-border")} data-payment-plan={plan.how}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-semibold">
+                {plan.how === "auto_pay" ? "Auto-pay" : plan.how === "stripe" ? "Stripe plan" : "Collected by you"}
+                <span className="font-normal text-muted-foreground"> · {money(plan.eachCents)}{plan.how === "auto_pay" && per ? ` every ${per}` : " a payment"}</span>
+              </div>
+              {plan.ends && <div className="text-[13px] text-muted-foreground">Ends {payDay(plan.ends)}</div>}
+            </div>
+            {isAdmin && onAutoPay && plan.how === "auto_pay" && (
+              <Button size="sm" variant="outline" className="h-9 shrink-0" onClick={() => onAutoPay()} data-manage-auto-pay>Manage</Button>
+            )}
+          </div>
+          <ol className="mt-2 space-y-1.5">
+            {plan.steps.map((st, i) => (
+              <li key={st.saleId} className="flex items-center gap-2.5" data-plan-step={st.label}>
+                <span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold", i === 0 ? "bg-foreground text-background" : "bg-muted text-muted-foreground")}>{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px]">{st.label}<span className="text-muted-foreground"> · {st.payments} payment{st.payments === 1 ? "" : "s"}</span></div>
+                  <div className="text-[12px] text-muted-foreground">{st.payments > 1 ? billingRange(st.first, st.last) : payDay(st.first)}</div>
+                </div>
+                <span className="shrink-0 text-[14px] font-semibold tabular-nums">{money(st.cents)}</span>
+              </li>
+            ))}
+          </ol>
+          {plan.how === "auto_pay" && plan.steps.length > 1 && (
+            <p className="mt-2 text-[12px] text-muted-foreground">Auto-pay finishes paying one package before it starts the next.</p>
+          )}
+        </div>
+      ))}
+      {p.upcoming.length > 0 && (
+        <div>
+          <button type="button" aria-expanded={dates} onClick={() => setDates((v) => !v)} className="flex min-h-9 items-center gap-1 px-0.5 text-[13px] text-muted-foreground" data-billing-upcoming>
+            Every payment date ({p.upcoming.length})<ChevronDown className={cn("h-4 w-4 transition-transform", dates && "rotate-180")} />
+          </button>
+          {dates && (
+            <ul className="divide-y divide-border rounded-xl border border-border px-3">
+              {p.upcoming.map((i) => (
+                <InstallmentRow
+                  key={i.key}
+                  i={i}
+                  money={money}
+                  action={isAdmin && !i.auto && (i.state === "due_today" || i.state === "unconfirmed") ? <Button size="sm" variant="outline" className="h-9" onClick={() => onRecord(i.saleId)}>Record</Button> : null}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Auto-pay only when it's news: red when it fails, amber when it's ending with money still owed. */
+function AutoPayLine({ p, money }: { p: ClientPayments; money: (c: number) => string }) {
+  const a = p.autoPay;
+  if (!a) {
+    const sub = p.recurring.find((r) => r.state === "renews");
+    if (sub) return null; // the next payment line already says it's a subscription
+    if (p.outstandingCents > 0 && p.balances.every((b) => b.how === "none" || b.how === "manual")) {
+      return <p className="text-[13px] text-muted-foreground" data-auto-pay="none">No auto-pay: payments come in by hand.</p>;
+    }
+    return null;
+  }
+  const each = `${money(a.cents)}${a.per ? ` every ${a.per}` : ""}`;
+  if (a.state === "failing") {
+    return <p className="flex items-center gap-2 text-[13px] text-destructive" data-auto-pay="failing"><Dot tone="error" />Auto-pay failed. Stripe retries {each}; ask them to update their card if it keeps failing.</p>;
+  }
+  if (a.state === "ending") {
+    return (
+      <p className={cn("flex items-center gap-2 text-[13px]", a.uncoveredCents > 0 ? "text-warning" : "text-muted-foreground")} data-auto-pay="ending">
+        <Dot tone={a.uncoveredCents > 0 ? "attention" : "muted"} />
+        Auto-pay ({each}) is ending{a.next ? ` ${payDay(a.next)}` : ""}{a.uncoveredCents > 0 ? `, with ${money(a.uncoveredCents)} left that nothing collects` : ""}.
+      </p>
+    );
+  }
+  // Running as planned: the payment plan card says it (each payment, what it pays, when it ends).
+  return null;
+}
+
+function Dot({ tone }: { tone: "done" | "error" | "attention" | "muted" }) {
+  return <span className={cn("h-2 w-2 shrink-0 rounded-full", tone === "done" && "bg-success", tone === "error" && "bg-destructive", tone === "attention" && "bg-warning", tone === "muted" && "bg-muted-foreground")} aria-hidden />;
+}
+
+function AttentionRow({ title, text, action, tone = "attention" }: { title: string; text: string; action?: ReactNode; tone?: "attention" | "neutral" }) {
+  return (
+    <div className={cn("space-y-2 rounded-xl border p-3", tone === "attention" ? "border-warning/40" : "border-border")}>
+      <div className="text-[14px] font-medium">{title}</div>
+      <p className="text-[13px] text-muted-foreground">{text}</p>
+      {action && <div className="flex flex-wrap gap-2">{action}</div>}
     </div>
+  );
+}
+
+
+function Folder({ title, summary, children, ...rest }: { title: string; summary?: string; children: ReactNode } & Record<`data-${string}`, unknown>) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="rounded-xl border border-border" {...rest}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-12 w-full items-center justify-between gap-3 px-3 text-left">
+        <span className="text-[15px] font-medium">{title}</span>
+        <span className="flex items-center gap-1 text-[13px] text-muted-foreground">
+          {summary}
+          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
+      {open && <div className="space-y-2 border-t border-border px-3 pb-2 pt-1">{children}</div>}
+    </section>
+  );
+}
+
+/* ---------------- Set payment dates ---------------- */
+
+const EVERY = ["week", "2 weeks", "month"] as const;
+
+/**
+ * When a balance collected by hand is due: the first payment's date and, for
+ * a plan, how often after that. Shows the dates before saving. Nothing is
+ * charged; Stripe-collected sales keep Stripe's dates (the server refuses).
+ */
+function SetPaymentDatesDialog({ sale, balance, open, onOpenChange, onDone }: {
+  sale: any;
+  balance: SaleSchedule | null;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  onDone: () => void;
+}) {
+  const fn = useServerFn(setPaymentDates);
+  const plan = Number(sale.number_of_payments ?? 0) > 1;
+  const [first, setFirst] = useState<string>(String(sale.first_payment_date ?? "").slice(0, 10));
+  const per = billingPeriod(sale);
+  const [every, setEvery] = useState<(typeof EVERY)[number]>(EVERY.find((e) => e === per) ?? "2 weeks");
+  const left = balance?.money.leftCents ?? 0;
+  const currency = balance?.money.currency ?? sale.currency ?? "CAD";
+  const each = plan ? Math.round(Number(sale.installment_amount ?? 0) * 100 * (1 + (balance?.money.rate ?? 0))) : left;
+  const count = plan && each > 0 ? Math.max(1, Math.ceil(left / each)) : 1;
+  const made = balance?.money.plan?.made ?? 0;
+  const preview = /^\d{4}-\d{2}-\d{2}$/.test(first)
+    ? Array.from({ length: count }, (_, k) => addPeriod(plan ? addPeriod(first, every, made) : first, every, k)).slice(0, 12)
+    : [];
+  const m = useMutation({
+    mutationFn: () => fn({ data: { purchase_id: sale.id, first_payment_date: first, every: plan ? every : null } }),
+    onSuccess: () => { toast.success("Payment dates set", { description: "Nothing was charged." }); onOpenChange(false); onDone(); },
+    onError: (e: any) => toast.error(e?.message ?? "Couldn't set the dates"),
+  });
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] max-w-md overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Payment dates</DialogTitle>
+          <DialogDescription>{balance?.label ?? sale.offer_name}: {formatMoney(left / 100, currency)} left. You collect these; nothing is charged.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div>
+            <Label htmlFor="first-payment">{plan ? "First payment" : "Due"}</Label>
+            <Input id="first-payment" type="date" className="h-11" value={first} onChange={(e) => setFirst(e.target.value)} />
+            {plan && made > 0 && <p className="mt-1 text-[12px] text-muted-foreground">{made} payment{made === 1 ? " is" : "s are"} already in, so the next one is {made} period{made === 1 ? "" : "s"} after this.</p>}
+          </div>
+          {plan && (
+            <div>
+              <Label>How often</Label>
+              <div className="mt-1 grid grid-cols-3 gap-2">
+                {EVERY.map((e) => (
+                  <button
+                    key={e}
+                    type="button"
+                    onClick={() => setEvery(e)}
+                    className={cn("h-11 rounded-lg border text-[14px]", every === e ? "border-foreground bg-foreground text-background" : "border-border")}
+                  >
+                    Every {e}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {preview.length > 0 && (
+            <div className="rounded-lg bg-muted/50 p-3 text-[13px]">
+              <div className="mb-1 text-muted-foreground">{count === 1 ? "Due" : `${count} payments`}</div>
+              <div className="tabular-nums">{preview.map((d) => payDay(d)).join(", ")}{count > preview.length ? ", …" : ""}</div>
+            </div>
+          )}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" className="h-11" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button className="h-11" disabled={!preview.length || m.isPending} onClick={() => m.mutate()}>{m.isPending ? "Saving…" : "Save dates"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,19 +1,24 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { PageSkeleton, SlowNote } from "@/components/loading";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { Input } from "@/components/ui/input";
-import { ArrowLeft, Save } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BarChart3, CalendarRange, Flame, Info, Layers3, MessageSquare, Milestone, MoreHorizontal, Save, Settings2, User as UserIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { BuilderHeader, BuilderNotice, BuilderTitleInput } from "@/components/program-editor/builder-chrome";
+import { BlockSettingsSheet, type BlockSettingsTab } from "@/components/program-editor/block-settings-sheet";
+import { useIsMobileNow } from "@/hooks/use-mobile";
 import { useAutosave } from "@/hooks/use-autosave";
 import { SaveStatus } from "@/components/save-status";
 import { ActionButton } from "@/components/action-button";
 import {
-  getBlockTree, updateBlock, addWeek as addWeekFn, deleteWeek, addDay as addDayFn, updateDay,
+  getBlockTree, updateBlock, addWeek as addWeekFn, deleteWeek, addDay as addDayFn, updateDay, loggedIds,
   deleteDay, updateRow, deleteRow,
   listClientBlocks,
 } from "@/lib/pl-programs";
-import { deriveBlockStatuses, blockStatusTone } from "@/lib/block-status";
+import { deriveBlockStatuses } from "@/lib/block-status";
 import {
   buildProgramScheduleStatus,
   summarizeProgramSchedule,
@@ -25,18 +30,24 @@ import {
 } from "@/lib/scheduled-workouts.functions";
 import { toast } from "sonner";
 import { cloneBlocksForRowsFn } from "@/lib/exercise-blocks.functions";
-import type { ExerciseRef } from "@/components/program-builder";
+import { useBuilderExerciseLibrary } from "@/lib/builder-exercise-library";
 import {
   StructureCanvas,
   appendRowToFirstDay,
-} from "@/routes/_authenticated/admin/program-library_.$templateId";
-import { BlockWarmupPanel } from "@/components/block-warmup-panel";
-import { AutoSchedulePanel } from "@/components/auto-schedule-panel";
+} from "@/route-pages/_authenticated/admin/program-library_.$templateId";
 import { usePersistentUndoStack } from "@/lib/persistent-undo";
 import { useScrollRestoration } from "@/lib/scroll-restore";
-import { ClientBuilderIdentityHeader, ClientBuilderStickyChip } from "@/components/builder-identity-header";
 import { BlockSwitcher } from "@/components/block-switcher";
-import { Badge } from "@/components/ui/badge";
+import { CleoDock, CleoLauncher, useCleoDock } from "@/components/program-ai/cleo-dock";
+import { BlockTypeChip, BlockTypeSheet } from "@/components/program-editor/block-type-picker";
+import { blockEvidence, colorClass, inferBlockType, resolveBlockType, type BlockMeta } from "@/lib/block-types";
+import { cn } from "@/lib/utils";
+import { setClientBlockType, useBlockTypeLibrary } from "@/lib/block-types-queries";
+import { useBuilderAthlete } from "@/lib/builder-athlete";
+import { builderNav } from "@/lib/builder-nav";
+import type { CompletenessGap } from "@/lib/program-check";
+import type { ProgramOverviewValue } from "@/components/program-editor/program-overview";
+import { clientTrainingHref, useEditorBack } from "@/lib/editor-back";
 
 export const Route = createFileRoute("/_authenticated/admin/blocks/$blockId")({
   component: BlockEditor,
@@ -44,7 +55,7 @@ export const Route = createFileRoute("/_authenticated/admin/blocks/$blockId")({
   // "Something went wrong loading this page" fallback. Coaches reporting
   // "the block won't open" need the underlying message + a working
   // back-to-clients link — not a bare Try again button.
-  errorComponent: BlockEditorErrorFallback,
+  errorComponent: BlockEditorErrorFallback as unknown as import("@tanstack/react-router").ErrorRouteComponent,
 });
 
 function BlockEditorErrorFallback({ error, reset }: { error: Error; reset: () => void }) {
@@ -89,6 +100,13 @@ const ROW_FIELDS = [
   // entered in the inactive mode so flipping back restores it.
   "measurement_type","duration_seconds","tracking_type",
   "reps_text_backup","duration_seconds_backup",
+  // What the row's ⋯ More and rest controls set: its label (Primary Squat,
+  // Backoff…), its movement family and a rest set by hand. Left out, the
+  // builder showed every row as "auto" and dropped the coach's change on save.
+  "purpose_label","movement_family","rest_seconds_override",
+  // How a % of the top set rounds ("fine": 2.5 lb / 1 kg), set by the row's
+  // Round to; the logger reads it (backoffRoundStep).
+  "load_round",
 ] as const;
 
 function treeToPayload(tree: any) {
@@ -148,6 +166,58 @@ function deduplicateDbIds(payload: any) {
 }
 
 /**
+ * Puts back (in place, at its old position) every week, workout and exercise
+ * the coach removed that a client already trained: the database refuses to
+ * delete logged training, so the save keeps it instead of failing. Returns
+ * how many came back of each.
+ */
+async function restoreLoggedParts(origWeeks: any[], curWeeks: any[]): Promise<{ weeks: number; days: number; rows: number }> {
+  const clone = (x: any) => JSON.parse(JSON.stringify(x));
+  const curW = new Map(curWeeks.filter((w) => w._dbId).map((w) => [w._dbId, w]));
+  const removedWeeks: string[] = [];
+  const removedDays: string[] = [];
+  const removedRows: string[] = [];
+  for (const ow of origWeeks) {
+    const cw = curW.get(ow._dbId);
+    if (!cw) { removedWeeks.push(ow._dbId); continue; }
+    const curD = new Map((cw.days ?? []).filter((d: any) => d._dbId).map((d: any) => [d._dbId, d]));
+    for (const od of ow.days ?? []) {
+      const cd: any = curD.get(od._dbId);
+      if (!cd) { removedDays.push(od._dbId); continue; }
+      const curR = new Set((cd.rows ?? []).filter((r: any) => r._dbId).map((r: any) => r._dbId));
+      for (const orr of od.rows ?? []) if (!curR.has(orr._dbId)) removedRows.push(orr._dbId);
+    }
+  }
+  const [weeks, days, rows] = await Promise.all([loggedIds("week", removedWeeks), loggedIds("day", removedDays), loggedIds("row", removedRows)]);
+  const put = (list: any[], item: any, at: number) => list.splice(Math.min(at, list.length), 0, clone(item));
+  origWeeks.forEach((ow, wi) => {
+    if (weeks.has(ow._dbId)) return void put(curWeeks, ow, wi);
+    const cw = curW.get(ow._dbId);
+    if (!cw) return;
+    cw.days = cw.days ?? [];
+    (ow.days ?? []).forEach((od: any, di: number) => {
+      if (days.has(od._dbId)) return void put(cw.days, od, di);
+      const cd = cw.days.find((d: any) => d._dbId === od._dbId);
+      if (!cd) return;
+      cd.rows = cd.rows ?? [];
+      (od.rows ?? []).forEach((orr: any, ri: number) => {
+        if (rows.has(orr._dbId)) put(cd.rows, orr, ri);
+      });
+    });
+  });
+  const n = { weeks: weeks.size, days: days.size, rows: rows.size };
+  if (n.weeks + n.days + n.rows > 0) {
+    const parts = [
+      n.weeks ? `${n.weeks} week${n.weeks === 1 ? "" : "s"}` : null,
+      n.days ? `${n.days} workout${n.days === 1 ? "" : "s"}` : null,
+      n.rows ? `${n.rows} exercise${n.rows === 1 ? "" : "s"}` : null,
+    ].filter(Boolean);
+    toast(`Kept ${parts.join(", ")} the client already logged`, { description: "Workout history is never deleted." });
+  }
+  return n;
+}
+
+/**
  * Non-destructive diff + apply. Preserves DB ids (and the per-row completion
  * history) whenever possible. Mutates `current` so newly-inserted entities get
  * their fresh `_dbId` attached.
@@ -165,6 +235,30 @@ async function applyPayloadDiff(blockId: string, originalTree: any, current: any
   // `_sourceDbId` is cleared after a successful clone so re-saving never
   // duplicates blocks (idempotency: clone runs exactly once per paste).
   const blockCloneMappings: Array<{ source_row_id: string; dest_row_id: string; carrier: any }> = [];
+
+  // Anything a client already trained stays: a logged week, workout or
+  // exercise the coach removed goes back where it was (its history is never
+  // deleted), so the rest of the save numbers around it.
+  // A draft may have been open when the client started this workout. Recheck
+  // every day whose exercise identity is changing before saving any row edits.
+  const originalDays = new Map<string, any>(origWeeks.flatMap((week) => week.days ?? []).map((day) => [day._dbId, day]));
+  const swapDayIds = curWeeks.flatMap((week) => week.days ?? []).filter((day) => {
+    const originalDay = originalDays.get(day._dbId);
+    return originalDay && (day.rows ?? []).some((row: any) => {
+      const old = originalDay.rows.find((originalRow: any) => row._dbId === originalRow._dbId);
+      return old && (row.exercise_id !== old.exercise_id || row.exercise_name_override !== old.exercise_name_override);
+    });
+  }).map((day) => day._dbId);
+  const lockedSwapDays = await loggedIds("day", swapDayIds, { strict: true });
+  if (lockedSwapDays.size) {
+    for (const day of curWeeks.flatMap((week) => week.days ?? [])) {
+      if (lockedSwapDays.has(day._dbId)) day.rows = originalDays.get(day._dbId).rows;
+    }
+    toast.warning("Kept logged workouts as recorded");
+  }
+
+  const restored = await restoreLoggedParts(origWeeks, curWeeks);
+  if (!current.weeks_data) current.weeks_data = curWeeks;
 
   // Delete weeks the user removed
   const keepWeekIds = new Set(curWeeks.filter((w) => w._dbId).map((w) => w._dbId));
@@ -328,6 +422,7 @@ async function applyPayloadDiff(blockId: string, originalTree: any, current: any
       delete (m.carrier as any)._sourceDbId;
     }
   }
+  return { restored: restored.weeks + restored.days + restored.rows };
 }
 
 function BlockEditor() {
@@ -377,17 +472,7 @@ function BlockEditor() {
       return data;
     },
   });
-  const { data: exercises = [] } = useQuery<ExerciseRef[]>({
-    queryKey: ["exercises-min"],
-    queryFn: async () =>
-      ((await supabase
-        .from("exercises")
-        .select("id, name, muscle_group, category, tags, equipment, exercise_category, is_competition_lift, competition_lift_type, movement_family")
-        .eq("archived", false)
-        .limit(10000)
-        .order("name")).data ?? []) as any,
-    staleTime: 5 * 60_000,
-  });
+  const { data: exercises = [] } = useBuilderExerciseLibrary();
   // Sibling blocks for this client — shared cache key with BlockSwitcher —
   // used to derive the ONE canonical active block and per-block statuses so
   // the header + pills never show a stale/conflicting "Active" badge.
@@ -403,7 +488,25 @@ function BlockEditor() {
     [siblingBlocks, blockStatusMap],
   );
 
+  const navigate = useNavigate();
+  const athleteQ = useBuilderAthlete(clientIdFromTree);
+  const { library: blockTypes } = useBlockTypeLibrary();
+  const [typeOpen, setTypeOpen] = useState(false);
+  // what the coach just picked, shown at once while the block re-reads
+  const [typeLocal, setTypeLocal] = useState<{ type: string | null; meta: BlockMeta | null } | null>(null);
+  useEffect(() => setTypeLocal(null), [blockId]);
+  // Adjust program (Cleo), opened with words and with the workout on screen as context
+  // Cleo docked beside the program (cleo-dock.tsx), Adjust program's engine
+  const cleoDock = useCleoDock();
   const [name, setName] = useState<string>("");
+  // The header's second row: the canvas puts undo / redo / the weeks there.
+  const [toolbarEl, setToolbarEl] = useState<HTMLDivElement | null>(null);
+  const phone = useIsMobileNow();
+  // "Edit" on the athlete's roadmap card lands here (#roadmap): open it.
+  const [openRoadmap] = useState(() => typeof window !== "undefined" && window.location.hash === "#roadmap");
+  // Schedule · Athlete roadmap · Warm-ups, in one sheet off the workout editor (#roadmap opens it there)
+  const [settingsTab, setSettingsTab] = useState<BlockSettingsTab>(openRoadmap ? "roadmap" : "schedule");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [payload, setPayload] = useState<any>(null);
   const [dirty, setDirty] = useState(false);
   const originalTreeRef = useRef<any>(null);
@@ -586,7 +689,10 @@ function BlockEditor() {
     // need to swap the payload reference afterwards — keeping the same object
     // identity preserves scroll position, input focus, and prevents the editor
     // from re-rendering every cell after autosave.
-    await applyPayloadDiff(blockId, originalTreeRef.current, payload, clientIdFromTree ?? null);
+    const { restored } = await applyPayloadDiff(blockId, originalTreeRef.current, payload, clientIdFromTree ?? null);
+    // Logged parts the coach removed were put back into the payload: show them
+    // (the one time a save re-renders the builder).
+    if (restored) setPayload((p: any) => (p ? { ...p } : p));
     // Refresh just the snapshot used for future diffs. Do NOT replace `payload`
     // here — that would re-render the entire builder mid-edit and bounce the
     // coach's scroll position / blur the active input.
@@ -626,7 +732,19 @@ function BlockEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autosave.state, autosaveValue]);
 
-  const save = async () => {
+  // One save at a time: a second tap on Save now, or a quick second block switch,
+  // waits on the save that's running instead of starting another persist()
+  // (two at once race the ids the first insert returns).
+  const saveInFlight = useRef<Promise<void> | null>(null);
+  const save = (): Promise<void> => {
+    if (saveInFlight.current) return saveInFlight.current;
+    const run = runSave().finally(() => {
+      saveInFlight.current = null;
+    });
+    saveInFlight.current = run;
+    return run;
+  };
+  const runSave = async () => {
     // Safety guard: never let a stale save land on a different block than
     // the one currently loaded in the editor. If the hydrated block id
     // doesn't match the route param, skip — the next render will hydrate
@@ -645,8 +763,19 @@ function BlockEditor() {
     } else {
       await persist();
     }
-    setDirty(false);
+    // an edit made while that was saving is still unsaved: it keeps its autosave
+    if (!autosave.hasPending()) setDirty(false);
   };
+
+  // ← goes back to where the coach came from (their Training tab, Program
+  // data, a draft…), saving anything unsaved first; opened cold, the client's
+  // Training tab. Never the profile's Summary.
+  const goBack = useEditorBack({
+    fallbackHref: clientIdFromTree ? clientTrainingHref(clientIdFromTree) : null,
+    beforeLeave: async () => {
+      if (dirty || autosave.hasPending()) await save();
+    },
+  });
 
   // Restore the coach's vertical scroll for this block. Scoped per
   // user + block id, gated on hydration so the saved position is meaningful.
@@ -654,6 +783,12 @@ function BlockEditor() {
     key: `block:${blockId}`,
     ready: !!tree && !!payload,
   });
+  useEffect(() => {
+    if (!openRoadmap || !tree || !payload) return;
+    const t = setTimeout(() => setSettingsOpen(true), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRoadmap, !!tree, !!payload]);
 
   if (treeError) {
     return (
@@ -699,7 +834,12 @@ function BlockEditor() {
     );
   }
   if (isLoading || !tree || !payload) {
-    return <div className="p-8 text-sm text-muted-foreground">Loading block…</div>;
+    return (
+      <div className="mx-auto w-full max-w-5xl p-4 md:p-8">
+        <PageSkeleton label="Loading block" />
+        <SlowNote active onRetry={() => refetchTree()} what="this block" />
+      </div>
+    );
   }
 
   const clientId = tree.block.client_id;
@@ -716,126 +856,186 @@ function BlockEditor() {
   const editingNonActive =
     !!canonicalActiveBlock && canonicalActiveBlock.id !== blockId && !!editingStatus;
 
+  const blockLabel = name || tree.block.name || "Block";
+  const blockType = typeLocal ?? { type: ((tree.block as any).block_type as string | null) ?? null, meta: ((tree.block as any).block_meta as BlockMeta | null) ?? null };
+  // the block's own sets inform the suggestion, never its words alone (a "Peak" focus on 8–12 rep sets isn't a peak)
+  const typeEvidence = blockEvidence((tree.rows ?? []) as any[], (tree.weeks ?? []).length || 1);
+  const resolvedType = resolveBlockType({ block_type: blockType.type, block_meta: blockType.meta, name: blockLabel, training_focus: tree.block.training_focus, evidence: typeEvidence }, blockTypes);
+  const settingsTint = colorClass(resolvedType.type);
+  const openSettings = (t: BlockSettingsTab) => {
+    setSettingsTab(t);
+    setSettingsOpen(true);
+  };
+  const fixGap = (gap: CompletenessGap) => {
+    if (gap.fix === "block_type") setTypeOpen(true);
+    else if (gap.fix === "goals") void navigate({ to: "/admin/clients/$id", params: { id: clientId }, search: { tab: "goals-setup" } as any });
+    else if (gap.fix === "athlete_setup") void navigate({ to: "/admin/clients/$id", params: { id: clientId }, search: { tab: "training" } as any, hash: "athlete-setup" });
+    else if (gap.at) builderNav.go({ blockIndex: 0, week: gap.at.week, day: gap.at.day, row: gap.at.row, view: "day" });
+  };
+  const overview: ProgramOverviewValue = {
+    title: programName,
+    blocks: (siblingBlocks as any[]).map((b) => {
+      const mine = b.id === blockId;
+      const status = blockStatusMap.get(b.id) ?? null;
+      return {
+        id: b.id,
+        name: mine ? blockLabel : b.name,
+        weeks: Number(b.weeks) || 1,
+        start: b.start_date ?? null,
+        end: b.end_date ?? null,
+        status: b.client_visible === false && status !== "Completed" && status !== "Archived" ? `${status ?? "Draft"} · Hidden from client` : status,
+        resolved: mine ? resolvedType : resolveBlockType(b, blockTypes),
+        current: mine,
+        onOpen: (w?: number) => {
+          if (mine) builderNav.go({ blockIndex: 0, week: w ?? 0, view: "week" });
+          else void (async () => { if (dirty) await save(); void navigate({ to: "/admin/blocks/$blockId", params: { blockId: b.id } }); })();
+        },
+        onType: mine ? () => setTypeOpen(true) : undefined,
+      };
+    }),
+  };
+  const missingDates = scheduleSummary.missingCount;
+  const calendarIssues = scheduleSummary.issueCount;
+
   return (
-    <div className="space-y-2 p-2 md:p-3">
-      <ClientBuilderIdentityHeader
-        clientId={clientId}
-        clientName={clientName}
-        programName={programName}
-        blockName={name || tree.block.name || "Block"}
-        blockStatus={(tree.block as any).status ?? null}
-        totalWeeks={totalWeeks}
-        unsaved={dirty}
-      />
-      {/* Canonical status context: which block is active vs which is being
-          edited, so stale DB statuses can't confuse the coach. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
-        <span>
-          Current active block:{" "}
-          <span className="font-semibold text-foreground">
-            {canonicalActiveBlock?.name ?? "None active"}
-          </span>
-        </span>
-        <span aria-hidden>·</span>
-        <span className="inline-flex items-center gap-1.5">
-          Editing block:{" "}
-          <span className="font-semibold text-foreground">{name || tree.block.name || "Block"}</span>
-          {editingStatus && (
-            <Badge variant="outline" className={`text-[10px] ${blockStatusTone(editingStatus)}`}>
-              {editingStatus}
-            </Badge>
-          )}
-        </span>
-        <span aria-hidden>·</span>
-        <span className="inline-flex items-center gap-1.5">
-          Scheduled:{" "}
-          <span
-            className={`font-semibold ${
-              scheduleSummary.missingCount > 0 || scheduleSummary.issueCount > 0
-                ? "text-amber-600 dark:text-amber-400"
-                : "text-foreground"
-            }`}
+    <div className="space-y-3 px-2 pb-8 md:px-3" data-builder-page>
+      <BuilderHeader
+        onToolbarEl={setToolbarEl}
+        back={
+          <button
+            type="button"
+            onClick={() => { void goBack(); }}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Back"
+            title="Back"
+            data-editor-back
           >
-            {scheduleSummary.scheduledCount}/{scheduleSummary.totalDays}
-          </span>
-          {scheduleSummary.missingCount > 0 && (
-            <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400">
-              {scheduleSummary.missingCount} missing date{scheduleSummary.missingCount === 1 ? "" : "s"}
-            </Badge>
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+        }
+        title={
+          <BuilderTitleInput
+            value={name}
+            onChange={(v) => { setName(v); setDirty(true); }}
+            placeholder="Block name"
+            label="Block name"
+          />
+        }
+        meta={
+          <>
+            <ClientNameLink clientId={clientId} className="hover:text-foreground hover:underline">{clientName}</ClientNameLink>
+            {programName && programName !== blockLabel ? ` · ${programName}` : ""}
+            {editingStatus ? ` · ${editingStatus}` : ""}
+            {` · ${totalWeeks} week${totalWeeks === 1 ? "" : "s"}`}
+          </>
+        }
+        actions={
+          <>
+            {/* only news: saving, saved, failed, offline (an unsaved edit shows as Save) */}
+            {autosave.state !== "idle" && (
+              <SaveStatus state={autosave.state} savedAt={autosave.savedAt} compact={phone} className="max-md:px-1" />
+            )}
+            {dirty && (
+              <ActionButton
+                onAction={save}
+                loadingLabel="Saving…"
+                successLabel="Saved"
+                successToast={`Saved to ${clientName}'s Program`}
+                size="sm"
+                variant="outline"
+                className="h-9"
+              >
+                Save
+              </ActionButton>
+            )}
+            {clientId && <CleoLauncher dock={cleoDock} compact={phone} />}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className={cn("h-10 w-10 shrink-0 xl:w-auto xl:gap-1.5 xl:px-2.5", settingsOpen ? cn("ring-1 ring-inset", settingsTint.chip, settingsTint.ring) : "text-muted-foreground hover:text-foreground")}
+              onClick={() => setSettingsOpen(true)}
+              aria-expanded={settingsOpen}
+              aria-haspopup="dialog"
+              aria-label="Block settings: schedule, athlete roadmap, warm-ups"
+              title="Block settings"
+              data-block-settings-open
+            >
+              <Settings2 className={cn("h-[18px] w-[18px] shrink-0", settingsTint.text)} aria-hidden />
+              <span className="hidden text-xs font-medium xl:inline">Settings</span>
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="ghost" className="h-10 w-10" aria-label="Block options">
+                  <MoreHorizontal className="h-5 w-5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem onSelect={() => openSettings("schedule")}>
+                  <CalendarRange className="mr-2 h-4 w-4" /> Schedule
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openSettings("roadmap")}>
+                  <Milestone className="mr-2 h-4 w-4" /> Athlete roadmap
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openSettings("warmups")}>
+                  <Flame className="mr-2 h-4 w-4" /> Warm-ups
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem asChild>
+                  <ClientNameLink clientId={clientId}><UserIcon className="mr-2 h-4 w-4" /> {clientName}'s profile</ClientNameLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <ClientNameLink clientId={clientId} tab="messages"><MessageSquare className="mr-2 h-4 w-4" /> Messages</ClientNameLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setTypeOpen(true)} data-block-type-menu>
+                  <Layers3 className="mr-2 h-4 w-4" /> Block type{resolvedType?.type ? `: ${resolvedType.type.name}` : ""}
+                </DropdownMenuItem>
+                {/* how this block is landing: volume against what's written, by week, muscle and day */}
+                <DropdownMenuItem asChild>
+                  <Link
+                    to="/admin/client-programs/$clientId/analytics"
+                    params={{ clientId }}
+                    search={{ filter: "exact_block", blockId, view: "training" } as any}
+                    data-block-analytics
+                  >
+                    <BarChart3 className="mr-2 h-4 w-4" /> Training analytics
+                  </Link>
+                </DropdownMenuItem>
+                {!dirty && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => { void save().then(() => toast.success(`Saved to ${clientName}'s Program`)).catch((e: any) => toast.error(e?.message ?? "Couldn't save")); }}>
+                      <Save className="mr-2 h-4 w-4" /> Save now
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
+
+      {/* Only what's news: a block that isn't the one running, workouts
+          with no date, a calendar out of step. */}
+      {(editingNonActive || missingDates > 0 || calendarIssues > 0) && (
+        <div className="space-y-1">
+          {editingNonActive && (
+            <BuilderNotice icon={<Info className="h-3.5 w-3.5" />}>
+              This block isn't running yet. {clientName}'s current block is {canonicalActiveBlock!.name}. Editing here is safe.
+            </BuilderNotice>
           )}
-          {scheduleSummary.issueCount > 0 && (
-            <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400">
-              {scheduleSummary.issueCount} calendar issue{scheduleSummary.issueCount === 1 ? "" : "s"}
-            </Badge>
+          {missingDates > 0 && (
+            <BuilderNotice tone="warning" icon={<AlertTriangle className="h-3.5 w-3.5" />}>
+              {missingDates} workout{missingDates === 1 ? " has" : "s have"} no date, so {clientName.split(" ")[0]} can't see {missingDates === 1 ? "it" : "them"} yet.
+            </BuilderNotice>
           )}
-        </span>
-      </div>
-      {editingNonActive && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-          You're editing a {String(editingStatus).toLowerCase()} block — this is not {clientName}'s active block yet.
-          The active block is "{canonicalActiveBlock!.name}". Nothing here changes what the client trains from until
-          this block is scheduled and becomes active. Editing is safe.
+          {calendarIssues > 0 && (
+            <BuilderNotice tone="warning" icon={<AlertTriangle className="h-3.5 w-3.5" />}>
+              {calendarIssues} workout{calendarIssues === 1 ? "'s date doesn't" : "s' dates don't"} match the calendar. Fix is on the day.
+            </BuilderNotice>
+          )}
         </div>
       )}
-      <div className="sticky top-0 z-30 -mx-2 flex flex-wrap items-center gap-2 border-b border-border bg-background/95 px-2 py-1.5 backdrop-blur md:-mx-3 md:px-3">
-        <ClientNameLink clientId={clientId}
-          className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          aria-label="Back to client"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-        </ClientNameLink>
-        <ClientBuilderStickyChip
-          clientId={clientId}
-          clientName={clientName}
-          blockName={name || tree.block.name || "Block"}
-        />
-        <Input
-          value={name}
-          onChange={(e) => { setName(e.target.value); setDirty(true); }}
-          className="h-7 max-w-xs text-sm font-bold bg-builder-canvas"
-          placeholder="Block name"
-        />
-        <span className="hidden md:inline text-[11px] text-muted-foreground whitespace-nowrap">
-          block · {totalWeeks}w · {totalDays}d · {totalRows} rows
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          <SaveStatus state={autosave.state} savedAt={autosave.savedAt} />
-          {!dirty && autosave.savedAt ? (
-            <span className="hidden text-[10px] text-muted-foreground md:inline">
-              Saved to {clientName}'s Program
-            </span>
-          ) : null}
-          <ActionButton
-            onAction={save}
-            loadingLabel="Saving…"
-            successLabel="Saved"
-            successToast={`Saved to ${clientName}'s Program`}
-            icon={<Save className="h-3.5 w-3.5" />}
-            size="sm"
-            className="h-7 text-xs"
-          >
-            {dirty ? "Save now" : "Saved"}
-          </ActionButton>
-        </div>
-      </div>
-      <BlockSwitcher
-        clientId={clientId}
-        currentBlockId={blockId}
-        statusMap={blockStatusMap}
-        hasUnsavedChanges={dirty}
-        currentBlockName={name || tree.block.name || "this block"}
-        onBeforeNavigate={save}
-        onDiscardUnsaved={() => {
-          // Rehydrate from the last-loaded server snapshot so unsaved
-          // local edits are dropped without touching the database. The
-          // hydration effect will re-run for the new blockId on navigate.
-          if (originalTreeRef.current) {
-            setPayload(treeToPayload(originalTreeRef.current));
-            setName(originalTreeRef.current.block?.name ?? "");
-          }
-          setDirty(false);
-        }}
-      />
 
       <StructureCanvas
         type="block"
@@ -854,10 +1054,85 @@ function BlockEditor() {
         blockId={blockId}
         dayScheduleStatus={dayStatusMap}
         onFixCalendarIssue={fixCalendarIssue}
+        toolbarTarget={toolbarEl}
+        singleBlock
+        programStyle={athleteQ.data?.style ?? null}
+        athlete={athleteQ.data ?? null}
+        blockTypeOverride={blockType}
+        needsDates={tree.block.client_visible !== false && !!tree.block.start_date}
+        onAskCleo={(text) => cleoDock.ask(text)}
+        onFixGap={fixGap}
+        programOverview={overview}
+        statusLeading={<BlockTypeChip resolved={resolvedType} onClick={() => setTypeOpen(true)} />}
+        navLeading={
+          <BlockSwitcher
+            variant="pills"
+            allowAdd
+            clientId={clientId}
+            currentBlockId={blockId}
+            statusMap={blockStatusMap}
+            resolvedTypes={new Map(overview.blocks.map((b) => [b.id, b.resolved]))}
+            hasUnsavedChanges={dirty}
+            currentBlockName={blockLabel}
+            onBeforeNavigate={save}
+            onDiscardUnsaved={() => {
+              // Rehydrate from the last-loaded server snapshot so unsaved
+              // local edits are dropped without touching the database. The
+              // hydration effect will re-run for the new blockId on navigate.
+              if (originalTreeRef.current) {
+                setPayload(treeToPayload(originalTreeRef.current));
+                setName(originalTreeRef.current.block?.name ?? "");
+              }
+              setDirty(false);
+            }}
+          />
+        }
       />
+      {typeOpen && (
+        <BlockTypeSheet
+          open={typeOpen}
+          onOpenChange={setTypeOpen}
+          title={`${blockLabel}: block type`}
+          value={blockType}
+          inferredKey={inferBlockType({ name: blockLabel, training_focus: tree.block.training_focus, evidence: typeEvidence })}
+          onSave={async (type, meta) => {
+            await setClientBlockType(blockId, type, meta);
+            setTypeLocal({ type, meta });
+            qc.invalidateQueries({ queryKey: ["pl-blocks", clientIdFromTree] });
+            qc.invalidateQueries({ queryKey: ["pl-block-tree", blockId] });
+            toast.success(type ? "Block type saved" : "Block type cleared");
+          }}
+        />
+      )}
+      {clientId && (
+        <CleoDock
+          dock={cleoDock}
+          target={{ kind: "client", clientId, focusBlockId: blockId }}
+          title={`${clientName} · ${blockLabel}`}
+          // the AI reads what's saved: save what's on screen before every message
+          beforeSend={async () => { if (dirty) await save(); }}
+          onApplied={async () => {
+            // rehydrate the builder from the program as it is now
+            hydratedBlockIdRef.current = null;
+            await refetchTree();
+            qc.invalidateQueries({ queryKey: ["pl-block-summary", blockId] });
+            qc.invalidateQueries({ queryKey: ["client-assigned-programs"] });
+            qc.invalidateQueries({ queryKey: ["block-schedule-instances", blockId] });
+            invalidateScheduleQueries(qc, { clientId: clientIdFromTree, blockId });
+          }}
+        />
+      )}
 
-      <AutoSchedulePanel blockId={blockId} />
-      <BlockWarmupPanel blockId={blockId} />
+      {/* The block's settings (Schedule · Athlete roadmap · Warm-ups) live in one sheet off the
+          workout editor, opened from the header (block-settings-sheet.tsx). */}
+      <BlockSettingsSheet
+        blockId={blockId}
+        blockName={blockLabel}
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        tab={settingsTab}
+        onTab={setSettingsTab}
+      />
     </div>
   );
 }

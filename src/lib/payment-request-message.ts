@@ -11,6 +11,8 @@ export type PaymentRequestMessageInput = {
   paymentStructure?: string | null;
   paymentFrequency?: string | null;
   isRecurring?: boolean | null;
+  numberOfPayments?: number | null;
+  installmentAmount?: number | null;
   url: string;
 };
 
@@ -37,12 +39,17 @@ export function buildPaymentRequestMessage(i: PaymentRequestMessageInput): strin
   const hey = first ? `Hey ${first}! 👋` : "Hey! 👋";
   const product = (i.offerName ?? "").trim() || "coaching";
   const cadence = billingCadence(i);
-  const price = Number(i.amount ?? 0) > 0 ? `${formatMoney(i.amount, i.currency)}${cadence ?? ""} + applicable tax` : null;
+  const fixed = Number(i.numberOfPayments ?? 0) > 1 && Number(i.installmentAmount ?? 0) > 0;
+  const price = fixed
+    ? `${Number(i.numberOfPayments)} payments of ${formatMoney(i.installmentAmount, i.currency)}${cadence ?? ""} before tax (${formatMoney(i.amount, i.currency)} total before tax)`
+    : Number(i.amount ?? 0) > 0 ? `${formatMoney(i.amount, i.currency)}${cadence ?? ""} + applicable tax` : null;
 
   const lines = [
     `${hey} Your ${product} is all set up and ready to go.`,
     "",
-    cadence
+    fixed
+      ? `Here's your secure link to start your payment plan (${price}):`
+      : cadence
       ? `Here's your secure link to start your subscription${price ? ` (${price})` : ""}:`
       : `Here's your secure link to complete your payment${price ? ` (${price})` : ""}:`,
     "",
@@ -51,6 +58,30 @@ export function buildPaymentRequestMessage(i: PaymentRequestMessageInput): strin
     "Takes about a minute. Once that's done you're all set!! 💪",
   ];
   return lines.join("\n");
+}
+
+/** The payment card a payment request carries in the chat (PaymentRequestCard reads its sale live). */
+export function paymentRequestAttachment(rec: {
+  id: string;
+  offer_name?: string | null;
+  full_payable_amount?: number | string | null;
+  currency?: string | null;
+  payment_structure?: string | null;
+  payment_status?: string | null;
+}, shareUrl: string) {
+  return {
+    type: "link" as const,
+    kind: "payment_request" as const,
+    url: shareUrl,
+    payment_url: shareUrl,
+    name: `Payment: ${rec.offer_name ?? "Coaching"}`,
+    title: rec.offer_name ?? "Coaching",
+    amount_cents: Math.round(Number(rec.full_payable_amount ?? 0) * 100),
+    currency: rec.currency ?? "USD",
+    payment_structure: rec.payment_structure ?? undefined,
+    purchase_id: rec.id,
+    status: rec.payment_status ?? "Pending",
+  };
 }
 
 /**

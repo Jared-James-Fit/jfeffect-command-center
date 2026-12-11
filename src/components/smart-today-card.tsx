@@ -68,7 +68,7 @@ function SmartTodayCardInner({ state, clientId }: { state: TodayState; clientId:
         <div className="flex flex-wrap items-center gap-2">
           <span
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.18em]",
+              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.18em]",
               view.statusPillClass ?? "bg-primary text-primary-foreground",
             )}
           >
@@ -84,17 +84,17 @@ function SmartTodayCardInner({ state, clientId }: { state: TodayState; clientId:
 
         {/* Block title — the big screenshot moment */}
         {blockName ? (
-          <div className="text-[11px] font-black uppercase tracking-[0.22em] text-primary/90">
+          <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-primary/90">
             {blockName}
           </div>
         ) : null}
 
         {/* Day title — primary headline */}
-        <h2 className="text-3xl font-black leading-[1.05] tracking-tight text-white md:text-4xl">
+        <h2 className="text-3xl font-bold leading-[1.05] tracking-tight text-white md:text-4xl">
           {dayTitle ?? view.title}
         </h2>
         {dayFocus && (
-          <div className="text-sm font-semibold uppercase tracking-wide text-white/60">
+          <div className="text-sm font-semibold text-white/60">
             {dayFocus}
           </div>
         )}
@@ -127,6 +127,8 @@ function SmartTodayCardInner({ state, clientId }: { state: TodayState; clientId:
           dayId={it.day.id}
           clientId={clientId}
           completion={it.completion}
+          scheduledWorkoutId={it.scheduledWorkoutId ?? null}
+          loggedSets={it.logged_sets_count ?? null}
           invalidateKeys={[["my-workouts", clientId], ["my-workouts-page"]]}
         />
       )}
@@ -168,7 +170,7 @@ function render(state: TodayState): View {
       const dur = dayDurationLabel(it);
       return {
         eyebrow: "Today's Workout",
-        title: dayDisplayTitle(it) + (it.day?.focus ? ` — ${it.day.focus}` : ""),
+        title: dayDisplayTitle(it),
         subtitle: dur ? `Estimated ${dur}` : undefined,
         meta,
         icon: <Play className="h-5 w-5 text-primary-foreground" />,
@@ -185,7 +187,7 @@ function render(state: TodayState): View {
       if (it.week?.week_index != null) meta.push(`Week ${it.week.week_index}`);
       return {
         eyebrow: "Workout In Progress",
-        title: dayDisplayTitle(it) + (it.day?.focus ? ` — ${it.day.focus}` : ""),
+        title: dayDisplayTitle(it),
         subtitle: "Pick up where you left off.",
         meta,
         icon: <RotateCcw className="h-5 w-5 text-primary-foreground" />,
@@ -223,7 +225,7 @@ function render(state: TodayState): View {
       if (it.week?.week_index != null) meta.push(`Week ${it.week.week_index}`);
       return {
         eyebrow: "Next Workout",
-        title: dayDisplayTitle(it) + (it.day?.focus ? ` — ${it.day.focus}` : ""),
+        title: dayDisplayTitle(it),
         subtitle: state.whenLabel,
         meta,
         icon: <Crosshair className="h-5 w-5 text-primary-foreground" />,
@@ -246,7 +248,7 @@ function render(state: TodayState): View {
       if (it.week?.week_index != null) meta.push(`Week ${it.week.week_index}`);
       return {
         eyebrow: "Workout Missed",
-        title: dayDisplayTitle(it) + (it.day?.focus ? ` — ${it.day.focus}` : ""),
+        title: dayDisplayTitle(it),
         subtitle: `You had a scheduled workout ${state.whenLabel}.`,
         meta,
         icon: <AlertCircle className="h-5 w-5 text-primary-foreground" />,

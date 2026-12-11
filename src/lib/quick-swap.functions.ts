@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { notesForReplacement, replacementNoteParts } from "@/lib/exercise-replacement-notes";
+import type { SwapFields, SwapReceiptRow } from "@/lib/exercise-swap-receipt.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 const ImpactInput = z.object({ rowId: z.string().uuid() });
@@ -12,18 +14,19 @@ const ApplyInput = z.object({
 type RowCtx = {
   rowId: string;
   dayId: string;
-  weekId: string;
+  weekIndex: number;
+  dayIndex: number;
+  date: string | null;
   blockId: string;
   clientId: string | null;
   exerciseId: string | null;
   exerciseNameOverride: string | null;
-  sortOrder: number | null;
 };
 
 async function loadRowContext(supabase: any, rowId: string): Promise<RowCtx> {
   const { data: row, error } = await supabase
     .from("pl_exercise_rows")
-    .select("id, day_id, exercise_id, exercise_name_override, sort_order, pl_days!inner(week_id, pl_weeks!inner(block_id, pl_blocks!inner(client_id)))")
+    .select("id, day_id, exercise_id, exercise_name_override, pl_days!inner(day_index, scheduled_date, pl_weeks!inner(block_id, week_index, pl_blocks!inner(client_id)))")
     .eq("id", rowId)
     .maybeSingle();
   if (error) throw error;
@@ -33,12 +36,13 @@ async function loadRowContext(supabase: any, rowId: string): Promise<RowCtx> {
   return {
     rowId: row.id,
     dayId: row.day_id,
-    weekId: week?.week_id ?? (row as any).pl_days?.week_id,
+    weekIndex: week?.week_index,
+    dayIndex: (row as any).pl_days?.day_index,
+    date: (row as any).pl_days?.scheduled_date ?? null,
     blockId: week?.block_id,
     clientId: block?.client_id ?? null,
     exerciseId: row.exercise_id ?? null,
     exerciseNameOverride: row.exercise_name_override ?? null,
-    sortOrder: row.sort_order ?? null,
   };
 }
 
@@ -49,7 +53,7 @@ async function loadRowContext(supabase: any, rowId: string): Promise<RowCtx> {
  *   - belong to a day with no completion record (day not started/finished).
  * Template blocks (client_id IS NULL) are excluded — never mutate templates.
  */
-async function findFutureSiblings(supabase: any, ctx: RowCtx): Promise<string[]> {
+async function findFutureSiblings(supabase: any, ctx: RowCtx): Promise<{ id: string; day_id: string }[]> {
   if (!ctx.clientId) return [];
   if (!ctx.exerciseId && !ctx.exerciseNameOverride) return [];
   // 1) all week_ids in this block, then day_ids in those weeks. We
@@ -58,19 +62,33 @@ async function findFutureSiblings(supabase: any, ctx: RowCtx): Promise<string[]>
   // setups — which surfaced as "0 uncompleted workouts affected".
   const { data: weeks, error: weeksErr } = await supabase
     .from("pl_weeks")
-    .select("id")
-    .eq("block_id", ctx.blockId);
+    .select("id, week_index")
+    .eq("block_id", ctx.blockId)
+    .gte("week_index", ctx.weekIndex)
+    .eq("manually_completed", false)
+    .eq("archived", false)
+    .is("deleted_at", null);
   if (weeksErr) throw weeksErr;
-  const weekIds = (weeks ?? []).map((w: any) => w.id);
+  const weekOrder = new Map<string, number>((weeks ?? []).map((w: any) => [w.id, Number(w.week_index)]));
+  const weekIds = Array.from(weekOrder.keys());
   if (weekIds.length === 0) return [];
   const { data: days, error: daysErr } = await supabase
     .from("pl_days")
-    .select("id")
-    .in("week_id", weekIds);
+    .select("id, week_id, day_index, scheduled_date")
+    .in("week_id", weekIds)
+    .eq("archived", false)
+    .is("deleted_at", null);
   if (daysErr) throw daysErr;
   const dayIds = (days ?? [])
-    .map((d: any) => d.id)
-    .filter((id: string) => id !== ctx.dayId);
+    .filter((day: any) => {
+      if (day.id === ctx.dayId) return false;
+      if (day.scheduled_date && ctx.date) {
+        if (day.scheduled_date !== ctx.date) return day.scheduled_date > ctx.date;
+      }
+      const week = weekOrder.get(day.week_id) ?? 0;
+      return week > ctx.weekIndex || (week === ctx.weekIndex && day.day_index > ctx.dayIndex);
+    })
+    .map((day: any) => day.id);
   if (dayIds.length === 0) return [];
 
   // 2) drop any day that has a completion record
@@ -91,33 +109,86 @@ async function findFutureSiblings(supabase: any, ctx: RowCtx): Promise<string[]>
   // the "Future workouts in this block" option entirely.
   let srcName: string | null = ctx.exerciseNameOverride;
   if (!srcName && ctx.exerciseId) {
-    const { data: srcEx } = await supabase
+    const { data: srcEx, error } = await supabase
       .from("exercises")
       .select("name")
       .eq("id", ctx.exerciseId)
       .maybeSingle();
+    if (error) throw error;
     srcName = (srcEx as any)?.name ?? null;
   }
   const { data: rows, error: rErr } = await supabase
     .from("pl_exercise_rows")
-    .select("id, exercise_id, exercise_name_override, exercises(name)")
+    .select("id, day_id, exercise_id, exercise_name_override, exercises(name)")
     .in("day_id", openDayIds);
   if (rErr) throw rErr;
   const normalizedSrc = (srcName ?? "").trim().toLowerCase();
-  const matches: string[] = [];
+  // A workout that's been started has sets on it: those are history and keep
+  // the exercise they were logged as, whatever the day's completion says.
+  const candidateIds = ((rows ?? []) as any[]).map((r) => r.id);
+  const logged = await rowsWithLoggedSets(supabase, candidateIds);
+  const matches: { id: string; day_id: string }[] = [];
   for (const r of (rows ?? []) as any[]) {
+    if (logged.has(r.id)) continue;
     if (ctx.exerciseId && r.exercise_id === ctx.exerciseId) {
-      matches.push(r.id);
+      matches.push({ id: r.id, day_id: r.day_id });
       continue;
     }
     if (normalizedSrc) {
       const rowName = ((r.exercise_name_override ?? r.exercises?.name) ?? "")
         .trim()
         .toLowerCase();
-      if (rowName && rowName === normalizedSrc) matches.push(r.id);
+      if (rowName && rowName === normalizedSrc) matches.push({ id: r.id, day_id: r.day_id });
     }
   }
   return matches;
+}
+
+/** The rows among `rowIds` that already have a set saved on them. */
+async function rowsWithLoggedSets(supabase: any, rowIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < rowIds.length; i += 150) {
+    const { data, error } = await supabase
+      .from("pl_row_results")
+      .select("row_id")
+      .in("row_id", rowIds.slice(i, i + 150));
+    if (error) throw error;
+    for (const r of (data ?? []) as any[]) out.add(r.row_id);
+  }
+  return out;
+}
+
+const SWAP_LOGGED_MESSAGE =
+  "This exercise already has logged work. Add the replacement to the workout to keep that history.";
+
+type SwapRow = SwapFields & { id: string; day_id: string; updated_at: string };
+
+async function completedDays(supabase: any, ids: string[]) {
+  const out = new Set<string>();
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await supabase.from("pl_day_completions").select("day_id")
+      .in("day_id", ids.slice(i, i + 150)).not("completed_at", "is", null);
+    if (error) throw error;
+    for (const row of data ?? []) out.add(row.day_id);
+  }
+  return out;
+}
+
+/** Check again on the writer's session. Progress or completion may have arrived since preview. */
+async function protectedRows(supabase: any, rows: { id: string; dayId: string }[]) {
+  const [logged, completed] = await Promise.all([
+    rowsWithLoggedSets(supabase, rows.map((row) => row.id)),
+    completedDays(supabase, [...new Set(rows.map((row) => row.dayId))]),
+  ]);
+  return new Set(rows.filter((row) => logged.has(row.id) || completed.has(row.dayId)).map((row) => row.id));
+}
+
+async function writeSwap(supabase: any, rows: { id: string; version: string }[], fields: SwapFields) {
+  const { data, error } = await supabase.from("pl_exercise_rows").update(fields)
+    .or(rows.map(({ id, version }) => `and(id.eq.${id},updated_at.eq.${version})`).join(","))
+    .select("id, updated_at");
+  if (error) throw error;
+  return (data ?? []) as { id: string; updated_at: string }[];
 }
 
 export const getSwapImpact = createServerFn({ method: "POST" })
@@ -125,11 +196,15 @@ export const getSwapImpact = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => ImpactInput.parse(data))
   .handler(async ({ data, context }) => {
     const ctx = await loadRowContext(context.supabase, data.rowId);
-    const futureRowIds = await findFutureSiblings(context.supabase, ctx);
+    const [futureRowIds, blocked] = await Promise.all([
+      findFutureSiblings(context.supabase, ctx),
+      protectedRows(context.supabase, [{ id: ctx.rowId, dayId: ctx.dayId }]),
+    ]);
     return {
       blockId: ctx.blockId,
       isTemplate: ctx.clientId === null,
-      futureCount: futureRowIds.length,
+      futureCount: new Set(futureRowIds.map((row) => row.day_id)).size,
+      todayLogged: blocked.has(ctx.rowId),
     };
   });
 
@@ -141,26 +216,111 @@ export const applySwap = createServerFn({ method: "POST" })
     if (data.scope === "future" && ctx.clientId === null) {
       throw new Error("Cannot swap future workouts on a template block");
     }
-    const ids = [ctx.rowId];
-    if (data.scope === "future") {
-      const siblings = await findFutureSiblings(context.supabase, ctx);
-      for (const id of siblings) if (!ids.includes(id)) ids.push(id);
-    }
-    // RLS on pl_exercise_rows only lets coaches/admins UPDATE — clients
-    // (the trainee themself) can only SELECT. That meant client-portal
-    // swaps came back "successful" with zero rows actually changed
-    // ("doesn't actually swap"). We've already loaded + authorized the
-    // row via loadRowContext (which itself runs as the caller, so RLS
-    // still gates whether the user can see the row at all), so it's safe
-    // to escalate the write to the service-role client.
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: updated, error } = await supabaseAdmin
-      .from("pl_exercise_rows")
-      .update({ exercise_id: data.newExerciseId, exercise_name_override: null })
-      .in("id", ids)
-      .select("id");
-    if (error) throw error;
-    return { updatedRowIds: (updated ?? []).map((r: any) => r.id), count: (updated ?? []).length };
+    const { createSwapReceipt } = await import("@/lib/exercise-swap-receipt.server");
+    const { data: exercise, error: exerciseError } = await context.supabase
+      .from("exercises").select("id").eq("id", data.newExerciseId).eq("archived", false).maybeSingle();
+    if (exerciseError) throw exerciseError;
+    if (!exercise) throw new Error("That exercise is unavailable.");
+
+    // The caller's own reads authorize the exact rows the server may write.
+    const siblingIds = data.scope === "future" ? await findFutureSiblings(context.supabase, ctx) : [];
+    const rowIds = [ctx.rowId, ...siblingIds.map((row) => row.id)];
+    const rows: SwapRow[] = [];
+    for (let i = 0; i < rowIds.length; i += 100) {
+      const { data, error } = await context.supabase.from("pl_exercise_rows")
+        .select("id, day_id, exercise_id, exercise_name_override, movement_family, notes, updated_at").in("id", rowIds.slice(i, i + 100));
+      if (error) throw error;
+      rows.push(...(data ?? []));
+    }
+    const blocked = await protectedRows(supabaseAdmin, rows.map((row) => ({ id: row.id, dayId: row.day_id })));
+    const keptToday = blocked.has(ctx.rowId);
+    if (keptToday && data.scope === "today") throw new Error(SWAP_LOGGED_MESSAGE);
+
+    // Group identical patches to keep a multi-week swap to a few writes. The
+    // version filter leaves a concurrent edit intact, including on Undo.
+    const groups = new Map<string, { fields: SwapFields; rows: SwapRow[] }>();
+    for (const row of rows) {
+      if (blocked.has(row.id) || row.exercise_id === exercise.id) continue;
+      const fields = { exercise_id: exercise.id, exercise_name_override: null, movement_family: null, notes: notesForReplacement(row.notes) };
+      const key = JSON.stringify(fields);
+      const group = groups.get(key) ?? { fields, rows: [] };
+      group.rows.push(row);
+      groups.set(key, group);
+    }
+    const receipt: SwapReceiptRow[] = [];
+    const workouts = new Set<string>();
+    let notesNeedReview = false;
+    let skipped = 0;
+    for (const { fields, rows: group } of groups.values()) {
+      for (let i = 0; i < group.length; i += 30) {
+        const batch = group.slice(i, i + 30);
+        try {
+          const protectedNow = await protectedRows(supabaseAdmin, batch.map((row) => ({ id: row.id, dayId: row.day_id })));
+          const writable = batch.filter((row) => !protectedNow.has(row.id));
+          const updated = writable.length
+            ? await writeSwap(supabaseAdmin, writable.map((row) => ({ id: row.id, version: row.updated_at })), fields)
+            : [];
+          const versions = new Map(updated.map((row) => [row.id, row.updated_at]));
+          skipped += batch.length - updated.length;
+          for (const row of writable) {
+            const version = versions.get(row.id);
+            if (!version) continue;
+            const { id, day_id, exercise_id, exercise_name_override, movement_family, notes } = row;
+            receipt.push({ id, dayId: day_id, version, before: { exercise_id, exercise_name_override, movement_family, notes } });
+            workouts.add(day_id);
+            notesNeedReview ||= !!replacementNoteParts(fields.notes).review;
+          }
+        } catch {
+          skipped += batch.length;
+        }
+      }
+    }
+    if (!receipt.length && skipped) throw new Error("The workout changed or could not be saved. Refresh and try again.");
+    return {
+      updatedRowIds: receipt.map(({ id }) => id),
+      count: workouts.size,
+      keptToday,
+      notesNeedReview,
+      skipped,
+      undoToken: receipt.length ? createSwapReceipt(context.userId, ctx.blockId, receipt) : null,
+    };
+  });
+
+export const undoExerciseSwap = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => z.object({ token: z.string().min(1).max(1_000_000) }).parse(data))
+  .handler(async ({ data, context }) => {
+    const { readSwapReceipt } = await import("@/lib/exercise-swap-receipt.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const receipt = readSwapReceipt(data.token, context.userId);
+    const groups = new Map<string, SwapReceiptRow[]>();
+    for (const row of receipt.rows) {
+      const key = JSON.stringify(row.before);
+      const group = groups.get(key) ?? [];
+      group.push(row);
+      groups.set(key, group);
+    }
+    let restored = 0;
+    for (const batch of groups.values()) {
+      for (let i = 0; i < batch.length; i += 30) {
+        const rows = batch.slice(i, i + 30);
+        try {
+          const { data: visible, error } = await context.supabase.from("pl_exercise_rows")
+            .select("id, day_id, pl_days!inner(pl_weeks!inner(block_id))")
+            .in("id", rows.map(({ id }) => id))
+            .eq("pl_days.pl_weeks.block_id", receipt.blockId);
+          if (error) continue;
+          const visibleIds = new Map((visible ?? []).map((r) => [r.id, r.day_id]));
+          const blocked = await protectedRows(supabaseAdmin, rows);
+          const eligible = rows.filter((r) => visibleIds.get(r.id) === r.dayId && !blocked.has(r.id));
+          if (eligible.length) restored += (await writeSwap(supabaseAdmin, eligible, batch[0].before)).length;
+        } catch {
+          // A failed group leaves its rows untouched. Report exactly how much was restored.
+        }
+      }
+    }
+    return { restored, skipped: receipt.rows.length - restored };
   });
 
 const AddExerciseInput = z.object({
@@ -267,10 +427,12 @@ export const reorderWorkoutExercises = createServerFn({ method: "POST" })
 
 
 /**
- * Remove one prescription row from this workout day only.
- * This intentionally does not touch sibling days, future weeks, program
- * templates, or the exercise library. Result/note rows tied to this row are
- * removed first so the day can be edited safely even without FK cascades.
+ * Remove one exercise from this workout only, reversibly. The row and
+ * everything tied to it (logged sets and their reviews, notes, warm-ups, set
+ * blocks, % references) moves to pl_exercise_row_trash in one transaction
+ * (pl_trash_exercise_row), so Undo / Restore puts it back exactly. Sibling
+ * days, other weeks, the program template and the exercise library are never
+ * touched.
  */
 export const removeExerciseFromWorkout = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -278,20 +440,66 @@ export const removeExerciseFromWorkout = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertVisibleDay(context.supabase, data.dayId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: row, error: rowErr } = await supabaseAdmin
-      .from("pl_exercise_rows")
-      .select("id, day_id")
-      .eq("id", data.rowId)
-      .eq("day_id", data.dayId)
-      .maybeSingle();
-    if (rowErr) throw rowErr;
-    if (!row) throw new Error("Exercise is no longer in this workout");
+    const { data: trashId, error } = await (supabaseAdmin as any).rpc("pl_trash_exercise_row", {
+      _day_id: data.dayId,
+      _row_id: data.rowId,
+      _by: (context as any).userId ?? null,
+    });
+    if (error) throw new Error(error.message || "Could not remove exercise");
+    return { removedRowId: data.rowId, dayId: data.dayId, trashId: String(trashId) };
+  });
 
-    const { error: resultsErr } = await supabaseAdmin.from("pl_row_results").delete().eq("row_id", data.rowId);
-    if (resultsErr) throw resultsErr;
-    const { error: notesErr } = await supabaseAdmin.from("pl_exercise_notes").delete().eq("row_id", data.rowId);
-    if (notesErr) throw notesErr;
-    const { error } = await supabaseAdmin.from("pl_exercise_rows").delete().eq("id", data.rowId).eq("day_id", data.dayId);
+const RestoreExerciseInput = z.object({
+  dayId: z.string().uuid(),
+  trashId: z.string().uuid(),
+});
+
+/** Put a removed exercise back in its workout, sets and all (Undo / Restore). */
+export const restoreExerciseToWorkout = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => RestoreExerciseInput.parse(data))
+  .handler(async ({ data, context }) => {
+    await assertVisibleDay(context.supabase, data.dayId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: rowId, error } = await (supabaseAdmin as any).rpc("pl_restore_exercise_row", {
+      _trash_id: data.trashId,
+      _day_id: data.dayId,
+    });
+    if (error) throw new Error(error.message || "Could not restore exercise");
+    return { rowId: String(rowId), dayId: data.dayId };
+  });
+
+const ListRemovedInput = z.object({ dayId: z.string().uuid() });
+
+export type RemovedExercise = { trashId: string; rowId: string; name: string; setsLogged: number; removedAt: string };
+
+/** Exercises removed from this workout that can still be put back (newest first). */
+export const listRemovedExercises = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => ListRemovedInput.parse(data))
+  .handler(async ({ data, context }): Promise<RemovedExercise[]> => {
+    await assertVisibleDay(context.supabase, data.dayId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: rows, error } = await (supabaseAdmin as any)
+      .from("pl_exercise_row_trash")
+      .select("id, row_id, removed_at, row_data, results")
+      .eq("day_id", data.dayId)
+      .is("restored_at", null)
+      .order("removed_at", { ascending: false })
+      .limit(20);
     if (error) throw error;
-    return { removedRowId: data.rowId, dayId: data.dayId };
+    const list = (rows ?? []) as Array<{ id: string; row_id: string; removed_at: string; row_data: any; results: any[] }>;
+    const exerciseIds = [...new Set(list.map((t) => t.row_data?.exercise_id).filter(Boolean))];
+    const names = new Map<string, string>();
+    if (exerciseIds.length) {
+      const { data: ex } = await (supabaseAdmin as any).from("exercises").select("id, name").in("id", exerciseIds);
+      for (const e of ex ?? []) names.set(e.id, e.name);
+    }
+    return list.map((t) => ({
+      trashId: t.id,
+      rowId: t.row_id,
+      name: names.get(t.row_data?.exercise_id) ?? t.row_data?.exercise_name_override ?? "Exercise",
+      setsLogged: (t.results ?? []).filter((r: any) => r?.completed_at).length,
+      removedAt: t.removed_at,
+    }));
   });

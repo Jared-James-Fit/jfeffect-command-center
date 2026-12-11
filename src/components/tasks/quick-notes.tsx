@@ -9,16 +9,24 @@
  * - Tapping a note opens a dedicated editor: full screen on mobile (sized to
  *   the visual viewport so the keyboard never covers the text), a large
  *   centered panel on desktop.
- * - Move to matrix: one tap on a quadrant tile (row menu, editor menu, or
- *   bulk select) creates the task and moves the note to Recently Deleted,
- *   with Undo that removes the task and restores the note.
+ * - Private to the person: notes live in the database under their account
+ *   (see useNotes), so they follow them across devices and nobody else, not
+ *   even the owner's "view as", ever sees them.
+ * - Share with team: one tap on a group shared with before ("Fionna") makes
+ *   it a team note for those people, listed under Quick notes by group (see
+ *   team-notes.tsx); "Choose people…" picks anyone, as a team note or a task.
+ *   One tap on a quadrant tile files it in My tasks (private). Either way the
+ *   note moves to Recently Deleted, with Undo that puts everything back.
  * - Delete (swipe left, row menu, editor menu, bulk) moves a note to
  *   Recently Deleted with an Undo toast. Trashed notes are restorable for
  *   30 days, then purged on the next load. Trash is just a `deletedAt`
  *   stamp on the same stored note, so nothing else about storage changes.
  * - Auto-saves (debounced, flushed on close / page hide) with a quiet
- *   Saving… / Saved indicator. Storage key + note shape are unchanged, so
- *   existing notes carry over as-is.
+ *   Saving… / Saved indicator. Notes saved on a device before this carry
+ *   over into the account on first open.
+ * - Save to client file: a note can be linked to a client. It then syncs to
+ *   their profile (client_file_notes) both ways. Deleting it here (or moving
+ *   it to the matrix) archives the client copy; it is never lost from their file.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -26,95 +34,286 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  DropdownMenuSeparator, DropdownMenuLabel,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
-  MoreHorizontal, Trash2, ChevronDown, ChevronLeft, Copy, Check, Pencil, CheckSquare, Files, SquarePen,
-  RotateCcw, ArrowRightLeft,
+  MoreHorizontal, Trash2, ChevronDown, Copy, CheckSquare, Files, SquarePen,
+  RotateCcw, ArrowRightLeft, UserRound, UserRoundPlus, ExternalLink, Link2Off, Users, Lock,
 } from "lucide-react";
 import { toast } from "sonner";
-import { QUADRANTS, type TaskQuadrant } from "@/lib/tasks";
+import { QUADRANTS, firstName, type TaskQuadrant, type TeamMember } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 import { TaskSwipeRow } from "@/components/tasks/task-swipe-row";
+import { useOpenClientProfile } from "@/lib/open-client-profile";
+import { fetchLinkedCopies, pushQuickNote, setQuickNoteRemoved, unlinkQuickNote } from "@/lib/client-file-notes";
+import { ClientLinkDialog } from "@/components/tasks/client-link-dialog";
+import { deleteQuickNotes, fetchMyQuickNotes, noteSignature, upsertQuickNotes } from "@/lib/quick-notes-db";
+import { MenuLabel, NoteEditor, RowMenu, copyText, useIsDesktop, useMounted, type SaveState } from "@/components/tasks/note-editor";
+import { TeamPeopleDialog } from "@/components/tasks/team-people-dialog";
+import { TeamNotesSection, announceTeamNotes } from "@/components/tasks/team-notes";
+import { hasText, noteHeading, noteMatches, notePreview, noteToTask, sortByRecent } from "@/lib/note-text";
+import {
+  deleteTeamNote, groupLabel, insertTeamNote, othersIn, readRememberedGroups, saveRememberedGroup, shareTargets, useTeamNotes,
+} from "@/lib/team-notes";
+
+// Shared with Team notes; still exported from here for the tests and older imports.
+export { noteHeading, noteMatches, notePreview, noteToTask, sortByRecent };
+export type { SaveState };
 
 /** `deletedAt` set ⇒ the note is in Recently Deleted. */
-export type Note = { id: string; title: string; body: string; updatedAt: number; deletedAt?: number };
+export type Note = {
+  id: string; title: string; body: string; updatedAt: number; deletedAt?: number;
+  /** Linked client: the note syncs to their client file. */
+  clientId?: string; clientName?: string;
+};
 type QuadStyle = { color: string; title: string; subtitle: string };
+/** Where a note goes as a task: My tasks (private) or the team board, for whoever's picked (never me). */
+export type NoteDestination = { quadrant: TaskQuadrant; team: boolean; people?: string[] };
 /** What a note becomes in the matrix. */
-export type NoteTaskInput = { title: string; notes: string | null; quadrant: TaskQuadrant };
-export type SaveState = "idle" | "saving" | "saved" | "error";
+export type NoteTaskInput = { title: string; notes: string | null } & NoteDestination;
 
 const newId = () =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 
 // ---------------------------------------------------------------- storage
 
-export function useNotes(storageKey: string) {
+/** Notes saved on this device before they lived in the database. */
+function readDeviceNotes(storageKey: string): Note[] {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const v = raw ? JSON.parse(raw) : [];
+    return Array.isArray(v) ? v.filter((n) => n && typeof n.id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The signed-in person's notes, stored in the database (private to them) so
+ * they follow the person across devices. Same interface as before: edit the
+ * array with `setNotes`; changes save automatically (debounced, flushed when
+ * the app is hidden or the panel closes) with a Saving… / Saved state.
+ *
+ * Notes still sitting in this device's storage from before are carried over
+ * once, into the account that opens the panel, then cleared from the device.
+ * Coming back to the app re-reads the notes, so an edit on another device
+ * shows up here unless this device has unsaved changes.
+ */
+export function useNotes(storageKey: string, userId: string | null, enabled = true) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [saveState, setSaveState] = useState<SaveState>("idle");
-  // `ready` flips in the same render that applies the stored notes, so the
-  // initial empty state can never be written over what's in storage.
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const latest = useRef<Note[]>([]);
-  const dirty = useRef(false);
-  /** JSON currently in storage — lets the save effect skip no-op writes. */
-  const persisted = useRef<string | null>(null);
+  /** Signature of each note as the database has it. */
+  const persisted = useRef(new Map<string, string>());
+  const saving = useRef(false);
+  const again = useRef(false);
+  latest.current = notes;
 
-  useEffect(() => {
-    let stored: Note[] = [];
-    try {
-      const raw = localStorage.getItem(storageKey);
-      persisted.current = raw;
-      if (raw) stored = JSON.parse(raw);
-    } catch { /* storage unavailable — keep in memory */ }
-    // Expired trash is dropped here; the save effect persists the purge.
-    setNotes(purgeExpired(stored, Date.now()));
-    setReady(true);
-  }, [storageKey]);
+  const pending = useCallback(() => {
+    const cur = latest.current;
+    const ids = new Set(cur.map((n) => n.id));
+    const upserts = cur.filter((n) => {
+      const prev = persisted.current.get(n.id);
+      // A brand-new note isn't stored until something is written in it.
+      if (prev === undefined && !n.title.trim() && !n.body.trim()) return false;
+      return prev !== noteSignature(n);
+    });
+    const deletes = [...persisted.current.keys()].filter((id) => !ids.has(id));
+    return { upserts, deletes };
+  }, []);
 
-  const flush = useCallback(() => {
-    if (!dirty.current) return;
+  const flush = useCallback(async () => {
+    if (!userId || !ready) return;
+    if (saving.current) { again.current = true; return; }
+    const { upserts, deletes } = pending();
+    if (!upserts.length && !deletes.length) return;
+    saving.current = true;
+    setSaveState("saving");
     try {
-      const json = JSON.stringify(latest.current);
-      localStorage.setItem(storageKey, json);
-      persisted.current = json;
-      dirty.current = false;
+      await upsertQuickNotes(upserts, userId);
+      for (const n of upserts) persisted.current.set(n.id, noteSignature(n));
+      await deleteQuickNotes(deletes);
+      for (const id of deletes) persisted.current.delete(id);
       setSaveState("saved");
     } catch {
       setSaveState("error");
+    } finally {
+      saving.current = false;
+      if (again.current) { again.current = false; void flush(); }
     }
-  }, [storageKey]);
+  }, [userId, ready, pending]);
+
+  const load = useCallback(async () => {
+    if (!userId) return;
+    try {
+      let stored = await fetchMyQuickNotes();
+      const device = readDeviceNotes(storageKey);
+      if (device.length) {
+        const known = new Set(stored.map((n) => n.id));
+        const carry = purgeExpired(device, Date.now()).filter((n) => !known.has(n.id) && (n.title.trim() || n.body.trim()));
+        await upsertQuickNotes(carry, userId);
+        stored = [...stored, ...carry];
+        try { localStorage.removeItem(storageKey); } catch { /* storage unavailable */ }
+      }
+      persisted.current = new Map(stored.map((n) => [n.id, noteSignature(n)]));
+      // Expired trash is dropped here; the save effect deletes it from the database.
+      setNotes(purgeExpired(stored, Date.now()));
+      setLoadError(false);
+      setReady(true);
+    } catch {
+      setLoadError(true);
+    }
+  }, [userId, storageKey]);
 
   useEffect(() => {
-    latest.current = notes;
-    if (!ready) return;
-    if (JSON.stringify(notes) === (persisted.current ?? "[]")) {
-      // Back to what's stored (e.g. an edit was undone) — nothing pending.
-      if (dirty.current) { dirty.current = false; setSaveState("saved"); }
-      return;
-    }
-    dirty.current = true;
-    setSaveState("saving");
-    const t = window.setTimeout(flush, 400);
-    return () => window.clearTimeout(t);
-  }, [notes, ready, flush]);
+    if (!enabled || !userId) return;
+    void load();
+  }, [enabled, userId, load]);
 
-  // Never lose the last keystrokes: flush when the app is backgrounded,
+  // Pick up edits made on another device when the app comes back.
+  useEffect(() => {
+    if (!enabled || !ready) return;
+    const onVis = async () => {
+      if (document.visibilityState !== "visible" || saving.current) return;
+      const { upserts, deletes } = pending();
+      if (upserts.length || deletes.length) return;
+      try {
+        const stored = await fetchMyQuickNotes();
+        const still = pending();
+        if (saving.current || still.upserts.length || still.deletes.length) return;
+        persisted.current = new Map(stored.map((n) => [n.id, noteSignature(n)]));
+        setNotes(purgeExpired(stored, Date.now()));
+      } catch { /* offline — keep what's here */ }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [enabled, ready, pending]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const { upserts, deletes } = pending();
+    if (!upserts.length && !deletes.length) return;
+    setSaveState("saving");
+    const t = window.setTimeout(() => void flush(), 400);
+    return () => window.clearTimeout(t);
+  }, [notes, ready, flush, pending]);
+
+  // Never lose the last keystrokes: save when the app is backgrounded,
   // the page is closed, or the panel unmounts.
   useEffect(() => {
-    const onHide = () => flush();
-    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
+    const onHide = () => void flush();
+    const onVis = () => { if (document.visibilityState === "hidden") void flush(); };
     window.addEventListener("pagehide", onHide);
     document.addEventListener("visibilitychange", onVis);
     return () => {
       window.removeEventListener("pagehide", onHide);
       document.removeEventListener("visibilitychange", onVis);
-      flush();
+      void flush();
     };
   }, [flush]);
 
-  return { notes, setNotes, saveState, flush };
+  return { notes, setNotes, saveState, flush, ready, loadError, retry: load };
+}
+
+// ---------------------------------------------------------------- client file sync
+
+/** What the server copy must reflect: client, text, and whether the note is still here. */
+export function syncSignature(n: Pick<Note, "clientId" | "title" | "body" | "deletedAt">) {
+  return JSON.stringify([n.clientId ?? null, n.title, n.body, !!n.deletedAt]);
+}
+
+/**
+ * Keeps linked notes in step with their client-file copy.
+ * Pull (on load + when the app comes back): edits made on the client profile flow in,
+ * unless this device has unsent changes. Push (debounced): text/client changes upsert the
+ * copy; a deleted note archives it; a restored note un-archives it.
+ */
+function useClientFileSync(
+  notes: Note[],
+  setNotes: React.Dispatch<React.SetStateAction<Note[]>>,
+  ready: boolean,
+) {
+  const sent = useRef(new Map<string, string>());
+  const latest = useRef(notes);
+  latest.current = notes;
+  const [pulledAt, setPulledAt] = useState(0);
+  const running = useRef(false);
+  const again = useRef(false);
+  const warned = useRef(false);
+
+  const pull = useCallback(async () => {
+    const linked = latest.current.filter((n) => n.clientId);
+    if (linked.length) {
+      try {
+        const rows = await fetchLinkedCopies(linked.map((n) => n.id));
+        const byId = new Map(rows.map((r) => [r.quick_note_id, r]));
+        const merges = new Map<string, Partial<Note>>();
+        for (const n of linked) {
+          const r = byId.get(n.id);
+          if (!r) continue; // no copy yet → push creates it
+          const prev = sent.current.get(n.id);
+          const pending = prev !== undefined && prev !== syncSignature(n);
+          const differs = r.title !== n.title || r.body !== n.body || r.client_id !== n.clientId;
+          const archivedOk = n.deletedAt ? !!r.archived_at : (!r.archived_at || r.archive_reason === "manual");
+          if (!differs && archivedOk) {
+            sent.current.set(n.id, syncSignature(n));
+          } else if (differs && !pending && !n.deletedAt && Date.parse(r.updated_at) > n.updatedAt) {
+            const patch = { title: r.title, body: r.body, clientId: r.client_id, updatedAt: Date.parse(r.updated_at) };
+            merges.set(n.id, patch);
+            if (archivedOk) sent.current.set(n.id, syncSignature({ ...n, ...patch }));
+          }
+        }
+        if (merges.size) setNotes((arr) => arr.map((n) => (merges.has(n.id) ? { ...n, ...merges.get(n.id) } : n)));
+      } catch { /* offline: push retries on the next change */ }
+    }
+    setPulledAt(Date.now());
+  }, [setNotes]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void pull();
+    const onVis = () => { if (document.visibilityState === "visible") void pull(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [ready, pull]);
+
+  useEffect(() => {
+    if (!ready || !pulledAt) return;
+    const run = async () => {
+      if (running.current) { again.current = true; return; }
+      running.current = true;
+      try {
+        for (const n of latest.current) {
+          const prev = sent.current.get(n.id);
+          if (!n.clientId) { if (prev) sent.current.delete(n.id); continue; }
+          const sig = syncSignature(n);
+          if (prev === sig) continue;
+          try {
+            if (n.deletedAt) {
+              await setQuickNoteRemoved(n.id, true);
+            } else {
+              // First sync this session, or coming back from Recently Deleted.
+              if (prev === undefined || JSON.parse(prev)[3]) await setQuickNoteRemoved(n.id, false);
+              await pushQuickNote({ id: n.id, clientId: n.clientId, title: n.title, body: n.body });
+            }
+            sent.current.set(n.id, sig);
+          } catch {
+            if (!warned.current) {
+              warned.current = true;
+              toast.error("Couldn't sync a note to the client file yet. It'll retry.");
+            }
+          }
+        }
+      } finally {
+        running.current = false;
+        if (again.current) { again.current = false; void run(); }
+      }
+    };
+    const t = window.setTimeout(run, 800);
+    return () => window.clearTimeout(t);
+  }, [notes, ready, pulledAt]);
 }
 
 function usePersistedFlag(key: string, initial: boolean) {
@@ -143,138 +342,34 @@ export function trashDaysLeft(deletedAt: number, now: number) {
   return Math.max(1, Math.ceil((deletedAt + TRASH_DAYS * DAY_MS - now) / DAY_MS));
 }
 
-const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
-
-export function noteHeading(n: Pick<Note, "title" | "body">) {
-  return n.title.trim() || lines(n.body)[0] || "Untitled note";
-}
-export function notePreview(n: Pick<Note, "title" | "body">) {
-  const ls = lines(n.body);
-  return (n.title.trim() ? ls[0] : ls[1]) ?? "";
-}
-/**
- * Task fields for a note: its title (or first line) becomes the task title
- * and the rest of the text rides along as the task notes. Null when empty.
- */
-export function noteToTask(n: Pick<Note, "title" | "body">): Omit<NoteTaskInput, "quadrant"> | null {
-  const bodyLines = n.body.split("\n");
-  const firstIdx = bodyLines.findIndex((l) => l.trim());
-  const title = (n.title.trim() || (firstIdx >= 0 ? bodyLines[firstIdx].trim() : "")).slice(0, 200);
-  if (!title) return null;
-  const rest = n.title.trim() ? n.body : bodyLines.slice(firstIdx + 1).join("\n");
-  return { title, notes: rest.trim() ? rest.trim() : null };
-}
-
-/** Most recently edited first, like Apple Notes. */
-export function sortByRecent<T extends Pick<Note, "updatedAt">>(notes: T[]): T[] {
-  return [...notes].sort((a, b) => b.updatedAt - a.updatedAt);
-}
-export function noteMatches(n: Pick<Note, "title" | "body">, q: string) {
-  const s = q.trim().toLowerCase();
-  return !s || `${n.title}\n${n.body}`.toLowerCase().includes(s);
-}
-
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      ta.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
-
-/** Box of the visual viewport — shrinks when the iOS keyboard opens. */
-function useVisualViewportBox(active: boolean) {
-  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
-  useEffect(() => {
-    if (!active || typeof window === "undefined") return;
-    const vv = window.visualViewport;
-    const update = () => setBox(vv ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: window.innerHeight });
-    update();
-    vv?.addEventListener("resize", update);
-    vv?.addEventListener("scroll", update);
-    window.addEventListener("resize", update);
-    return () => {
-      vv?.removeEventListener("resize", update);
-      vv?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
-  }, [active]);
-  return box;
-}
-
-function useMounted() {
-  const [m, setM] = useState(false);
-  useEffect(() => setM(true), []);
-  return m;
-}
-
-function useIsDesktop() {
-  const [d, setD] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 768px)");
-    const on = () => setD(mq.matches);
-    on();
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return d;
-}
-
-/**
- * A row's ••• menu, opened on tap for touch input. Radix opens on
- * pointerdown, so a swipe or scroll that starts on ••• would pop it open.
- * Mouse and keyboard keep Radix's default behavior.
- */
-function RowMenu({ label, children }: { label: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const touchDown = useRef(false);
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" aria-label={label}
-          onPointerDown={(e) => {
-            touchDown.current = e.pointerType !== "mouse";
-            // Radix skips its open-on-pointerdown when the event is defaulted.
-            if (touchDown.current) e.preventDefault();
-          }}
-          onClick={() => {
-            if (touchDown.current) setOpen(true);
-            touchDown.current = false;
-          }}
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">{children}</DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 // ---------------------------------------------------------------- panel
 
 /** Rows shown before "Show all" — keeps the panel short at the top of the page. */
 const COLLAPSED_ROWS = 3;
 
-export function QuickNotesPanel({
-  storageKey, quadStyles, onCreateTask, onDeleteTask, search = "", hideComposeButton = false,
-}: {
+export function QuickNotesPanel(props: QuickNotesPanelProps) {
+  // Viewing as someone else: their notes are theirs alone, so show nothing of anyone's.
+  if (props.privateTo) {
+    return (
+      <section aria-label="Quick Notes" className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+        <Lock className="h-4 w-4 shrink-0" />
+        {firstName(props.privateTo) || "Their"}&apos;s Quick Notes are private to them.
+      </section>
+    );
+  }
+  return <NotesPanel {...props} />;
+}
+
+type QuickNotesPanelProps = {
+  /** Device storage key that held notes before they moved to the database (carried over once). */
   storageKey: string;
+  /** The signed-in person; their notes are the only ones shown. */
+  userId: string | null;
+  /** Set while viewing as someone else: shows a "private" placeholder instead. */
+  privateTo?: string | null;
   quadStyles: Record<TaskQuadrant, QuadStyle>;
+  /** People a note can be sent to on the team board. */
+  teamMembers: TeamMember[];
   /** Creates the matrix task for a note; resolves to the new task id. */
   onCreateTask: (input: NoteTaskInput) => Promise<string>;
   /** Removes a task created by a move (Undo). */
@@ -283,9 +378,36 @@ export function QuickNotesPanel({
   search?: string;
   /** Hide the floating compose button (e.g. while the task bulk bar is up). */
   hideComposeButton?: boolean;
-}) {
-  const { notes, setNotes, saveState, flush } = useNotes(storageKey);
+};
+
+function NotesPanel({
+  storageKey, userId, quadStyles, teamMembers, onCreateTask, onDeleteTask, search = "", hideComposeButton = false,
+}: QuickNotesPanelProps) {
+  const { notes, setNotes, saveState, flush, ready, loadError, retry } = useNotes(storageKey, userId);
+  useClientFileSync(notes, setNotes, ready);
+  const openClient = useOpenClientProfile();
+  /** Note whose client is being picked. */
+  const [linkFor, setLinkFor] = useState<string | null>(null);
+  /** Notes being shared with the team (the people sheet is open while set). */
+  const [teamSend, setTeamSend] = useState<Note[] | null>(null);
   const [collapsed, setCollapsed] = usePersistedFlag(`${storageKey}-collapsed`, false);
+  const [teamCollapsed, setTeamCollapsed] = usePersistedFlag(`${storageKey}-team-collapsed`, false);
+  const team = useTeamNotes(!!userId);
+  /** Groups shared with last on this device, newest first. */
+  const [remembered, setRemembered] = useState<string[][]>([]);
+  useEffect(() => { setRemembered(readRememberedGroups(userId)); }, [userId]);
+  const teamIds = useMemo(() => teamMembers.map((m) => m.user_id), [teamMembers]);
+  const hasTeam = teamIds.some((u) => u !== userId);
+  /** One-tap groups to share with, the last one used first. */
+  const targets = useMemo(
+    () => shareTargets({ remembered, notes: team.notes, teamIds, me: userId, limit: 3 }),
+    [remembered, team.notes, teamIds, userId],
+  );
+  const nameOf = useCallback(
+    (u: string) => teamMembers.find((m) => m.user_id === u)?.full_name || "Teammate",
+    [teamMembers],
+  );
+  const labelOf = useCallback((people: string[]) => groupLabel(people.map(nameOf)), [nameOf]);
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
@@ -343,7 +465,9 @@ export function QuickNotesPanel({
     setNotes((arr) => arr.filter((n) => !set.has(n.id)));
   };
   const duplicate = (n: Note) => {
-    const copy = { ...n, id: newId(), title: n.title ? `${n.title} (copy)` : n.title, updatedAt: Date.now() };
+    // A copy starts unlinked so one client never gets two synced copies by accident.
+    const { clientId: _c, clientName: _n, ...rest } = n;
+    const copy = { ...rest, id: newId(), title: n.title ? `${n.title} (copy)` : n.title, updatedAt: Date.now() };
     setNotes((arr) => [copy, ...arr]);
     toast.success("Note duplicated");
     return copy;
@@ -362,16 +486,19 @@ export function QuickNotesPanel({
   const openNote = notes.find((n) => n.id === openId) ?? null;
   const allSelected = shown.length > 0 && selected.size === shown.length;
 
-  const moveToMatrix = async (list: Note[], quadrant: TaskQuadrant) => {
+  const moveToMatrix = async (list: Note[], dest: NoteDestination) => {
     const movable = list.flatMap((n) => {
       const t = noteToTask(n);
-      return t ? [{ note: n, task: { ...t, quadrant } }] : [];
+      return t ? [{ note: n, task: { ...t, ...dest } }] : [];
     });
     if (!movable.length) { toast.error("Write something first, then move it."); return; }
     const results = await Promise.allSettled(movable.map((m) => onCreateTask(m.task)));
     const movedIds = movable.filter((_, i) => results[i].status === "fulfilled").map((m) => m.note.id);
     const taskIds = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
-    const where = quadStyles[quadrant].title;
+    const people = dest.people ?? [];
+    const where = dest.team
+      ? `Team · ${quadStyles[dest.quadrant].title}${people.length ? ` · ${labelOf(people)}` : ""}`
+      : `My tasks · ${quadStyles[dest.quadrant].title}`;
     if (movedIds.length) {
       // The note goes to Recently Deleted (not gone) so Undo can bring it back.
       trashNotes(movedIds, { quiet: true });
@@ -390,19 +517,85 @@ export function QuickNotesPanel({
     if (failed) toast.error(failed > 1 ? `${failed} notes couldn't be moved. They're still here.` : "Couldn't move the note. It's still here.");
   };
 
-  /** 2×2 quadrant tiles, laid out like the matrix. One tap moves the note(s). */
+  /**
+   * Share as a team note for these people (never me: I'm always on it). The
+   * note goes to Recently Deleted (not gone) so Undo can bring it back.
+   */
+  const shareToTeam = async (list: Note[], people: string[]) => {
+    if (!userId) return;
+    const sharable = list.filter(hasText);
+    if (!sharable.length) { toast.error("Write something first, then share it."); return; }
+    const members = [userId, ...people.filter((u) => u !== userId)];
+    const results = await Promise.allSettled(
+      sharable.map((n) => insertTeamNote({ members, title: n.title, body: n.body })),
+    );
+    const rows = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const sharedIds = sharable.filter((_, i) => results[i].status === "fulfilled").map((n) => n.id);
+    if (rows.length) {
+      team.patch((prev) => [...rows, ...prev.filter((r) => !rows.some((x) => x.id === r.id))]);
+      trashNotes(sharedIds, { quiet: true });
+      saveRememberedGroup(userId, people);
+      setRemembered(readRememberedGroups(userId));
+      setTeamCollapsed(false);
+      announceTeamNotes(rows.map((r) => r.id), people, userId);
+      const who = labelOf(othersIn(rows[0].members, userId));
+      toast.success(rows.length > 1 ? `${rows.length} notes shared with ${who}` : `Shared with ${who}`, {
+        description: "It's under Team notes.",
+        action: {
+          label: "Undo",
+          onClick: () => {
+            restoreNotes(sharedIds);
+            team.patch((prev) => prev.filter((r) => !rows.some((x) => x.id === r.id)));
+            Promise.all(rows.map((r) => deleteTeamNote(r.id))).catch(() => {
+              team.refresh();
+              toast.error("Note restored, but it's still in Team notes. Delete it there.");
+            });
+          },
+        },
+      });
+    }
+    const failed = sharable.length - rows.length;
+    if (failed) toast.error(failed > 1 ? `${failed} notes couldn't be shared. They're still here.` : "Couldn't share the note. It's still here.");
+  };
+
+  /** Into my own Quick notes (a team note taken back): resolves to its id. */
+  const addQuickNote = useCallback((t: { title: string; body: string }) => {
+    const n: Note = { id: newId(), title: t.title, body: t.body, updatedAt: Date.now() };
+    setNotes((arr) => [n, ...arr]);
+    setCollapsed(false);
+    window.setTimeout(flush, 0);
+    return n.id;
+  }, [setNotes, setCollapsed, flush]);
+  const dropQuickNote = useCallback((id: string) => setNotes((arr) => arr.filter((n) => n.id !== id)), [setNotes]);
+
+  /**
+   * A note's way out: share it with a group shared with before (one tap), or
+   * pick people (a team note or a task); or file it in My tasks (2×2 tiles).
+   */
   const moveGrid = (list: () => Note[]) => (
     <>
-      <DropdownMenuLabel className="pb-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-        Move to matrix
-      </DropdownMenuLabel>
+      {hasTeam && (
+        <>
+          <MenuLabel>Share with team</MenuLabel>
+          {targets.map((g) => (
+            <DropdownMenuItem key={g.join(",")} onClick={() => void shareToTeam(list(), g)} data-share-group>
+              <Users className="mr-2 h-4 w-4" /><span className="truncate">{labelOf(g)}</span>
+            </DropdownMenuItem>
+          ))}
+        </>
+      )}
+      <DropdownMenuItem onClick={() => setTeamSend(list())}>
+        <UserRoundPlus className="mr-2 h-4 w-4" />{hasTeam ? "Choose people…" : "Send to team…"}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <MenuLabel>Move to my tasks</MenuLabel>
       <div className="grid grid-cols-2 gap-1 px-1 pb-1">
         {QUADRANTS.map((q) => {
           const st = quadStyles[q.key];
           return (
             <DropdownMenuItem
               key={q.key}
-              onClick={() => moveToMatrix(list(), q.key)}
+              onClick={() => moveToMatrix(list(), { quadrant: q.key, team: false })}
               className="min-h-10 justify-center rounded-md border px-1.5 text-center text-xs font-bold"
               style={{
                 color: st.color,
@@ -418,7 +611,68 @@ export function QuickNotesPanel({
     </>
   );
 
+  const linkNote = (id: string, c: { id: string; name: string }) => {
+    // Linking isn't an edit: the note keeps its place in the list.
+    setNotes((arr) => arr.map((n) => (n.id === id ? { ...n, clientId: c.id, clientName: c.name } : n)));
+    setLinkFor(null);
+    const first = c.name.split(" ")[0];
+    toast.success(`Saved to ${first}'s client file`, {
+      description: "Edits stay in sync. If you delete it here, it stays in their notes archive.",
+      action: { label: "Open", onClick: () => { setOpenId(null); openClient(c.id, { tab: "notes" }); } },
+    });
+  };
+  const unlinkNote = async (n: Note) => {
+    try {
+      await unlinkQuickNote(n.id);
+      setNotes((arr) => arr.map((x) => (x.id === n.id ? { ...x, clientId: undefined, clientName: undefined } : x)));
+      toast.success(`Kept on ${(n.clientName ?? "the client").split(" ")[0]}'s file. No longer synced.`);
+    } catch {
+      toast.error("Couldn't stop syncing. Try again.");
+    }
+  };
+  const openClientFile = (n: Note) => {
+    if (!n.clientId) return;
+    if (openId) closeEditor();
+    openClient(n.clientId, { tab: "notes" });
+  };
+  const clientMenu = (n: Note) =>
+    n.clientId ? (
+      <>
+        <MenuLabel>On {(n.clientName ?? "client").split(" ")[0]}&apos;s file · synced</MenuLabel>
+        <DropdownMenuItem onClick={() => openClientFile(n)}><ExternalLink className="mr-2 h-4 w-4" />Open client file</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => setLinkFor(n.id)}><UserRound className="mr-2 h-4 w-4" />Change client…</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => void unlinkNote(n)}><Link2Off className="mr-2 h-4 w-4" />Stop syncing</DropdownMenuItem>
+      </>
+    ) : (
+      <DropdownMenuItem onClick={() => setLinkFor(n.id)}><UserRoundPlus className="mr-2 h-4 w-4" />Save to client file…</DropdownMenuItem>
+    );
+  const linkTarget = notes.find((n) => n.id === linkFor) ?? null;
+  /** Under the title: the client file this note syncs to, or a way to pick one. */
+  const clientChip = (n: Note) =>
+    n.clientId ? (
+      <button
+        type="button"
+        onClick={() => openClientFile(n)}
+        className="mb-2 inline-flex w-fit max-w-full shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2.5 py-1 text-[12px] font-semibold text-primary active:opacity-70"
+        title="Open client file"
+      >
+        <UserRound className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{n.clientName ?? "Client"}</span>
+        <span className="shrink-0 font-normal text-primary/70">· synced to client file</span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={() => setLinkFor(n.id)}
+        className="mb-2 inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-1 text-[12px] font-medium text-muted-foreground hover:text-foreground active:opacity-70"
+      >
+        <UserRoundPlus className="h-3.5 w-3.5" /> Save to client file
+      </button>
+    );
+  const shareLabel = teamSend ? (teamSend.length > 1 ? `${teamSend.length} notes` : teamSend[0] ? noteHeading(teamSend[0]) : "") : "";
+
   return (
+    <>
     <section aria-label="Quick Notes">
       {/* Section header */}
       <div className="flex items-center gap-1 px-1">
@@ -429,7 +683,7 @@ export function QuickNotesPanel({
           className="-ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1.5 text-left"
         >
           <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform duration-200", isCollapsed && "-rotate-90")} />
-          <h2 className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Quick Notes</h2>
+          <h2 className="text-sm font-semibold text-foreground">Quick notes</h2>
           <span className="text-xs font-semibold tabular-nums text-muted-foreground/70">
             {searching ? `${shown.length}/${active.length}` : active.length}
           </span>
@@ -491,17 +745,30 @@ export function QuickNotesPanel({
             </div>
           )}
 
-          {shown.length === 0 ? (
+          {!ready ? (
+            loadError ? (
+              <button
+                type="button"
+                onClick={() => void retry()}
+                className="mt-1 flex w-full items-center gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-left text-xs text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="h-4 w-4 shrink-0" />
+                Couldn&apos;t load your notes. Tap to try again.
+              </button>
+            ) : (
+              <div className="mt-1 h-[52px] jf-skeleton rounded-xl bg-card ring-1 ring-border" aria-label="Loading notes" />
+            )
+          ) : shown.length === 0 ? (
             searching ? (
               <p className="px-1 py-3 text-xs text-muted-foreground">No notes match your search.</p>
             ) : (
               <button
                 type="button"
                 onClick={addNote}
-                className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs text-muted-foreground border border-dashed border-border hover:text-foreground"
+                className="mt-1 flex min-h-10 w-full items-center gap-2 rounded-lg px-1 text-left text-sm text-muted-foreground hover:text-foreground"
               >
                 <SquarePen className="h-4 w-4 shrink-0" />
-                No notes yet. Tap to capture something. Notes save automatically.
+                Add a note
               </button>
             )
           ) : (
@@ -529,11 +796,20 @@ export function QuickNotesPanel({
                           }}
                         >
                           <div className="truncate text-sm font-semibold leading-snug">{noteHeading(n)}</div>
-                          <div className="truncate text-xs leading-snug text-muted-foreground">{preview || "No additional text"}</div>
+                          <div className="flex min-w-0 items-center gap-1.5 text-xs leading-snug text-muted-foreground">
+                            {n.clientId && (
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-primary/12 px-1.5 py-px text-[10px] font-semibold text-primary">
+                                <UserRound className="h-2.5 w-2.5" />{(n.clientName ?? "Client").split(" ")[0]}
+                              </span>
+                            )}
+                            <span className="truncate">{preview || "No additional text"}</span>
+                          </div>
                         </button>
                         {!selectMode && (
                           <RowMenu label="Note actions">
                             {moveGrid(() => [n])}
+                            <DropdownMenuSeparator />
+                            {clientMenu(n)}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={async () => { if (await copyText(n.body || n.title)) toast.success("Copied ✓"); }}>
                               <Copy className="mr-2 h-4 w-4" />Copy
@@ -567,10 +843,11 @@ export function QuickNotesPanel({
       )}
 
       {/* Compose — floats bottom-right above the mobile nav, like Apple Notes. */}
-      {mounted && !openNote && !selectMode && !hideComposeButton && createPortal(
+      {mounted && ready && !openNote && !selectMode && !hideComposeButton && createPortal(
         <button
           type="button"
           data-viewport-pinned
+          data-cleo-avoid
           onClick={addNote}
           aria-label="New note"
           title="New note"
@@ -579,7 +856,7 @@ export function QuickNotesPanel({
             "shadow-[0_8px_24px_-6px_rgba(0,0,0,0.55)] ring-1 ring-black/10 transition-opacity active:opacity-80",
             "h-14 w-14 md:right-8 md:h-12 md:w-auto md:px-5",
           )}
-          style={{ bottom: isDesktop ? "2rem" : "calc(max(env(safe-area-inset-bottom), 6px) + 84px)" }}
+          style={{ bottom: isDesktop ? "2rem" : "calc(var(--mobile-bar-top) + 14px)" }}
         >
           <SquarePen className="h-6 w-6 md:h-5 md:w-5" />
           <span className="hidden text-sm font-semibold md:inline">New note</span>
@@ -595,9 +872,37 @@ export function QuickNotesPanel({
           onClose={closeEditor}
           onDuplicate={() => { const c = duplicate(openNote); setOpenId(c.id); }}
           onDelete={() => trashNotes([openNote.id])}
-          moveGrid={moveGrid(() => [openNote])}
+          menu={<>{moveGrid(() => [openNote])}<DropdownMenuSeparator />{clientMenu(openNote)}</>}
+          chip={clientChip(openNote)}
         />
       )}
+
+      <TeamPeopleDialog
+        open={!!teamSend}
+        title="Share with team"
+        description={shareLabel}
+        teamMembers={teamMembers}
+        me={userId}
+        initial={targets[0] ?? []}
+        groups={targets}
+        taskStyles={quadStyles}
+        confirmLabel="Share"
+        onClose={() => setTeamSend(null)}
+        onConfirm={({ people, kind, quadrant }) => {
+          const list = teamSend ?? [];
+          setTeamSend(null);
+          if (kind === "note") void shareToTeam(list, people);
+          else void moveToMatrix(list, { quadrant, team: true, people });
+        }}
+      />
+
+      <ClientLinkDialog
+        open={!!linkTarget}
+        noteText={linkTarget ? `${linkTarget.title}\n${linkTarget.body}` : ""}
+        currentClientId={linkTarget?.clientId}
+        onPick={(c) => linkTarget && linkNote(linkTarget.id, c)}
+        onClose={() => setLinkFor(null)}
+      />
 
       <Dialog open={trashOpen && trashed.length > 0} onOpenChange={setTrashOpen}>
         <DialogContent className="flex max-h-[85dvh] max-w-md flex-col gap-3">
@@ -658,173 +963,17 @@ export function QuickNotesPanel({
         </DialogContent>
       </Dialog>
     </section>
-  );
-}
 
-// ---------------------------------------------------------------- editor
-
-function NoteEditor({
-  note, saveState, onChange, onClose, onDuplicate, onDelete, moveGrid,
-}: {
-  note: Note;
-  saveState: SaveState;
-  onChange: (patch: Partial<Note>) => void;
-  onClose: () => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
-  moveGrid: React.ReactNode;
-}) {
-  const isDesktop = useIsDesktop();
-  const box = useVisualViewportBox(!isDesktop);
-  const titleRef = useRef<HTMLInputElement>(null);
-  const bodyRef = useRef<HTMLTextAreaElement>(null);
-  const [copied, setCopied] = useState(false);
-  const isNew = !note.title && !note.body;
-
-  // Lock the page behind the editor; Escape closes on desktop.
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", onKey); };
-  }, [onClose]);
-
-  // When the keyboard opens/closes the editor resizes — keep the caret line
-  // in view so typing near the bottom of a long note never hides under it.
-  useEffect(() => {
-    const ta = bodyRef.current;
-    if (!ta || document.activeElement !== ta) return;
-    const end = ta.selectionEnd ?? 0;
-    const lineHeight = 28;
-    // Height of the text before the caret, measured with an off-screen clone.
-    const probe = document.createElement("textarea");
-    const cs = getComputedStyle(ta);
-    probe.style.cssText = `position:absolute;visibility:hidden;left:-9999px;top:0;height:0;overflow:hidden;width:${ta.clientWidth}px;font:${cs.font};line-height:${cs.lineHeight};padding:${cs.padding};white-space:pre-wrap;word-wrap:break-word;letter-spacing:${cs.letterSpacing}`;
-    probe.value = ta.value.slice(0, end);
-    document.body.appendChild(probe);
-    const caretY = probe.scrollHeight;
-    probe.remove();
-    if (caretY > ta.scrollTop + ta.clientHeight - lineHeight || caretY < ta.scrollTop + lineHeight) {
-      ta.scrollTop = Math.max(0, caretY - ta.clientHeight + lineHeight * 2);
-    }
-  }, [box?.height]);
-
-  useEffect(() => {
-    if (isNew) titleRef.current?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const copy = async () => {
-    const ok = await copyText(note.body || note.title);
-    if (ok) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } else {
-      toast.error("Couldn't copy — select the text instead");
-    }
-  };
-
-  const status =
-    saveState === "saving" ? "Saving…" : saveState === "error" ? "Couldn't save" : saveState === "saved" ? "Saved" : "";
-
-  const mobileStyle: React.CSSProperties | undefined = !isDesktop && box
-    ? { top: box.top, height: box.height }
-    : undefined;
-
-  const words = note.body.trim() ? note.body.trim().split(/\s+/).length : 0;
-
-  return createPortal(
-    <div className="fixed inset-0 z-[80]" role="dialog" aria-modal="true" aria-label="Edit note">
-      {/* Desktop backdrop */}
-      <div className="absolute inset-0 hidden bg-black/40 backdrop-blur-[2px] md:block" onClick={onClose} />
-      <div
-        className={cn(
-          "absolute inset-x-0 flex flex-col bg-background text-foreground",
-          "md:inset-auto md:left-1/2 md:top-1/2 md:h-[min(88vh,960px)] md:w-[min(92vw,820px)] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:bg-card md:shadow-2xl md:ring-1 md:ring-border",
-          !mobileStyle && "top-0 h-[100dvh]",
-        )}
-        style={mobileStyle}
-      >
-        {/* Toolbar */}
-        <div
-          className="flex shrink-0 items-center gap-1 border-b border-border/70 px-1.5 pb-1.5 md:px-3 md:pt-2"
-          style={{ paddingTop: isDesktop ? undefined : "calc(env(safe-area-inset-top) + 0.375rem)" }}
-        >
-          <Button variant="ghost" className="h-10 gap-0.5 px-2 text-[15px] font-medium text-primary hover:text-primary" onClick={onClose}>
-            <ChevronLeft className="h-5 w-5" />Quick Notes
-          </Button>
-          <span
-            className={cn(
-              "ml-1 truncate text-[11px] text-muted-foreground transition-opacity duration-300",
-              saveState === "error" && "text-destructive",
-              !status && "opacity-0",
-            )}
-            aria-live="polite"
-          >
-            {status}
-          </span>
-          <div className="ml-auto flex items-center">
-            <Button
-              variant="ghost"
-              className={cn("h-10 gap-1.5 px-2.5 text-sm font-medium", copied && "text-emerald-600 dark:text-emerald-400")}
-              onClick={copy}
-              disabled={!note.body && !note.title}
-            >
-              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-              {copied ? "Copied" : "Copy"}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-10 w-10" aria-label="More note actions">
-                  <MoreHorizontal className="h-5 w-5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="z-[85] w-60">
-                {moveGrid}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => window.setTimeout(() => { titleRef.current?.focus(); titleRef.current?.select(); }, 50)}>
-                  <Pencil className="mr-2 h-4 w-4" />Rename
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={onDuplicate}><Files className="mr-2 h-4 w-4" />Duplicate</DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem className="text-destructive" onClick={onDelete}>
-                  <Trash2 className="mr-2 h-4 w-4" />Delete
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button variant="ghost" className="h-10 px-2.5 text-[15px] font-semibold text-primary hover:text-primary" onClick={onClose}>
-              Done
-            </Button>
-          </div>
-        </div>
-
-        {/* Title + body */}
-        <div className="flex min-h-0 flex-1 flex-col px-4 md:px-8">
-          <input
-            ref={titleRef}
-            value={note.title}
-            onChange={(e) => onChange({ title: e.target.value })}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); bodyRef.current?.focus(); } }}
-            placeholder="Title"
-            enterKeyHint="next"
-            className="w-full shrink-0 bg-transparent pb-2 pt-4 text-[22px] font-bold leading-tight tracking-tight outline-none placeholder:text-muted-foreground/50"
-          />
-          <div className="h-px shrink-0 bg-border/70" />
-          <textarea
-            ref={bodyRef}
-            value={note.body}
-            onChange={(e) => onChange({ body: e.target.value })}
-            placeholder="Start writing…"
-            className="min-h-0 w-full flex-1 resize-none overflow-y-auto overscroll-contain bg-transparent pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 text-[16px] leading-7 outline-none placeholder:text-muted-foreground/50 [scrollbar-gutter:stable]"
-            spellCheck
-          />
-        </div>
-        <div className="hidden shrink-0 px-8 pb-3 text-right text-[11px] text-muted-foreground md:block">
-          {words.toLocaleString()} {words === 1 ? "word" : "words"}
-        </div>
-      </div>
-    </div>,
-    document.body,
+    <TeamNotesSection
+      me={userId}
+      teamMembers={teamMembers}
+      search={search}
+      targets={targets}
+      collapsed={teamCollapsed}
+      onToggleCollapsed={() => setTeamCollapsed(!teamCollapsed)}
+      toQuickNotes={addQuickNote}
+      dropQuickNote={dropQuickNote}
+    />
+    </>
   );
 }

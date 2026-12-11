@@ -1,0 +1,132 @@
+name: Storage backup to R2
+
+# Copies every new or changed Supabase Storage file into the R2 bucket
+# jfeffect-backups on Cloudflare (src/lib/storage-mirror.server.ts), in batches,
+# through the app's /api/public/hooks/storage-mirror. Nothing is deleted from
+# the mirror. The app checks this job's GitHub OIDC token (this repository,
+# this workflow, main); no secret is stored here. The log is public: counts only.
+#
+# Nightly once the repository variable R2_BACKUP_ENABLED is `true` (after the R2
+# bucket, its token and the Worker secrets exist); any time by hand.
+
+on:
+  schedule:
+    - cron: '17 8 * * *' # ~03:17 Toronto; GitHub may run it late
+  workflow_dispatch:
+    inputs:
+      batches:
+        description: 'Most batches to run (each about a minute)'
+        required: false
+        default: '60'
+      verify_only:
+        description: 'Only check the copies (count, size, checksum per bucket); copy nothing'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: storage-backup
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.event_name == 'workflow_dispatch' || vars.R2_BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      APP: https://jfeffect.com
+      BATCHES: ${{ inputs.batches || '60' }}
+    steps:
+      - name: Mirror
+        if: ${{ !inputs.verify_only }}
+        run: |
+          set -u
+          call() { # $1 hook, $2 output file; retried up to 3 times on a hiccup (GitHub's token, R2/Worker 5xx)
+            for try in 1 2 3; do
+              token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value) || token=""
+              echo "::add-mask::$token"
+              code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/$1" \
+                -H "Authorization: Bearer $token") || code=000
+              case "$code" in 200) return 0 ;; 401|5*|000) sleep $((try * 20)) ;; *) return 1 ;; esac
+            done
+            return 1
+          }
+          for i in $(seq 1 "$BATCHES"); do
+            if ! call storage-mirror out.json; then
+              echo "Batch $i: HTTP $code $(jq -c '{error, why, r2}' out.json 2>/dev/null || head -c 200 out.json)"
+              exit 1
+            fi
+            jq -r --arg i "$i" '"Batch \($i): copied \(.copied) (\(.copiedBytes/1048576|floor) MB), failed \(.failed), remaining \(.remaining) of \(.files) files (\(.bytes/1073741824*10|floor/10) GB)" + (if (.errors|length)>0 then " | " + (.errors|join("; ")) else "" end)' out.json
+            remaining=$(jq -r .remaining out.json); copied=$(jq -r .copied out.json)
+            [ "$remaining" = 0 ] && { echo "Mirror complete."; exit 0; }
+            [ "$copied" = 0 ] && { echo "No progress in this batch; $remaining file(s) still failing."; exit 1; }
+          done
+          echo "Stopped after $BATCHES batches with files remaining; the next run continues."
+
+      # The 22 client clips that live only in Google Drive (media_items), copied to
+      # drive/media_items/<id> in R2 while the Lovable Drive gateway still works
+      # (src/lib/drive-mirror.server.ts). A copy counts only when its MD5 equals Drive's.
+      - name: Mirror Drive-only media
+        if: ${{ !cancelled() && !inputs.verify_only }}
+        run: |
+          set -u
+          call() { # $1 hook, $2 output file; retried up to 3 times on a hiccup (GitHub's token, R2/Worker 5xx)
+            for try in 1 2 3; do
+              token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value) || token=""
+              echo "::add-mask::$token"
+              code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/$1" \
+                -H "Authorization: Bearer $token") || code=000
+              case "$code" in 200) return 0 ;; 401|5*|000) sleep $((try * 20)) ;; *) return 1 ;; esac
+            done
+            return 1
+          }
+          for i in $(seq 1 30); do
+            if ! call drive-mirror drive.json; then
+              echo "Drive batch $i: HTTP $code $(jq -c '{error, why, r2, drive}' drive.json 2>/dev/null || head -c 200 drive.json)"
+              exit 1
+            fi
+            jq -r --arg i "$i" '"Drive batch \($i): copied \(.copied) (\(.copiedBytes/1048576|floor) MB), failed \(.failed), \(.verified) of \(.items) copies MD5-matched, \(.remaining) remaining" + (if (.errors|length)>0 then " | " + (.errors|join("; ")) else "" end)' drive.json
+            remaining=$(jq -r .remaining drive.json); copied=$(jq -r .copied drive.json)
+            [ "$remaining" = 0 ] && { echo "Drive mirror complete: every copy matches Drive's MD5."; exit 0; }
+            [ "$copied" = 0 ] && { echo "No progress in this batch; $remaining item(s) still failing."; exit 1; }
+          done
+          echo "Stopped with Drive items remaining; the next run continues."
+
+      # Every Storage file has an R2 copy with the same size and MD5, per bucket
+      # (src/lib/storage-verify.server.ts). Files uploaded in parts are hashed once
+      # and remembered, so the first check takes longer than the nightly ones.
+      - name: Verify copies
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          call() { # $1 hook, $2 output file; retried up to 3 times on a hiccup (GitHub's token, R2/Worker 5xx)
+            for try in 1 2 3; do
+              token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value) || token=""
+              echo "::add-mask::$token"
+              code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/$1" \
+                -H "Authorization: Bearer $token") || code=000
+              case "$code" in 200) return 0 ;; 401|5*|000) sleep $((try * 20)) ;; *) return 1 ;; esac
+            done
+            return 1
+          }
+          for i in $(seq 1 120); do
+            if ! call storage-verify check.json; then
+              echo "Check $i: HTTP $code $(jq -c '{error, why, r2}' check.json 2>/dev/null || head -c 200 check.json)"
+              exit 1
+            fi
+            remaining=$(jq -r .remainingToHash check.json); hashed=$(jq -r .hashed check.json)
+            echo "Check $i: hashed $hashed file(s), $remaining left to hash$(jq -r 'if (.errors|length)>0 then " | " + (.errors|join("; ")) else "" end' check.json)"
+            [ "$remaining" = 0 ] && break
+            [ "$hashed" = 0 ] && { echo "No hashing progress; stopping."; break; }
+          done
+          echo "bucket | files | copies | GB source | GB copies | missing | size differs | MD5 match | MD5 differs | not yet hashed | copies of deleted files"
+          jq -r '.buckets[] | "\(.bucket) | \(.files) | \(.copies) | \(.bytes/1073741824*1000|floor/1000) | \(.copyBytes/1073741824*1000|floor/1000) | \(.missing) | \(.sizeMismatch) | \(.checksumMatched) | \(.checksumMismatched) | \(.toHash) | \(.extra)"' check.json
+          jq -r '"Totals: \([.buckets[].files]|add) files, \([.buckets[].copies]|add) copies, \([.buckets[].checksumMatched]|add) MD5 matches"' check.json
+          if [ "$(jq -r .ok check.json)" = true ]; then echo "Every file's copy matches (count, size, MD5)."; else echo "Copies do not all match yet."; exit 1; fi

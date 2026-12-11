@@ -1,0 +1,130 @@
+name: Site health (jfeffect.com)
+
+# Checks from a clean network that jfeffect.com serves a certificate phones
+# trust from every address DNS gives it, that the certificate and the domain
+# aren't about to run out, and that the home page loads
+# (scripts/site-health/check.py). A failed scheduled run opens a GitHub issue
+# labelled site-health (and GitHub emails the owner); the next passing run
+# closes it.
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      lovable_revision:
+        description: Full SHA shown in the Lovable editor
+        type: string
+      backend:
+        description: Live catalog, permissions and worker checks
+        type: choice
+        options: [unknown, verified, blocked]
+      outstanding_migrations:
+        description: Outstanding filenames, or 'none' after checking
+        type: string
+      smoke:
+        description: Smoke result for the currently published revision
+        type: choice
+        options: [pending, passed, blocked]
+  pull_request:
+    paths:
+      - '.github/workflows/site-health.yml'
+      - 'scripts/site-health/**'
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: site-health
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: HTTPS, DNS and domain
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Make sure dig is there
+        run: command -v dig || (sudo apt-get update -qq && sudo apt-get install -y -qq dnsutils)
+
+      - name: Check jfeffect.com
+        id: check
+        env:
+          SITE_HEALTH_REPORT: ${{ runner.temp }}/site-health.md
+        run: python3 scripts/site-health/check.py
+
+      - name: Open or update the alert issue
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ runner.temp }}/site-health.md
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create site-health --color B60205 --description "jfeffect.com health check" 2>/dev/null || true
+          body="$(cat "$REPORT" 2>/dev/null || echo 'The check failed before it could write a report.')"$'\n\n'"Run: $RUN_URL"
+          marker="$(grep -o '<!-- site-health:[0-9a-f]* -->' "$REPORT" 2>/dev/null || true)"
+          open="$(gh issue list --label site-health --state open --json number --jq '.[0].number')"
+          if [ -n "$open" ]; then
+            # Same problems as last time: don't comment every 3 hours.
+            last="$(gh issue view "$open" --json body,comments --jq '(.comments | last | .body) // .body')"
+            if [ -n "$marker" ] && printf '%s' "$last" | grep -qF "$marker"; then
+              echo "Unchanged since the last report on #$open."
+            else
+              gh issue comment "$open" --body "$body"
+            fi
+          else
+            gh issue create --label site-health --title "jfeffect.com: people may see \"This Connection Is Not Private\"" --body "$body"
+          fi
+
+      - name: Close the alert issue once it passes
+        if: success() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in $(gh issue list --label site-health --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Passing again: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          done
+
+  release:
+    name: Production release verification
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Load previous release evidence
+        env:
+          RELEASE_REPORT_DIR: ${{ runner.temp }}/release-verification
+        run: |
+          mkdir -p "$RELEASE_REPORT_DIR"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=jf-release-observation&per_page=20" \
+            --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          if [ -n "$run" ]; then
+            gh run download "$run" --name jf-release-observation --dir "$RELEASE_REPORT_DIR/prior"
+          fi
+          revision=$(git rev-parse HEAD)
+          source=$(node scripts/release/preflight.mjs --since "$revision" --commit "$revision" | jq -er '.sourceFingerprint')
+          echo "GITHUB_MAIN_REVISION=$revision" >> "$GITHUB_ENV"
+          echo "GITHUB_MAIN_SOURCE=$source" >> "$GITHUB_ENV"
+          echo "RELEASE_REPORT_DIR=$RELEASE_REPORT_DIR" >> "$GITHUB_ENV"
+      - name: Compare production with main
+        env:
+          LOVABLE_SYNC_REVISION: ${{ inputs.lovable_revision }}
+          BACKEND_STATUS: ${{ inputs.backend }}
+          OUTSTANDING_MIGRATIONS: ${{ inputs.outstanding_migrations }}
+          SMOKE_STATUS: ${{ inputs.smoke }}
+        run: python3 scripts/site-health/release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jf-release-observation
+          path: ${{ env.RELEASE_REPORT_DIR }}/release.json

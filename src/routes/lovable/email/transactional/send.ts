@@ -3,15 +3,10 @@ import { render } from '@react-email/components'
 import { createClient } from '@supabase/supabase-js'
 import { createFileRoute } from '@tanstack/react-router'
 import { TEMPLATES } from '@/lib/email-templates/registry'
+import { emailEnvelope } from '@/lib/email-identity'
 
-// Configuration baked in at scaffold time
-const SITE_NAME = "jfeffect-command-center"
-// SENDER_DOMAIN is the verified sender subdomain FQDN (e.g., "notify.example.com").
-// It MUST match the subdomain delegated to Lovable's nameservers. NEVER use the root domain.
-const SENDER_DOMAIN = "notify.jfeffect.com"
-// FROM_DOMAIN is the domain shown in the From: header (e.g., "example.com").
-// Can be the root domain when display_from_root is enabled — this is cosmetic only.
-const FROM_DOMAIN = "jfeffect.com"
+// Sender domain, From address and Reply-To per department live in @/lib/email-identity.
+// The sender domain MUST stay the subdomain delegated to Lovable's nameservers.
 
 function redactEmail(email: string | null | undefined): string {
   if (!email) return '***'
@@ -59,19 +54,23 @@ export const Route = createFileRoute("/lovable/email/transactional/send")({
           return Response.json({ error: 'Unauthorized' }, { status: 401 })
         }
 
-        // Only staff (admin or coach) may enqueue branded transactional email.
-        // A valid session alone is not enough — otherwise any signed-up client
-        // could send arbitrary email from the platform's verified domain.
+        // Only the admin may enqueue branded transactional email by hand, with a confirmed
+        // two-step sign-in. A valid session alone is not enough (any signed-up client could
+        // send from the verified domain), nor is a coach role: the templates include sign-in
+        // codes and approvals for any address. The app's own email goes through the server's
+        // queue (transactional-email.server.ts), never this route.
         const { data: isAdmin } = await supabase.rpc('has_role', {
           _user_id: user.id,
           _role: 'admin',
         })
-        const { data: isCoach } = await supabase.rpc('has_role', {
-          _user_id: user.id,
-          _role: 'coach',
-        })
-        if (!isAdmin && !isCoach) {
+        if (!isAdmin) {
           return Response.json({ error: 'Forbidden' }, { status: 403 })
+        }
+        try {
+          const { checkStaffMfa } = await import('@/lib/mfa-guard.server')
+          await checkStaffMfa(authHeader)
+        } catch {
+          return Response.json({ error: 'Confirm your sign-in first' }, { status: 403 })
         }
 
         // Parse request body
@@ -293,8 +292,7 @@ export const Route = createFileRoute("/lovable/email/transactional/send")({
           payload: {
             message_id: messageId,
             to: effectiveRecipient,
-            from: `${SITE_NAME} <noreply@${FROM_DOMAIN}>`,
-            sender_domain: SENDER_DOMAIN,
+            ...emailEnvelope(template.identity ?? 'support'),
             subject: resolvedSubject,
             html,
             text: plainText,

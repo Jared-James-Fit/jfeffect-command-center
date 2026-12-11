@@ -1,6 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { createFileRoute } from "@tanstack/react-router";
+import { usePageBack } from "@/components/app-shell";
+import { HeaderAction } from "@/components/ui/header-action";
 import { NotificationPanel } from "@/components/notification-bell";
 import { NOTIFICATIONS_PAGE_SHELL_CLASS } from "@/lib/notifications-page-layout";
 
@@ -15,14 +15,11 @@ export const Route = createFileRoute("/_authenticated/notifications")({
 });
 
 function NotificationsPage() {
+  const back = usePageBack("/");
   return (
     <div className={NOTIFICATIONS_PAGE_SHELL_CLASS}>
       <header className="mb-3 flex min-w-0 items-center gap-2">
-        <Button asChild variant="ghost" size="icon" className="h-10 w-10 shrink-0 rounded-full" aria-label="Back">
-          <Link to="/">
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-        </Button>
+        <HeaderAction iconOnly onClick={back} />
         <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight sm:text-xl">Notifications</h1>
       </header>
 

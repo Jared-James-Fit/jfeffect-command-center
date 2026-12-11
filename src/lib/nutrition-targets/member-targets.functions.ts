@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { PovInput, resolvePovUserId } from "@/lib/client-pov.server";
+import { nutritionAccount } from "@/lib/nutrition-account.server";
+import { PovInput } from "@/lib/client-pov.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import {
@@ -9,6 +10,7 @@ import {
   type FormulaSettings,
   type FormulaInput,
 } from "./formula";
+import { assertAdminView } from "@/lib/permissions.server";
 
 const inputSchema = z.object({
   bodyweightKg: z.number().positive(),
@@ -57,9 +59,7 @@ export const getActiveMemberTargets = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => PovInput.parse(d ?? {}))
   .handler(async ({ data: pov, context }) => {
-    const { supabase } = context;
-    // Coach "View as client" reads the viewed client's targets.
-    const userId = await resolvePovUserId(supabase, context.userId, pov);
+    const { supabase, userId } = await nutritionAccount(context, pov);
     const member = await loadMember(supabase, userId);
     if (member?.id) {
       const { data } = await supabase
@@ -120,7 +120,8 @@ export const getCoachAssignedMealPlan = createServerFn({ method: "GET" })
     z.object({ viewAsUserId: z.string().uuid().optional() }).parse(d ?? {}),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
+    let { supabase } = context as any;
+    const { userId } = context;
     // Resolve which client we are reading for. Admin/coach can pass
     // viewAsUserId to read as that client (POV mode); regular members read
     // their own data.
@@ -130,7 +131,10 @@ export const getCoachAssignedMealPlan = createServerFn({ method: "GET" })
         supabase.rpc("has_role", { _user_id: userId, _role: "admin" }),
         supabase.rpc("has_role", { _user_id: userId, _role: "coach" }),
       ]);
-      if (!isAdmin && !isCoach) throw new Error("Forbidden");
+      if (!isAdmin && !isCoach) {
+        // A view-only login (finance) reads what the admin would.
+        supabase = (await assertAdminView(context as any).catch(() => { throw new Error("Forbidden"); })).db;
+      }
       effectiveUserId = data.viewAsUserId;
     }
     const { data: client } = await supabase
@@ -142,7 +146,7 @@ export const getCoachAssignedMealPlan = createServerFn({ method: "GET" })
     const { data: target } = await supabase
       .from("nutrition_targets")
       .select(
-        "id, phase, custom_phase, goal, custom_goal, structure, status, start_date, end_date, water, client_notes, food_weighing_rules, pdf_url, pdf_name, visible_to_client, updated_at, last_updated_at, assigned_coach_id, nutrition_target_days(id, day_label, calories, protein, carbs, fats, fibre, notes, sort_order)",
+        "id, phase, custom_phase, goal, custom_goal, structure, status, start_date, end_date, water, client_notes, food_weighing_rules, pdf_url, pdf_name, supplements, visible_to_client, updated_at, last_updated_at, assigned_coach_id, nutrition_target_days(id, day_label, calories, protein, carbs, fats, fibre, steps, notes, sort_order, use_on, weekdays)",
       )
       .eq("client_id", client.id)
       .eq("visible_to_client", true)
@@ -200,8 +204,13 @@ export const getCoachAssignedMealPlan = createServerFn({ method: "GET" })
       water: (target as any).water ?? null,
       client_notes: (target as any).client_notes ?? null,
       food_weighing_rules: (target as any).food_weighing_rules ?? null,
+      // what the coach published (supplements.ts): { items, notes }
+      supplements: (target as any).supplements ?? null,
       pdf_name: (target as any).pdf_name ?? null,
       pdf_signed_url,
+      // a JF member's own plan (the Nutrition Studio), never their coach's
+      own: !coachId,
+      client_id: client.id as string,
       days: days.map((d: any) => ({
         id: d.id,
         day_label: d.day_label,
@@ -210,7 +219,10 @@ export const getCoachAssignedMealPlan = createServerFn({ method: "GET" })
         carbs: d.carbs ?? null,
         fats: d.fats ?? null,
         fibre: d.fibre ?? null,
+        steps: d.steps ?? null,
         notes: d.notes ?? null,
+        use_on: d.use_on ?? null,
+        weekdays: d.weekdays ?? null,
       })),
     };
   });
@@ -250,11 +262,12 @@ export const saveCalculatedTargets = createServerFn({ method: "POST" })
       .eq("id", member.id);
 
     // Deactivate previous active row, then insert a fresh active one.
-    await supabase
+    const { error: offErr } = await supabase
       .from("member_nutrition_targets")
       .update({ active: false })
       .eq("member_id", member.id)
       .eq("active", true);
+    if (offErr) throw offErr;
 
     const { data: inserted, error: insErr } = await supabase
       .from("member_nutrition_targets")
@@ -282,6 +295,33 @@ export const saveCalculatedTargets = createServerFn({ method: "POST" })
       .select("*")
       .single();
     if (insErr) throw insErr;
+
+    // water follows the suggestion too, unless someone set it by hand
+    try {
+      const { data: w } = await supabase
+        .from("progress_water_targets")
+        .select("mode")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (!w || (w as any).mode === "auto") {
+        const ml = Math.max(2000, Math.min(5000, Math.round(targets.water_ml / 100) * 100));
+        await supabase.from("progress_water_targets").upsert(
+          {
+            user_id: userId,
+            suggested_ml: ml,
+            active_ml: ml,
+            target_source: "auto",
+            mode: "auto",
+            calc_bodyweight_kg: data.bodyweightKg,
+            last_recalculated_at: new Date().toISOString(),
+            set_by_user_id: userId,
+          } as never,
+          { onConflict: "user_id" },
+        );
+      }
+    } catch (e) {
+      console.error("[saveCalculatedTargets] water target", e);
+    }
     return inserted;
   });
 
@@ -340,6 +380,7 @@ export const getTargetsSetupPrefill = createServerFn({ method: "GET" })
 
     // Latest bodyweight from progress_bodyweight (preferred), then progress_metrics.
     let bodyweightKg: number | null = null;
+    let bodyweightDate: string | null = null;
     const { data: bw } = await supabase
       .from("progress_bodyweight")
       .select("weight_value, weight_unit, logged_date")
@@ -349,11 +390,36 @@ export const getTargetsSetupPrefill = createServerFn({ method: "GET" })
     if (bw && bw[0]) {
       const v = Number(bw[0].weight_value);
       bodyweightKg = bw[0].weight_unit === "kg" ? v : v * 0.45359237;
+      bodyweightDate = bw[0].logged_date ?? null;
     }
 
+    // Coached clients answer sex / DOB / height on their client profile;
+    // fill any gaps from there so they're never asked twice.
+    const { data: c } = await supabase
+      .from("clients")
+      .select("sex, date_of_birth, height_cm, preferred_weight_unit, committed_training_frequency")
+      .eq("user_id", userId)
+      .maybeSingle();
+    const member =
+      m || c
+        ? {
+            ...(m ?? {}),
+            biological_sex:
+              m?.biological_sex ?? (c?.sex === "male" || c?.sex === "female" ? c.sex : null),
+            date_of_birth: m?.date_of_birth ?? c?.date_of_birth ?? null,
+            height_cm: m?.height_cm ?? c?.height_cm ?? null,
+            // their chosen weight unit decides lb / kg when the calculator has none saved
+            units_preference:
+              m?.units_preference ?? ((c as any)?.preferred_weight_unit === "kg" ? "metric" : (c as any)?.preferred_weight_unit === "lb" ? "imperial" : null),
+          }
+        : null;
+
     return {
-      member: m ?? null,
+      member,
       bodyweightKg,
+      bodyweightDate,
+      /** sessions a week they committed to: a starting guess for activity */
+      trainingDaysPerWeek: (c as any)?.committed_training_frequency ?? null,
     };
   });
 
@@ -364,8 +430,9 @@ export const getFormulaSettings = createServerFn({ method: "GET" })
 /** Read the current member's target history (most recent first). */
 export const getMemberTargetsHistory = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
+  .inputValidator((d: unknown) => PovInput.parse(d ?? {}))
+  .handler(async ({ context, data: pov }) => {
+    const { supabase, userId } = await nutritionAccount(context, pov);
     const member = await loadMember(supabase, userId);
     if (!member?.id) return [];
     const { data, error } = await supabase
@@ -381,8 +448,9 @@ export const getMemberTargetsHistory = createServerFn({ method: "GET" })
 /** Member: detect an unacknowledged coach-set target change with a before/after diff. */
 export const getCoachTargetChangeForMe = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
+  .inputValidator((d: unknown) => PovInput.parse(d ?? {}))
+  .handler(async ({ context, data: pov }) => {
+    const { supabase, userId } = await nutritionAccount(context, pov);
     const member = await loadMember(supabase, userId);
     if (!member?.id) return null;
     const { data: rows, error } = await supabase

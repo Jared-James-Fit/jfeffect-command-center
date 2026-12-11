@@ -1,13 +1,21 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
-import { useRouter } from "@tanstack/react-router";
+import { actorSupabase as supabase } from "@/integrations/supabase/client";
+import { getCoachPovBoot, isCoachPovGrant, coachPovUser, exitCoachPov } from "@/lib/pov/coach-pov-browser";
+import type { CoachPovGrant } from "@/lib/pov/coach-pov-session.functions";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { markClientSignedIn } from "@/lib/activity";
 import { logPerf } from "@/lib/perf-timing";
 import { clearLastRoute } from "@/lib/route-persistence";
+import { claimPersistedCacheFor, clearPersistedQueryCache } from "@/lib/query-persister";
+import { setAdminView } from "@/lib/admin-view";
+import { rememberSignIn } from "@/lib/remembered-sign-ins";
+import { stopTeamPreview, useTeamPreview, type TeamPreview } from "@/lib/team-preview";
 
-export type AppRole = "admin" | "coach" | "media_manager" | "client" | "member";
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+export type AppRole = "admin" | "coach" | "media_manager" | "finance" | "client" | "member";
 
 // ── Role cache helpers ────────────────────────────────────────────────────────
 // Persist the resolved role to localStorage so PWA resume is instant.
@@ -29,6 +37,21 @@ function readCachedRole(uid: string): AppRole | null {
 function writeCachedRole(uid: string, role: AppRole): void {
   if (typeof window === "undefined") return;
   try { localStorage.setItem(ROLE_CACHE_PREFIX + uid, JSON.stringify({ role, ts: Date.now() })); } catch { /* storage full */ }
+}
+
+/**
+ * The signed-in person this device remembers, and their cached role (no
+ * network): lets a cold launch open their Home before auth finishes.
+ */
+export function cachedSessionRole(): { uid: string; role: AppRole } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const sessionKey = Object.keys(localStorage).find((k) => k.startsWith("sb-") && k.endsWith("-auth-token"));
+    const raw = sessionKey ? localStorage.getItem(sessionKey) : null;
+    const uid = raw ? JSON.parse(raw)?.user?.id : null;
+    const role = uid ? readCachedRole(uid) : null;
+    return uid && role ? { uid, role } : null;
+  } catch { return null; }
 }
 
 function clearCachedRole(uid: string): void {
@@ -73,7 +96,20 @@ function isRetryableAuthError(error: unknown): boolean {
 interface AuthState {
   user: User | null;
   session: Session | null;
+  /**
+   * The role the app is shown as. The finance login is shown the admin app,
+   * view-only (`viewOnly`); the database and server refuse what it may not
+   * change, whatever the screens offer.
+   */
   role: AppRole | null;
+  /** The account's own role (finance stays "finance"): sign-in routing. */
+  accountRole: AppRole | null;
+  /** The finance login looking at the admin app, or the owner previewing it. */
+  viewOnly: boolean;
+  /** The owner viewing as a team member (src/lib/team-preview.ts); changes are off. */
+  preview: TeamPreview | null;
+  coachPov?: CoachPovGrant | null;
+  setCoachPovMode?: (mode: "view" | "edit") => Promise<void>;
   loading: boolean;
   signOut: () => Promise<void>;
 }
@@ -82,6 +118,9 @@ const AuthCtx = createContext<AuthState>({
   user: null,
   session: null,
   role: null,
+  accountRole: null,
+  viewOnly: false,
+  preview: null,
   loading: true,
   signOut: async () => {},
 });
@@ -235,11 +274,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(sess);
         setUser(sess.user);
 
+        if (identityChanged && newUid && claimPersistedCacheFor(newUid)) {
+          // Someone else's cache was on this device (they never signed out, or
+          // their last reads landed after it): drop it, never paint it.
+          queryClient.clear();
+        }
         if (identityChanged) {
           // Real user change (sign-in, account switch). A cached role can make
           // session restoration instant, but never expose the login form before
           // the user object itself has been restored.
           const cached = newUid ? readCachedRole(newUid) : null;
+          // Straight from one account to another: never keep the last one's role.
+          if (prevUid) setRole(cached);
           if (cached) {
             setRole((prev) => prev ?? cached);
             setLoading(false);
@@ -253,7 +299,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (sess && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "INITIAL_SESSION")) {
-        void markClientSignedIn();
+        if (!getCoachPovBoot()) void markClientSignedIn(sess.user?.id);
       }
       // Only invalidate caches on a real identity change.
       if (identityChanged && (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED")) {
@@ -286,7 +332,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // revalidate in the background without blocking the dashboard.
         setLoading(false);
       }
-      void markClientSignedIn();
+      if (!getCoachPovBoot()) void markClientSignedIn(restoredUid);
     }).catch(() => {
       // A transient getSession exception on PWA resume should try the persisted
       // refresh session once before exposing the Login screen.
@@ -333,6 +379,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setRole(resolvedRole);
       roleLoadedForRef.current = uid;
       writeCachedRole(uid, resolvedRole);
+      rememberSignIn(user?.email, resolvedRole);
       setLoading(false);
 
       // Warm the client record cache so the dashboard doesn't waterfall.
@@ -369,6 +416,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           roles.includes("admin") ? "admin"
           : roles.includes("coach") ? "coach"
           : roles.includes("media_manager") ? "media_manager"
+          : roles.includes("finance") ? "finance"
           : roles.includes("client") ? "client"
           : null;
 
@@ -459,6 +507,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user?.id]);
 
   const signOut = async () => {
+    stopTeamPreview();
     // Capture the user id before clearing state.
     const uid = user?.id ?? null;
     explicitSignOutRef.current = true;
@@ -470,22 +519,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.clear();
     // Wipe persisted RQ cache so the next signed-in user on this device
     // never sees the previous user's cached dashboard data.
-    try {
-      const { clearPersistedQueryCache } = await import("@/lib/query-persister");
-      clearPersistedQueryCache();
-    } catch { /* best-effort */ }
+    clearPersistedQueryCache();
 
     try {
       await supabase.auth.signOut();
     } finally {
+      // Again: screens still mounted refetched while Supabase signed out.
+      queryClient.clear();
+      clearPersistedQueryCache();
       clearResolvedAuth();
       if (uid) clearCachedRole(uid); // clear role cache on explicit sign-out
+      // and the saved last screen, so the next person here never lands in it
+      if (uid) clearLastRoute(uid);
+      // and any set video still waiting to send, so it never sits on a shared phone
+      if (uid) void import("@/lib/set-videos/outbox").then((m) => m.outboxClearUser(uid)).catch(() => {});
       explicitSignOutRef.current = false;
     }
 
-    // Remove the persisted last-route so the next user on this device
-    // never lands in a previous user's workout or profile.
-    if (uid) clearLastRoute(uid);
     // Clear app-shell caches and offline drafts so the next signed-in user
     // never sees the previous user's cached data.
     try {
@@ -494,11 +544,85 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch { /* best-effort */ }
   };
 
+  // Only the owner (admin) can preview a team member's view.
+  const teamPreview = useTeamPreview();
+  const preview = role === "admin" ? teamPreview : null;
+  const viewOnly = role === "finance" || !!preview;
+  // Must run before any page queries as the finance login: a layout effect
+  // runs before its children's effects.
+  useIsomorphicLayoutEffect(() => {
+    setAdminView(supabase, viewOnly, !!preview);
+  }, [viewOnly, preview]);
+
   return (
-    <AuthCtx.Provider value={{ user, session, role, loading, signOut }}>
-      {children}
+    <AuthCtx.Provider value={{ user, session, role: viewOnly ? "admin" : role, accountRole: role, viewOnly, preview, loading, signOut }}>
+      <CoachPovBoundary>{children}</CoachPovBoundary>
     </AuthCtx.Provider>
   );
 }
 
 export const useAuth = () => useContext(AuthCtx);
+/** Do not render any app pages or restore their caches until the server has
+ * independently confirmed the selected grant and the real admin login. */
+function CoachPovBoundary({children}:{children:ReactNode}) {
+  const actor=useContext(AuthCtx);
+  const boot=getCoachPovBoot();
+  const pathname=useRouterState({select:s=>s.location.pathname});
+  const [verified,setVerified]=useState<CoachPovGrant|null>(null);
+  const [refused,setRefused]=useState(false);
+  const version=useRef(0);
+  const modeChanging=useRef(false);
+  const id=isCoachPovGrant(boot)?boot.id:null;
+  const actorId=isCoachPovGrant(boot)?boot.actorId:null;
+  const target=isCoachPovGrant(boot)?boot.coachUserId:null;
+  const targetRole=isCoachPovGrant(boot)?boot.targetRole:null;
+  const coachId=isCoachPovGrant(boot)?boot.coachId:null;
+  const expiresAt=isCoachPovGrant(boot)?boot.expiresAt:null;
+  useEffect(()=>{
+    if (!id || actor.loading || actor.user?.id!==actorId || actor.accountRole!=="admin") return;
+    let cancelled=false;
+    const check=async()=>{
+      if(modeChanging.current)return;
+      const requestVersion=version.current;
+      try {
+        const {checkCoachPovFn}=await import("@/lib/pov/coach-pov-session.functions");
+        const grant=await checkCoachPovFn({data:{sessionId:id}});
+        if(grant.id!==id || grant.coachId!==coachId || grant.coachUserId!==target || grant.targetRole!==targetRole || Date.parse(grant.expiresAt)<=Date.now())throw Error("Invalid coach view");
+        if(!cancelled && requestVersion===version.current)setVerified(grant);
+      }catch{
+        if(!cancelled && requestVersion===version.current){setVerified(null);setRefused(true);}
+      }
+    };
+    void check();
+    const interval=window.setInterval(check,15000);
+    const expires=window.setTimeout(()=>{setVerified(null);setRefused(true);},Math.max(0,Date.parse(expiresAt??"")-Date.now()));
+    return ()=>{cancelled=true;clearInterval(interval);clearTimeout(expires);};
+  },[id,actor.loading,actor.user?.id,actor.accountRole,actorId,target,targetRole,coachId,expiresAt]);
+  if(!boot)return <>{children}</>;
+  const denied=refused || !id || (!actor.loading && (actor.user?.id!==actorId || actor.accountRole!=="admin")) || (expiresAt!==null && Date.parse(expiresAt)<=Date.now());
+  if(denied || !verified || actor.loading || !pathname.startsWith("/admin"))return (
+    <main className="min-h-[100dvh] grid place-items-center bg-background text-foreground p-6">
+      <section className="max-w-sm space-y-4 text-center">
+        <h1 className="text-lg font-semibold">{denied?"Account view ended":!verified||actor.loading?"Opening account view…":"Team workspace"}</h1>
+        <p className="text-sm text-muted-foreground">{denied?"Reopen the account from your team to continue.":!verified||actor.loading?"Verifying the selected account and permissions.":"This page is outside the selected workspace."}</p>
+        {verified&&!denied&&!pathname.startsWith("/admin")&&<button className="block w-full rounded-xl border px-4 py-3 text-sm font-semibold" onClick={()=>window.location.replace(targetRole==="finance"?"/admin/finance":"/admin/community")}>Open workspace</button>}
+        <button className="rounded-xl bg-primary text-primary-foreground px-5 py-3 text-sm font-semibold" onClick={()=>void exitCoachPov()}>Return to admin</button>
+      </section>
+    </main>
+  );
+  const setCoachPovMode=async(mode:"view"|"edit")=>{
+    if(modeChanging.current||verified.targetRole==="finance")return;
+    modeChanging.current=true;
+    version.current+=1;
+    try {
+      const {setCoachPovModeFn}=await import("@/lib/pov/coach-pov-session.functions");
+      const next=await setCoachPovModeFn({data:{sessionId:verified.id,mode}});
+      if(next.id!==verified.id || next.coachId!==verified.coachId || next.coachUserId!==verified.coachUserId || next.targetRole!==verified.targetRole)throw Error("Coach view unavailable");
+      setVerified(next);
+    } finally {version.current+=1;modeChanging.current=false;}
+  };
+  // The generic request transport remains view-only in both modes. Only
+  // explicitly reviewed edit functions may write with an active grant.
+  const finance=verified.targetRole==="finance";
+  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:finance?"admin":"coach",accountRole:finance?"finance":"coach",viewOnly:true,preview:null,coachPov:verified,setCoachPovMode:finance?undefined:setCoachPovMode,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
+}

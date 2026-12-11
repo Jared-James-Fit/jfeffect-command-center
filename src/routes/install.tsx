@@ -12,15 +12,14 @@ import {
 import { usePwaInstall } from "@/hooks/use-pwa-install";
 import { recordInstall, recordInstallDismissed } from "@/lib/install-tracking.functions";
 import { supabase } from "@/integrations/supabase/client";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/install")({
-  head: () => ({
-    meta: [
-      { title: "Install JF Effect — Add to your phone" },
-      { name: "description", content: "Install the JF Effect app on your iPhone or Android phone in under 30 seconds." },
-      { property: "og:title", content: "Install JF Effect" },
-      { property: "og:description", content: "Install the JF Effect app on your iPhone or Android phone." },
-    ],
+  head: () => publicPageHead({
+    path: "/install",
+    label: "Install App",
+    shareTitle: "Install JF Effect",
+    description: "Add JF Effect to the home screen on your iPhone or Android phone.",
   }),
   component: InstallPage,
 });
@@ -60,7 +59,6 @@ function InstallPage() {
             {info.isInAppBrowser && <InAppBrowserWarning />}
             {info.platform === "ios" && !info.isInAppBrowser && (
               <IosInstructions onConfirm={() => {
-                if (signedIn) fireInstall({ data: { platform: "ios" } }).catch(() => {});
                 toast.success("Nice — open JF Effect from your home screen any time.");
               }} />
             )}
@@ -70,7 +68,6 @@ function InstallPage() {
                 onInstall={async (cb) => {
                   const r = await cb();
                   if (r === "accepted") {
-                    if (signedIn) fireInstall({ data: { platform: "android" } }).catch(() => {});
                     toast.success("Installing JF Effect — check your home screen.");
                   } else if (r === "dismissed") {
                     if (signedIn) fireDismiss().catch(() => {});
@@ -102,7 +99,7 @@ function AlreadyInstalled() {
         You're using the installed app. Tap the icon on your home screen to open it next time.
       </p>
       <div className="mt-4">
-        <Link to="/m">
+        <Link to="/portal">
           <Button>Continue to your dashboard</Button>
         </Link>
       </div>
@@ -168,7 +165,7 @@ function IosInstructions({ onConfirm }: { onConfirm: () => void }) {
         </Step>
       </ol>
       <div className="mt-6">
-        <Button className="w-full" onClick={onConfirm}>I added JF Effect to my home screen</Button>
+        <Button className="w-full" onClick={onConfirm}>Show me what to do next</Button>
         <p className="mt-2 text-center text-xs text-muted-foreground">
           Don't see Share? Make sure you're using Safari, not Chrome or another browser.
         </p>

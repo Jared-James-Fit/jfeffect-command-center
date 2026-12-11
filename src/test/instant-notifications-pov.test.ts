@@ -10,7 +10,12 @@ describe("instant notification center", () => {
     expect(initialNotificationView(true)).toBe("all");
     expect(source).toContain("autoSeenOnceRef");
     expect(source).toContain('rpc("notif_mark_read", toPairs(targets))');
-    expect(source).toContain("Mark notifications seen once per center open");
+    // once per center open ("Mark notifications seen once per center open", Sep 20 2026):
+    // the effect waits for the feed to load, then never fires again for that open
+    expect(source).toContain(
+      "if (autoSeenOnceRef.current || query.isLoading || markSeenMut.isPending) return;\n    autoSeenOnceRef.current = true;",
+    );
+    expect(source).toMatch(/const markSeenMut = useMutation\(\{\s*mutationFn: async \(targets: BellItem\[\]\) => \{\s*await rpc\("notif_mark_read", toPairs\(targets\)\);/);
   });
 
   it("does not let an old read/archive state hide a newer source event", () => {
@@ -25,13 +30,14 @@ describe("instant notification center", () => {
 });
 
 describe("messages client POV shortcuts", () => {
-  const messages = readFileSync("src/routes/_authenticated/admin/messages.tsx", "utf8");
+  const messages = readFileSync("src/route-pages/_authenticated/admin/messages.tsx", "utf8");
   const banner = readFileSync("src/components/client-pov-banner.tsx", "utf8");
   const picker = readFileSync("src/components/client-pov-quick-picker.tsx", "utf8");
 
-  it("offers one-tap profile and POV actions for the selected client", () => {
+  it("offers the profile (their photo) and View as client (the thread's ⋯) for the selected client", () => {
     expect(messages).toContain("useClientImpersonation");
-    expect(messages).toContain("enterSelectedClientPov");
+    expect(messages).toContain("<DropdownMenuItem onClick={enterSelectedClientPov}");
+    expect(messages).not.toContain("border-warning/40 bg-warning/10");
     expect(messages).toContain('title="Open client profile"');
     expect(messages).toContain('title="View client POV"');
     expect(messages).toContain("id, user_id, full_name");
@@ -40,7 +46,12 @@ describe("messages client POV shortcuts", () => {
   it("lets the coach switch clients in POV without losing the coach return path", () => {
     expect(banner).toContain("open-client-pov-picker");
     expect(banner).toContain("<span>Switch</span>");
-    expect(banner).toContain("<span>Coach</span>");
+    // the exit button is the shared POV chrome's (account-pov-chrome.tsx), back to where the coach came from
+    const chrome = readFileSync("src/components/pov/account-pov-chrome.tsx", "utf8");
+    expect(banner).toContain("onExit={() => exit()}");
+    expect(banner).toContain("const back = returnTo ?? (client ? `/admin/clients/${client.id}` : \"/admin/clients\");");
+    expect(chrome).toContain(">Back to admin</span>");
+    expect(chrome).toContain("data-pov-exit");
     expect(picker).toContain("impersonation.isImpersonating && impersonation.returnTo");
   });
 });

@@ -1,3 +1,4 @@
+import { hostedImageProps } from "@/lib/hosted-image";
 import { Section } from "./sales-page-shell";
 import { Button } from "@/components/ui/button";
 import img1 from "@/assets/transformations/1.png.asset.json";
@@ -21,14 +22,14 @@ import img98 from "@/assets/transformations/98.png.asset.json";
 import img102 from "@/assets/transformations/102.png.asset.json";
 import img108 from "@/assets/transformations/108.png.asset.json";
 
-const PHOTOS = [
+export const TRANSFORMATION_PHOTOS = [
   img1, img2, img15, img16, img18, img21, img22, img23, img26, img31,
   img35, img38, img42, img44, img48, img53, img71, img98, img102, img108,
 ];
 
 export function TransformationsStrip({
-  eyebrow = "REAL RESULTS",
-  headline = "100+ clients coached. Real transformations.",
+  eyebrow = "CLIENT RESULTS",
+  headline = "100+ people coached.",
   sub = "Members and 1:1 clients who showed up and did the work.",
   ctaLabel,
   ctaHref,
@@ -49,7 +50,7 @@ export function TransformationsStrip({
             <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">
               {eyebrow}
             </div>
-            <h2 className="mt-1 text-2xl font-black tracking-tight md:text-3xl">
+            <h2 className="mt-1 text-2xl font-bold tracking-tight md:text-3xl">
               {headline}
             </h2>
             {sub ? (
@@ -60,10 +61,10 @@ export function TransformationsStrip({
 
         {/* Mobile-first: 2-col grid, 3-col on sm, 4-col on lg. Lazy-loaded, fixed aspect to prevent CLS. */}
         <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
-          {PHOTOS.map((p, idx) => (
+          {TRANSFORMATION_PHOTOS.map((p, idx) => (
             <img
               key={idx}
-              src={p.url}
+              {...hostedImageProps(p.url, { sizes: "(min-width: 1024px) 288px, (min-width: 640px) 33vw, 50vw", fallback: 480 })}
               alt="Client transformation — before and after"
               loading="lazy"
               decoding="async"

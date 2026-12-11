@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { latestLoggedUnit, useBodyweightUnit } from "@/lib/use-bodyweight-unit";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ import { todayLocalISO } from "@/lib/today";
 interface Props {
   clientId: string;
   defaultUnit?: WeightUnit;
+  recap?: boolean;
+  onConfirmed?: () => void;
 }
 
 const COMPACT_RANGES: { value: RangeValue; label: string }[] = [
@@ -36,10 +39,9 @@ const COMPACT_RANGES: { value: RangeValue; label: string }[] = [
   { value: "90", label: "90D" },
 ];
 
-export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
+export function LogBodyweightCard({ clientId, defaultUnit = "lb", recap = false, onConfirmed }: Props) {
   const qc = useQueryClient();
   const { user } = useAuth();
-  const [unit, setUnit] = useState<WeightUnit>(defaultUnit);
   const [weight, setWeight] = useState("");
   const [date, setDate] = useState(todayLocalISO());
   const [saving, setSaving] = useState(false);
@@ -52,6 +54,9 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
     enabled: !!user?.id,
     queryFn: () => listBodyweight(user!.id),
   });
+  // kg / lb is remembered on the account every time it's toggled
+  const lastLoggedUnit = useMemo(() => latestLoggedUnit((rows as ProgressBodyweight[]).map((r) => ({ date: r.logged_date, unit: r.weight_unit }))), [rows]);
+  const { unit, setUnit } = useBodyweightUnit(user?.id, { lastLogged: lastLoggedUnit, fallback: defaultUnit });
 
   const metricRows = useMemo(
     () => (rows as ProgressBodyweight[]).map((row) => ({
@@ -86,7 +91,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
     setSaving(true);
     try {
       if (!user?.id) throw new Error("Not signed in.");
-      await logBodyweight({
+      const saved = await logBodyweight({
         user_id: user.id,
         weight_value: v,
         weight_unit: unit,
@@ -108,6 +113,10 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
       qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly"] });
       qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-raw"] });
       qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"] });
+      if (!saved?.id?.startsWith("pending-")) {
+        void qc.invalidateQueries({ queryKey: ["workout-recap-league"] });
+        onConfirmed?.();
+      }
       qc.refetchQueries({ queryKey: ["athlete-rankings-monthly-raw"], type: "active" });
       qc.refetchQueries({ queryKey: ["athlete-rankings-monthly-view"], type: "active" });
     } finally {
@@ -143,7 +152,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
       </div>
 
       {/* Mini sparkline + range toggle */}
-      <div className="space-y-2">
+      {!recap && <div className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[10px] uppercase tracking-widest text-muted-foreground">Trend</span>
           <div className="flex items-center gap-1 rounded-full border border-border bg-secondary/40 p-0.5">
@@ -206,7 +215,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
             </div>
           )}
         </div>
-      </div>
+      </div>}
 
       <div className="grid gap-2 sm:grid-cols-[1fr_80px_auto]">
         <div>
@@ -229,7 +238,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
         </div>
       </div>
 
-      <ActionButton onAction={save} disabled={saving} loadingLabel="Saving…" successLabel="Saved" successToast={false} className="w-full bg-gradient-primary font-bold uppercase btn-press">
+      <ActionButton onAction={save} disabled={saving} loadingLabel="Saving…" successLabel="Saved" successToast={false} className="w-full bg-primary font-semibold btn-press">
         Save Bodyweight
       </ActionButton>
 
@@ -276,7 +285,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
               <Target className="h-3.5 w-3.5 shrink-0 text-primary" />
               <span className="truncate text-muted-foreground">No bodyweight goal set yet.</span>
             </div>
-            <Button size="sm" className="h-7 bg-gradient-primary px-2 text-[11px] font-bold uppercase btn-press" onClick={() => setGoalOpen(true)}>
+            <Button size="sm" className="h-7 bg-primary px-2 text-[11px] font-semibold btn-press" onClick={() => setGoalOpen(true)}>
               Set Goal
             </Button>
           </div>

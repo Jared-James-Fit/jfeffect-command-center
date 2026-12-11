@@ -5,7 +5,7 @@ import { ExerciseOrderBadge } from "@/components/exercise-order-badge";
 import { Check, Circle, CircleDot, Clock, RefreshCw } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
-import { derivePurposeLabels, purposeLabelBadgeClass } from "@/lib/exercise-metadata";
+import { derivePurposeLabels, purposeLabelBadgeClass, purposeLabelText } from "@/lib/exercise-metadata";
 import { computeWorkoutProgress } from "@/lib/workout-progress";
 import { WorkoutProgressRing } from "@/components/workout/shared/workout-progress-ring";
 import { resolveEstimatedWorkoutMinutes } from "@/lib/workout-estimate";
@@ -103,6 +103,8 @@ export function InlineWorkoutPreview({
   clientId,
   enabled = true,
   estimatedMinutes,
+  scheduledWorkoutId,
+  maxSetsShown = 6,
 }: {
   dayId: string;
   clientId: string;
@@ -110,6 +112,15 @@ export function InlineWorkoutPreview({
   /** Explicit estimate from the day/block (canonical fields). When omitted,
    *  falls back to the deterministic row-based estimator. */
   estimatedMinutes?: number | null;
+  /**
+   * Show only the sets logged for THIS scheduled instance (the same day can
+   * be on the calendar more than once). A string scopes to that instance,
+   * null to the legacy no-instance sets, the same rule the workout logger
+   * uses. Omitted: all of the client's sets for the day (older callers).
+   */
+  scheduledWorkoutId?: string | null;
+  /** Logged set lines shown per exercise. */
+  maxSetsShown?: number;
 }) {
   // CANONICAL structure query. The exercise list renders from this alone —
   // logged sets are an optional overlay so a results failure can never keep
@@ -139,20 +150,22 @@ export function InlineWorkoutPreview({
   // OPTIONAL overlay: the client's logged sets. Keeps previous data while
   // refetching (logging a set invalidates it) so the list never blanks out.
   const resultsQuery = useQuery({
-    queryKey: ["inline-workout-preview-results", dayId, clientId, rowIdsKey],
+    queryKey: ["inline-workout-preview-results", dayId, clientId, rowIdsKey, scheduledWorkoutId === undefined ? "any" : scheduledWorkoutId],
     enabled: enabled && !!clientId && rowIds.length > 0,
     staleTime: 10_000,
     retry: 1,
     placeholderData: (prev) => prev,
     queryFn: async () => {
-      const resultsRes = await supabase
+      let q = supabase
         .from("pl_row_results")
         .select(
           "row_id, set_index, actual_load, actual_load_unit, actual_reps, actual_rpe, actual_rir, completed_duration_seconds",
         )
         .eq("client_id", clientId)
-        .in("row_id", rowIds)
-        .order("set_index", { ascending: true });
+        .in("row_id", rowIds);
+      if (scheduledWorkoutId) q = q.eq("scheduled_workout_id", scheduledWorkoutId);
+      else if (scheduledWorkoutId === null) q = q.is("scheduled_workout_id", null);
+      const resultsRes = await q.order("set_index", { ascending: true });
       if (resultsRes.error) throw resultsRes.error;
       return ((resultsRes.data ?? []) as unknown) as Result[];
     },
@@ -171,11 +184,11 @@ export function InlineWorkoutPreview({
   if (!rowsQuery.data && rowsQuery.isPending) {
     return (
       <div className="space-y-2 rounded-lg border border-border/60 bg-background/60 p-2.5">
-        <div className="h-8 w-40 animate-pulse rounded bg-muted" />
+        <div className="h-8 w-40 jf-skeleton rounded bg-muted" />
         {[0, 1, 2].map((i) => (
           <div key={i} className="space-y-1.5 px-1.5 py-1.5">
-            <div className="h-3.5 w-2/3 animate-pulse rounded bg-muted" />
-            <div className="h-3 w-1/3 animate-pulse rounded bg-muted/70" />
+            <div className="h-3.5 w-2/3 jf-skeleton rounded bg-muted" />
+            <div className="h-3 w-1/3 jf-skeleton rounded bg-muted/70" />
           </div>
         ))}
         <span className="sr-only">Loading exercises…</span>
@@ -260,7 +273,7 @@ export function InlineWorkoutPreview({
         const isComplete = loggedCount >= prescribedSets;
         const isPartial = loggedCount > 0 && !isComplete;
         const label = purposeLabels[i];
-        const chip = label && label.trim() ? { label: label.toUpperCase(), tone: purposeLabelBadgeClass(label) } : null;
+        const chip = label && label.trim() ? { label: purposeLabelText(label), tone: purposeLabelBadgeClass(label) } : null;
         const name = displayExerciseName(row);
         const family = resolveMovementFamily(row.exercises, row.movement_family);
         const prescribed = prescribedLine(row);
@@ -287,14 +300,14 @@ export function InlineWorkoutPreview({
                 {chip && (
                   <span
                     className={cn(
-                      "rounded-sm border px-1 py-px text-[9px] font-bold tracking-wider",
+                      "rounded-sm border px-1 py-px text-[10px] font-medium",
                       chip.tone,
                     )}
                   >
                     {chip.label}
                   </span>
                 )}
-                <ExerciseOrderBadge position={i + 1} family={family} size="sm" />
+                <ExerciseOrderBadge position={i + 1} family={family} size="sm" tone="neutral" />
                 <span className="truncate text-[13px] font-semibold">{name}</span>
               </div>
               {prescribed && (
@@ -302,10 +315,10 @@ export function InlineWorkoutPreview({
               )}
               {loggedCount > 0 && (
                 <div className="mt-1 space-y-0.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80">
+                  <div className="text-[11px] font-medium text-muted-foreground">
                     {loggedCount} of {prescribedSets} sets completed
                   </div>
-                  {results.slice(0, 6).map((s, idx) => (
+                  {results.slice(0, maxSetsShown).map((s, idx) => (
                     <div
                       key={`${s.row_id}-${s.set_index ?? idx}`}
                       className="text-[12px] tabular-nums text-foreground/90"

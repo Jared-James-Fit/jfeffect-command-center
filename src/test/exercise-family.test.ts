@@ -14,11 +14,11 @@ import { ExerciseOrderBadge } from "@/components/exercise-order-badge";
 import { displayExerciseName } from "@/lib/exercise-display-name";
 
 describe("movement family colour", () => {
-  it("maps the four families to yellow / blue / green / red", () => {
+  it("maps the four families to yellow / blue / green / neutral grey", () => {
     expect(movementFamilyStyle("squat").stripe).toBe("bg-yellow-500");
     expect(movementFamilyStyle("bench").stripe).toBe("bg-blue-500");
     expect(movementFamilyStyle("deadlift").stripe).toBe("bg-green-500");
-    expect(movementFamilyStyle("accessory").stripe).toBe("bg-red-500");
+    expect(movementFamilyStyle("accessory").stripe).toBe("bg-muted-foreground/35");
     expect(MOVEMENT_FAMILIES).toHaveLength(4);
   });
 
@@ -31,7 +31,7 @@ describe("movement family colour", () => {
   it("colours by MOVEMENT, not by the lift a muscle group helps: Leg Curl stays accessory", () => {
     // A hamstring accessory must never turn green just because it helps the deadlift.
     expect(resolveMovementFamily({ movement_family: "accessory", competition_lift_type: null })).toBe("accessory");
-    expect(familyStripeClass({ movement_family: "accessory" })).toBe("bg-red-500");
+    expect(familyStripeClass({ movement_family: "accessory" })).toBe("bg-muted-foreground/35");
   });
 
   it("falls back safely for older cached payloads and unlinked rows", () => {
@@ -103,17 +103,21 @@ describe("numbering is derived, never stored", () => {
 
   it("the logger passes the live list index to every card", () => {
     const src = read("src/components/workout-day/WorkoutDayView.tsx");
-    expect((src.match(/position=\{rowIndex \+ 1\}/g) ?? []).length).toBe(2);
+    // one list of cards (story view is the same list laid out side by side)
+    expect((src.match(/position=\{rowIndex \+ 1\}/g) ?? []).length).toBe(1);
   });
 
-  it("the builder derives the badge from the row's index in the day", () => {
-    const src = read("src/routes/_authenticated/admin/program-library_.$templateId.tsx");
-    expect(src).toContain("<ExerciseOrderBadge position={index + 1} family={family} />");
+  it("the builder derives the badge from the exercise's place in the day", () => {
+    const src = read("src/route-pages/_authenticated/admin/program-library_.$templateId.tsx");
+    // a quiet neutral number, counted by exercise (a top set and its back-offs are one);
+    // the family's colour is the row's stripe
+    expect(src).toMatch(/<ExerciseOrderBadge position=\{position \?\? \(index \?\? 0\) \+ 1\} family=\{family\} tone="neutral"/);
+    expect(src).toContain("position={ui + 1}");
     expect(src).not.toMatch(/sort_order\s*=\s*i\s*\+\s*1[^\n]*label/);
   });
 
   it("no card persists a manual number or a per-row colour any more", () => {
-    const src = read("src/routes/_authenticated/admin/program-library_.$templateId.tsx");
+    const src = read("src/route-pages/_authenticated/admin/program-library_.$templateId.tsx");
     expect(src).not.toContain('title="Card color"');
   });
 });

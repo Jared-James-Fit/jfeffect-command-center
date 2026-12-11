@@ -38,6 +38,29 @@ jobs:
       - name: Install Capacitor CLI
         run: npm install -g @capacitor/cli
 
+      # ── Health Connect ──────────────────────────────────────────────────────
+      # OFF unless the repo variable ENABLE_HEALTH_CONNECT is "true". Off = the health
+      # plugin is removed before the Android project is generated, so this build is
+      # identical to before. Turn it on only after completing the Health Connect
+      # declaration in Play Console (Google rejects undeclared health permissions).
+      - name: Leave Health Connect out of this build
+        if: ${{ vars.ENABLE_HEALTH_CONNECT != 'true' }}
+        run: |
+          npm pkg delete "dependencies.@capgo/capacitor-health"
+          rm -rf node_modules/@capgo/capacitor-health
+          echo "Health Connect disabled for this build"
+
+      # ── Native haptics ──────────────────────────────────────────────────────
+      # The app's bridge lists each plugin it links on Capacitor.Plugins, and the
+      # web app (jfeffect.com, which the app loads) uses Haptics as soon as it's
+      # there (src/platform/haptics.ts): amplitude-controlled taps and the system's
+      # own selection tick instead of navigator.vibrate's full-strength buzz.
+      # Pinned and added here only, so the web app's dependencies never change.
+      - name: Add native haptics to the app
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund @capacitor/haptics@8.0.2
+          node -e "require('@capacitor/haptics/package.json')" && echo "✅ @capacitor/haptics installed"
+
       - name: Add Android platform
         run: |
           rm -rf android
@@ -52,10 +75,88 @@ jobs:
           echo '{"appId":"com.jfeffect.app","appName":"JF Effect","webDir":"dist","server":{"url":"https://jfeffect.com","cleartext":false},"plugins":{"Keyboard":{"resize":"native","resizeOnFullScreen":true},"StatusBar":{"style":"DARK","backgroundColor":"#0B0B0F"},"SplashScreen":{"launchShowDuration":2000,"backgroundColor":"#0B0B0F","showSpinner":false}}}'
           > android/app/src/main/assets/capacitor.config.json
 
+      - name: Enable Health Connect (minSdk 26, read-only permissions)
+        if: ${{ vars.ENABLE_HEALTH_CONNECT == 'true' }}
+        run: |
+          python3 << 'PYEOF'
+          import re
+          # Health Connect requires Android 8.0+ (API 26).
+          vg = "android/variables.gradle"
+          s = open(vg).read()
+          s = re.sub(r"minSdkVersion\s*=\s*(\d+)", lambda m: f"minSdkVersion = {max(26, int(m.group(1)))}", s)
+          open(vg, "w").write(s)
+
+          # Keep only the READ permissions JF Effect uses; strip every other health
+          # permission the plugin declares (Play reviews each one).
+          keep = {"READ_STEPS", "READ_ACTIVE_CALORIES_BURNED", "READ_SLEEP", "READ_HEART_RATE",
+                  "READ_RESTING_HEART_RATE", "READ_HEART_RATE_VARIABILITY"}
+          plugin_manifest = open("node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml").read()
+          perms = sorted(set(re.findall(r'android\.permission\.health\.([A-Z_]+)', plugin_manifest)))
+          remove = [p for p in perms if p not in keep]
+          app = "android/app/src/main/AndroidManifest.xml"
+          m = open(app).read()
+          if 'xmlns:tools=' not in m:
+              m = m.replace("<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
+          lines = "".join(f'    <uses-permission android:name="android.permission.health.{p}" tools:node="remove" />\n' for p in remove)
+          m = m.replace("</manifest>", lines + "</manifest>", 1)
+          open(app, "w").write(m)
+          print(f"✅ Health Connect on: minSdk>=26, kept {sorted(keep)}, removed {len(remove)} permissions")
+          PYEOF
+          grep -n "minSdkVersion" android/variables.gradle
+
+      # Camera and microphone for the web page (Post camera, lift videos, Cleo,
+      # voice notes). Capacitor passes the page's request on as Android's own
+      # "Allow" popup, but only for permissions the app declares; without these
+      # Android refuses silently. Not required hardware, so no device is excluded.
+      # VIBRATE (granted at install, never a popup) is what lets the web view's
+      # navigator.vibrate reach the motor: the app's haptics (src/platform/haptics.ts).
+      - name: Declare camera and microphone permissions
+        run: |
+          python3 << 'PYEOF'
+          app = "android/app/src/main/AndroidManifest.xml"
+          m = open(app).read()
+          add = ""
+          for perm in ("android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS", "android.permission.VIBRATE"):
+              if perm not in m:
+                  add += f'    <uses-permission android:name="{perm}" />\n'
+          for feat in ("android.hardware.camera", "android.hardware.microphone"):
+              if feat not in m:
+                  add += f'    <uses-feature android:name="{feat}" android:required="false" />\n'
+          m = m.replace("</manifest>", add + "</manifest>", 1)
+          open(app, "w").write(m)
+          assert "android.permission.CAMERA" in open(app).read()
+          assert "android.permission.VIBRATE" in open(app).read()
+          print("✅ Camera, microphone and vibration permissions declared")
+          PYEOF
+
+      # ── Portrait only on phones (Instagram's, TikTok's) ──────────────────────
+      # `cap add android` regenerates the manifest every build, so it's set here
+      # every build. The web view can't lock itself (screen.orientation.lock is
+      # refused in an Android WebView), so the activity holds it. Android 16+
+      # ignores it on large screens (tablets turn freely), which is what we want.
+      - name: Keep the Android app upright
+        run: |
+          python3 << 'PYEOF'
+          import re
+          app = "android/app/src/main/AndroidManifest.xml"
+          m = open(app).read()
+          tag = re.search(r'<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>', m, re.S)
+          assert tag, "MainActivity not found in AndroidManifest.xml"
+          t = tag.group(0)
+          t2 = re.sub(r'\s*android:screenOrientation="[^"]*"', "", t)
+          t2 = t2.replace("<activity", '<activity\n            android:screenOrientation="portrait"', 1)
+          m = m.replace(t, t2, 1)
+          open(app, "w").write(m)
+          check = re.search(r'<activity\b[^>]*MainActivity"[^>]*>', open(app).read(), re.S).group(0)
+          assert 'android:screenOrientation="portrait"' in check, "orientation not set"
+          print("✅ Android phones: portrait only")
+          PYEOF
+
       - name: Run cap sync
         run: |
           npx cap sync android 2>&1 | tail -10
           ls android/capacitor.settings.gradle && echo "capacitor.settings.gradle OK"
+          grep -q "capacitor-haptics" android/capacitor.settings.gradle && echo "✅ haptics plugin linked" || { echo "::error::@capacitor/haptics is not linked into the Android app"; exit 1; }
 
       - name: Show generated build.gradle
         run: cat android/app/build.gradle

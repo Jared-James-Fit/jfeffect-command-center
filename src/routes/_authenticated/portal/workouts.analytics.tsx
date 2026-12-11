@@ -6,17 +6,16 @@ import { zodValidator, fallback } from "@tanstack/zod-adapter";
 import { supabase } from "@/integrations/supabase/client";
 import { usePortalUserId } from "@/lib/client-impersonation";
 import { PageHeader } from "@/components/app-shell";
-import { ArrowLeft } from "lucide-react";
 import {
-  exactBlockFilter,
-  defaultAnalyticsFilter,
+  filterFromSearch,
+  searchFromFilter,
   type AnalyticsFilter,
 } from "@/components/analytics/analytics-filter-bar";
 import {
   type AnalyticsBlock,
   normalizeAnalyticsBlock,
 } from "@/lib/analytics/blocks";
-import { ClientAnalyticsDashboard } from "@/components/analytics/client-analytics-dashboard";
+import { ClientAnalyticsDashboard, viewFromSearch } from "@/components/analytics/client-analytics-dashboard";
 import { isPrimaryProgramBlock } from "@/lib/at-home-backup";
 
 /**
@@ -30,6 +29,7 @@ import { isPrimaryProgramBlock } from "@/lib/at-home-backup";
 const analyticsSearchSchema = z.object({
   filter: fallback(z.string(), "").default(""),
   blockId: fallback(z.string(), "").default(""),
+  view: fallback(z.string(), "").default(""),
 });
 
 export const Route = createFileRoute("/_authenticated/portal/workouts/analytics")({
@@ -68,20 +68,15 @@ function PortalAnalytics() {
 
   // Resolve URL-requested initial filter so deep-links keep working.
   const initialFilter: AnalyticsFilter | null = useMemo(() => {
-    if (!clientBlocks.length) return null;
-    if (search.filter === "exact_block" && search.blockId) {
-      const block = clientBlocks.find((b) => b.id === search.blockId);
-      if (block) return exactBlockFilter(block, clientBlocks);
-    }
-    return defaultAnalyticsFilter(clientBlocks);
+    if (!clientBlocks.length && !search.filter) return null;
+    return filterFromSearch(search.filter, search.blockId, clientBlocks);
   }, [clientBlocks, search.filter, search.blockId]);
 
   const handleFilterChange = (next: AnalyticsFilter) => {
     navigate({
       search: (prev: any) => ({
         ...prev,
-        filter: next.preset === "exact_block" ? "exact_block" : "",
-        blockId: next.preset === "exact_block" ? (next as any).blockId : "",
+        ...searchFromFilter(next),
       }),
       replace: true,
     });
@@ -91,29 +86,27 @@ function PortalAnalytics() {
 
   return (
     <>
-      <PageHeader title="Training Analytics" subtitle={client?.full_name ?? ""} />
-      <div className="p-4 pb-10 md:p-8">
+      {/* the same header (and back) as every other client page that opens from a tab */}
+      <PageHeader
+        title="Training analytics"
+        backTo="/portal/workouts"
+        backLabel="Workouts"
+      />
+      <div className="px-4 pb-10 pt-3 md:p-8">
         {client?.id ? (
           <ClientAnalyticsDashboard
             clientId={client.id}
             preferredUnit={preferredUnit}
             initialFilter={initialFilter}
             onFilterChange={handleFilterChange}
-            headerLeadingNode={
-              <Link
-                to="/portal/workouts"
-                className="inline-flex min-w-0 items-center truncate text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <ArrowLeft className="mr-1 h-4 w-4 shrink-0" />
-                <span className="truncate">Back to workouts</span>
-              </Link>
-            }
+            initialView={viewFromSearch(search.view)}
+            onViewChange={(v) => navigate({ search: (prev: any) => ({ ...prev, view: v === "overview" ? "" : v }), replace: true })}
             viewAllPRsNode={
               <Link
                 to="/portal/workouts/prs"
-                className="text-xs font-bold uppercase tracking-wider text-primary hover:underline"
+                className="inline-flex min-h-10 items-center text-xs font-semibold text-muted-foreground hover:text-foreground"
               >
-                View All
+                View all
               </Link>
             }
           />

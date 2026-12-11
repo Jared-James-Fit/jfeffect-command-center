@@ -5,7 +5,6 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,12 +14,16 @@ import { updateSmsSettings, sendTestSms, runReminderSweepNow, deleteSmsAutomatio
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, Send, RefreshCw, Search, UserPlus, Zap, MessageSquare, Pencil } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { AddClientDialog } from "@/components/clients/add-client-dialog";
 import { Link } from "@tanstack/react-router";
 import { useAutosave } from "@/hooks/use-autosave";
 import { SaveStatus } from "@/components/save-status";
 import { SmsPersonalDialog } from "@/components/sms-personal-dialog";
 import { SmsAutomationDialog, type AutomationRow } from "@/components/sms-automation-dialog";
+import { SmsTemplateField } from "@/components/sms-template-field";
+import { smsSender } from "@/lib/sms-identity";
+import { SmsCostCard } from "@/components/sms/sms-cost-card";
+import { BLOCKED_REASON_TEXT, CATEGORY_LABEL } from "@/lib/sms-policy";
 
 export const Route = createFileRoute("/_authenticated/admin/settings_/sms")({ component: SmsSettings });
 
@@ -58,7 +61,7 @@ function SmsSettings() {
     queryFn: async () => {
       const { data } = await supabase
         .from("sms_log")
-        .select("id, created_at, kind, reminder_step, status, to_phone, body, error, clients(full_name)")
+        .select("id, created_at, kind, category, reminder_step, status, to_phone, body, error, blocked_reason, segments, twilio_status, clients(full_name)")
         .order("created_at", { ascending: false })
         .limit(30);
       return data ?? [];
@@ -101,7 +104,8 @@ function SmsSettings() {
     enabled: !!f.enabled,
     from_phone: f.from_phone ?? null,
     admin_notify_phone: f.admin_notify_phone ?? null,
-    brand_name: f.brand_name ?? "",
+    brand_name: (f.brand_name ?? "").trim() || "JF Effect",
+    default_coach_name: (f.default_coach_name ?? "").trim(),
     manual_default_template: f.manual_default_template ?? "",
     rate_limit_per_hour: Number(f.rate_limit_per_hour) || 3,
     reminder_steps: Array.isArray(f.reminder_steps) ? f.reminder_steps : [],
@@ -136,7 +140,7 @@ function SmsSettings() {
   };
   const doSweep = async () => {
     setBusy(true);
-    try { const r: any = await sweep({}); toast.success(`Reminder sweep ran — processed ${r?.processed ?? 0}`); }
+    try { const r: any = await sweep({}); toast.success(`Nudges sent: ${r?.pushed ?? 0} by push, ${r?.emailed ?? 0} by email`); }
     catch (e: any) { toast.error(e?.message ?? "Failed"); }
     finally { setBusy(false); }
   };
@@ -144,7 +148,7 @@ function SmsSettings() {
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-5xl">
       <div className="flex items-start justify-between gap-3 flex-wrap">
-        <PageHeader title="SMS Notifications" subtitle="Twilio-powered text alerts, personal messages, and custom automations." />
+        <PageHeader title="SMS" subtitle="Texts are switched off: only account texts (sign-in codes, recovery and setup links) and test texts go. Session reminders, changes and unread nudges go by push and email." />
         <div className="flex items-center gap-2 flex-wrap">
           <SaveStatus state={autosave.state} savedAt={autosave.savedAt} />
           <Button size="sm" variant="outline" onClick={() => setPersonalOpen(true)}>
@@ -155,6 +159,36 @@ function SmsSettings() {
           </Button>
         </div>
       </div>
+
+      <SmsCostCard settings={settings as any} />
+
+      <Card className="p-5 space-y-4 border-primary/30">
+        <div>
+          <div className="font-bold">Who texts are from</div>
+          <div className="text-xs text-muted-foreground">
+            Every text introduces itself with the client's own coach + your business. Change these any time — every
+            automatic and manual text uses them right away.
+          </div>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label>Business name</Label>
+            <Input value={f.brand_name ?? ""} placeholder="JF Effect" onChange={(e) => setVal("brand_name", e.target.value)} className="text-[16px] md:text-sm" />
+            <p className="text-[11px] text-muted-foreground">Fills <code>{"{brand}"}</code>.</p>
+          </div>
+          <div className="space-y-1.5">
+            <Label>Coach name when a client has no coach</Label>
+            <Input value={f.default_coach_name ?? ""} placeholder="Jared" onChange={(e) => setVal("default_coach_name", e.target.value)} className="text-[16px] md:text-sm" />
+            <p className="text-[11px] text-muted-foreground">
+              Fills <code>{"{coach}"}</code>. Clients with an assigned coach get that coach's first name automatically.
+            </p>
+          </div>
+        </div>
+        <div className="rounded-xl bg-secondary/40 p-3 text-sm">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Sounds like</span>
+          <div className="mt-1">Hi Alex, this is <b>{smsSender(f.default_coach_name, f.brand_name)}</b>. …</div>
+        </div>
+      </Card>
 
       <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
@@ -177,12 +211,8 @@ function SmsSettings() {
               onChange={(e) => setVal("admin_notify_phone", e.target.value)}
             />
             <p className="text-[11px] text-muted-foreground">
-              Where system alerts text you — e.g. when a client is missing their 1RM/Training Max at program assignment.
+              Unused while texts are off: system alerts (e.g. a client missing their 1RM/Training Max) push every admin instead.
             </p>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Brand name in messages</Label>
-            <Input value={f.brand_name ?? ""} onChange={(e) => setVal("brand_name", e.target.value)} />
           </div>
           <div className="space-y-1.5">
             <Label>Hourly rate limit (per client)</Label>
@@ -191,18 +221,22 @@ function SmsSettings() {
         </div>
         <div className="space-y-1.5">
           <Label>Default manual SMS template</Label>
-          <Textarea rows={3} value={f.manual_default_template ?? ""} onChange={(e) => setVal("manual_default_template", e.target.value)} />
-          <div className="text-[11px] text-muted-foreground">Available tags: <code>{"{first_name}"}</code> <code>{"{full_name}"}</code> <code>{"{brand}"}</code></div>
+          <SmsTemplateField value={f.manual_default_template ?? ""} onChange={(v) => setVal("manual_default_template", v)}
+            coach={f.default_coach_name} brand={f.brand_name} />
         </div>
       </Card>
 
       <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <div className="font-bold">Automatic unread reminders</div>
-            <div className="text-xs text-muted-foreground">Sends after admin message has been unread for this many minutes. Reminders stop once the client reads the message or after the last step.</div>
+            <div className="font-bold">Unread message nudges</div>
+            <div className="text-xs text-muted-foreground">
+              When your message has been unread this many minutes, the client gets a free push. Only someone the push can't reach gets
+              an email instead (texts are off, so the wording below isn't used), and only for a message you wrote (automated check-in and form prompts stop at the push). One nudge a
+              client a day, 9am to 8pm their time. Stops once they read it.
+            </div>
           </div>
-          <Button size="sm" variant="outline" onClick={() => setSteps([...steps, { delay_minutes: 60, enabled: true, template: `Hi {first_name}, this is ${f.brand_name}. You still have an unread message from your coach. Reply STOP to opt out.` }])}>
+          <Button size="sm" variant="outline" onClick={() => setSteps([...steps, { delay_minutes: 60, enabled: true, template: "Hi {first_name}, it's {coach} from {brand}. You still have an unread message from me in the app. Reply STOP to opt out." }])}>
             <Plus className="mr-1 h-4 w-4" /> Add step
           </Button>
         </div>
@@ -222,7 +256,8 @@ function SmsSettings() {
                   </Button>
                 </div>
               </div>
-              <Textarea rows={3} value={s.template} onChange={(e) => { const v = [...steps]; v[i] = { ...s, template: e.target.value }; setSteps(v); }} />
+              <SmsTemplateField value={s.template} coach={f.default_coach_name} brand={f.brand_name}
+                onChange={(t) => { const v = [...steps]; v[i] = { ...s, template: t }; setSteps(v); }} />
             </div>
           ))}
         </div>
@@ -297,12 +332,12 @@ function SmsSettings() {
                 <tr key={r.id} className="border-t border-border align-top">
                   <td className="p-2 whitespace-nowrap">{new Date(r.created_at).toLocaleString()}</td>
                   <td className="p-2">{r.clients?.full_name ?? "—"}</td>
-                  <td className="p-2">{r.kind}{r.reminder_step != null ? ` #${r.reminder_step + 1}` : ""}</td>
+                  <td className="p-2">{CATEGORY_LABEL[r.category] ?? r.kind}{r.reminder_step != null ? ` #${r.reminder_step + 1}` : ""}{r.segments > 1 ? ` · ${r.segments} parts` : ""}</td>
                   <td className="p-2 whitespace-nowrap">{r.to_phone || "—"}</td>
                   <td className="p-2">
-                    <Badge variant={r.status === "sent" ? "default" : r.status === "failed" ? "destructive" : "outline"}>{r.status}</Badge>
+                    <Badge variant={r.status === "sent" ? "default" : r.status === "failed" ? "destructive" : "outline"}>{r.twilio_status === "delivered" ? "delivered" : r.status}</Badge>
                   </td>
-                  <td className="p-2 max-w-md">{r.error ? <span className="text-destructive">{r.error}</span> : <span className="text-muted-foreground">{r.body}</span>}</td>
+                  <td className="p-2 max-w-md">{r.blocked_reason ? <span className="text-muted-foreground">{BLOCKED_REASON_TEXT[r.blocked_reason] ?? r.blocked_reason}</span> : r.error ? <span className="text-destructive">{r.error}</span> : <span className="text-muted-foreground">{r.body}</span>}</td>
                 </tr>
               ))}
               {(!recent || recent.length === 0) && (
@@ -373,47 +408,10 @@ function SmsSettings() {
         </div>
       </Card>
 
-      <AddSmsContact open={addOpen} onOpenChange={setAddOpen} onCreated={() => qc.invalidateQueries({ queryKey: ["sms-recipients"] })} />
+      <AddClientDialog contactOnly open={addOpen} onOpenChange={setAddOpen} onCreated={() => qc.invalidateQueries({ queryKey: ["sms-recipients"] })} />
       <SmsPersonalDialog open={personalOpen} onOpenChange={setPersonalOpen} />
       <SmsAutomationDialog open={autoOpen} onOpenChange={setAutoOpen} initial={autoEditing}
         onSaved={() => qc.invalidateQueries({ queryKey: ["sms-automations"] })} />
     </div>
-  );
-}
-
-function AddSmsContact({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: () => void; }) {
-  const empty = { first_name: "", last_name: "", email: "", phone: "" };
-  const [f, setF] = useState<any>(empty);
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    if (!f.first_name || !f.email) return toast.error("First name and email required");
-    setBusy(true);
-    const full_name = `${f.first_name} ${f.last_name}`.trim();
-    const { error } = await supabase.from("clients").insert({
-      first_name: f.first_name, last_name: f.last_name || null, full_name,
-      email: f.email.toLowerCase().trim(), phone: f.phone || null, status: "Active",
-    } as any);
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    toast.success("Contact added"); onOpenChange(false); onCreated(); setF(empty);
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Add SMS contact</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2">
-            <div><Label>First name *</Label><Input value={f.first_name} onChange={(e) => setF({ ...f, first_name: e.target.value })} /></div>
-            <div><Label>Last name</Label><Input value={f.last_name} onChange={(e) => setF({ ...f, last_name: e.target.value })} /></div>
-          </div>
-          <div><Label>Email *</Label><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-          <div><Label>Phone</Label><Input value={f.phone} placeholder="+15551234567" onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Add"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

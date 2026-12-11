@@ -23,7 +23,6 @@ export type FactorStatus = "good" | "watch" | "low";
 export interface FactorDetail {
   key: FactorKey;
   label: string;
-  emoji: string;
   score: number;
   status: FactorStatus;
   currentValue: string;
@@ -100,7 +99,6 @@ function buildSleep(samples: SleepSample[]): FactorDetail {
     return {
       key: "sleep",
       label: "Sleep",
-      emoji: "😴",
       score: 0,
       status: "watch",
       currentValue: "—",
@@ -113,7 +111,7 @@ function buildSleep(samples: SleepSample[]): FactorDetail {
     };
   }
   const map: Record<SleepBucket, number> = {
-    lt5: 20, "5_6": 45, "6_7": 65, "7_8": 90, "8_9": 95, gte9: 82,
+    lt5: 20, "5_6": 45, "6_7": 65, "7_8": 90, "8_9": 95, gte9: 82, gte7: 90, gte8: 95,
   };
   const score = map[latest.bucket];
   const last7 = samples.slice(-7).map((s) => sleepBucketHours(s.bucket) ?? 0);
@@ -135,7 +133,6 @@ function buildSleep(samples: SleepSample[]): FactorDetail {
   return {
     key: "sleep",
     label: "Sleep",
-    emoji: "😴",
     score,
     status: statusFor(score),
     currentValue: sleepBucketLabel(latest.bucket),
@@ -154,7 +151,6 @@ function buildRecoveryFeel(samples: Array<{ ts: string; rating: number }>): Fact
     return {
       key: "recovery",
       label: "Recovery",
-      emoji: "💪",
       score: 0,
       status: "watch",
       currentValue: "—",
@@ -183,7 +179,6 @@ function buildRecoveryFeel(samples: Array<{ ts: string; rating: number }>): Fact
   return {
     key: "recovery",
     label: "Recovery",
-    emoji: "💪",
     score: info.s,
     status: statusFor(info.s),
     currentValue: info.label,
@@ -281,7 +276,6 @@ function buildLoad(input: LoadInput): FactorDetail {
     return {
       key: "load",
       label: "Training Load",
-      emoji: "📈",
       score: 75,
       status: "watch",
       currentValue: "Building baseline",
@@ -371,7 +365,6 @@ function buildLoad(input: LoadInput): FactorDetail {
   return {
     key: "load",
     label: "Training Load",
-    emoji: "📈",
     score,
     status: statusFor(score),
     currentValue: label,
@@ -548,10 +541,14 @@ function buildConsistency(inp: ConsistencyInput): FactorDetail {
   return {
     key: "consistency",
     label: "Consistency",
-    emoji: "🏋️",
     score,
     status: statusFor(score),
-    currentValue: weeklyPct != null ? `${weeklyPct}% · ${weeklyLabel}` : weeklyLabel,
+    // Nothing due yet this week: the score comes from the last 4 weeks, so say so.
+    currentValue: weeklyPct != null
+      ? `${weeklyPct}% · ${weeklyLabel}`
+      : last4Pct != null
+        ? `${last4Pct}% last 4 weeks`
+        : weeklyLabel,
     subtitle: hasDueThisWeek
       ? `${weekCompleted} of ${weekDueSoFar} due workouts completed`
       : weekTotalScheduled > 0
@@ -570,7 +567,6 @@ function buildPerformance(scores: number[]): FactorDetail {
     return {
       key: "performance",
       label: "Performance Trend",
-      emoji: "📊",
       score: 70,
       status: "watch",
       currentValue: "Building",
@@ -595,7 +591,6 @@ function buildPerformance(scores: number[]): FactorDetail {
   return {
     key: "performance",
     label: "Performance Trend",
-    emoji: "📊",
     score,
     status: statusFor(score),
     currentValue: trend === "Building" ? "Building" : trend,
@@ -622,7 +617,6 @@ function buildPain(painDays7d: number): FactorDetail {
   return {
     key: "pain",
     label: "Pain / Injury",
-    emoji: "⚠️",
     score,
     status: statusFor(score),
     currentValue: clean ? "None" : `${painDays7d} session${painDays7d === 1 ? "" : "s"}`,
@@ -665,48 +659,35 @@ export function buildReadinessBreakdown(inp: BreakdownInput): ReadinessBreakdown
   return { factors, order, positive, limiter, recommendation: rec };
 }
 
-function pickRecommendation(
+export function pickRecommendation(
   f: Record<FactorKey, FactorDetail>,
   limiter: FactorDetail | null,
 ): string {
   if (f.pain.score < 80) return "You flagged pain recently. Sub in a pain-free variation and stay well shy of failure today.";
-  if (f.sleep.score < 60) return "Sleep was short. Reduce optional volume, keep top sets at the prescribed RPE, and skip AMRAP finishers.";
-  if (f.load.score < 60) return "Training load has spiked. Complete prescribed work and skip unnecessary back-off sets.";
-  if (f.recovery.score < 60) return "You're feeling under-recovered. Warm up thoroughly and let the first working set dictate the day.";
-  if (!limiter) return "Everything is in a great window. Train as planned and push your top sets if warm-ups feel sharp.";
+  // Nothing logged is never a low score: missing sleep or energy says nothing.
+  if (!f.sleep.isMissing && f.sleep.score < 60) return "Sleep was short. Reduce optional volume, keep top sets at the prescribed RPE, and skip AMRAP finishers.";
+  if (!f.load.isMissing && f.load.score < 60) return "Training load has spiked. Complete prescribed work and skip unnecessary back-off sets.";
+  if (!f.recovery.isMissing && f.recovery.score < 60) return "You're feeling under-recovered. Warm up thoroughly and let the first working set dictate the day.";
+  // A good read never means "go heavier": the program already set today's work.
+  if (!limiter) return "Nothing stands out in what you logged. Train as planned.";
   return "Train as planned. Stay within today's prescribed RPE and avoid adding unnecessary volume.";
 }
 
-export function buildPersonalInsights(
-  scores: Array<{ ts: string; score: number }>,
-  sleepSamples: SleepSample[],
-  completed30d: number,
-  scheduled30d: number | null,
-): string[] {
-  const out: string[] = [];
-  const highDays = scores.filter((s) => s.score >= 80).length;
-  if (scores.length >= 5 && highDays >= 3) {
-    const pct = Math.round((highDays / scores.length) * 100);
-    out.push(`💪 You complete ${pct}% of workouts when readiness is above 80%.`);
-  }
-  if (scores.length >= 9) {
-    const recent = scores.slice(-9);
-    const first = recent.slice(0, 3).reduce((s, x) => s + x.score, 0) / 3;
-    const last = recent.slice(-3).reduce((s, x) => s + x.score, 0) / 3;
-    if (last - first >= 5) out.push("📈 Your readiness has improved over the past three weeks.");
-    else if (first - last >= 5) out.push("📉 Your readiness has dipped over the past three weeks.");
-  }
-  if (sleepSamples.length >= 6) {
-    const sweet = sleepSamples.filter((s) => s.bucket === "7_8" || s.bucket === "8_9").length;
-    const pct = Math.round((sweet / sleepSamples.length) * 100);
-    if (pct >= 60) out.push("🏆 Your best sessions usually occur after 7–9 hours of sleep.");
-    else if (sleepSamples.filter((s) => s.bucket === "lt5" || s.bucket === "5_6").length >= 3) {
-      out.push("⚠️ Short-sleep nights are pulling your readiness down. Protect bedtime this week.");
-    }
-  }
-  if (scheduled30d && scheduled30d > 0) {
-    const rate = Math.round((completed30d / scheduled30d) * 100);
-    if (rate >= 90) out.push("🔥 You've completed nearly every scheduled workout this month.");
-  }
-  return out.slice(0, 4);
+/** A readiness score older than this says nothing about today: it isn't shown. */
+export const READINESS_STALE_DAYS = 14;
+
+/**
+ * How old the readiness score is. It's the last finished workout's (its
+ * check-out and what was logged), so from two days on the row says when:
+ * "From your Thursday workout", "From your Nov 6 workout".
+ */
+export function readinessAge(ts: string | null | undefined, now: Date = new Date()): { days: number; stale: boolean; fromLabel: string | null } | null {
+  if (!ts) return null;
+  const t = new Date(ts);
+  if (Number.isNaN(t.getTime())) return null;
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.max(0, Math.round((day(now) - day(t)) / 86_400_000));
+  const fromLabel = days <= 1 ? null : days < 7 ? t.toLocaleDateString("en-US", { weekday: "long" }) : t.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return { days, stale: days > READINESS_STALE_DAYS, fromLabel };
 }
+

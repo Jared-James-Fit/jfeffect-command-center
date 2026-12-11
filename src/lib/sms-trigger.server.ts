@@ -8,7 +8,16 @@
  * Safe to import from server routes and server functions only.
  */
 
-const GATEWAY_URL = "https://connector-gateway.lovable.dev/twilio";
+import { assignedCoachOf, coachById, renderSmsTemplate, resolveCoachName } from "@/lib/sms-identity";
+import { normalizePhone } from "@/lib/sms-policy";
+import type { SmsCategory } from "@/lib/sms-policy";
+
+/** Texts that carry a setup link or warn of an account change are account security. */
+const SECURITY_TRIGGERS = new Set(["account_created", "subscription_purchased", "email_change_requested"]);
+
+function categoryForTrigger(trigger: string): SmsCategory {
+  return SECURITY_TRIGGERS.has(trigger) ? "security" : "automation";
+}
 
 /**
  * Triggers governed by the membership notification safety mode.
@@ -64,37 +73,7 @@ async function recordAttempt(supabaseAdmin: any, row: Record<string, any>) {
   }
 }
 
-function normalizePhone(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = String(raw).replace(/[^\d+]/g, "");
-  if (!cleaned) return null;
-  if (cleaned.startsWith("+")) return cleaned;
-  if (/^\d{10}$/.test(cleaned)) return "+1" + cleaned;
-  if (/^1\d{10}$/.test(cleaned)) return "+" + cleaned;
-  return "+" + cleaned;
-}
-
-function renderTemplate(tpl: string, vars: Record<string, string>) {
-  return tpl.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
-}
-
-async function sendViaTwilio(toPhone: string, fromPhone: string, body: string) {
-  const lovableKey = process.env.LOVABLE_API_KEY;
-  const twilioKey = process.env.TWILIO_API_KEY;
-  if (!lovableKey || !twilioKey) throw new Error("Twilio not configured");
-  const res = await fetch(`${GATEWAY_URL}/Messages.json`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${lovableKey}`,
-      "X-Connection-Api-Key": twilioKey,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ To: toPhone, From: fromPhone, Body: body }).toString(),
-  });
-  const data: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.message || `Twilio error (${res.status})`);
-  return { sid: data.sid as string };
-}
+const renderTemplate = renderSmsTemplate;
 
 export type AutomationContext = {
   /** trigger event key (matches sms_automations.trigger_type) */
@@ -105,8 +84,13 @@ export type AutomationContext = {
   clientId?: string | null;
   /** phone to send to; if omitted we look it up on the member/client */
   phone?: string | null;
-  /** template variables — merged with auto-resolved {first_name},{full_name},{brand},{setup_link} */
+  /** template variables — merged with auto-resolved {first_name},{full_name},{coach},{brand},{setup_link} */
   vars?: Record<string, string>;
+  /**
+   * The event this fires for (e.g. a Stripe event id). The same event never
+   * texts twice; without one, an automation texts a person at most once a day.
+   */
+  eventKey?: string | null;
 };
 
 /**
@@ -139,10 +123,15 @@ export async function fireAutomationTrigger(supabaseAdmin: any, ctx: AutomationC
     let fullName = "";
     let optOut = false;
     let memberEmail: string | null = null;
+    let coachRow: any = null;
 
     if (ctx.memberId) {
       const { data: m } = await supabaseAdmin
-        .from("app_members").select("id, full_name, email, phone, sms_opt_out").eq("id", ctx.memberId).maybeSingle();
+        .from("app_members").select("id, user_id, full_name, email, phone, sms_opt_out, onboarding").eq("id", ctx.memberId).maybeSingle();
+      if (m?.onboarding && !m.user_id) return { fired: 0, reason: "private_account" };
+      if (m?.user_id) {
+        coachRow = await assignedCoachOf(supabaseAdmin, { userId: m.user_id });
+      }
       if (m) {
         if (!toPhone) toPhone = normalizePhone(m.phone);
         fullName = m.full_name ?? "";
@@ -152,8 +141,10 @@ export async function fireAutomationTrigger(supabaseAdmin: any, ctx: AutomationC
       }
     } else if (ctx.clientId) {
       const { data: c } = await supabaseAdmin
-        .from("clients").select("id, first_name, full_name, phone, sms_opt_out").eq("id", ctx.clientId).maybeSingle();
+        .from("clients").select("id, user_id, first_name, full_name, phone, sms_opt_out, assigned_coach_id, onboarding").eq("id", ctx.clientId).maybeSingle();
+      if (c?.onboarding && !c.user_id) return { fired: 0, reason: "private_account" };
       if (c) {
+        coachRow = await coachById(supabaseAdmin, (c as any).assigned_coach_id);
         if (!toPhone) toPhone = normalizePhone(c.phone);
         fullName = c.full_name ?? "";
         firstName = c.first_name ?? c.full_name?.split(" ")[0] ?? "there";
@@ -164,7 +155,8 @@ export async function fireAutomationTrigger(supabaseAdmin: any, ctx: AutomationC
     const baseVars: Record<string, string> = {
       first_name: firstName,
       full_name: fullName,
-      brand: settings.brand_name ?? "Your coach",
+      coach: resolveCoachName(coachRow, settings.default_coach_name),
+      brand: settings.brand_name ?? "",
       setup_link: "",
       ...(ctx.vars ?? {}),
     };
@@ -238,31 +230,26 @@ export async function fireAutomationTrigger(supabaseAdmin: any, ctx: AutomationC
         // live mode: fall through to actual send
       }
 
-      try {
-        const { sid } = await sendViaTwilio(toPhone, settings.from_phone, body);
-        const { data: logRow } = await supabaseAdmin
-          .from("sms_log")
-          .insert({ ...logBase, status: "sent", twilio_sid: sid })
-          .select("id").maybeSingle();
-        if (gated) await recordAttempt(supabaseAdmin, {
-          ...attemptBase,
-          decision: "sent",
-          reason: safety?.mode === "allowlist" ? "allowlisted" : "live_mode",
-          sms_log_id: logRow?.id ?? null,
-        });
-        fired++;
-      } catch (e: any) {
-        const { data: logRow } = await supabaseAdmin
-          .from("sms_log")
-          .insert({ ...logBase, status: "failed", error: e?.message ?? String(e) })
-          .select("id").maybeSingle();
-        if (gated) await recordAttempt(supabaseAdmin, {
-          ...attemptBase,
-          decision: "failed",
-          reason: e?.message ?? String(e),
-          sms_log_id: logRow?.id ?? null,
-        });
-      }
+      const { sendSms } = await import("@/lib/sms-gateway.server");
+      const who = ctx.memberId ?? ctx.clientId ?? toPhone;
+      const r = await sendSms(supabaseAdmin, {
+        category: categoryForTrigger(ctx.trigger),
+        kind: "automation",
+        to: toPhone,
+        body,
+        key: `automation:${auto.id}:${who}:${ctx.eventKey ?? new Date().toISOString().slice(0, 10)}`,
+        clientId: ctx.clientId ?? null,
+        memberId: ctx.memberId ?? null,
+        automationId: auto.id,
+        automationTrigger: ctx.trigger,
+      });
+      if (gated) await recordAttempt(supabaseAdmin, {
+        ...attemptBase,
+        decision: r.status === "sent" ? "sent" : r.status === "failed" ? "failed" : "suppressed",
+        reason: r.status === "sent" ? (safety?.mode === "allowlist" ? "allowlisted" : "live_mode") : r.status === "failed" ? r.error : r.reason,
+        sms_log_id: r.id ?? null,
+      });
+      if (r.status === "sent") fired++;
     }
     return { fired };
   } catch (e: any) {
