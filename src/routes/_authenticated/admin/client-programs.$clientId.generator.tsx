@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CoachProgramBuilder } from "@/components/coach-builder/coach-program-builder";
 
-export const Route = createFileRoute("/_authenticated/admin/client-programs/$clientId/builder")({
-  component: BuilderRoute,
+export const Route = createFileRoute("/_authenticated/admin/client-programs/$clientId/generator")({
+  component: GeneratorRoute,
 });
 
-function BuilderRoute() {
+function GeneratorRoute() {
   const { clientId } = Route.useParams();
   return <CoachProgramBuilder clientId={clientId} />;
 }
