@@ -6,7 +6,7 @@ import { TEMPLATES } from '@/lib/email-templates/registry'
 import { emailEnvelope } from '@/lib/email-identity'
 
 // Sender domain, From address and Reply-To per department live in @/lib/email-identity.
-// The sender domain MUST stay the subdomain delegated to Lovable's nameservers.
+// Queued messages are sent through Resend by /lovable/email/queue/process.
 
 function redactEmail(email: string | null | undefined): string {
   if (!email) return '***'

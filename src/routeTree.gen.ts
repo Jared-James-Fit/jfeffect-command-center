@@ -338,9 +338,7 @@ import { Route as ApiPublicHooksVelocityWorkerRouteImport } from './routes/api/p
 import { Route as ApiPublicHooksWearablesSyncRouteImport } from './routes/api/public/hooks/wearables-sync'
 import { Route as ApiPublicPushSubscriptionChangeRouteImport } from './routes/api/public/push/subscription-change'
 import { Route as ChallengesSlugRCodeRouteImport } from './routes/challenges.$slug.r.$code'
-import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
 import { Route as LovableEmailQueueProcessRouteImport } from './routes/lovable/email/queue/process'
-import { Route as LovableEmailTransactionalPreviewRouteImport } from './routes/lovable/email/transactional/preview'
 import { Route as LovableEmailTransactionalSendRouteImport } from './routes/lovable/email/transactional/send'
 import { Route as AuthenticatedAdminChallengesIdIndexRouteImport } from './routes/_authenticated/admin/challenges.$id.index'
 import { Route as AuthenticatedAdminChallengesIdEditRouteImport } from './routes/_authenticated/admin/challenges.$id.edit'
@@ -2307,21 +2305,10 @@ const ChallengesSlugRCodeRoute = ChallengesSlugRCodeRouteImport.update({
   path: '/challenges/$slug/r/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LovableEmailAuthPreviewRoute = LovableEmailAuthPreviewRouteImport.update({
-  id: '/lovable/email/auth/preview',
-  path: '/lovable/email/auth/preview',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const LovableEmailQueueProcessRoute =
   LovableEmailQueueProcessRouteImport.update({
     id: '/lovable/email/queue/process',
     path: '/lovable/email/queue/process',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const LovableEmailTransactionalPreviewRoute =
-  LovableEmailTransactionalPreviewRouteImport.update({
-    id: '/lovable/email/transactional/preview',
-    path: '/lovable/email/transactional/preview',
     getParentRoute: () => rootRouteImport,
   } as any)
 const LovableEmailTransactionalSendRoute =
@@ -2768,9 +2755,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
   '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/admin/agreements-native/': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/admin/agreements/': typeof AuthenticatedAdminAgreementsIndexRoute
@@ -3119,9 +3104,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
   '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/admin/agreements-native': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/admin/agreements': typeof AuthenticatedAdminAgreementsIndexRoute
@@ -3476,9 +3459,7 @@ export interface FileRoutesById {
   '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
   '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/_authenticated/admin/agreements-native/': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/_authenticated/admin/agreements/': typeof AuthenticatedAdminAgreementsIndexRoute
@@ -3833,9 +3814,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
     | '/challenges/$slug/r/$code'
-    | '/lovable/email/auth/preview'
     | '/lovable/email/queue/process'
-    | '/lovable/email/transactional/preview'
     | '/lovable/email/transactional/send'
     | '/admin/agreements-native/'
     | '/admin/agreements/'
@@ -4184,9 +4163,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
     | '/challenges/$slug/r/$code'
-    | '/lovable/email/auth/preview'
     | '/lovable/email/queue/process'
-    | '/lovable/email/transactional/preview'
     | '/lovable/email/transactional/send'
     | '/admin/agreements-native'
     | '/admin/agreements'
@@ -4540,9 +4517,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
     | '/challenges/$slug/r/$code'
-    | '/lovable/email/auth/preview'
     | '/lovable/email/queue/process'
-    | '/lovable/email/transactional/preview'
     | '/lovable/email/transactional/send'
     | '/_authenticated/admin/agreements-native/'
     | '/_authenticated/admin/agreements/'
@@ -4711,9 +4686,7 @@ export interface RootRouteChildren {
   ApiPublicHooksWearablesSyncRoute: typeof ApiPublicHooksWearablesSyncRoute
   ApiPublicPushSubscriptionChangeRoute: typeof ApiPublicPushSubscriptionChangeRoute
   ChallengesSlugRCodeRoute: typeof ChallengesSlugRCodeRoute
-  LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
   LovableEmailQueueProcessRoute: typeof LovableEmailQueueProcessRoute
-  LovableEmailTransactionalPreviewRoute: typeof LovableEmailTransactionalPreviewRoute
   LovableEmailTransactionalSendRoute: typeof LovableEmailTransactionalSendRoute
   ApiPublicGoogleOauthCallbackRoute: typeof ApiPublicGoogleOauthCallbackRoute
   ApiPublicWearablesOuraCallbackRoute: typeof ApiPublicWearablesOuraCallbackRoute
@@ -7024,25 +6997,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChallengesSlugRCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/lovable/email/auth/preview': {
-      id: '/lovable/email/auth/preview'
-      path: '/lovable/email/auth/preview'
-      fullPath: '/lovable/email/auth/preview'
-      preLoaderRoute: typeof LovableEmailAuthPreviewRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/lovable/email/queue/process': {
       id: '/lovable/email/queue/process'
       path: '/lovable/email/queue/process'
       fullPath: '/lovable/email/queue/process'
       preLoaderRoute: typeof LovableEmailQueueProcessRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/lovable/email/transactional/preview': {
-      id: '/lovable/email/transactional/preview'
-      path: '/lovable/email/transactional/preview'
-      fullPath: '/lovable/email/transactional/preview'
-      preLoaderRoute: typeof LovableEmailTransactionalPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/lovable/email/transactional/send': {
@@ -8052,9 +8011,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksWearablesSyncRoute: ApiPublicHooksWearablesSyncRoute,
   ApiPublicPushSubscriptionChangeRoute: ApiPublicPushSubscriptionChangeRoute,
   ChallengesSlugRCodeRoute: ChallengesSlugRCodeRoute,
-  LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,
   LovableEmailQueueProcessRoute: LovableEmailQueueProcessRoute,
-  LovableEmailTransactionalPreviewRoute: LovableEmailTransactionalPreviewRoute,
   LovableEmailTransactionalSendRoute: LovableEmailTransactionalSendRoute,
   ApiPublicGoogleOauthCallbackRoute: ApiPublicGoogleOauthCallbackRoute,
   ApiPublicWearablesOuraCallbackRoute: ApiPublicWearablesOuraCallbackRoute,
