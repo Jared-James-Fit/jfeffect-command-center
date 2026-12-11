@@ -13,9 +13,12 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as AccountDeletionRouteImport } from './routes/account-deletion'
+import { Route as ActivateRouteImport } from './routes/activate'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as ApplyRouteImport } from './routes/apply'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as CoachingAgreementRouteImport } from './routes/coaching-agreement'
+import { Route as CommunityGuidelinesRouteImport } from './routes/community-guidelines'
 import { Route as DeleteAccountRouteImport } from './routes/delete-account'
 import { Route as InstallRouteImport } from './routes/install'
 import { Route as JoinRouteImport } from './routes/join'
@@ -29,29 +32,40 @@ import { Route as SelkirkRouteImport } from './routes/selkirk'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SitemapRouteImport } from './routes/sitemap'
 import { Route as StaffSetupRouteImport } from './routes/staff-setup'
+import { Route as SupportRouteImport } from './routes/support'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UnsubscribeRouteImport } from './routes/unsubscribe'
+import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as AuthenticatedAdminRouteRouteImport } from './routes/_authenticated/admin/route'
 import { Route as AuthenticatedCoachRouteRouteImport } from './routes/_authenticated/coach/route'
+import { Route as AuthenticatedFinanceRouteImport } from './routes/_authenticated/finance'
 import { Route as AuthenticatedMRouteRouteImport } from './routes/_authenticated/m/route'
 import { Route as AuthenticatedNotificationsRouteImport } from './routes/_authenticated/notifications'
 import { Route as AuthenticatedPortalRouteRouteImport } from './routes/_authenticated/portal/route'
 import { Route as ApiDriveUploadRouteImport } from './routes/api/drive-upload'
+import { Route as AthletesHandleRouteImport } from './routes/athletes.$handle'
+import { Route as AutopayTokenRouteImport } from './routes/autopay.$token'
+import { Route as BTokenRouteImport } from './routes/b.$token'
 import { Route as BookRouteImport } from './routes/book.'
 import { Route as BookSlugRouteImport } from './routes/book.$slug'
+import { Route as ChallengesIndexRouteImport } from './routes/challenges.index'
 import { Route as CoachingIndexRouteImport } from './routes/coaching.index'
 import { Route as CoachingApplyRouteImport } from './routes/coaching.apply'
 import { Route as EmailUnsubscribeRouteImport } from './routes/email/unsubscribe'
+import { Route as HTokenRouteImport } from './routes/h.$token'
 import { Route as LegalSlugRouteImport } from './routes/legal.$slug'
 import { Route as MWelcomeRouteImport } from './routes/m.welcome'
+import { Route as PPostIdRouteImport } from './routes/p.$postId'
 import { Route as PayTokenRouteImport } from './routes/pay.$token'
 import { Route as PersonalTrainerSelkirkApplyRouteImport } from './routes/personal-trainer-selkirk.apply'
+import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as SignTokenRouteImport } from './routes/sign.$token'
 import { Route as SignupJfRouteImport } from './routes/signup.jf'
 import { Route as AuthenticatedAdminIndexRouteImport } from './routes/_authenticated/admin/index'
+import { Route as AuthenticatedAdminAccessLogRouteImport } from './routes/_authenticated/admin/access-log'
 import { Route as AuthenticatedAdminAccountRouteImport } from './routes/_authenticated/admin/account'
+import { Route as AuthenticatedAdminActivityRouteImport } from './routes/_authenticated/admin/activity'
 import { Route as AuthenticatedAdminAppointmentsRouteImport } from './routes/_authenticated/admin/appointments'
-import { Route as AuthenticatedAdminApprovalsRouteImport } from './routes/_authenticated/admin/approvals'
 import { Route as AuthenticatedAdminAppsRouteImport } from './routes/_authenticated/admin/apps'
 import { Route as AuthenticatedAdminArchivesRouteImport } from './routes/_authenticated/admin/archives'
 import { Route as AuthenticatedAdminAthleteRecordsRouteImport } from './routes/_authenticated/admin/athlete-records'
@@ -70,22 +84,28 @@ import { Route as AuthenticatedAdminCheckInsRouteImport } from './routes/_authen
 import { Route as AuthenticatedAdminClientActionRequestsRouteImport } from './routes/_authenticated/admin/client-action-requests'
 import { Route as AuthenticatedAdminClientPovRouteImport } from './routes/_authenticated/admin/client-pov'
 import { Route as AuthenticatedAdminCoachingRouteImport } from './routes/_authenticated/admin/coaching'
+import { Route as AuthenticatedAdminCoachingAgreementsRouteImport } from './routes/_authenticated/admin/coaching-agreements'
 import { Route as AuthenticatedAdminCommunicationRouteImport } from './routes/_authenticated/admin/communication'
+import { Route as AuthenticatedAdminCommunityRouteImport } from './routes/_authenticated/admin/community'
 import { Route as AuthenticatedAdminContentRouteImport } from './routes/_authenticated/admin/content'
 import { Route as AuthenticatedAdminContentIdeasRouteImport } from './routes/_authenticated/admin/content-ideas'
 import { Route as AuthenticatedAdminDiscountCodesRouteImport } from './routes/_authenticated/admin/discount-codes'
+import { Route as AuthenticatedAdminDocumentsRouteImport } from './routes/_authenticated/admin/documents'
 import { Route as AuthenticatedAdminExercisesRouteImport } from './routes/_authenticated/admin/exercises'
 import { Route as AuthenticatedAdminFaqsRouteImport } from './routes/_authenticated/admin/faqs'
 import { Route as AuthenticatedAdminFeatureFlagsRouteImport } from './routes/_authenticated/admin/feature-flags'
 import { Route as AuthenticatedAdminFilloutSubmissionsRouteImport } from './routes/_authenticated/admin/fillout-submissions'
+import { Route as AuthenticatedAdminFinanceRouteImport } from './routes/_authenticated/admin/finance'
 import { Route as AuthenticatedAdminFloatingBarRouteImport } from './routes/_authenticated/admin/floating-bar'
 import { Route as AuthenticatedAdminFormsRouteImport } from './routes/_authenticated/admin/forms'
 import { Route as AuthenticatedAdminGoogleCalendarRouteImport } from './routes/_authenticated/admin/google-calendar'
+import { Route as AuthenticatedAdminInsightsRouteImport } from './routes/_authenticated/admin/insights'
+import { Route as AuthenticatedAdminLeadsRouteImport } from './routes/_authenticated/admin/leads'
+import { Route as AuthenticatedAdminLeagueRouteImport } from './routes/_authenticated/admin/league'
 import { Route as AuthenticatedAdminLegacyMigrationRouteImport } from './routes/_authenticated/admin/legacy-migration'
 import { Route as AuthenticatedAdminLegalRouteImport } from './routes/_authenticated/admin/legal'
 import { Route as AuthenticatedAdminLiftVideosRouteImport } from './routes/_authenticated/admin/lift-videos'
 import { Route as AuthenticatedAdminMediaArchivesRouteImport } from './routes/_authenticated/admin/media-archives'
-import { Route as AuthenticatedAdminMediaReviewRouteImport } from './routes/_authenticated/admin/media-review'
 import { Route as AuthenticatedAdminMembershipRouteImport } from './routes/_authenticated/admin/membership'
 import { Route as AuthenticatedAdminMembershipLibraryRouteImport } from './routes/_authenticated/admin/membership-library'
 import { Route as AuthenticatedAdminMessagesRouteImport } from './routes/_authenticated/admin/messages'
@@ -96,8 +116,10 @@ import { Route as AuthenticatedAdminOffersRouteImport } from './routes/_authenti
 import { Route as AuthenticatedAdminOnboardingRouteImport } from './routes/_authenticated/admin/onboarding'
 import { Route as AuthenticatedAdminPaymentLinksRouteImport } from './routes/_authenticated/admin/payment-links'
 import { Route as AuthenticatedAdminPaymentsRouteImport } from './routes/_authenticated/admin/payments'
+import { Route as AuthenticatedAdminPlansRouteImport } from './routes/_authenticated/admin/plans'
 import { Route as AuthenticatedAdminPopupsRouteImport } from './routes/_authenticated/admin/popups'
 import { Route as AuthenticatedAdminProgramAssignRouteImport } from './routes/_authenticated/admin/program-assign'
+import { Route as AuthenticatedAdminProgramGapsRouteImport } from './routes/_authenticated/admin/program-gaps'
 import { Route as AuthenticatedAdminProgramLibraryRouteImport } from './routes/_authenticated/admin/program-library'
 import { Route as AuthenticatedAdminProgramSubmissionsRouteImport } from './routes/_authenticated/admin/program-submissions'
 import { Route as AuthenticatedAdminProgrammingRouteImport } from './routes/_authenticated/admin/programming'
@@ -117,42 +139,49 @@ import { Route as AuthenticatedAdminTestimonialsRouteImport } from './routes/_au
 import { Route as AuthenticatedAdminTrainingIntelligenceRouteImport } from './routes/_authenticated/admin/training-intelligence'
 import { Route as AuthenticatedAdminTrainingPhasesRouteImport } from './routes/_authenticated/admin/training-phases'
 import { Route as AuthenticatedAdminTransactionsRouteImport } from './routes/_authenticated/admin/transactions'
+import { Route as AuthenticatedAdminUsageRouteImport } from './routes/_authenticated/admin/usage'
+import { Route as AuthenticatedAdminVirtualAccountsRouteImport } from './routes/_authenticated/admin/virtual-accounts'
+import { Route as AuthenticatedAdminVoiceRouteImport } from './routes/_authenticated/admin/voice'
 import { Route as AuthenticatedAdminWarmupProtocolsRouteImport } from './routes/_authenticated/admin/warmup-protocols'
 import { Route as AuthenticatedCoachProgramsRouteImport } from './routes/_authenticated/coach/programs'
 import { Route as AuthenticatedMIndexRouteImport } from './routes/_authenticated/m/index'
-import { Route as AuthenticatedMAccountRouteImport } from './routes/_authenticated/m/account'
-import { Route as AuthenticatedMAnnouncementsRouteImport } from './routes/_authenticated/m/announcements'
-import { Route as AuthenticatedMBillingRouteImport } from './routes/_authenticated/m/billing'
-import { Route as AuthenticatedMMoreRouteImport } from './routes/_authenticated/m/more'
-import { Route as AuthenticatedMMyPlansRouteImport } from './routes/_authenticated/m/my-plans'
-import { Route as AuthenticatedMPlansRouteImport } from './routes/_authenticated/m/plans'
-import { Route as AuthenticatedMProgressRouteImport } from './routes/_authenticated/m/progress'
-import { Route as AuthenticatedMResourcesRouteImport } from './routes/_authenticated/m/resources'
-import { Route as AuthenticatedMSupportRouteImport } from './routes/_authenticated/m/support'
-import { Route as AuthenticatedMToolsRouteImport } from './routes/_authenticated/m/tools'
-import { Route as AuthenticatedMUpgradeRouteImport } from './routes/_authenticated/m/upgrade'
+import { Route as AuthenticatedMSplatRouteImport } from './routes/_authenticated/m/$'
 import { Route as AuthenticatedPortalIndexRouteImport } from './routes/_authenticated/portal/index'
 import { Route as AuthenticatedPortalAccountRouteImport } from './routes/_authenticated/portal/account'
 import { Route as AuthenticatedPortalAnnouncementsRouteImport } from './routes/_authenticated/portal/announcements'
 import { Route as AuthenticatedPortalAppointmentsRouteImport } from './routes/_authenticated/portal/appointments'
 import { Route as AuthenticatedPortalCalendarRouteImport } from './routes/_authenticated/portal/calendar'
+import { Route as AuthenticatedPortalCardioRouteImport } from './routes/_authenticated/portal/cardio'
 import { Route as AuthenticatedPortalCheckInRouteImport } from './routes/_authenticated/portal/check-in'
 import { Route as AuthenticatedPortalCheckInsRouteImport } from './routes/_authenticated/portal/check-ins'
-import { Route as AuthenticatedPortalEventsRouteImport } from './routes/_authenticated/portal/events'
+import { Route as AuthenticatedPortalCommunityRouteImport } from './routes/_authenticated/portal/community'
+import { Route as AuthenticatedPortalCompetitionRouteImport } from './routes/_authenticated/portal/competition'
+import { Route as AuthenticatedPortalDocumentsRouteImport } from './routes/_authenticated/portal/documents'
 import { Route as AuthenticatedPortalExercisesRouteImport } from './routes/_authenticated/portal/exercises'
 import { Route as AuthenticatedPortalGoalsSetupRouteImport } from './routes/_authenticated/portal/goals-setup'
 import { Route as AuthenticatedPortalLiftVideosRouteImport } from './routes/_authenticated/portal/lift-videos'
 import { Route as AuthenticatedPortalMediaRouteImport } from './routes/_authenticated/portal/media'
+import { Route as AuthenticatedPortalMembershipRouteImport } from './routes/_authenticated/portal/membership'
 import { Route as AuthenticatedPortalMessagesRouteImport } from './routes/_authenticated/portal/messages'
+import { Route as AuthenticatedPortalNutritionStudioRouteImport } from './routes/_authenticated/portal/nutrition-studio'
 import { Route as AuthenticatedPortalNutritionTargetsRouteImport } from './routes/_authenticated/portal/nutrition-targets'
+import { Route as AuthenticatedPortalPlanRouteImport } from './routes/_authenticated/portal/plan'
 import { Route as AuthenticatedPortalProgressRouteImport } from './routes/_authenticated/portal/progress'
 import { Route as AuthenticatedPortalProgressMetricsRouteImport } from './routes/_authenticated/portal/progress-metrics'
 import { Route as AuthenticatedPortalPurchasesRouteImport } from './routes/_authenticated/portal/purchases'
-import { Route as AuthenticatedPortalResourcesRouteImport } from './routes/_authenticated/portal/resources'
 import { Route as AuthenticatedPortalScheduleRouteImport } from './routes/_authenticated/portal/schedule'
+import { Route as AuthenticatedPortalSupportRouteImport } from './routes/_authenticated/portal/support'
+import { Route as AuthenticatedPortalToolsRouteImport } from './routes/_authenticated/portal/tools'
+import { Route as AuthenticatedPortalUpgradeRouteImport } from './routes/_authenticated/portal/upgrade'
+import { Route as ApiPublicAppPulseRouteImport } from './routes/api/public/app-pulse'
 import { Route as ApiPublicBulkExerciseImportRouteImport } from './routes/api/public/bulk-exercise-import'
+import { Route as ApiPublicCalendarFeedRouteImport } from './routes/api/public/calendar-feed'
 import { Route as ApiPublicSignnowWebhookRouteImport } from './routes/api/public/signnow-webhook'
 import { Route as ApiPublicStripeWebhookRouteImport } from './routes/api/public/stripe-webhook'
+import { Route as ChallengesSlugIndexRouteImport } from './routes/challenges.$slug.index'
+import { Route as ChallengesSlugDisplayRouteImport } from './routes/challenges.$slug.display'
+import { Route as ChallengesSlugJoinRouteImport } from './routes/challenges.$slug.join'
+import { Route as ChallengesSlugRunRouteImport } from './routes/challenges.$slug.run'
 import { Route as LovableEmailSuppressionRouteImport } from './routes/lovable/email/suppression'
 import { Route as AuthenticatedAdminAgreementsNativeIndexRouteImport } from './routes/_authenticated/admin/agreements-native.index'
 import { Route as AuthenticatedAdminAgreementsNativePackageIdRouteImport } from './routes/_authenticated/admin/agreements-native.$packageId'
@@ -161,21 +190,24 @@ import { Route as AuthenticatedAdminAgreementsIndexRouteImport } from './routes/
 import { Route as AuthenticatedAdminAgreementsSignedRouteImport } from './routes/_authenticated/admin/agreements.signed'
 import { Route as AuthenticatedAdminBlocksBlockIdRouteImport } from './routes/_authenticated/admin/blocks.$blockId'
 import { Route as AuthenticatedAdminBroadcastsBroadcastIdRouteImport } from './routes/_authenticated/admin/broadcasts.$broadcastId'
+import { Route as AuthenticatedAdminChallengesIndexRouteImport } from './routes/_authenticated/admin/challenges.index'
+import { Route as AuthenticatedAdminChallengesNewRouteImport } from './routes/_authenticated/admin/challenges.new'
 import { Route as AuthenticatedAdminClientProgramsClientIdRouteImport } from './routes/_authenticated/admin/client-programs.$clientId_'
 import { Route as AuthenticatedAdminClientsIndexRouteImport } from './routes/_authenticated/admin/clients.index'
 import { Route as AuthenticatedAdminClientsIdRouteImport } from './routes/_authenticated/admin/clients.$id'
 import { Route as AuthenticatedAdminCoachesIndexRouteImport } from './routes/_authenticated/admin/coaches.index'
 import { Route as AuthenticatedAdminCoachesIdRouteImport } from './routes/_authenticated/admin/coaches.$id'
+import { Route as AuthenticatedAdminCompetitionCompetitionIdRouteImport } from './routes/_authenticated/admin/competition.$competitionId'
 import { Route as AuthenticatedAdminCrmIndexRouteImport } from './routes/_authenticated/admin/crm.index'
 import { Route as AuthenticatedAdminEventsIndexRouteImport } from './routes/_authenticated/admin/events.index'
 import { Route as AuthenticatedAdminEventsIdRouteImport } from './routes/_authenticated/admin/events.$id'
 import { Route as AuthenticatedAdminEventsFormatGuideRouteImport } from './routes/_authenticated/admin/events.format-guide'
+import { Route as AuthenticatedAdminFinanceBooksRouteImport } from './routes/_authenticated/admin/finance_.books'
+import { Route as AuthenticatedAdminFinancePaymentsRouteImport } from './routes/_authenticated/admin/finance_.payments'
+import { Route as AuthenticatedAdminMeetingsIndexRouteImport } from './routes/_authenticated/admin/meetings.index'
 import { Route as AuthenticatedAdminMemberPlansIndexRouteImport } from './routes/_authenticated/admin/member-plans.index'
 import { Route as AuthenticatedAdminMemberPlansPlanIdRouteImport } from './routes/_authenticated/admin/member-plans.$planId'
 import { Route as AuthenticatedAdminMemberPlansNewRouteImport } from './routes/_authenticated/admin/member-plans.new'
-import { Route as AuthenticatedAdminMemberResourcesIndexRouteImport } from './routes/_authenticated/admin/member-resources.index'
-import { Route as AuthenticatedAdminMemberResourcesResourceIdRouteImport } from './routes/_authenticated/admin/member-resources.$resourceId'
-import { Route as AuthenticatedAdminMemberResourcesNewRouteImport } from './routes/_authenticated/admin/member-resources.new'
 import { Route as AuthenticatedAdminMembersIndexRouteImport } from './routes/_authenticated/admin/members.index'
 import { Route as AuthenticatedAdminMembersMemberIdRouteImport } from './routes/_authenticated/admin/members.$memberId'
 import { Route as AuthenticatedAdminMembersNewRouteImport } from './routes/_authenticated/admin/members.new'
@@ -211,57 +243,128 @@ import { Route as AuthenticatedAdminSalesIndexRouteImport } from './routes/_auth
 import { Route as AuthenticatedAdminSalesCoachingRouteImport } from './routes/_authenticated/admin/sales.coaching'
 import { Route as AuthenticatedAdminSalesCoachingApplicationsRouteImport } from './routes/_authenticated/admin/sales.coaching-applications'
 import { Route as AuthenticatedAdminSalesMembershipRouteImport } from './routes/_authenticated/admin/sales.membership'
+import { Route as AuthenticatedAdminSettingsAiRouteImport } from './routes/_authenticated/admin/settings_.ai'
 import { Route as AuthenticatedAdminSettingsChatRouteImport } from './routes/_authenticated/admin/settings_.chat'
+import { Route as AuthenticatedAdminSettingsCleoRouteImport } from './routes/_authenticated/admin/settings_.cleo'
 import { Route as AuthenticatedAdminSettingsNutritionAutomationRouteImport } from './routes/_authenticated/admin/settings_.nutrition-automation'
 import { Route as AuthenticatedAdminSettingsSmsRouteImport } from './routes/_authenticated/admin/settings_.sms'
-import { Route as AuthenticatedMMyPlansEnrollmentIdRouteImport } from './routes/_authenticated/m/my-plans.$enrollmentId'
-import { Route as AuthenticatedMNutritionIndexRouteImport } from './routes/_authenticated/m/nutrition.index'
-import { Route as AuthenticatedMNutritionRecipeIdRouteImport } from './routes/_authenticated/m/nutrition.$recipeId'
-import { Route as AuthenticatedMNutritionTargetsManageRouteImport } from './routes/_authenticated/m/nutrition.targets-manage'
-import { Route as AuthenticatedMNutritionTargetsSetupRouteImport } from './routes/_authenticated/m/nutrition.targets-setup'
-import { Route as AuthenticatedMPlansPlanIdRouteImport } from './routes/_authenticated/m/plans.$planId'
-import { Route as AuthenticatedMResourcesSlugRouteImport } from './routes/_authenticated/m/resources.$slug'
-import { Route as AuthenticatedMWorkoutsIndexRouteImport } from './routes/_authenticated/m/workouts.index'
+import { Route as AuthenticatedAdminSettingsVelocityRouteImport } from './routes/_authenticated/admin/settings_.velocity'
 import { Route as AuthenticatedPortalAgreementsNativePackageIdRouteImport } from './routes/_authenticated/portal/agreements-native.$packageId'
 import { Route as AuthenticatedPortalAgreementsIndexRouteImport } from './routes/_authenticated/portal/agreements.index'
-import { Route as AuthenticatedPortalCheckInsFormIdRouteImport } from './routes/_authenticated/portal/check-ins.$formId'
+import { Route as AuthenticatedPortalCheckInsFormIdRouteImport } from './routes/_authenticated/portal/check-ins_.$formId'
+import { Route as AuthenticatedPortalEventsIndexRouteImport } from './routes/_authenticated/portal/events.index'
 import { Route as AuthenticatedPortalEventsIdRouteImport } from './routes/_authenticated/portal/events.$id'
+import { Route as AuthenticatedPortalPlansIndexRouteImport } from './routes/_authenticated/portal/plans.index'
+import { Route as AuthenticatedPortalPlansPlanIdRouteImport } from './routes/_authenticated/portal/plans.$planId'
+import { Route as AuthenticatedPortalProgramsIndexRouteImport } from './routes/_authenticated/portal/programs.index'
+import { Route as AuthenticatedPortalProgramsProgramIdRouteImport } from './routes/_authenticated/portal/programs.$programId'
+import { Route as AuthenticatedPortalProgramsHistoryRouteImport } from './routes/_authenticated/portal/programs.history'
+import { Route as AuthenticatedPortalProgramsImportRouteImport } from './routes/_authenticated/portal/programs.import'
+import { Route as AuthenticatedPortalProgramsNewRouteImport } from './routes/_authenticated/portal/programs.new'
 import { Route as AuthenticatedPortalPurchasesIdRouteImport } from './routes/_authenticated/portal/purchases.$id'
 import { Route as AuthenticatedPortalRecipesIndexRouteImport } from './routes/_authenticated/portal/recipes.index'
 import { Route as AuthenticatedPortalRecipesRecipeIdRouteImport } from './routes/_authenticated/portal/recipes.$recipeId'
+import { Route as AuthenticatedPortalResourcesIndexRouteImport } from './routes/_authenticated/portal/resources.index'
+import { Route as AuthenticatedPortalResourcesSlugRouteImport } from './routes/_authenticated/portal/resources.$slug'
 import { Route as AuthenticatedPortalWorkoutsIndexRouteImport } from './routes/_authenticated/portal/workouts.index'
 import { Route as AuthenticatedPortalWorkoutsDayIdRouteImport } from './routes/_authenticated/portal/workouts.$dayId'
 import { Route as AuthenticatedPortalWorkoutsAnalyticsRouteImport } from './routes/_authenticated/portal/workouts.analytics'
 import { Route as AuthenticatedPortalWorkoutsPrsRouteImport } from './routes/_authenticated/portal/workouts.prs'
+import { Route as ApiPublicHooksAccountDeletionsPurgeRouteImport } from './routes/api/public/hooks/account-deletions-purge'
 import { Route as ApiPublicHooksActionCentreTickRouteImport } from './routes/api/public/hooks/action-centre-tick'
+import { Route as ApiPublicHooksAiBenchmarkRouteImport } from './routes/api/public/hooks/ai-benchmark'
+import { Route as ApiPublicHooksAiHealthTickRouteImport } from './routes/api/public/hooks/ai-health-tick'
+import { Route as ApiPublicHooksAiModelsCheckRouteImport } from './routes/api/public/hooks/ai-models-check'
 import { Route as ApiPublicHooksAppointmentRemindersRouteImport } from './routes/api/public/hooks/appointment-reminders'
+import { Route as ApiPublicHooksAthleteIntelTickRouteImport } from './routes/api/public/hooks/athlete-intel-tick'
+import { Route as ApiPublicHooksAutoPaySendRouteImport } from './routes/api/public/hooks/auto-pay-send'
 import { Route as ApiPublicHooksBirthdayNotificationsRouteImport } from './routes/api/public/hooks/birthday-notifications'
 import { Route as ApiPublicHooksCleanupPendingSignupsRouteImport } from './routes/api/public/hooks/cleanup-pending-signups'
+import { Route as ApiPublicHooksCleoAttachmentsSweepRouteImport } from './routes/api/public/hooks/cleo-attachments-sweep'
+import { Route as ApiPublicHooksCleoBenchRouteImport } from './routes/api/public/hooks/cleo-bench'
+import { Route as ApiPublicHooksCleoTurnRouteImport } from './routes/api/public/hooks/cleo-turn'
+import { Route as ApiPublicHooksClientCalendarsTickRouteImport } from './routes/api/public/hooks/client-calendars-tick'
+import { Route as ApiPublicHooksCoachAutomationTickRouteImport } from './routes/api/public/hooks/coach-automation-tick'
+import { Route as ApiPublicHooksCoachingPackageStripeRouteImport } from './routes/api/public/hooks/coaching-package-stripe'
+import { Route as ApiPublicHooksCoachingSessionsSelfcheckRouteImport } from './routes/api/public/hooks/coaching-sessions-selfcheck'
+import { Route as ApiPublicHooksCoachingSessionsTickRouteImport } from './routes/api/public/hooks/coaching-sessions-tick'
+import { Route as ApiPublicHooksCompetitionIntelTickRouteImport } from './routes/api/public/hooks/competition-intel-tick'
+import { Route as ApiPublicHooksCompetitionSelfcheckRouteImport } from './routes/api/public/hooks/competition-selfcheck'
+import { Route as ApiPublicHooksDailyVisualsTickRouteImport } from './routes/api/public/hooks/daily-visuals-tick'
+import { Route as ApiPublicHooksDocumentsPurgeRouteImport } from './routes/api/public/hooks/documents-purge'
+import { Route as ApiPublicHooksAuthEmailRouteImport } from './routes/api/public/hooks/auth-email'
+import { Route as ApiPublicHooksBackendExportRouteImport } from './routes/api/public/hooks/backend-export'
+import { Route as ApiPublicHooksDriveMirrorRouteImport } from './routes/api/public/hooks/drive-mirror'
+import { Route as ApiPublicHooksEmailCheckRouteImport } from './routes/api/public/hooks/email-check'
+import { Route as ApiPublicHooksFeedCopiesTickRouteImport } from './routes/api/public/hooks/feed-copies-tick'
 import { Route as ApiPublicHooksFilloutRouteImport } from './routes/api/public/hooks/fillout'
+import { Route as ApiPublicHooksGcalSessionImportRouteImport } from './routes/api/public/hooks/gcal-session-import'
+import { Route as ApiPublicHooksGoalIntelTickRouteImport } from './routes/api/public/hooks/goal-intel-tick'
+import { Route as ApiPublicHooksJfLibraryInstallRouteImport } from './routes/api/public/hooks/jf-library-install'
+import { Route as ApiPublicHooksLeadRepliesTickRouteImport } from './routes/api/public/hooks/lead-replies-tick'
 import { Route as ApiPublicHooksLiftArchiveTickRouteImport } from './routes/api/public/hooks/lift-archive-tick'
 import { Route as ApiPublicHooksMediaArchiveRouteImport } from './routes/api/public/hooks/media-archive'
+import { Route as ApiPublicHooksMeetChecklistRemindersRouteImport } from './routes/api/public/hooks/meet-checklist-reminders'
+import { Route as ApiPublicHooksMeetingSuggestionsTickRouteImport } from './routes/api/public/hooks/meeting-suggestions-tick'
+import { Route as ApiPublicHooksNutritionImportsTickRouteImport } from './routes/api/public/hooks/nutrition-imports-tick'
+import { Route as ApiPublicHooksNutritionPlansTickRouteImport } from './routes/api/public/hooks/nutrition-plans-tick'
+import { Route as ApiPublicHooksNutritionRoadmapTickRouteImport } from './routes/api/public/hooks/nutrition-roadmap-tick'
 import { Route as ApiPublicHooksNutritionTickRouteImport } from './routes/api/public/hooks/nutrition-tick'
+import { Route as ApiPublicHooksOpenipfNotifyRouteImport } from './routes/api/public/hooks/openipf-notify'
+import { Route as ApiPublicHooksPaymentProofImportRouteImport } from './routes/api/public/hooks/payment-proof-import'
+import { Route as ApiPublicHooksPaymentReminderSmsRouteImport } from './routes/api/public/hooks/payment-reminder-sms'
+import { Route as ApiPublicHooksPlanChangesTickRouteImport } from './routes/api/public/hooks/plan-changes-tick'
+import { Route as ApiPublicHooksPlanLifecycleCheckRouteImport } from './routes/api/public/hooks/plan-lifecycle-check'
+import { Route as ApiPublicHooksPostDecksTickRouteImport } from './routes/api/public/hooks/post-decks-tick'
+import { Route as ApiPublicHooksPostHeadlinesTickRouteImport } from './routes/api/public/hooks/post-headlines-tick'
+import { Route as ApiPublicHooksPostPicturesTickRouteImport } from './routes/api/public/hooks/post-pictures-tick'
+import { Route as ApiPublicHooksProgramAiTickRouteImport } from './routes/api/public/hooks/program-ai-tick'
+import { Route as ApiPublicHooksProgramGapsTickRouteImport } from './routes/api/public/hooks/program-gaps-tick'
+import { Route as ApiPublicHooksProgramImportsTickRouteImport } from './routes/api/public/hooks/program-imports-tick'
+import { Route as ApiPublicHooksProgramIntelTickRouteImport } from './routes/api/public/hooks/program-intel-tick'
 import { Route as ApiPublicHooksProgressArchiveTickRouteImport } from './routes/api/public/hooks/progress-archive-tick'
+import { Route as ApiPublicHooksScheduleSyncRouteImport } from './routes/api/public/hooks/schedule-sync'
 import { Route as ApiPublicHooksScheduledMessagesWorkerRouteImport } from './routes/api/public/hooks/scheduled-messages-worker'
 import { Route as ApiPublicHooksScheduledSendWorkerRouteImport } from './routes/api/public/hooks/scheduled-send-worker'
+import { Route as ApiPublicHooksSecretTransferRouteImport } from './routes/api/public/hooks/secret-transfer'
+import { Route as ApiPublicHooksSessionBookingsTickRouteImport } from './routes/api/public/hooks/session-bookings-tick'
 import { Route as ApiPublicHooksSmsRemindersRouteImport } from './routes/api/public/hooks/sms-reminders'
+import { Route as ApiPublicHooksStorageMirrorRouteImport } from './routes/api/public/hooks/storage-mirror'
+import { Route as ApiPublicHooksStorageVerifyRouteImport } from './routes/api/public/hooks/storage-verify'
+import { Route as ApiPublicHooksStripePortalConfigRouteImport } from './routes/api/public/hooks/stripe-portal-config'
+import { Route as ApiPublicHooksStripeSyncRouteImport } from './routes/api/public/hooks/stripe-sync'
+import { Route as ApiPublicHooksSummerVoiceCheckRouteImport } from './routes/api/public/hooks/summer-voice-check'
+import { Route as ApiPublicHooksTrainingRoadmapTickRouteImport } from './routes/api/public/hooks/training-roadmap-tick'
+import { Route as ApiPublicHooksVelocityWorkerRouteImport } from './routes/api/public/hooks/velocity-worker'
+import { Route as ApiPublicHooksWearablesSyncRouteImport } from './routes/api/public/hooks/wearables-sync'
 import { Route as ApiPublicPushSubscriptionChangeRouteImport } from './routes/api/public/push/subscription-change'
+import { Route as ChallengesSlugRCodeRouteImport } from './routes/challenges.$slug.r.$code'
 import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
 import { Route as LovableEmailAuthWebhookRouteImport } from './routes/lovable/email/auth/webhook'
 import { Route as LovableEmailQueueProcessRouteImport } from './routes/lovable/email/queue/process'
 import { Route as LovableEmailTransactionalPreviewRouteImport } from './routes/lovable/email/transactional/preview'
 import { Route as LovableEmailTransactionalSendRouteImport } from './routes/lovable/email/transactional/send'
+import { Route as AuthenticatedAdminChallengesIdIndexRouteImport } from './routes/_authenticated/admin/challenges.$id.index'
+import { Route as AuthenticatedAdminChallengesIdEditRouteImport } from './routes/_authenticated/admin/challenges.$id.edit'
 import { Route as AuthenticatedAdminClientProgramsClientIdAnalyticsRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.analytics'
 import { Route as AuthenticatedAdminClientProgramsClientIdHistoryRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.history'
+import { Route as AuthenticatedAdminClientProgramsClientIdIntelligenceRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.intelligence'
+import { Route as AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.next-program'
+import { Route as AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.generator'
 import { Route as AuthenticatedAdminClientsIdProgressRouteImport } from './routes/_authenticated/admin/clients.$id.progress'
 import { Route as AuthenticatedAdminClientsIdScheduleRouteImport } from './routes/_authenticated/admin/clients.$id.schedule'
 import { Route as AuthenticatedAdminCrmContactsIndexRouteImport } from './routes/_authenticated/admin/crm.contacts.index'
 import { Route as AuthenticatedAdminCrmContactsIdRouteImport } from './routes/_authenticated/admin/crm.contacts.$id'
+import { Route as AuthenticatedAdminMeetingsSessionIdIndexRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.index'
+import { Route as AuthenticatedAdminMeetingsSessionIdDeckRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.deck'
+import { Route as AuthenticatedAdminMeetingsSessionIdPresentRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.present'
+import { Route as AuthenticatedAdminMeetingsSessionIdScriptRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.script'
+import { Route as AuthenticatedAdminMeetingsByBookingPtSessionIdRouteImport } from './routes/_authenticated/admin/meetings.by-booking.$ptSessionId'
 import { Route as AuthenticatedAdminNutritionDashboardReviewSubmissionIdRouteImport } from './routes/_authenticated/admin/nutrition-dashboard.review.$submissionId'
 import { Route as AuthenticatedAdminSettingsNotificationsCoachingApplicationsRouteImport } from './routes/_authenticated/admin/settings_.notifications.coaching-applications'
 import { Route as AuthenticatedMFormsAssignmentIdCompleteRouteImport } from './routes/_authenticated/m/forms.$assignmentId.complete'
 import { Route as ApiPublicGoogleOauthCallbackRouteImport } from './routes/api/public/google/oauth/callback'
-import { Route as AuthenticatedMWorkoutsEnrollmentIdWeekDayRouteImport } from './routes/_authenticated/m/workouts.$enrollmentId.$week.$day'
+import { Route as ApiPublicWearablesOuraCallbackRouteImport } from './routes/api/public/wearables/oura/callback'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -282,6 +385,11 @@ const AccountDeletionRoute = AccountDeletionRouteImport.update({
   path: '/account-deletion',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ActivateRoute = ActivateRouteImport.update({
+  id: '/activate',
+  path: '/activate',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppRoute = AppRouteImport.update({
   id: '/app',
   path: '/app',
@@ -295,6 +403,16 @@ const ApplyRoute = ApplyRouteImport.update({
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CoachingAgreementRoute = CoachingAgreementRouteImport.update({
+  id: '/coaching-agreement',
+  path: '/coaching-agreement',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CommunityGuidelinesRoute = CommunityGuidelinesRouteImport.update({
+  id: '/community-guidelines',
+  path: '/community-guidelines',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DeleteAccountRoute = DeleteAccountRouteImport.update({
@@ -362,6 +480,11 @@ const StaffSetupRoute = StaffSetupRouteImport.update({
   path: '/staff-setup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SupportRoute = SupportRouteImport.update({
+  id: '/support',
+  path: '/support',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TermsRoute = TermsRouteImport.update({
   id: '/terms',
   path: '/terms',
@@ -372,6 +495,11 @@ const UnsubscribeRoute = UnsubscribeRouteImport.update({
   path: '/unsubscribe',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WelcomeRoute = WelcomeRouteImport.update({
+  id: '/welcome',
+  path: '/welcome',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedAdminRouteRoute = AuthenticatedAdminRouteRouteImport.update({
   id: '/admin',
   path: '/admin',
@@ -380,6 +508,11 @@ const AuthenticatedAdminRouteRoute = AuthenticatedAdminRouteRouteImport.update({
 const AuthenticatedCoachRouteRoute = AuthenticatedCoachRouteRouteImport.update({
   id: '/coach',
   path: '/coach',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedFinanceRoute = AuthenticatedFinanceRouteImport.update({
+  id: '/finance',
+  path: '/finance',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedMRouteRoute = AuthenticatedMRouteRouteImport.update({
@@ -404,6 +537,21 @@ const ApiDriveUploadRoute = ApiDriveUploadRouteImport.update({
   path: '/api/drive-upload',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AthletesHandleRoute = AthletesHandleRouteImport.update({
+  id: '/athletes/$handle',
+  path: '/athletes/$handle',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AutopayTokenRoute = AutopayTokenRouteImport.update({
+  id: '/autopay/$token',
+  path: '/autopay/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BTokenRoute = BTokenRouteImport.update({
+  id: '/b/$token',
+  path: '/b/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const BookRoute = BookRouteImport.update({
   id: '/book/',
   path: '/book/',
@@ -412,6 +560,11 @@ const BookRoute = BookRouteImport.update({
 const BookSlugRoute = BookSlugRouteImport.update({
   id: '/book/$slug',
   path: '/book/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChallengesIndexRoute = ChallengesIndexRouteImport.update({
+  id: '/challenges/',
+  path: '/challenges/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CoachingIndexRoute = CoachingIndexRouteImport.update({
@@ -429,6 +582,11 @@ const EmailUnsubscribeRoute = EmailUnsubscribeRouteImport.update({
   path: '/email/unsubscribe',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HTokenRoute = HTokenRouteImport.update({
+  id: '/h/$token',
+  path: '/h/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LegalSlugRoute = LegalSlugRouteImport.update({
   id: '/legal/$slug',
   path: '/legal/$slug',
@@ -437,6 +595,11 @@ const LegalSlugRoute = LegalSlugRouteImport.update({
 const MWelcomeRoute = MWelcomeRouteImport.update({
   id: '/m/welcome',
   path: '/m/welcome',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PPostIdRoute = PPostIdRouteImport.update({
+  id: '/p/$postId',
+  path: '/p/$postId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PayTokenRoute = PayTokenRouteImport.update({
@@ -450,6 +613,11 @@ const PersonalTrainerSelkirkApplyRoute =
     path: '/apply',
     getParentRoute: () => PersonalTrainerSelkirkRoute,
   } as any)
+const ShareTokenRoute = ShareTokenRouteImport.update({
+  id: '/share/$token',
+  path: '/share/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignTokenRoute = SignTokenRouteImport.update({
   id: '/sign/$token',
   path: '/sign/$token',
@@ -465,22 +633,28 @@ const AuthenticatedAdminIndexRoute = AuthenticatedAdminIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthenticatedAdminRouteRoute,
 } as any)
+const AuthenticatedAdminAccessLogRoute =
+  AuthenticatedAdminAccessLogRouteImport.update({
+    id: '/access-log',
+    path: '/access-log',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminAccountRoute =
   AuthenticatedAdminAccountRouteImport.update({
     id: '/account',
     path: '/account',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminActivityRoute =
+  AuthenticatedAdminActivityRouteImport.update({
+    id: '/activity',
+    path: '/activity',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminAppointmentsRoute =
   AuthenticatedAdminAppointmentsRouteImport.update({
     id: '/appointments',
     path: '/appointments',
-    getParentRoute: () => AuthenticatedAdminRouteRoute,
-  } as any)
-const AuthenticatedAdminApprovalsRoute =
-  AuthenticatedAdminApprovalsRouteImport.update({
-    id: '/approvals',
-    path: '/approvals',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminAppsRoute = AuthenticatedAdminAppsRouteImport.update({
@@ -590,10 +764,22 @@ const AuthenticatedAdminCoachingRoute =
     path: '/coaching',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminCoachingAgreementsRoute =
+  AuthenticatedAdminCoachingAgreementsRouteImport.update({
+    id: '/coaching-agreements',
+    path: '/coaching-agreements',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminCommunicationRoute =
   AuthenticatedAdminCommunicationRouteImport.update({
     id: '/communication',
     path: '/communication',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminCommunityRoute =
+  AuthenticatedAdminCommunityRouteImport.update({
+    id: '/community',
+    path: '/community',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminContentRoute =
@@ -612,6 +798,12 @@ const AuthenticatedAdminDiscountCodesRoute =
   AuthenticatedAdminDiscountCodesRouteImport.update({
     id: '/discount-codes',
     path: '/discount-codes',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminDocumentsRoute =
+  AuthenticatedAdminDocumentsRouteImport.update({
+    id: '/documents',
+    path: '/documents',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminExercisesRoute =
@@ -637,6 +829,12 @@ const AuthenticatedAdminFilloutSubmissionsRoute =
     path: '/fillout-submissions',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminFinanceRoute =
+  AuthenticatedAdminFinanceRouteImport.update({
+    id: '/finance',
+    path: '/finance',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminFloatingBarRoute =
   AuthenticatedAdminFloatingBarRouteImport.update({
     id: '/floating-bar',
@@ -652,6 +850,23 @@ const AuthenticatedAdminGoogleCalendarRoute =
   AuthenticatedAdminGoogleCalendarRouteImport.update({
     id: '/google-calendar',
     path: '/google-calendar',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminInsightsRoute =
+  AuthenticatedAdminInsightsRouteImport.update({
+    id: '/insights',
+    path: '/insights',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminLeadsRoute = AuthenticatedAdminLeadsRouteImport.update({
+  id: '/leads',
+  path: '/leads',
+  getParentRoute: () => AuthenticatedAdminRouteRoute,
+} as any)
+const AuthenticatedAdminLeagueRoute =
+  AuthenticatedAdminLeagueRouteImport.update({
+    id: '/league',
+    path: '/league',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminLegacyMigrationRoute =
@@ -675,12 +890,6 @@ const AuthenticatedAdminMediaArchivesRoute =
   AuthenticatedAdminMediaArchivesRouteImport.update({
     id: '/media-archives',
     path: '/media-archives',
-    getParentRoute: () => AuthenticatedAdminRouteRoute,
-  } as any)
-const AuthenticatedAdminMediaReviewRoute =
-  AuthenticatedAdminMediaReviewRouteImport.update({
-    id: '/media-review',
-    path: '/media-review',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminMembershipRoute =
@@ -743,6 +952,11 @@ const AuthenticatedAdminPaymentsRoute =
     path: '/payments',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminPlansRoute = AuthenticatedAdminPlansRouteImport.update({
+  id: '/plans',
+  path: '/plans',
+  getParentRoute: () => AuthenticatedAdminRouteRoute,
+} as any)
 const AuthenticatedAdminPopupsRoute =
   AuthenticatedAdminPopupsRouteImport.update({
     id: '/popups',
@@ -753,6 +967,12 @@ const AuthenticatedAdminProgramAssignRoute =
   AuthenticatedAdminProgramAssignRouteImport.update({
     id: '/program-assign',
     path: '/program-assign',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminProgramGapsRoute =
+  AuthenticatedAdminProgramGapsRouteImport.update({
+    id: '/program-gaps',
+    path: '/program-gaps',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminProgramLibraryRoute =
@@ -865,6 +1085,22 @@ const AuthenticatedAdminTransactionsRoute =
     path: '/transactions',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminUsageRoute = AuthenticatedAdminUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => AuthenticatedAdminRouteRoute,
+} as any)
+const AuthenticatedAdminVirtualAccountsRoute =
+  AuthenticatedAdminVirtualAccountsRouteImport.update({
+    id: '/virtual-accounts',
+    path: '/virtual-accounts',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminVoiceRoute = AuthenticatedAdminVoiceRouteImport.update({
+  id: '/voice',
+  path: '/voice',
+  getParentRoute: () => AuthenticatedAdminRouteRoute,
+} as any)
 const AuthenticatedAdminWarmupProtocolsRoute =
   AuthenticatedAdminWarmupProtocolsRouteImport.update({
     id: '/warmup-protocols',
@@ -882,60 +1118,9 @@ const AuthenticatedMIndexRoute = AuthenticatedMIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthenticatedMRouteRoute,
 } as any)
-const AuthenticatedMAccountRoute = AuthenticatedMAccountRouteImport.update({
-  id: '/account',
-  path: '/account',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMAnnouncementsRoute =
-  AuthenticatedMAnnouncementsRouteImport.update({
-    id: '/announcements',
-    path: '/announcements',
-    getParentRoute: () => AuthenticatedMRouteRoute,
-  } as any)
-const AuthenticatedMBillingRoute = AuthenticatedMBillingRouteImport.update({
-  id: '/billing',
-  path: '/billing',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMMoreRoute = AuthenticatedMMoreRouteImport.update({
-  id: '/more',
-  path: '/more',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMMyPlansRoute = AuthenticatedMMyPlansRouteImport.update({
-  id: '/my-plans',
-  path: '/my-plans',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMPlansRoute = AuthenticatedMPlansRouteImport.update({
-  id: '/plans',
-  path: '/plans',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMProgressRoute = AuthenticatedMProgressRouteImport.update({
-  id: '/progress',
-  path: '/progress',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMResourcesRoute = AuthenticatedMResourcesRouteImport.update({
-  id: '/resources',
-  path: '/resources',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMSupportRoute = AuthenticatedMSupportRouteImport.update({
-  id: '/support',
-  path: '/support',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMToolsRoute = AuthenticatedMToolsRouteImport.update({
-  id: '/tools',
-  path: '/tools',
-  getParentRoute: () => AuthenticatedMRouteRoute,
-} as any)
-const AuthenticatedMUpgradeRoute = AuthenticatedMUpgradeRouteImport.update({
-  id: '/upgrade',
-  path: '/upgrade',
+const AuthenticatedMSplatRoute = AuthenticatedMSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
   getParentRoute: () => AuthenticatedMRouteRoute,
 } as any)
 const AuthenticatedPortalIndexRoute =
@@ -968,6 +1153,12 @@ const AuthenticatedPortalCalendarRoute =
     path: '/calendar',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
+const AuthenticatedPortalCardioRoute =
+  AuthenticatedPortalCardioRouteImport.update({
+    id: '/cardio',
+    path: '/cardio',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
 const AuthenticatedPortalCheckInRoute =
   AuthenticatedPortalCheckInRouteImport.update({
     id: '/check-in',
@@ -980,10 +1171,22 @@ const AuthenticatedPortalCheckInsRoute =
     path: '/check-ins',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
-const AuthenticatedPortalEventsRoute =
-  AuthenticatedPortalEventsRouteImport.update({
-    id: '/events',
-    path: '/events',
+const AuthenticatedPortalCommunityRoute =
+  AuthenticatedPortalCommunityRouteImport.update({
+    id: '/community',
+    path: '/community',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalCompetitionRoute =
+  AuthenticatedPortalCompetitionRouteImport.update({
+    id: '/competition',
+    path: '/competition',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalDocumentsRoute =
+  AuthenticatedPortalDocumentsRouteImport.update({
+    id: '/documents',
+    path: '/documents',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
 const AuthenticatedPortalExercisesRoute =
@@ -1010,10 +1213,22 @@ const AuthenticatedPortalMediaRoute =
     path: '/media',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
+const AuthenticatedPortalMembershipRoute =
+  AuthenticatedPortalMembershipRouteImport.update({
+    id: '/membership',
+    path: '/membership',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
 const AuthenticatedPortalMessagesRoute =
   AuthenticatedPortalMessagesRouteImport.update({
     id: '/messages',
     path: '/messages',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalNutritionStudioRoute =
+  AuthenticatedPortalNutritionStudioRouteImport.update({
+    id: '/nutrition-studio',
+    path: '/nutrition-studio',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
 const AuthenticatedPortalNutritionTargetsRoute =
@@ -1022,6 +1237,11 @@ const AuthenticatedPortalNutritionTargetsRoute =
     path: '/nutrition-targets',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
+const AuthenticatedPortalPlanRoute = AuthenticatedPortalPlanRouteImport.update({
+  id: '/plan',
+  path: '/plan',
+  getParentRoute: () => AuthenticatedPortalRouteRoute,
+} as any)
 const AuthenticatedPortalProgressRoute =
   AuthenticatedPortalProgressRouteImport.update({
     id: '/progress',
@@ -1040,24 +1260,46 @@ const AuthenticatedPortalPurchasesRoute =
     path: '/purchases',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
-const AuthenticatedPortalResourcesRoute =
-  AuthenticatedPortalResourcesRouteImport.update({
-    id: '/resources',
-    path: '/resources',
-    getParentRoute: () => AuthenticatedPortalRouteRoute,
-  } as any)
 const AuthenticatedPortalScheduleRoute =
   AuthenticatedPortalScheduleRouteImport.update({
     id: '/schedule',
     path: '/schedule',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
+const AuthenticatedPortalSupportRoute =
+  AuthenticatedPortalSupportRouteImport.update({
+    id: '/support',
+    path: '/support',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalToolsRoute =
+  AuthenticatedPortalToolsRouteImport.update({
+    id: '/tools',
+    path: '/tools',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalUpgradeRoute =
+  AuthenticatedPortalUpgradeRouteImport.update({
+    id: '/upgrade',
+    path: '/upgrade',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const ApiPublicAppPulseRoute = ApiPublicAppPulseRouteImport.update({
+  id: '/api/public/app-pulse',
+  path: '/api/public/app-pulse',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicBulkExerciseImportRoute =
   ApiPublicBulkExerciseImportRouteImport.update({
     id: '/api/public/bulk-exercise-import',
     path: '/api/public/bulk-exercise-import',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicCalendarFeedRoute = ApiPublicCalendarFeedRouteImport.update({
+  id: '/api/public/calendar-feed',
+  path: '/api/public/calendar-feed',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicSignnowWebhookRoute = ApiPublicSignnowWebhookRouteImport.update({
   id: '/api/public/signnow-webhook',
   path: '/api/public/signnow-webhook',
@@ -1066,6 +1308,26 @@ const ApiPublicSignnowWebhookRoute = ApiPublicSignnowWebhookRouteImport.update({
 const ApiPublicStripeWebhookRoute = ApiPublicStripeWebhookRouteImport.update({
   id: '/api/public/stripe-webhook',
   path: '/api/public/stripe-webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChallengesSlugIndexRoute = ChallengesSlugIndexRouteImport.update({
+  id: '/challenges/$slug/',
+  path: '/challenges/$slug/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChallengesSlugDisplayRoute = ChallengesSlugDisplayRouteImport.update({
+  id: '/challenges/$slug/display',
+  path: '/challenges/$slug/display',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChallengesSlugJoinRoute = ChallengesSlugJoinRouteImport.update({
+  id: '/challenges/$slug/join',
+  path: '/challenges/$slug/join',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChallengesSlugRunRoute = ChallengesSlugRunRouteImport.update({
+  id: '/challenges/$slug/run',
+  path: '/challenges/$slug/run',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LovableEmailSuppressionRoute = LovableEmailSuppressionRouteImport.update({
@@ -1115,6 +1377,18 @@ const AuthenticatedAdminBroadcastsBroadcastIdRoute =
     path: '/$broadcastId',
     getParentRoute: () => AuthenticatedAdminBroadcastsRoute,
   } as any)
+const AuthenticatedAdminChallengesIndexRoute =
+  AuthenticatedAdminChallengesIndexRouteImport.update({
+    id: '/challenges/',
+    path: '/challenges/',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminChallengesNewRoute =
+  AuthenticatedAdminChallengesNewRouteImport.update({
+    id: '/challenges/new',
+    path: '/challenges/new',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminClientProgramsClientIdRoute =
   AuthenticatedAdminClientProgramsClientIdRouteImport.update({
     id: '/client-programs/$clientId_',
@@ -1145,6 +1419,12 @@ const AuthenticatedAdminCoachesIdRoute =
     path: '/coaches/$id',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminCompetitionCompetitionIdRoute =
+  AuthenticatedAdminCompetitionCompetitionIdRouteImport.update({
+    id: '/competition/$competitionId',
+    path: '/competition/$competitionId',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminCrmIndexRoute =
   AuthenticatedAdminCrmIndexRouteImport.update({
     id: '/crm/',
@@ -1169,6 +1449,24 @@ const AuthenticatedAdminEventsFormatGuideRoute =
     path: '/events/format-guide',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminFinanceBooksRoute =
+  AuthenticatedAdminFinanceBooksRouteImport.update({
+    id: '/finance_/books',
+    path: '/finance/books',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminFinancePaymentsRoute =
+  AuthenticatedAdminFinancePaymentsRouteImport.update({
+    id: '/finance_/payments',
+    path: '/finance/payments',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminMeetingsIndexRoute =
+  AuthenticatedAdminMeetingsIndexRouteImport.update({
+    id: '/meetings/',
+    path: '/meetings/',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminMemberPlansIndexRoute =
   AuthenticatedAdminMemberPlansIndexRouteImport.update({
     id: '/member-plans/',
@@ -1185,24 +1483,6 @@ const AuthenticatedAdminMemberPlansNewRoute =
   AuthenticatedAdminMemberPlansNewRouteImport.update({
     id: '/member-plans/new',
     path: '/member-plans/new',
-    getParentRoute: () => AuthenticatedAdminRouteRoute,
-  } as any)
-const AuthenticatedAdminMemberResourcesIndexRoute =
-  AuthenticatedAdminMemberResourcesIndexRouteImport.update({
-    id: '/member-resources/',
-    path: '/member-resources/',
-    getParentRoute: () => AuthenticatedAdminRouteRoute,
-  } as any)
-const AuthenticatedAdminMemberResourcesResourceIdRoute =
-  AuthenticatedAdminMemberResourcesResourceIdRouteImport.update({
-    id: '/member-resources/$resourceId',
-    path: '/member-resources/$resourceId',
-    getParentRoute: () => AuthenticatedAdminRouteRoute,
-  } as any)
-const AuthenticatedAdminMemberResourcesNewRoute =
-  AuthenticatedAdminMemberResourcesNewRouteImport.update({
-    id: '/member-resources/new',
-    path: '/member-resources/new',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminMembersIndexRoute =
@@ -1415,10 +1695,22 @@ const AuthenticatedAdminSalesMembershipRoute =
     path: '/sales/membership',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminSettingsAiRoute =
+  AuthenticatedAdminSettingsAiRouteImport.update({
+    id: '/settings_/ai',
+    path: '/settings/ai',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminSettingsChatRoute =
   AuthenticatedAdminSettingsChatRouteImport.update({
     id: '/settings_/chat',
     path: '/settings/chat',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminSettingsCleoRoute =
+  AuthenticatedAdminSettingsCleoRouteImport.update({
+    id: '/settings_/cleo',
+    path: '/settings/cleo',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminSettingsNutritionAutomationRoute =
@@ -1433,53 +1725,11 @@ const AuthenticatedAdminSettingsSmsRoute =
     path: '/settings/sms',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
-const AuthenticatedMMyPlansEnrollmentIdRoute =
-  AuthenticatedMMyPlansEnrollmentIdRouteImport.update({
-    id: '/$enrollmentId',
-    path: '/$enrollmentId',
-    getParentRoute: () => AuthenticatedMMyPlansRoute,
-  } as any)
-const AuthenticatedMNutritionIndexRoute =
-  AuthenticatedMNutritionIndexRouteImport.update({
-    id: '/nutrition/',
-    path: '/nutrition/',
-    getParentRoute: () => AuthenticatedMRouteRoute,
-  } as any)
-const AuthenticatedMNutritionRecipeIdRoute =
-  AuthenticatedMNutritionRecipeIdRouteImport.update({
-    id: '/nutrition/$recipeId',
-    path: '/nutrition/$recipeId',
-    getParentRoute: () => AuthenticatedMRouteRoute,
-  } as any)
-const AuthenticatedMNutritionTargetsManageRoute =
-  AuthenticatedMNutritionTargetsManageRouteImport.update({
-    id: '/nutrition/targets-manage',
-    path: '/nutrition/targets-manage',
-    getParentRoute: () => AuthenticatedMRouteRoute,
-  } as any)
-const AuthenticatedMNutritionTargetsSetupRoute =
-  AuthenticatedMNutritionTargetsSetupRouteImport.update({
-    id: '/nutrition/targets-setup',
-    path: '/nutrition/targets-setup',
-    getParentRoute: () => AuthenticatedMRouteRoute,
-  } as any)
-const AuthenticatedMPlansPlanIdRoute =
-  AuthenticatedMPlansPlanIdRouteImport.update({
-    id: '/$planId',
-    path: '/$planId',
-    getParentRoute: () => AuthenticatedMPlansRoute,
-  } as any)
-const AuthenticatedMResourcesSlugRoute =
-  AuthenticatedMResourcesSlugRouteImport.update({
-    id: '/$slug',
-    path: '/$slug',
-    getParentRoute: () => AuthenticatedMResourcesRoute,
-  } as any)
-const AuthenticatedMWorkoutsIndexRoute =
-  AuthenticatedMWorkoutsIndexRouteImport.update({
-    id: '/workouts/',
-    path: '/workouts/',
-    getParentRoute: () => AuthenticatedMRouteRoute,
+const AuthenticatedAdminSettingsVelocityRoute =
+  AuthenticatedAdminSettingsVelocityRouteImport.update({
+    id: '/settings_/velocity',
+    path: '/settings/velocity',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedPortalAgreementsNativePackageIdRoute =
   AuthenticatedPortalAgreementsNativePackageIdRouteImport.update({
@@ -1495,15 +1745,63 @@ const AuthenticatedPortalAgreementsIndexRoute =
   } as any)
 const AuthenticatedPortalCheckInsFormIdRoute =
   AuthenticatedPortalCheckInsFormIdRouteImport.update({
-    id: '/$formId',
-    path: '/$formId',
-    getParentRoute: () => AuthenticatedPortalCheckInsRoute,
+    id: '/check-ins_/$formId',
+    path: '/check-ins/$formId',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalEventsIndexRoute =
+  AuthenticatedPortalEventsIndexRouteImport.update({
+    id: '/events/',
+    path: '/events/',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
 const AuthenticatedPortalEventsIdRoute =
   AuthenticatedPortalEventsIdRouteImport.update({
-    id: '/$id',
-    path: '/$id',
-    getParentRoute: () => AuthenticatedPortalEventsRoute,
+    id: '/events/$id',
+    path: '/events/$id',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalPlansIndexRoute =
+  AuthenticatedPortalPlansIndexRouteImport.update({
+    id: '/plans/',
+    path: '/plans/',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalPlansPlanIdRoute =
+  AuthenticatedPortalPlansPlanIdRouteImport.update({
+    id: '/plans/$planId',
+    path: '/plans/$planId',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalProgramsIndexRoute =
+  AuthenticatedPortalProgramsIndexRouteImport.update({
+    id: '/programs/',
+    path: '/programs/',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalProgramsProgramIdRoute =
+  AuthenticatedPortalProgramsProgramIdRouteImport.update({
+    id: '/programs/$programId',
+    path: '/programs/$programId',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalProgramsHistoryRoute =
+  AuthenticatedPortalProgramsHistoryRouteImport.update({
+    id: '/programs/history',
+    path: '/programs/history',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalProgramsImportRoute =
+  AuthenticatedPortalProgramsImportRouteImport.update({
+    id: '/programs/import',
+    path: '/programs/import',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalProgramsNewRoute =
+  AuthenticatedPortalProgramsNewRouteImport.update({
+    id: '/programs/new',
+    path: '/programs/new',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
 const AuthenticatedPortalPurchasesIdRoute =
   AuthenticatedPortalPurchasesIdRouteImport.update({
@@ -1521,6 +1819,18 @@ const AuthenticatedPortalRecipesRecipeIdRoute =
   AuthenticatedPortalRecipesRecipeIdRouteImport.update({
     id: '/recipes/$recipeId',
     path: '/recipes/$recipeId',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalResourcesIndexRoute =
+  AuthenticatedPortalResourcesIndexRouteImport.update({
+    id: '/resources/',
+    path: '/resources/',
+    getParentRoute: () => AuthenticatedPortalRouteRoute,
+  } as any)
+const AuthenticatedPortalResourcesSlugRoute =
+  AuthenticatedPortalResourcesSlugRouteImport.update({
+    id: '/resources/$slug',
+    path: '/resources/$slug',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
 const AuthenticatedPortalWorkoutsIndexRoute =
@@ -1547,16 +1857,52 @@ const AuthenticatedPortalWorkoutsPrsRoute =
     path: '/workouts/prs',
     getParentRoute: () => AuthenticatedPortalRouteRoute,
   } as any)
+const ApiPublicHooksAccountDeletionsPurgeRoute =
+  ApiPublicHooksAccountDeletionsPurgeRouteImport.update({
+    id: '/api/public/hooks/account-deletions-purge',
+    path: '/api/public/hooks/account-deletions-purge',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksActionCentreTickRoute =
   ApiPublicHooksActionCentreTickRouteImport.update({
     id: '/api/public/hooks/action-centre-tick',
     path: '/api/public/hooks/action-centre-tick',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksAiBenchmarkRoute =
+  ApiPublicHooksAiBenchmarkRouteImport.update({
+    id: '/api/public/hooks/ai-benchmark',
+    path: '/api/public/hooks/ai-benchmark',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksAiHealthTickRoute =
+  ApiPublicHooksAiHealthTickRouteImport.update({
+    id: '/api/public/hooks/ai-health-tick',
+    path: '/api/public/hooks/ai-health-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksAiModelsCheckRoute =
+  ApiPublicHooksAiModelsCheckRouteImport.update({
+    id: '/api/public/hooks/ai-models-check',
+    path: '/api/public/hooks/ai-models-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksAppointmentRemindersRoute =
   ApiPublicHooksAppointmentRemindersRouteImport.update({
     id: '/api/public/hooks/appointment-reminders',
     path: '/api/public/hooks/appointment-reminders',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksAthleteIntelTickRoute =
+  ApiPublicHooksAthleteIntelTickRouteImport.update({
+    id: '/api/public/hooks/athlete-intel-tick',
+    path: '/api/public/hooks/athlete-intel-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksAutoPaySendRoute =
+  ApiPublicHooksAutoPaySendRouteImport.update({
+    id: '/api/public/hooks/auto-pay-send',
+    path: '/api/public/hooks/auto-pay-send',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicHooksBirthdayNotificationsRoute =
@@ -1571,11 +1917,135 @@ const ApiPublicHooksCleanupPendingSignupsRoute =
     path: '/api/public/hooks/cleanup-pending-signups',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksCleoAttachmentsSweepRoute =
+  ApiPublicHooksCleoAttachmentsSweepRouteImport.update({
+    id: '/api/public/hooks/cleo-attachments-sweep',
+    path: '/api/public/hooks/cleo-attachments-sweep',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksCleoBenchRoute = ApiPublicHooksCleoBenchRouteImport.update({
+  id: '/api/public/hooks/cleo-bench',
+  path: '/api/public/hooks/cleo-bench',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicHooksCleoTurnRoute = ApiPublicHooksCleoTurnRouteImport.update({
+  id: '/api/public/hooks/cleo-turn',
+  path: '/api/public/hooks/cleo-turn',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicHooksClientCalendarsTickRoute =
+  ApiPublicHooksClientCalendarsTickRouteImport.update({
+    id: '/api/public/hooks/client-calendars-tick',
+    path: '/api/public/hooks/client-calendars-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksCoachAutomationTickRoute =
+  ApiPublicHooksCoachAutomationTickRouteImport.update({
+    id: '/api/public/hooks/coach-automation-tick',
+    path: '/api/public/hooks/coach-automation-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksCoachingPackageStripeRoute =
+  ApiPublicHooksCoachingPackageStripeRouteImport.update({
+    id: '/api/public/hooks/coaching-package-stripe',
+    path: '/api/public/hooks/coaching-package-stripe',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksCoachingSessionsSelfcheckRoute =
+  ApiPublicHooksCoachingSessionsSelfcheckRouteImport.update({
+    id: '/api/public/hooks/coaching-sessions-selfcheck',
+    path: '/api/public/hooks/coaching-sessions-selfcheck',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksCoachingSessionsTickRoute =
+  ApiPublicHooksCoachingSessionsTickRouteImport.update({
+    id: '/api/public/hooks/coaching-sessions-tick',
+    path: '/api/public/hooks/coaching-sessions-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksCompetitionIntelTickRoute =
+  ApiPublicHooksCompetitionIntelTickRouteImport.update({
+    id: '/api/public/hooks/competition-intel-tick',
+    path: '/api/public/hooks/competition-intel-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksCompetitionSelfcheckRoute =
+  ApiPublicHooksCompetitionSelfcheckRouteImport.update({
+    id: '/api/public/hooks/competition-selfcheck',
+    path: '/api/public/hooks/competition-selfcheck',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksDailyVisualsTickRoute =
+  ApiPublicHooksDailyVisualsTickRouteImport.update({
+    id: '/api/public/hooks/daily-visuals-tick',
+    path: '/api/public/hooks/daily-visuals-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksDocumentsPurgeRoute =
+  ApiPublicHooksDocumentsPurgeRouteImport.update({
+    id: '/api/public/hooks/documents-purge',
+    path: '/api/public/hooks/documents-purge',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksAuthEmailRoute =
+  ApiPublicHooksAuthEmailRouteImport.update({
+    id: '/api/public/hooks/auth-email',
+    path: '/api/public/hooks/auth-email',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksBackendExportRoute =
+  ApiPublicHooksBackendExportRouteImport.update({
+    id: '/api/public/hooks/backend-export',
+    path: '/api/public/hooks/backend-export',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksDriveMirrorRoute =
+  ApiPublicHooksDriveMirrorRouteImport.update({
+    id: '/api/public/hooks/drive-mirror',
+    path: '/api/public/hooks/drive-mirror',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksEmailCheckRoute =
+  ApiPublicHooksEmailCheckRouteImport.update({
+    id: '/api/public/hooks/email-check',
+    path: '/api/public/hooks/email-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksFeedCopiesTickRoute =
+  ApiPublicHooksFeedCopiesTickRouteImport.update({
+    id: '/api/public/hooks/feed-copies-tick',
+    path: '/api/public/hooks/feed-copies-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksFilloutRoute = ApiPublicHooksFilloutRouteImport.update({
   id: '/api/public/hooks/fillout',
   path: '/api/public/hooks/fillout',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicHooksGcalSessionImportRoute =
+  ApiPublicHooksGcalSessionImportRouteImport.update({
+    id: '/api/public/hooks/gcal-session-import',
+    path: '/api/public/hooks/gcal-session-import',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksGoalIntelTickRoute =
+  ApiPublicHooksGoalIntelTickRouteImport.update({
+    id: '/api/public/hooks/goal-intel-tick',
+    path: '/api/public/hooks/goal-intel-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksJfLibraryInstallRoute =
+  ApiPublicHooksJfLibraryInstallRouteImport.update({
+    id: '/api/public/hooks/jf-library-install',
+    path: '/api/public/hooks/jf-library-install',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksLeadRepliesTickRoute =
+  ApiPublicHooksLeadRepliesTickRouteImport.update({
+    id: '/api/public/hooks/lead-replies-tick',
+    path: '/api/public/hooks/lead-replies-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksLiftArchiveTickRoute =
   ApiPublicHooksLiftArchiveTickRouteImport.update({
     id: '/api/public/hooks/lift-archive-tick',
@@ -1588,16 +2058,124 @@ const ApiPublicHooksMediaArchiveRoute =
     path: '/api/public/hooks/media-archive',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksMeetChecklistRemindersRoute =
+  ApiPublicHooksMeetChecklistRemindersRouteImport.update({
+    id: '/api/public/hooks/meet-checklist-reminders',
+    path: '/api/public/hooks/meet-checklist-reminders',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksMeetingSuggestionsTickRoute =
+  ApiPublicHooksMeetingSuggestionsTickRouteImport.update({
+    id: '/api/public/hooks/meeting-suggestions-tick',
+    path: '/api/public/hooks/meeting-suggestions-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksNutritionImportsTickRoute =
+  ApiPublicHooksNutritionImportsTickRouteImport.update({
+    id: '/api/public/hooks/nutrition-imports-tick',
+    path: '/api/public/hooks/nutrition-imports-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksNutritionPlansTickRoute =
+  ApiPublicHooksNutritionPlansTickRouteImport.update({
+    id: '/api/public/hooks/nutrition-plans-tick',
+    path: '/api/public/hooks/nutrition-plans-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksNutritionRoadmapTickRoute =
+  ApiPublicHooksNutritionRoadmapTickRouteImport.update({
+    id: '/api/public/hooks/nutrition-roadmap-tick',
+    path: '/api/public/hooks/nutrition-roadmap-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksNutritionTickRoute =
   ApiPublicHooksNutritionTickRouteImport.update({
     id: '/api/public/hooks/nutrition-tick',
     path: '/api/public/hooks/nutrition-tick',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksOpenipfNotifyRoute =
+  ApiPublicHooksOpenipfNotifyRouteImport.update({
+    id: '/api/public/hooks/openipf-notify',
+    path: '/api/public/hooks/openipf-notify',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksPaymentProofImportRoute =
+  ApiPublicHooksPaymentProofImportRouteImport.update({
+    id: '/api/public/hooks/payment-proof-import',
+    path: '/api/public/hooks/payment-proof-import',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksPaymentReminderSmsRoute =
+  ApiPublicHooksPaymentReminderSmsRouteImport.update({
+    id: '/api/public/hooks/payment-reminder-sms',
+    path: '/api/public/hooks/payment-reminder-sms',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksPlanChangesTickRoute =
+  ApiPublicHooksPlanChangesTickRouteImport.update({
+    id: '/api/public/hooks/plan-changes-tick',
+    path: '/api/public/hooks/plan-changes-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksPlanLifecycleCheckRoute =
+  ApiPublicHooksPlanLifecycleCheckRouteImport.update({
+    id: '/api/public/hooks/plan-lifecycle-check',
+    path: '/api/public/hooks/plan-lifecycle-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksPostDecksTickRoute =
+  ApiPublicHooksPostDecksTickRouteImport.update({
+    id: '/api/public/hooks/post-decks-tick',
+    path: '/api/public/hooks/post-decks-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksPostHeadlinesTickRoute =
+  ApiPublicHooksPostHeadlinesTickRouteImport.update({
+    id: '/api/public/hooks/post-headlines-tick',
+    path: '/api/public/hooks/post-headlines-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksPostPicturesTickRoute =
+  ApiPublicHooksPostPicturesTickRouteImport.update({
+    id: '/api/public/hooks/post-pictures-tick',
+    path: '/api/public/hooks/post-pictures-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksProgramAiTickRoute =
+  ApiPublicHooksProgramAiTickRouteImport.update({
+    id: '/api/public/hooks/program-ai-tick',
+    path: '/api/public/hooks/program-ai-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksProgramGapsTickRoute =
+  ApiPublicHooksProgramGapsTickRouteImport.update({
+    id: '/api/public/hooks/program-gaps-tick',
+    path: '/api/public/hooks/program-gaps-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksProgramImportsTickRoute =
+  ApiPublicHooksProgramImportsTickRouteImport.update({
+    id: '/api/public/hooks/program-imports-tick',
+    path: '/api/public/hooks/program-imports-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksProgramIntelTickRoute =
+  ApiPublicHooksProgramIntelTickRouteImport.update({
+    id: '/api/public/hooks/program-intel-tick',
+    path: '/api/public/hooks/program-intel-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksProgressArchiveTickRoute =
   ApiPublicHooksProgressArchiveTickRouteImport.update({
     id: '/api/public/hooks/progress-archive-tick',
     path: '/api/public/hooks/progress-archive-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksScheduleSyncRoute =
+  ApiPublicHooksScheduleSyncRouteImport.update({
+    id: '/api/public/hooks/schedule-sync',
+    path: '/api/public/hooks/schedule-sync',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicHooksScheduledMessagesWorkerRoute =
@@ -1612,10 +2190,70 @@ const ApiPublicHooksScheduledSendWorkerRoute =
     path: '/api/public/hooks/scheduled-send-worker',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksSecretTransferRoute =
+  ApiPublicHooksSecretTransferRouteImport.update({
+    id: '/api/public/hooks/secret-transfer',
+    path: '/api/public/hooks/secret-transfer',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksSessionBookingsTickRoute =
+  ApiPublicHooksSessionBookingsTickRouteImport.update({
+    id: '/api/public/hooks/session-bookings-tick',
+    path: '/api/public/hooks/session-bookings-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksSmsRemindersRoute =
   ApiPublicHooksSmsRemindersRouteImport.update({
     id: '/api/public/hooks/sms-reminders',
     path: '/api/public/hooks/sms-reminders',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStorageMirrorRoute =
+  ApiPublicHooksStorageMirrorRouteImport.update({
+    id: '/api/public/hooks/storage-mirror',
+    path: '/api/public/hooks/storage-mirror',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStorageVerifyRoute =
+  ApiPublicHooksStorageVerifyRouteImport.update({
+    id: '/api/public/hooks/storage-verify',
+    path: '/api/public/hooks/storage-verify',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStripePortalConfigRoute =
+  ApiPublicHooksStripePortalConfigRouteImport.update({
+    id: '/api/public/hooks/stripe-portal-config',
+    path: '/api/public/hooks/stripe-portal-config',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStripeSyncRoute =
+  ApiPublicHooksStripeSyncRouteImport.update({
+    id: '/api/public/hooks/stripe-sync',
+    path: '/api/public/hooks/stripe-sync',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksSummerVoiceCheckRoute =
+  ApiPublicHooksSummerVoiceCheckRouteImport.update({
+    id: '/api/public/hooks/summer-voice-check',
+    path: '/api/public/hooks/summer-voice-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksTrainingRoadmapTickRoute =
+  ApiPublicHooksTrainingRoadmapTickRouteImport.update({
+    id: '/api/public/hooks/training-roadmap-tick',
+    path: '/api/public/hooks/training-roadmap-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksVelocityWorkerRoute =
+  ApiPublicHooksVelocityWorkerRouteImport.update({
+    id: '/api/public/hooks/velocity-worker',
+    path: '/api/public/hooks/velocity-worker',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksWearablesSyncRoute =
+  ApiPublicHooksWearablesSyncRouteImport.update({
+    id: '/api/public/hooks/wearables-sync',
+    path: '/api/public/hooks/wearables-sync',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicPushSubscriptionChangeRoute =
@@ -1624,6 +2262,11 @@ const ApiPublicPushSubscriptionChangeRoute =
     path: '/api/public/push/subscription-change',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ChallengesSlugRCodeRoute = ChallengesSlugRCodeRouteImport.update({
+  id: '/challenges/$slug/r/$code',
+  path: '/challenges/$slug/r/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LovableEmailAuthPreviewRoute = LovableEmailAuthPreviewRouteImport.update({
   id: '/lovable/email/auth/preview',
   path: '/lovable/email/auth/preview',
@@ -1652,6 +2295,18 @@ const LovableEmailTransactionalSendRoute =
     path: '/lovable/email/transactional/send',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AuthenticatedAdminChallengesIdIndexRoute =
+  AuthenticatedAdminChallengesIdIndexRouteImport.update({
+    id: '/challenges/$id/',
+    path: '/challenges/$id/',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminChallengesIdEditRoute =
+  AuthenticatedAdminChallengesIdEditRouteImport.update({
+    id: '/challenges/$id/edit',
+    path: '/challenges/$id/edit',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminClientProgramsClientIdAnalyticsRoute =
   AuthenticatedAdminClientProgramsClientIdAnalyticsRouteImport.update({
     id: '/client-programs/$clientId/analytics',
@@ -1662,6 +2317,24 @@ const AuthenticatedAdminClientProgramsClientIdHistoryRoute =
   AuthenticatedAdminClientProgramsClientIdHistoryRouteImport.update({
     id: '/client-programs/$clientId/history',
     path: '/client-programs/$clientId/history',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminClientProgramsClientIdIntelligenceRoute =
+  AuthenticatedAdminClientProgramsClientIdIntelligenceRouteImport.update({
+    id: '/client-programs/$clientId/intelligence',
+    path: '/client-programs/$clientId/intelligence',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminClientProgramsClientIdNextProgramRoute =
+  AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport.update({
+    id: '/client-programs/$clientId/next-program',
+    path: '/client-programs/$clientId/next-program',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminClientProgramsClientIdGeneratorRoute =
+  AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport.update({
+    id: '/client-programs/$clientId/generator',
+    path: '/client-programs/$clientId/generator',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminClientsIdProgressRoute =
@@ -1686,6 +2359,36 @@ const AuthenticatedAdminCrmContactsIdRoute =
   AuthenticatedAdminCrmContactsIdRouteImport.update({
     id: '/crm/contacts/$id',
     path: '/crm/contacts/$id',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminMeetingsSessionIdIndexRoute =
+  AuthenticatedAdminMeetingsSessionIdIndexRouteImport.update({
+    id: '/meetings/$sessionId/',
+    path: '/meetings/$sessionId/',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminMeetingsSessionIdDeckRoute =
+  AuthenticatedAdminMeetingsSessionIdDeckRouteImport.update({
+    id: '/meetings/$sessionId/deck',
+    path: '/meetings/$sessionId/deck',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminMeetingsSessionIdPresentRoute =
+  AuthenticatedAdminMeetingsSessionIdPresentRouteImport.update({
+    id: '/meetings/$sessionId/present',
+    path: '/meetings/$sessionId/present',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminMeetingsSessionIdScriptRoute =
+  AuthenticatedAdminMeetingsSessionIdScriptRouteImport.update({
+    id: '/meetings/$sessionId/script',
+    path: '/meetings/$sessionId/script',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminMeetingsByBookingPtSessionIdRoute =
+  AuthenticatedAdminMeetingsByBookingPtSessionIdRouteImport.update({
+    id: '/meetings/by-booking/$ptSessionId',
+    path: '/meetings/by-booking/$ptSessionId',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminNutritionDashboardReviewSubmissionIdRoute =
@@ -1714,20 +2417,23 @@ const ApiPublicGoogleOauthCallbackRoute =
     path: '/api/public/google/oauth/callback',
     getParentRoute: () => rootRouteImport,
   } as any)
-const AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute =
-  AuthenticatedMWorkoutsEnrollmentIdWeekDayRouteImport.update({
-    id: '/workouts/$enrollmentId/$week/$day',
-    path: '/workouts/$enrollmentId/$week/$day',
-    getParentRoute: () => AuthenticatedMRouteRoute,
+const ApiPublicWearablesOuraCallbackRoute =
+  ApiPublicWearablesOuraCallbackRouteImport.update({
+    id: '/api/public/wearables/oura/callback',
+    path: '/api/public/wearables/oura/callback',
+    getParentRoute: () => rootRouteImport,
   } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/account-deletion': typeof AccountDeletionRoute
+  '/activate': typeof ActivateRoute
   '/app': typeof AppRoute
   '/apply': typeof ApplyRoute
   '/auth': typeof AuthRoute
+  '/coaching-agreement': typeof CoachingAgreementRoute
+  '/community-guidelines': typeof CommunityGuidelinesRoute
   '/delete-account': typeof DeleteAccountRoute
   '/install': typeof InstallRoute
   '/join': typeof JoinRoute
@@ -1741,28 +2447,39 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/sitemap': typeof SitemapRoute
   '/staff-setup': typeof StaffSetupRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/unsubscribe': typeof UnsubscribeRoute
+  '/welcome': typeof WelcomeRoute
   '/admin': typeof AuthenticatedAdminRouteRouteWithChildren
   '/coach': typeof AuthenticatedCoachRouteRouteWithChildren
   '/m': typeof AuthenticatedMRouteRouteWithChildren
   '/portal': typeof AuthenticatedPortalRouteRouteWithChildren
   '/book/': typeof BookRoute
+  '/finance': typeof AuthenticatedFinanceRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/api/drive-upload': typeof ApiDriveUploadRoute
+  '/athletes/$handle': typeof AthletesHandleRoute
+  '/autopay/$token': typeof AutopayTokenRoute
+  '/b/$token': typeof BTokenRoute
   '/book/$slug': typeof BookSlugRoute
   '/coaching/apply': typeof CoachingApplyRoute
   '/email/unsubscribe': typeof EmailUnsubscribeRoute
+  '/h/$token': typeof HTokenRoute
   '/legal/$slug': typeof LegalSlugRoute
   '/m/welcome': typeof MWelcomeRoute
+  '/p/$postId': typeof PPostIdRoute
   '/pay/$token': typeof PayTokenRoute
   '/personal-trainer-selkirk/apply': typeof PersonalTrainerSelkirkApplyRoute
+  '/share/$token': typeof ShareTokenRoute
   '/sign/$token': typeof SignTokenRoute
   '/signup/jf': typeof SignupJfRoute
+  '/challenges/': typeof ChallengesIndexRoute
   '/coaching/': typeof CoachingIndexRoute
+  '/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
-  '/admin/approvals': typeof AuthenticatedAdminApprovalsRoute
   '/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/admin/archives': typeof AuthenticatedAdminArchivesRoute
   '/admin/athlete-records': typeof AuthenticatedAdminAthleteRecordsRoute
@@ -1781,22 +2498,28 @@ export interface FileRoutesByFullPath {
   '/admin/client-action-requests': typeof AuthenticatedAdminClientActionRequestsRoute
   '/admin/client-pov': typeof AuthenticatedAdminClientPovRoute
   '/admin/coaching': typeof AuthenticatedAdminCoachingRoute
+  '/admin/coaching-agreements': typeof AuthenticatedAdminCoachingAgreementsRoute
   '/admin/communication': typeof AuthenticatedAdminCommunicationRoute
+  '/admin/community': typeof AuthenticatedAdminCommunityRoute
   '/admin/content': typeof AuthenticatedAdminContentRoute
   '/admin/content-ideas': typeof AuthenticatedAdminContentIdeasRoute
   '/admin/discount-codes': typeof AuthenticatedAdminDiscountCodesRoute
+  '/admin/documents': typeof AuthenticatedAdminDocumentsRoute
   '/admin/exercises': typeof AuthenticatedAdminExercisesRoute
   '/admin/faqs': typeof AuthenticatedAdminFaqsRoute
   '/admin/feature-flags': typeof AuthenticatedAdminFeatureFlagsRoute
   '/admin/fillout-submissions': typeof AuthenticatedAdminFilloutSubmissionsRoute
+  '/admin/finance': typeof AuthenticatedAdminFinanceRoute
   '/admin/floating-bar': typeof AuthenticatedAdminFloatingBarRoute
   '/admin/forms': typeof AuthenticatedAdminFormsRoute
   '/admin/google-calendar': typeof AuthenticatedAdminGoogleCalendarRoute
+  '/admin/insights': typeof AuthenticatedAdminInsightsRoute
+  '/admin/leads': typeof AuthenticatedAdminLeadsRoute
+  '/admin/league': typeof AuthenticatedAdminLeagueRoute
   '/admin/legacy-migration': typeof AuthenticatedAdminLegacyMigrationRoute
   '/admin/legal': typeof AuthenticatedAdminLegalRoute
   '/admin/lift-videos': typeof AuthenticatedAdminLiftVideosRoute
   '/admin/media-archives': typeof AuthenticatedAdminMediaArchivesRoute
-  '/admin/media-review': typeof AuthenticatedAdminMediaReviewRoute
   '/admin/membership': typeof AuthenticatedAdminMembershipRouteWithChildren
   '/admin/membership-library': typeof AuthenticatedAdminMembershipLibraryRoute
   '/admin/messages': typeof AuthenticatedAdminMessagesRoute
@@ -1807,8 +2530,10 @@ export interface FileRoutesByFullPath {
   '/admin/onboarding': typeof AuthenticatedAdminOnboardingRoute
   '/admin/payment-links': typeof AuthenticatedAdminPaymentLinksRoute
   '/admin/payments': typeof AuthenticatedAdminPaymentsRoute
+  '/admin/plans': typeof AuthenticatedAdminPlansRoute
   '/admin/popups': typeof AuthenticatedAdminPopupsRoute
   '/admin/program-assign': typeof AuthenticatedAdminProgramAssignRouteWithChildren
+  '/admin/program-gaps': typeof AuthenticatedAdminProgramGapsRoute
   '/admin/program-library': typeof AuthenticatedAdminProgramLibraryRoute
   '/admin/program-submissions': typeof AuthenticatedAdminProgramSubmissionsRoute
   '/admin/programming': typeof AuthenticatedAdminProgrammingRoute
@@ -1828,58 +2553,67 @@ export interface FileRoutesByFullPath {
   '/admin/training-intelligence': typeof AuthenticatedAdminTrainingIntelligenceRoute
   '/admin/training-phases': typeof AuthenticatedAdminTrainingPhasesRoute
   '/admin/transactions': typeof AuthenticatedAdminTransactionsRoute
+  '/admin/usage': typeof AuthenticatedAdminUsageRoute
+  '/admin/virtual-accounts': typeof AuthenticatedAdminVirtualAccountsRoute
+  '/admin/voice': typeof AuthenticatedAdminVoiceRoute
   '/admin/warmup-protocols': typeof AuthenticatedAdminWarmupProtocolsRoute
   '/coach/programs': typeof AuthenticatedCoachProgramsRoute
-  '/m/account': typeof AuthenticatedMAccountRoute
-  '/m/announcements': typeof AuthenticatedMAnnouncementsRoute
-  '/m/billing': typeof AuthenticatedMBillingRoute
-  '/m/more': typeof AuthenticatedMMoreRoute
-  '/m/my-plans': typeof AuthenticatedMMyPlansRouteWithChildren
-  '/m/plans': typeof AuthenticatedMPlansRouteWithChildren
-  '/m/progress': typeof AuthenticatedMProgressRoute
-  '/m/resources': typeof AuthenticatedMResourcesRouteWithChildren
-  '/m/support': typeof AuthenticatedMSupportRoute
-  '/m/tools': typeof AuthenticatedMToolsRoute
-  '/m/upgrade': typeof AuthenticatedMUpgradeRoute
+  '/m/$': typeof AuthenticatedMSplatRoute
   '/portal/account': typeof AuthenticatedPortalAccountRoute
   '/portal/announcements': typeof AuthenticatedPortalAnnouncementsRoute
   '/portal/appointments': typeof AuthenticatedPortalAppointmentsRoute
   '/portal/calendar': typeof AuthenticatedPortalCalendarRoute
+  '/portal/cardio': typeof AuthenticatedPortalCardioRoute
   '/portal/check-in': typeof AuthenticatedPortalCheckInRoute
-  '/portal/check-ins': typeof AuthenticatedPortalCheckInsRouteWithChildren
-  '/portal/events': typeof AuthenticatedPortalEventsRouteWithChildren
+  '/portal/check-ins': typeof AuthenticatedPortalCheckInsRoute
+  '/portal/community': typeof AuthenticatedPortalCommunityRoute
+  '/portal/competition': typeof AuthenticatedPortalCompetitionRoute
+  '/portal/documents': typeof AuthenticatedPortalDocumentsRoute
   '/portal/exercises': typeof AuthenticatedPortalExercisesRoute
   '/portal/goals-setup': typeof AuthenticatedPortalGoalsSetupRoute
   '/portal/lift-videos': typeof AuthenticatedPortalLiftVideosRoute
   '/portal/media': typeof AuthenticatedPortalMediaRoute
+  '/portal/membership': typeof AuthenticatedPortalMembershipRoute
   '/portal/messages': typeof AuthenticatedPortalMessagesRoute
+  '/portal/nutrition-studio': typeof AuthenticatedPortalNutritionStudioRoute
   '/portal/nutrition-targets': typeof AuthenticatedPortalNutritionTargetsRoute
+  '/portal/plan': typeof AuthenticatedPortalPlanRoute
   '/portal/progress': typeof AuthenticatedPortalProgressRoute
   '/portal/progress-metrics': typeof AuthenticatedPortalProgressMetricsRoute
   '/portal/purchases': typeof AuthenticatedPortalPurchasesRouteWithChildren
-  '/portal/resources': typeof AuthenticatedPortalResourcesRoute
   '/portal/schedule': typeof AuthenticatedPortalScheduleRoute
+  '/portal/support': typeof AuthenticatedPortalSupportRoute
+  '/portal/tools': typeof AuthenticatedPortalToolsRoute
+  '/portal/upgrade': typeof AuthenticatedPortalUpgradeRoute
+  '/api/public/app-pulse': typeof ApiPublicAppPulseRoute
   '/api/public/bulk-exercise-import': typeof ApiPublicBulkExerciseImportRoute
+  '/api/public/calendar-feed': typeof ApiPublicCalendarFeedRoute
   '/api/public/signnow-webhook': typeof ApiPublicSignnowWebhookRoute
   '/api/public/stripe-webhook': typeof ApiPublicStripeWebhookRoute
+  '/challenges/$slug/display': typeof ChallengesSlugDisplayRoute
+  '/challenges/$slug/join': typeof ChallengesSlugJoinRoute
+  '/challenges/$slug/run': typeof ChallengesSlugRunRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/admin/': typeof AuthenticatedAdminIndexRoute
   '/m/': typeof AuthenticatedMIndexRoute
   '/portal/': typeof AuthenticatedPortalIndexRoute
+  '/challenges/$slug/': typeof ChallengesSlugIndexRoute
   '/admin/agreements-native/$packageId': typeof AuthenticatedAdminAgreementsNativePackageIdRoute
   '/admin/agreements-native/new': typeof AuthenticatedAdminAgreementsNativeNewRoute
   '/admin/agreements/signed': typeof AuthenticatedAdminAgreementsSignedRoute
   '/admin/blocks/$blockId': typeof AuthenticatedAdminBlocksBlockIdRoute
   '/admin/broadcasts/$broadcastId': typeof AuthenticatedAdminBroadcastsBroadcastIdRoute
+  '/admin/challenges/new': typeof AuthenticatedAdminChallengesNewRoute
   '/admin/client-programs/$clientId': typeof AuthenticatedAdminClientProgramsClientIdRoute
   '/admin/clients/$id': typeof AuthenticatedAdminClientsIdRouteWithChildren
   '/admin/coaches/$id': typeof AuthenticatedAdminCoachesIdRoute
+  '/admin/competition/$competitionId': typeof AuthenticatedAdminCompetitionCompetitionIdRoute
   '/admin/events/$id': typeof AuthenticatedAdminEventsIdRoute
   '/admin/events/format-guide': typeof AuthenticatedAdminEventsFormatGuideRoute
+  '/admin/finance/books': typeof AuthenticatedAdminFinanceBooksRoute
+  '/admin/finance/payments': typeof AuthenticatedAdminFinancePaymentsRoute
   '/admin/member-plans/$planId': typeof AuthenticatedAdminMemberPlansPlanIdRoute
   '/admin/member-plans/new': typeof AuthenticatedAdminMemberPlansNewRoute
-  '/admin/member-resources/$resourceId': typeof AuthenticatedAdminMemberResourcesResourceIdRoute
-  '/admin/member-resources/new': typeof AuthenticatedAdminMemberResourcesNewRoute
   '/admin/members/$memberId': typeof AuthenticatedAdminMembersMemberIdRoute
   '/admin/members/new': typeof AuthenticatedAdminMembersNewRoute
   '/admin/membership/access-checklist': typeof AuthenticatedAdminMembershipAccessChecklistRoute
@@ -1911,36 +2645,95 @@ export interface FileRoutesByFullPath {
   '/admin/sales/coaching': typeof AuthenticatedAdminSalesCoachingRoute
   '/admin/sales/coaching-applications': typeof AuthenticatedAdminSalesCoachingApplicationsRoute
   '/admin/sales/membership': typeof AuthenticatedAdminSalesMembershipRoute
+  '/admin/settings/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/admin/settings/chat': typeof AuthenticatedAdminSettingsChatRoute
+  '/admin/settings/cleo': typeof AuthenticatedAdminSettingsCleoRoute
   '/admin/settings/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/admin/settings/sms': typeof AuthenticatedAdminSettingsSmsRoute
-  '/m/my-plans/$enrollmentId': typeof AuthenticatedMMyPlansEnrollmentIdRoute
-  '/m/nutrition/$recipeId': typeof AuthenticatedMNutritionRecipeIdRoute
-  '/m/nutrition/targets-manage': typeof AuthenticatedMNutritionTargetsManageRoute
-  '/m/nutrition/targets-setup': typeof AuthenticatedMNutritionTargetsSetupRoute
-  '/m/plans/$planId': typeof AuthenticatedMPlansPlanIdRoute
-  '/m/resources/$slug': typeof AuthenticatedMResourcesSlugRoute
+  '/admin/settings/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
   '/portal/agreements-native/$packageId': typeof AuthenticatedPortalAgreementsNativePackageIdRoute
   '/portal/check-ins/$formId': typeof AuthenticatedPortalCheckInsFormIdRoute
   '/portal/events/$id': typeof AuthenticatedPortalEventsIdRoute
+  '/portal/plans/$planId': typeof AuthenticatedPortalPlansPlanIdRoute
+  '/portal/programs/$programId': typeof AuthenticatedPortalProgramsProgramIdRoute
+  '/portal/programs/history': typeof AuthenticatedPortalProgramsHistoryRoute
+  '/portal/programs/import': typeof AuthenticatedPortalProgramsImportRoute
+  '/portal/programs/new': typeof AuthenticatedPortalProgramsNewRoute
   '/portal/purchases/$id': typeof AuthenticatedPortalPurchasesIdRoute
   '/portal/recipes/$recipeId': typeof AuthenticatedPortalRecipesRecipeIdRoute
+  '/portal/resources/$slug': typeof AuthenticatedPortalResourcesSlugRoute
   '/portal/workouts/$dayId': typeof AuthenticatedPortalWorkoutsDayIdRoute
   '/portal/workouts/analytics': typeof AuthenticatedPortalWorkoutsAnalyticsRoute
   '/portal/workouts/prs': typeof AuthenticatedPortalWorkoutsPrsRoute
+  '/api/public/hooks/account-deletions-purge': typeof ApiPublicHooksAccountDeletionsPurgeRoute
   '/api/public/hooks/action-centre-tick': typeof ApiPublicHooksActionCentreTickRoute
+  '/api/public/hooks/ai-benchmark': typeof ApiPublicHooksAiBenchmarkRoute
+  '/api/public/hooks/ai-health-tick': typeof ApiPublicHooksAiHealthTickRoute
+  '/api/public/hooks/ai-models-check': typeof ApiPublicHooksAiModelsCheckRoute
   '/api/public/hooks/appointment-reminders': typeof ApiPublicHooksAppointmentRemindersRoute
+  '/api/public/hooks/athlete-intel-tick': typeof ApiPublicHooksAthleteIntelTickRoute
+  '/api/public/hooks/auto-pay-send': typeof ApiPublicHooksAutoPaySendRoute
   '/api/public/hooks/birthday-notifications': typeof ApiPublicHooksBirthdayNotificationsRoute
   '/api/public/hooks/cleanup-pending-signups': typeof ApiPublicHooksCleanupPendingSignupsRoute
+  '/api/public/hooks/cleo-attachments-sweep': typeof ApiPublicHooksCleoAttachmentsSweepRoute
+  '/api/public/hooks/cleo-bench': typeof ApiPublicHooksCleoBenchRoute
+  '/api/public/hooks/cleo-turn': typeof ApiPublicHooksCleoTurnRoute
+  '/api/public/hooks/client-calendars-tick': typeof ApiPublicHooksClientCalendarsTickRoute
+  '/api/public/hooks/coach-automation-tick': typeof ApiPublicHooksCoachAutomationTickRoute
+  '/api/public/hooks/coaching-package-stripe': typeof ApiPublicHooksCoachingPackageStripeRoute
+  '/api/public/hooks/coaching-sessions-selfcheck': typeof ApiPublicHooksCoachingSessionsSelfcheckRoute
+  '/api/public/hooks/coaching-sessions-tick': typeof ApiPublicHooksCoachingSessionsTickRoute
+  '/api/public/hooks/competition-intel-tick': typeof ApiPublicHooksCompetitionIntelTickRoute
+  '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
+  '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
+  '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
+  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
+  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
+  '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
+  '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
+  '/api/public/hooks/gcal-session-import': typeof ApiPublicHooksGcalSessionImportRoute
+  '/api/public/hooks/goal-intel-tick': typeof ApiPublicHooksGoalIntelTickRoute
+  '/api/public/hooks/jf-library-install': typeof ApiPublicHooksJfLibraryInstallRoute
+  '/api/public/hooks/lead-replies-tick': typeof ApiPublicHooksLeadRepliesTickRoute
   '/api/public/hooks/lift-archive-tick': typeof ApiPublicHooksLiftArchiveTickRoute
   '/api/public/hooks/media-archive': typeof ApiPublicHooksMediaArchiveRoute
+  '/api/public/hooks/meet-checklist-reminders': typeof ApiPublicHooksMeetChecklistRemindersRoute
+  '/api/public/hooks/meeting-suggestions-tick': typeof ApiPublicHooksMeetingSuggestionsTickRoute
+  '/api/public/hooks/nutrition-imports-tick': typeof ApiPublicHooksNutritionImportsTickRoute
+  '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
+  '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
   '/api/public/hooks/nutrition-tick': typeof ApiPublicHooksNutritionTickRoute
+  '/api/public/hooks/openipf-notify': typeof ApiPublicHooksOpenipfNotifyRoute
+  '/api/public/hooks/payment-proof-import': typeof ApiPublicHooksPaymentProofImportRoute
+  '/api/public/hooks/payment-reminder-sms': typeof ApiPublicHooksPaymentReminderSmsRoute
+  '/api/public/hooks/plan-changes-tick': typeof ApiPublicHooksPlanChangesTickRoute
+  '/api/public/hooks/plan-lifecycle-check': typeof ApiPublicHooksPlanLifecycleCheckRoute
+  '/api/public/hooks/post-decks-tick': typeof ApiPublicHooksPostDecksTickRoute
+  '/api/public/hooks/post-headlines-tick': typeof ApiPublicHooksPostHeadlinesTickRoute
+  '/api/public/hooks/post-pictures-tick': typeof ApiPublicHooksPostPicturesTickRoute
+  '/api/public/hooks/program-ai-tick': typeof ApiPublicHooksProgramAiTickRoute
+  '/api/public/hooks/program-gaps-tick': typeof ApiPublicHooksProgramGapsTickRoute
+  '/api/public/hooks/program-imports-tick': typeof ApiPublicHooksProgramImportsTickRoute
+  '/api/public/hooks/program-intel-tick': typeof ApiPublicHooksProgramIntelTickRoute
   '/api/public/hooks/progress-archive-tick': typeof ApiPublicHooksProgressArchiveTickRoute
+  '/api/public/hooks/schedule-sync': typeof ApiPublicHooksScheduleSyncRoute
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
+  '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
+  '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
+  '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
+  '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
+  '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
+  '/api/public/hooks/training-roadmap-tick': typeof ApiPublicHooksTrainingRoadmapTickRoute
+  '/api/public/hooks/velocity-worker': typeof ApiPublicHooksVelocityWorkerRoute
+  '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
+  '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
@@ -1948,40 +2741,56 @@ export interface FileRoutesByFullPath {
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/admin/agreements-native/': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/admin/agreements/': typeof AuthenticatedAdminAgreementsIndexRoute
+  '/admin/challenges/': typeof AuthenticatedAdminChallengesIndexRoute
   '/admin/clients/': typeof AuthenticatedAdminClientsIndexRoute
   '/admin/coaches/': typeof AuthenticatedAdminCoachesIndexRoute
   '/admin/crm/': typeof AuthenticatedAdminCrmIndexRoute
   '/admin/events/': typeof AuthenticatedAdminEventsIndexRoute
+  '/admin/meetings/': typeof AuthenticatedAdminMeetingsIndexRoute
   '/admin/member-plans/': typeof AuthenticatedAdminMemberPlansIndexRoute
-  '/admin/member-resources/': typeof AuthenticatedAdminMemberResourcesIndexRoute
   '/admin/members/': typeof AuthenticatedAdminMembersIndexRoute
   '/admin/membership/': typeof AuthenticatedAdminMembershipIndexRoute
   '/admin/products-history/': typeof AuthenticatedAdminProductsHistoryIndexRoute
   '/admin/sales/': typeof AuthenticatedAdminSalesIndexRoute
-  '/m/nutrition/': typeof AuthenticatedMNutritionIndexRoute
-  '/m/workouts/': typeof AuthenticatedMWorkoutsIndexRoute
   '/portal/agreements/': typeof AuthenticatedPortalAgreementsIndexRoute
+  '/portal/events/': typeof AuthenticatedPortalEventsIndexRoute
+  '/portal/plans/': typeof AuthenticatedPortalPlansIndexRoute
+  '/portal/programs/': typeof AuthenticatedPortalProgramsIndexRoute
   '/portal/recipes/': typeof AuthenticatedPortalRecipesIndexRoute
+  '/portal/resources/': typeof AuthenticatedPortalResourcesIndexRoute
   '/portal/workouts/': typeof AuthenticatedPortalWorkoutsIndexRoute
+  '/admin/challenges/$id/edit': typeof AuthenticatedAdminChallengesIdEditRoute
   '/admin/client-programs/$clientId/analytics': typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
   '/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
+  '/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
+  '/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  '/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
+  '/admin/meetings/$sessionId/deck': typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
+  '/admin/meetings/$sessionId/present': typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
+  '/admin/meetings/$sessionId/script': typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
+  '/admin/meetings/by-booking/$ptSessionId': typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
   '/admin/nutrition-dashboard/review/$submissionId': typeof AuthenticatedAdminNutritionDashboardReviewSubmissionIdRoute
   '/admin/settings/notifications/coaching-applications': typeof AuthenticatedAdminSettingsNotificationsCoachingApplicationsRoute
   '/m/forms/$assignmentId/complete': typeof AuthenticatedMFormsAssignmentIdCompleteRoute
   '/api/public/google/oauth/callback': typeof ApiPublicGoogleOauthCallbackRoute
+  '/api/public/wearables/oura/callback': typeof ApiPublicWearablesOuraCallbackRoute
+  '/admin/challenges/$id/': typeof AuthenticatedAdminChallengesIdIndexRoute
   '/admin/crm/contacts/': typeof AuthenticatedAdminCrmContactsIndexRoute
-  '/m/workouts/$enrollmentId/$week/$day': typeof AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute
+  '/admin/meetings/$sessionId/': typeof AuthenticatedAdminMeetingsSessionIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/account-deletion': typeof AccountDeletionRoute
+  '/activate': typeof ActivateRoute
   '/app': typeof AppRoute
   '/apply': typeof ApplyRoute
   '/auth': typeof AuthRoute
+  '/coaching-agreement': typeof CoachingAgreementRoute
+  '/community-guidelines': typeof CommunityGuidelinesRoute
   '/delete-account': typeof DeleteAccountRoute
   '/install': typeof InstallRoute
   '/join': typeof JoinRoute
@@ -1995,25 +2804,36 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/sitemap': typeof SitemapRoute
   '/staff-setup': typeof StaffSetupRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/unsubscribe': typeof UnsubscribeRoute
+  '/welcome': typeof WelcomeRoute
   '/coach': typeof AuthenticatedCoachRouteRouteWithChildren
   '/book': typeof BookRoute
+  '/finance': typeof AuthenticatedFinanceRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/api/drive-upload': typeof ApiDriveUploadRoute
+  '/athletes/$handle': typeof AthletesHandleRoute
+  '/autopay/$token': typeof AutopayTokenRoute
+  '/b/$token': typeof BTokenRoute
   '/book/$slug': typeof BookSlugRoute
   '/coaching/apply': typeof CoachingApplyRoute
   '/email/unsubscribe': typeof EmailUnsubscribeRoute
+  '/h/$token': typeof HTokenRoute
   '/legal/$slug': typeof LegalSlugRoute
   '/m/welcome': typeof MWelcomeRoute
+  '/p/$postId': typeof PPostIdRoute
   '/pay/$token': typeof PayTokenRoute
   '/personal-trainer-selkirk/apply': typeof PersonalTrainerSelkirkApplyRoute
+  '/share/$token': typeof ShareTokenRoute
   '/sign/$token': typeof SignTokenRoute
   '/signup/jf': typeof SignupJfRoute
+  '/challenges': typeof ChallengesIndexRoute
   '/coaching': typeof CoachingIndexRoute
+  '/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
-  '/admin/approvals': typeof AuthenticatedAdminApprovalsRoute
   '/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/admin/archives': typeof AuthenticatedAdminArchivesRoute
   '/admin/athlete-records': typeof AuthenticatedAdminAthleteRecordsRoute
@@ -2032,22 +2852,28 @@ export interface FileRoutesByTo {
   '/admin/client-action-requests': typeof AuthenticatedAdminClientActionRequestsRoute
   '/admin/client-pov': typeof AuthenticatedAdminClientPovRoute
   '/admin/coaching': typeof AuthenticatedAdminCoachingRoute
+  '/admin/coaching-agreements': typeof AuthenticatedAdminCoachingAgreementsRoute
   '/admin/communication': typeof AuthenticatedAdminCommunicationRoute
+  '/admin/community': typeof AuthenticatedAdminCommunityRoute
   '/admin/content': typeof AuthenticatedAdminContentRoute
   '/admin/content-ideas': typeof AuthenticatedAdminContentIdeasRoute
   '/admin/discount-codes': typeof AuthenticatedAdminDiscountCodesRoute
+  '/admin/documents': typeof AuthenticatedAdminDocumentsRoute
   '/admin/exercises': typeof AuthenticatedAdminExercisesRoute
   '/admin/faqs': typeof AuthenticatedAdminFaqsRoute
   '/admin/feature-flags': typeof AuthenticatedAdminFeatureFlagsRoute
   '/admin/fillout-submissions': typeof AuthenticatedAdminFilloutSubmissionsRoute
+  '/admin/finance': typeof AuthenticatedAdminFinanceRoute
   '/admin/floating-bar': typeof AuthenticatedAdminFloatingBarRoute
   '/admin/forms': typeof AuthenticatedAdminFormsRoute
   '/admin/google-calendar': typeof AuthenticatedAdminGoogleCalendarRoute
+  '/admin/insights': typeof AuthenticatedAdminInsightsRoute
+  '/admin/leads': typeof AuthenticatedAdminLeadsRoute
+  '/admin/league': typeof AuthenticatedAdminLeagueRoute
   '/admin/legacy-migration': typeof AuthenticatedAdminLegacyMigrationRoute
   '/admin/legal': typeof AuthenticatedAdminLegalRoute
   '/admin/lift-videos': typeof AuthenticatedAdminLiftVideosRoute
   '/admin/media-archives': typeof AuthenticatedAdminMediaArchivesRoute
-  '/admin/media-review': typeof AuthenticatedAdminMediaReviewRoute
   '/admin/membership-library': typeof AuthenticatedAdminMembershipLibraryRoute
   '/admin/messages': typeof AuthenticatedAdminMessagesRoute
   '/admin/native-forms': typeof AuthenticatedAdminNativeFormsRoute
@@ -2057,8 +2883,10 @@ export interface FileRoutesByTo {
   '/admin/onboarding': typeof AuthenticatedAdminOnboardingRoute
   '/admin/payment-links': typeof AuthenticatedAdminPaymentLinksRoute
   '/admin/payments': typeof AuthenticatedAdminPaymentsRoute
+  '/admin/plans': typeof AuthenticatedAdminPlansRoute
   '/admin/popups': typeof AuthenticatedAdminPopupsRoute
   '/admin/program-assign': typeof AuthenticatedAdminProgramAssignRouteWithChildren
+  '/admin/program-gaps': typeof AuthenticatedAdminProgramGapsRoute
   '/admin/program-library': typeof AuthenticatedAdminProgramLibraryRoute
   '/admin/program-submissions': typeof AuthenticatedAdminProgramSubmissionsRoute
   '/admin/programming': typeof AuthenticatedAdminProgrammingRoute
@@ -2078,58 +2906,67 @@ export interface FileRoutesByTo {
   '/admin/training-intelligence': typeof AuthenticatedAdminTrainingIntelligenceRoute
   '/admin/training-phases': typeof AuthenticatedAdminTrainingPhasesRoute
   '/admin/transactions': typeof AuthenticatedAdminTransactionsRoute
+  '/admin/usage': typeof AuthenticatedAdminUsageRoute
+  '/admin/virtual-accounts': typeof AuthenticatedAdminVirtualAccountsRoute
+  '/admin/voice': typeof AuthenticatedAdminVoiceRoute
   '/admin/warmup-protocols': typeof AuthenticatedAdminWarmupProtocolsRoute
   '/coach/programs': typeof AuthenticatedCoachProgramsRoute
-  '/m/account': typeof AuthenticatedMAccountRoute
-  '/m/announcements': typeof AuthenticatedMAnnouncementsRoute
-  '/m/billing': typeof AuthenticatedMBillingRoute
-  '/m/more': typeof AuthenticatedMMoreRoute
-  '/m/my-plans': typeof AuthenticatedMMyPlansRouteWithChildren
-  '/m/plans': typeof AuthenticatedMPlansRouteWithChildren
-  '/m/progress': typeof AuthenticatedMProgressRoute
-  '/m/resources': typeof AuthenticatedMResourcesRouteWithChildren
-  '/m/support': typeof AuthenticatedMSupportRoute
-  '/m/tools': typeof AuthenticatedMToolsRoute
-  '/m/upgrade': typeof AuthenticatedMUpgradeRoute
+  '/m/$': typeof AuthenticatedMSplatRoute
   '/portal/account': typeof AuthenticatedPortalAccountRoute
   '/portal/announcements': typeof AuthenticatedPortalAnnouncementsRoute
   '/portal/appointments': typeof AuthenticatedPortalAppointmentsRoute
   '/portal/calendar': typeof AuthenticatedPortalCalendarRoute
+  '/portal/cardio': typeof AuthenticatedPortalCardioRoute
   '/portal/check-in': typeof AuthenticatedPortalCheckInRoute
-  '/portal/check-ins': typeof AuthenticatedPortalCheckInsRouteWithChildren
-  '/portal/events': typeof AuthenticatedPortalEventsRouteWithChildren
+  '/portal/check-ins': typeof AuthenticatedPortalCheckInsRoute
+  '/portal/community': typeof AuthenticatedPortalCommunityRoute
+  '/portal/competition': typeof AuthenticatedPortalCompetitionRoute
+  '/portal/documents': typeof AuthenticatedPortalDocumentsRoute
   '/portal/exercises': typeof AuthenticatedPortalExercisesRoute
   '/portal/goals-setup': typeof AuthenticatedPortalGoalsSetupRoute
   '/portal/lift-videos': typeof AuthenticatedPortalLiftVideosRoute
   '/portal/media': typeof AuthenticatedPortalMediaRoute
+  '/portal/membership': typeof AuthenticatedPortalMembershipRoute
   '/portal/messages': typeof AuthenticatedPortalMessagesRoute
+  '/portal/nutrition-studio': typeof AuthenticatedPortalNutritionStudioRoute
   '/portal/nutrition-targets': typeof AuthenticatedPortalNutritionTargetsRoute
+  '/portal/plan': typeof AuthenticatedPortalPlanRoute
   '/portal/progress': typeof AuthenticatedPortalProgressRoute
   '/portal/progress-metrics': typeof AuthenticatedPortalProgressMetricsRoute
   '/portal/purchases': typeof AuthenticatedPortalPurchasesRouteWithChildren
-  '/portal/resources': typeof AuthenticatedPortalResourcesRoute
   '/portal/schedule': typeof AuthenticatedPortalScheduleRoute
+  '/portal/support': typeof AuthenticatedPortalSupportRoute
+  '/portal/tools': typeof AuthenticatedPortalToolsRoute
+  '/portal/upgrade': typeof AuthenticatedPortalUpgradeRoute
+  '/api/public/app-pulse': typeof ApiPublicAppPulseRoute
   '/api/public/bulk-exercise-import': typeof ApiPublicBulkExerciseImportRoute
+  '/api/public/calendar-feed': typeof ApiPublicCalendarFeedRoute
   '/api/public/signnow-webhook': typeof ApiPublicSignnowWebhookRoute
   '/api/public/stripe-webhook': typeof ApiPublicStripeWebhookRoute
+  '/challenges/$slug/display': typeof ChallengesSlugDisplayRoute
+  '/challenges/$slug/join': typeof ChallengesSlugJoinRoute
+  '/challenges/$slug/run': typeof ChallengesSlugRunRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/admin': typeof AuthenticatedAdminIndexRoute
   '/m': typeof AuthenticatedMIndexRoute
   '/portal': typeof AuthenticatedPortalIndexRoute
+  '/challenges/$slug': typeof ChallengesSlugIndexRoute
   '/admin/agreements-native/$packageId': typeof AuthenticatedAdminAgreementsNativePackageIdRoute
   '/admin/agreements-native/new': typeof AuthenticatedAdminAgreementsNativeNewRoute
   '/admin/agreements/signed': typeof AuthenticatedAdminAgreementsSignedRoute
   '/admin/blocks/$blockId': typeof AuthenticatedAdminBlocksBlockIdRoute
   '/admin/broadcasts/$broadcastId': typeof AuthenticatedAdminBroadcastsBroadcastIdRoute
+  '/admin/challenges/new': typeof AuthenticatedAdminChallengesNewRoute
   '/admin/client-programs/$clientId': typeof AuthenticatedAdminClientProgramsClientIdRoute
   '/admin/clients/$id': typeof AuthenticatedAdminClientsIdRouteWithChildren
   '/admin/coaches/$id': typeof AuthenticatedAdminCoachesIdRoute
+  '/admin/competition/$competitionId': typeof AuthenticatedAdminCompetitionCompetitionIdRoute
   '/admin/events/$id': typeof AuthenticatedAdminEventsIdRoute
   '/admin/events/format-guide': typeof AuthenticatedAdminEventsFormatGuideRoute
+  '/admin/finance/books': typeof AuthenticatedAdminFinanceBooksRoute
+  '/admin/finance/payments': typeof AuthenticatedAdminFinancePaymentsRoute
   '/admin/member-plans/$planId': typeof AuthenticatedAdminMemberPlansPlanIdRoute
   '/admin/member-plans/new': typeof AuthenticatedAdminMemberPlansNewRoute
-  '/admin/member-resources/$resourceId': typeof AuthenticatedAdminMemberResourcesResourceIdRoute
-  '/admin/member-resources/new': typeof AuthenticatedAdminMemberResourcesNewRoute
   '/admin/members/$memberId': typeof AuthenticatedAdminMembersMemberIdRoute
   '/admin/members/new': typeof AuthenticatedAdminMembersNewRoute
   '/admin/membership/access-checklist': typeof AuthenticatedAdminMembershipAccessChecklistRoute
@@ -2161,36 +2998,95 @@ export interface FileRoutesByTo {
   '/admin/sales/coaching': typeof AuthenticatedAdminSalesCoachingRoute
   '/admin/sales/coaching-applications': typeof AuthenticatedAdminSalesCoachingApplicationsRoute
   '/admin/sales/membership': typeof AuthenticatedAdminSalesMembershipRoute
+  '/admin/settings/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/admin/settings/chat': typeof AuthenticatedAdminSettingsChatRoute
+  '/admin/settings/cleo': typeof AuthenticatedAdminSettingsCleoRoute
   '/admin/settings/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/admin/settings/sms': typeof AuthenticatedAdminSettingsSmsRoute
-  '/m/my-plans/$enrollmentId': typeof AuthenticatedMMyPlansEnrollmentIdRoute
-  '/m/nutrition/$recipeId': typeof AuthenticatedMNutritionRecipeIdRoute
-  '/m/nutrition/targets-manage': typeof AuthenticatedMNutritionTargetsManageRoute
-  '/m/nutrition/targets-setup': typeof AuthenticatedMNutritionTargetsSetupRoute
-  '/m/plans/$planId': typeof AuthenticatedMPlansPlanIdRoute
-  '/m/resources/$slug': typeof AuthenticatedMResourcesSlugRoute
+  '/admin/settings/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
   '/portal/agreements-native/$packageId': typeof AuthenticatedPortalAgreementsNativePackageIdRoute
   '/portal/check-ins/$formId': typeof AuthenticatedPortalCheckInsFormIdRoute
   '/portal/events/$id': typeof AuthenticatedPortalEventsIdRoute
+  '/portal/plans/$planId': typeof AuthenticatedPortalPlansPlanIdRoute
+  '/portal/programs/$programId': typeof AuthenticatedPortalProgramsProgramIdRoute
+  '/portal/programs/history': typeof AuthenticatedPortalProgramsHistoryRoute
+  '/portal/programs/import': typeof AuthenticatedPortalProgramsImportRoute
+  '/portal/programs/new': typeof AuthenticatedPortalProgramsNewRoute
   '/portal/purchases/$id': typeof AuthenticatedPortalPurchasesIdRoute
   '/portal/recipes/$recipeId': typeof AuthenticatedPortalRecipesRecipeIdRoute
+  '/portal/resources/$slug': typeof AuthenticatedPortalResourcesSlugRoute
   '/portal/workouts/$dayId': typeof AuthenticatedPortalWorkoutsDayIdRoute
   '/portal/workouts/analytics': typeof AuthenticatedPortalWorkoutsAnalyticsRoute
   '/portal/workouts/prs': typeof AuthenticatedPortalWorkoutsPrsRoute
+  '/api/public/hooks/account-deletions-purge': typeof ApiPublicHooksAccountDeletionsPurgeRoute
   '/api/public/hooks/action-centre-tick': typeof ApiPublicHooksActionCentreTickRoute
+  '/api/public/hooks/ai-benchmark': typeof ApiPublicHooksAiBenchmarkRoute
+  '/api/public/hooks/ai-health-tick': typeof ApiPublicHooksAiHealthTickRoute
+  '/api/public/hooks/ai-models-check': typeof ApiPublicHooksAiModelsCheckRoute
   '/api/public/hooks/appointment-reminders': typeof ApiPublicHooksAppointmentRemindersRoute
+  '/api/public/hooks/athlete-intel-tick': typeof ApiPublicHooksAthleteIntelTickRoute
+  '/api/public/hooks/auto-pay-send': typeof ApiPublicHooksAutoPaySendRoute
   '/api/public/hooks/birthday-notifications': typeof ApiPublicHooksBirthdayNotificationsRoute
   '/api/public/hooks/cleanup-pending-signups': typeof ApiPublicHooksCleanupPendingSignupsRoute
+  '/api/public/hooks/cleo-attachments-sweep': typeof ApiPublicHooksCleoAttachmentsSweepRoute
+  '/api/public/hooks/cleo-bench': typeof ApiPublicHooksCleoBenchRoute
+  '/api/public/hooks/cleo-turn': typeof ApiPublicHooksCleoTurnRoute
+  '/api/public/hooks/client-calendars-tick': typeof ApiPublicHooksClientCalendarsTickRoute
+  '/api/public/hooks/coach-automation-tick': typeof ApiPublicHooksCoachAutomationTickRoute
+  '/api/public/hooks/coaching-package-stripe': typeof ApiPublicHooksCoachingPackageStripeRoute
+  '/api/public/hooks/coaching-sessions-selfcheck': typeof ApiPublicHooksCoachingSessionsSelfcheckRoute
+  '/api/public/hooks/coaching-sessions-tick': typeof ApiPublicHooksCoachingSessionsTickRoute
+  '/api/public/hooks/competition-intel-tick': typeof ApiPublicHooksCompetitionIntelTickRoute
+  '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
+  '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
+  '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
+  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
+  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
+  '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
+  '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
+  '/api/public/hooks/gcal-session-import': typeof ApiPublicHooksGcalSessionImportRoute
+  '/api/public/hooks/goal-intel-tick': typeof ApiPublicHooksGoalIntelTickRoute
+  '/api/public/hooks/jf-library-install': typeof ApiPublicHooksJfLibraryInstallRoute
+  '/api/public/hooks/lead-replies-tick': typeof ApiPublicHooksLeadRepliesTickRoute
   '/api/public/hooks/lift-archive-tick': typeof ApiPublicHooksLiftArchiveTickRoute
   '/api/public/hooks/media-archive': typeof ApiPublicHooksMediaArchiveRoute
+  '/api/public/hooks/meet-checklist-reminders': typeof ApiPublicHooksMeetChecklistRemindersRoute
+  '/api/public/hooks/meeting-suggestions-tick': typeof ApiPublicHooksMeetingSuggestionsTickRoute
+  '/api/public/hooks/nutrition-imports-tick': typeof ApiPublicHooksNutritionImportsTickRoute
+  '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
+  '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
   '/api/public/hooks/nutrition-tick': typeof ApiPublicHooksNutritionTickRoute
+  '/api/public/hooks/openipf-notify': typeof ApiPublicHooksOpenipfNotifyRoute
+  '/api/public/hooks/payment-proof-import': typeof ApiPublicHooksPaymentProofImportRoute
+  '/api/public/hooks/payment-reminder-sms': typeof ApiPublicHooksPaymentReminderSmsRoute
+  '/api/public/hooks/plan-changes-tick': typeof ApiPublicHooksPlanChangesTickRoute
+  '/api/public/hooks/plan-lifecycle-check': typeof ApiPublicHooksPlanLifecycleCheckRoute
+  '/api/public/hooks/post-decks-tick': typeof ApiPublicHooksPostDecksTickRoute
+  '/api/public/hooks/post-headlines-tick': typeof ApiPublicHooksPostHeadlinesTickRoute
+  '/api/public/hooks/post-pictures-tick': typeof ApiPublicHooksPostPicturesTickRoute
+  '/api/public/hooks/program-ai-tick': typeof ApiPublicHooksProgramAiTickRoute
+  '/api/public/hooks/program-gaps-tick': typeof ApiPublicHooksProgramGapsTickRoute
+  '/api/public/hooks/program-imports-tick': typeof ApiPublicHooksProgramImportsTickRoute
+  '/api/public/hooks/program-intel-tick': typeof ApiPublicHooksProgramIntelTickRoute
   '/api/public/hooks/progress-archive-tick': typeof ApiPublicHooksProgressArchiveTickRoute
+  '/api/public/hooks/schedule-sync': typeof ApiPublicHooksScheduleSyncRoute
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
+  '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
+  '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
+  '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
+  '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
+  '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
+  '/api/public/hooks/training-roadmap-tick': typeof ApiPublicHooksTrainingRoadmapTickRoute
+  '/api/public/hooks/velocity-worker': typeof ApiPublicHooksVelocityWorkerRoute
+  '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
+  '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
@@ -2198,32 +3094,45 @@ export interface FileRoutesByTo {
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/admin/agreements-native': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/admin/agreements': typeof AuthenticatedAdminAgreementsIndexRoute
+  '/admin/challenges': typeof AuthenticatedAdminChallengesIndexRoute
   '/admin/clients': typeof AuthenticatedAdminClientsIndexRoute
   '/admin/coaches': typeof AuthenticatedAdminCoachesIndexRoute
   '/admin/crm': typeof AuthenticatedAdminCrmIndexRoute
   '/admin/events': typeof AuthenticatedAdminEventsIndexRoute
+  '/admin/meetings': typeof AuthenticatedAdminMeetingsIndexRoute
   '/admin/member-plans': typeof AuthenticatedAdminMemberPlansIndexRoute
-  '/admin/member-resources': typeof AuthenticatedAdminMemberResourcesIndexRoute
   '/admin/members': typeof AuthenticatedAdminMembersIndexRoute
   '/admin/membership': typeof AuthenticatedAdminMembershipIndexRoute
   '/admin/products-history': typeof AuthenticatedAdminProductsHistoryIndexRoute
   '/admin/sales': typeof AuthenticatedAdminSalesIndexRoute
-  '/m/nutrition': typeof AuthenticatedMNutritionIndexRoute
-  '/m/workouts': typeof AuthenticatedMWorkoutsIndexRoute
   '/portal/agreements': typeof AuthenticatedPortalAgreementsIndexRoute
+  '/portal/events': typeof AuthenticatedPortalEventsIndexRoute
+  '/portal/plans': typeof AuthenticatedPortalPlansIndexRoute
+  '/portal/programs': typeof AuthenticatedPortalProgramsIndexRoute
   '/portal/recipes': typeof AuthenticatedPortalRecipesIndexRoute
+  '/portal/resources': typeof AuthenticatedPortalResourcesIndexRoute
   '/portal/workouts': typeof AuthenticatedPortalWorkoutsIndexRoute
+  '/admin/challenges/$id/edit': typeof AuthenticatedAdminChallengesIdEditRoute
   '/admin/client-programs/$clientId/analytics': typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
   '/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
+  '/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
+  '/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  '/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
+  '/admin/meetings/$sessionId/deck': typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
+  '/admin/meetings/$sessionId/present': typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
+  '/admin/meetings/$sessionId/script': typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
+  '/admin/meetings/by-booking/$ptSessionId': typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
   '/admin/nutrition-dashboard/review/$submissionId': typeof AuthenticatedAdminNutritionDashboardReviewSubmissionIdRoute
   '/admin/settings/notifications/coaching-applications': typeof AuthenticatedAdminSettingsNotificationsCoachingApplicationsRoute
   '/m/forms/$assignmentId/complete': typeof AuthenticatedMFormsAssignmentIdCompleteRoute
   '/api/public/google/oauth/callback': typeof ApiPublicGoogleOauthCallbackRoute
+  '/api/public/wearables/oura/callback': typeof ApiPublicWearablesOuraCallbackRoute
+  '/admin/challenges/$id': typeof AuthenticatedAdminChallengesIdIndexRoute
   '/admin/crm/contacts': typeof AuthenticatedAdminCrmContactsIndexRoute
-  '/m/workouts/$enrollmentId/$week/$day': typeof AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute
+  '/admin/meetings/$sessionId': typeof AuthenticatedAdminMeetingsSessionIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -2231,9 +3140,12 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/about': typeof AboutRoute
   '/account-deletion': typeof AccountDeletionRoute
+  '/activate': typeof ActivateRoute
   '/app': typeof AppRoute
   '/apply': typeof ApplyRoute
   '/auth': typeof AuthRoute
+  '/coaching-agreement': typeof CoachingAgreementRoute
+  '/community-guidelines': typeof CommunityGuidelinesRoute
   '/delete-account': typeof DeleteAccountRoute
   '/install': typeof InstallRoute
   '/join': typeof JoinRoute
@@ -2247,28 +3159,39 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/sitemap': typeof SitemapRoute
   '/staff-setup': typeof StaffSetupRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/unsubscribe': typeof UnsubscribeRoute
+  '/welcome': typeof WelcomeRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRouteRouteWithChildren
   '/_authenticated/coach': typeof AuthenticatedCoachRouteRouteWithChildren
   '/_authenticated/m': typeof AuthenticatedMRouteRouteWithChildren
   '/_authenticated/portal': typeof AuthenticatedPortalRouteRouteWithChildren
   '/book/': typeof BookRoute
+  '/_authenticated/finance': typeof AuthenticatedFinanceRoute
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/api/drive-upload': typeof ApiDriveUploadRoute
+  '/athletes/$handle': typeof AthletesHandleRoute
+  '/autopay/$token': typeof AutopayTokenRoute
+  '/b/$token': typeof BTokenRoute
   '/book/$slug': typeof BookSlugRoute
   '/coaching/apply': typeof CoachingApplyRoute
   '/email/unsubscribe': typeof EmailUnsubscribeRoute
+  '/h/$token': typeof HTokenRoute
   '/legal/$slug': typeof LegalSlugRoute
   '/m/welcome': typeof MWelcomeRoute
+  '/p/$postId': typeof PPostIdRoute
   '/pay/$token': typeof PayTokenRoute
   '/personal-trainer-selkirk/apply': typeof PersonalTrainerSelkirkApplyRoute
+  '/share/$token': typeof ShareTokenRoute
   '/sign/$token': typeof SignTokenRoute
   '/signup/jf': typeof SignupJfRoute
+  '/challenges/': typeof ChallengesIndexRoute
   '/coaching/': typeof CoachingIndexRoute
+  '/_authenticated/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/_authenticated/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/_authenticated/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/_authenticated/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
-  '/_authenticated/admin/approvals': typeof AuthenticatedAdminApprovalsRoute
   '/_authenticated/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/_authenticated/admin/archives': typeof AuthenticatedAdminArchivesRoute
   '/_authenticated/admin/athlete-records': typeof AuthenticatedAdminAthleteRecordsRoute
@@ -2287,22 +3210,28 @@ export interface FileRoutesById {
   '/_authenticated/admin/client-action-requests': typeof AuthenticatedAdminClientActionRequestsRoute
   '/_authenticated/admin/client-pov': typeof AuthenticatedAdminClientPovRoute
   '/_authenticated/admin/coaching': typeof AuthenticatedAdminCoachingRoute
+  '/_authenticated/admin/coaching-agreements': typeof AuthenticatedAdminCoachingAgreementsRoute
   '/_authenticated/admin/communication': typeof AuthenticatedAdminCommunicationRoute
+  '/_authenticated/admin/community': typeof AuthenticatedAdminCommunityRoute
   '/_authenticated/admin/content': typeof AuthenticatedAdminContentRoute
   '/_authenticated/admin/content-ideas': typeof AuthenticatedAdminContentIdeasRoute
   '/_authenticated/admin/discount-codes': typeof AuthenticatedAdminDiscountCodesRoute
+  '/_authenticated/admin/documents': typeof AuthenticatedAdminDocumentsRoute
   '/_authenticated/admin/exercises': typeof AuthenticatedAdminExercisesRoute
   '/_authenticated/admin/faqs': typeof AuthenticatedAdminFaqsRoute
   '/_authenticated/admin/feature-flags': typeof AuthenticatedAdminFeatureFlagsRoute
   '/_authenticated/admin/fillout-submissions': typeof AuthenticatedAdminFilloutSubmissionsRoute
+  '/_authenticated/admin/finance': typeof AuthenticatedAdminFinanceRoute
   '/_authenticated/admin/floating-bar': typeof AuthenticatedAdminFloatingBarRoute
   '/_authenticated/admin/forms': typeof AuthenticatedAdminFormsRoute
   '/_authenticated/admin/google-calendar': typeof AuthenticatedAdminGoogleCalendarRoute
+  '/_authenticated/admin/insights': typeof AuthenticatedAdminInsightsRoute
+  '/_authenticated/admin/leads': typeof AuthenticatedAdminLeadsRoute
+  '/_authenticated/admin/league': typeof AuthenticatedAdminLeagueRoute
   '/_authenticated/admin/legacy-migration': typeof AuthenticatedAdminLegacyMigrationRoute
   '/_authenticated/admin/legal': typeof AuthenticatedAdminLegalRoute
   '/_authenticated/admin/lift-videos': typeof AuthenticatedAdminLiftVideosRoute
   '/_authenticated/admin/media-archives': typeof AuthenticatedAdminMediaArchivesRoute
-  '/_authenticated/admin/media-review': typeof AuthenticatedAdminMediaReviewRoute
   '/_authenticated/admin/membership': typeof AuthenticatedAdminMembershipRouteWithChildren
   '/_authenticated/admin/membership-library': typeof AuthenticatedAdminMembershipLibraryRoute
   '/_authenticated/admin/messages': typeof AuthenticatedAdminMessagesRoute
@@ -2313,8 +3242,10 @@ export interface FileRoutesById {
   '/_authenticated/admin/onboarding': typeof AuthenticatedAdminOnboardingRoute
   '/_authenticated/admin/payment-links': typeof AuthenticatedAdminPaymentLinksRoute
   '/_authenticated/admin/payments': typeof AuthenticatedAdminPaymentsRoute
+  '/_authenticated/admin/plans': typeof AuthenticatedAdminPlansRoute
   '/_authenticated/admin/popups': typeof AuthenticatedAdminPopupsRoute
   '/_authenticated/admin/program-assign': typeof AuthenticatedAdminProgramAssignRouteWithChildren
+  '/_authenticated/admin/program-gaps': typeof AuthenticatedAdminProgramGapsRoute
   '/_authenticated/admin/program-library': typeof AuthenticatedAdminProgramLibraryRoute
   '/_authenticated/admin/program-submissions': typeof AuthenticatedAdminProgramSubmissionsRoute
   '/_authenticated/admin/programming': typeof AuthenticatedAdminProgrammingRoute
@@ -2334,58 +3265,67 @@ export interface FileRoutesById {
   '/_authenticated/admin/training-intelligence': typeof AuthenticatedAdminTrainingIntelligenceRoute
   '/_authenticated/admin/training-phases': typeof AuthenticatedAdminTrainingPhasesRoute
   '/_authenticated/admin/transactions': typeof AuthenticatedAdminTransactionsRoute
+  '/_authenticated/admin/usage': typeof AuthenticatedAdminUsageRoute
+  '/_authenticated/admin/virtual-accounts': typeof AuthenticatedAdminVirtualAccountsRoute
+  '/_authenticated/admin/voice': typeof AuthenticatedAdminVoiceRoute
   '/_authenticated/admin/warmup-protocols': typeof AuthenticatedAdminWarmupProtocolsRoute
   '/_authenticated/coach/programs': typeof AuthenticatedCoachProgramsRoute
-  '/_authenticated/m/account': typeof AuthenticatedMAccountRoute
-  '/_authenticated/m/announcements': typeof AuthenticatedMAnnouncementsRoute
-  '/_authenticated/m/billing': typeof AuthenticatedMBillingRoute
-  '/_authenticated/m/more': typeof AuthenticatedMMoreRoute
-  '/_authenticated/m/my-plans': typeof AuthenticatedMMyPlansRouteWithChildren
-  '/_authenticated/m/plans': typeof AuthenticatedMPlansRouteWithChildren
-  '/_authenticated/m/progress': typeof AuthenticatedMProgressRoute
-  '/_authenticated/m/resources': typeof AuthenticatedMResourcesRouteWithChildren
-  '/_authenticated/m/support': typeof AuthenticatedMSupportRoute
-  '/_authenticated/m/tools': typeof AuthenticatedMToolsRoute
-  '/_authenticated/m/upgrade': typeof AuthenticatedMUpgradeRoute
+  '/_authenticated/m/$': typeof AuthenticatedMSplatRoute
   '/_authenticated/portal/account': typeof AuthenticatedPortalAccountRoute
   '/_authenticated/portal/announcements': typeof AuthenticatedPortalAnnouncementsRoute
   '/_authenticated/portal/appointments': typeof AuthenticatedPortalAppointmentsRoute
   '/_authenticated/portal/calendar': typeof AuthenticatedPortalCalendarRoute
+  '/_authenticated/portal/cardio': typeof AuthenticatedPortalCardioRoute
   '/_authenticated/portal/check-in': typeof AuthenticatedPortalCheckInRoute
-  '/_authenticated/portal/check-ins': typeof AuthenticatedPortalCheckInsRouteWithChildren
-  '/_authenticated/portal/events': typeof AuthenticatedPortalEventsRouteWithChildren
+  '/_authenticated/portal/check-ins': typeof AuthenticatedPortalCheckInsRoute
+  '/_authenticated/portal/community': typeof AuthenticatedPortalCommunityRoute
+  '/_authenticated/portal/competition': typeof AuthenticatedPortalCompetitionRoute
+  '/_authenticated/portal/documents': typeof AuthenticatedPortalDocumentsRoute
   '/_authenticated/portal/exercises': typeof AuthenticatedPortalExercisesRoute
   '/_authenticated/portal/goals-setup': typeof AuthenticatedPortalGoalsSetupRoute
   '/_authenticated/portal/lift-videos': typeof AuthenticatedPortalLiftVideosRoute
   '/_authenticated/portal/media': typeof AuthenticatedPortalMediaRoute
+  '/_authenticated/portal/membership': typeof AuthenticatedPortalMembershipRoute
   '/_authenticated/portal/messages': typeof AuthenticatedPortalMessagesRoute
+  '/_authenticated/portal/nutrition-studio': typeof AuthenticatedPortalNutritionStudioRoute
   '/_authenticated/portal/nutrition-targets': typeof AuthenticatedPortalNutritionTargetsRoute
+  '/_authenticated/portal/plan': typeof AuthenticatedPortalPlanRoute
   '/_authenticated/portal/progress': typeof AuthenticatedPortalProgressRoute
   '/_authenticated/portal/progress-metrics': typeof AuthenticatedPortalProgressMetricsRoute
   '/_authenticated/portal/purchases': typeof AuthenticatedPortalPurchasesRouteWithChildren
-  '/_authenticated/portal/resources': typeof AuthenticatedPortalResourcesRoute
   '/_authenticated/portal/schedule': typeof AuthenticatedPortalScheduleRoute
+  '/_authenticated/portal/support': typeof AuthenticatedPortalSupportRoute
+  '/_authenticated/portal/tools': typeof AuthenticatedPortalToolsRoute
+  '/_authenticated/portal/upgrade': typeof AuthenticatedPortalUpgradeRoute
+  '/api/public/app-pulse': typeof ApiPublicAppPulseRoute
   '/api/public/bulk-exercise-import': typeof ApiPublicBulkExerciseImportRoute
+  '/api/public/calendar-feed': typeof ApiPublicCalendarFeedRoute
   '/api/public/signnow-webhook': typeof ApiPublicSignnowWebhookRoute
   '/api/public/stripe-webhook': typeof ApiPublicStripeWebhookRoute
+  '/challenges/$slug/display': typeof ChallengesSlugDisplayRoute
+  '/challenges/$slug/join': typeof ChallengesSlugJoinRoute
+  '/challenges/$slug/run': typeof ChallengesSlugRunRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/_authenticated/admin/': typeof AuthenticatedAdminIndexRoute
   '/_authenticated/m/': typeof AuthenticatedMIndexRoute
   '/_authenticated/portal/': typeof AuthenticatedPortalIndexRoute
+  '/challenges/$slug/': typeof ChallengesSlugIndexRoute
   '/_authenticated/admin/agreements-native/$packageId': typeof AuthenticatedAdminAgreementsNativePackageIdRoute
   '/_authenticated/admin/agreements-native/new': typeof AuthenticatedAdminAgreementsNativeNewRoute
   '/_authenticated/admin/agreements/signed': typeof AuthenticatedAdminAgreementsSignedRoute
   '/_authenticated/admin/blocks/$blockId': typeof AuthenticatedAdminBlocksBlockIdRoute
   '/_authenticated/admin/broadcasts/$broadcastId': typeof AuthenticatedAdminBroadcastsBroadcastIdRoute
+  '/_authenticated/admin/challenges/new': typeof AuthenticatedAdminChallengesNewRoute
   '/_authenticated/admin/client-programs/$clientId_': typeof AuthenticatedAdminClientProgramsClientIdRoute
   '/_authenticated/admin/clients/$id': typeof AuthenticatedAdminClientsIdRouteWithChildren
   '/_authenticated/admin/coaches/$id': typeof AuthenticatedAdminCoachesIdRoute
+  '/_authenticated/admin/competition/$competitionId': typeof AuthenticatedAdminCompetitionCompetitionIdRoute
   '/_authenticated/admin/events/$id': typeof AuthenticatedAdminEventsIdRoute
   '/_authenticated/admin/events/format-guide': typeof AuthenticatedAdminEventsFormatGuideRoute
+  '/_authenticated/admin/finance_/books': typeof AuthenticatedAdminFinanceBooksRoute
+  '/_authenticated/admin/finance_/payments': typeof AuthenticatedAdminFinancePaymentsRoute
   '/_authenticated/admin/member-plans/$planId': typeof AuthenticatedAdminMemberPlansPlanIdRoute
   '/_authenticated/admin/member-plans/new': typeof AuthenticatedAdminMemberPlansNewRoute
-  '/_authenticated/admin/member-resources/$resourceId': typeof AuthenticatedAdminMemberResourcesResourceIdRoute
-  '/_authenticated/admin/member-resources/new': typeof AuthenticatedAdminMemberResourcesNewRoute
   '/_authenticated/admin/members/$memberId': typeof AuthenticatedAdminMembersMemberIdRoute
   '/_authenticated/admin/members/new': typeof AuthenticatedAdminMembersNewRoute
   '/_authenticated/admin/membership/access-checklist': typeof AuthenticatedAdminMembershipAccessChecklistRoute
@@ -2417,36 +3357,95 @@ export interface FileRoutesById {
   '/_authenticated/admin/sales/coaching': typeof AuthenticatedAdminSalesCoachingRoute
   '/_authenticated/admin/sales/coaching-applications': typeof AuthenticatedAdminSalesCoachingApplicationsRoute
   '/_authenticated/admin/sales/membership': typeof AuthenticatedAdminSalesMembershipRoute
+  '/_authenticated/admin/settings_/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/_authenticated/admin/settings_/chat': typeof AuthenticatedAdminSettingsChatRoute
+  '/_authenticated/admin/settings_/cleo': typeof AuthenticatedAdminSettingsCleoRoute
   '/_authenticated/admin/settings_/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/_authenticated/admin/settings_/sms': typeof AuthenticatedAdminSettingsSmsRoute
-  '/_authenticated/m/my-plans/$enrollmentId': typeof AuthenticatedMMyPlansEnrollmentIdRoute
-  '/_authenticated/m/nutrition/$recipeId': typeof AuthenticatedMNutritionRecipeIdRoute
-  '/_authenticated/m/nutrition/targets-manage': typeof AuthenticatedMNutritionTargetsManageRoute
-  '/_authenticated/m/nutrition/targets-setup': typeof AuthenticatedMNutritionTargetsSetupRoute
-  '/_authenticated/m/plans/$planId': typeof AuthenticatedMPlansPlanIdRoute
-  '/_authenticated/m/resources/$slug': typeof AuthenticatedMResourcesSlugRoute
+  '/_authenticated/admin/settings_/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
   '/_authenticated/portal/agreements-native/$packageId': typeof AuthenticatedPortalAgreementsNativePackageIdRoute
-  '/_authenticated/portal/check-ins/$formId': typeof AuthenticatedPortalCheckInsFormIdRoute
+  '/_authenticated/portal/check-ins_/$formId': typeof AuthenticatedPortalCheckInsFormIdRoute
   '/_authenticated/portal/events/$id': typeof AuthenticatedPortalEventsIdRoute
+  '/_authenticated/portal/plans/$planId': typeof AuthenticatedPortalPlansPlanIdRoute
+  '/_authenticated/portal/programs/$programId': typeof AuthenticatedPortalProgramsProgramIdRoute
+  '/_authenticated/portal/programs/history': typeof AuthenticatedPortalProgramsHistoryRoute
+  '/_authenticated/portal/programs/import': typeof AuthenticatedPortalProgramsImportRoute
+  '/_authenticated/portal/programs/new': typeof AuthenticatedPortalProgramsNewRoute
   '/_authenticated/portal/purchases/$id': typeof AuthenticatedPortalPurchasesIdRoute
   '/_authenticated/portal/recipes/$recipeId': typeof AuthenticatedPortalRecipesRecipeIdRoute
+  '/_authenticated/portal/resources/$slug': typeof AuthenticatedPortalResourcesSlugRoute
   '/_authenticated/portal/workouts/$dayId': typeof AuthenticatedPortalWorkoutsDayIdRoute
   '/_authenticated/portal/workouts/analytics': typeof AuthenticatedPortalWorkoutsAnalyticsRoute
   '/_authenticated/portal/workouts/prs': typeof AuthenticatedPortalWorkoutsPrsRoute
+  '/api/public/hooks/account-deletions-purge': typeof ApiPublicHooksAccountDeletionsPurgeRoute
   '/api/public/hooks/action-centre-tick': typeof ApiPublicHooksActionCentreTickRoute
+  '/api/public/hooks/ai-benchmark': typeof ApiPublicHooksAiBenchmarkRoute
+  '/api/public/hooks/ai-health-tick': typeof ApiPublicHooksAiHealthTickRoute
+  '/api/public/hooks/ai-models-check': typeof ApiPublicHooksAiModelsCheckRoute
   '/api/public/hooks/appointment-reminders': typeof ApiPublicHooksAppointmentRemindersRoute
+  '/api/public/hooks/athlete-intel-tick': typeof ApiPublicHooksAthleteIntelTickRoute
+  '/api/public/hooks/auto-pay-send': typeof ApiPublicHooksAutoPaySendRoute
   '/api/public/hooks/birthday-notifications': typeof ApiPublicHooksBirthdayNotificationsRoute
   '/api/public/hooks/cleanup-pending-signups': typeof ApiPublicHooksCleanupPendingSignupsRoute
+  '/api/public/hooks/cleo-attachments-sweep': typeof ApiPublicHooksCleoAttachmentsSweepRoute
+  '/api/public/hooks/cleo-bench': typeof ApiPublicHooksCleoBenchRoute
+  '/api/public/hooks/cleo-turn': typeof ApiPublicHooksCleoTurnRoute
+  '/api/public/hooks/client-calendars-tick': typeof ApiPublicHooksClientCalendarsTickRoute
+  '/api/public/hooks/coach-automation-tick': typeof ApiPublicHooksCoachAutomationTickRoute
+  '/api/public/hooks/coaching-package-stripe': typeof ApiPublicHooksCoachingPackageStripeRoute
+  '/api/public/hooks/coaching-sessions-selfcheck': typeof ApiPublicHooksCoachingSessionsSelfcheckRoute
+  '/api/public/hooks/coaching-sessions-tick': typeof ApiPublicHooksCoachingSessionsTickRoute
+  '/api/public/hooks/competition-intel-tick': typeof ApiPublicHooksCompetitionIntelTickRoute
+  '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
+  '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
+  '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
+  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
+  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
+  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
+  '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
+  '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
+  '/api/public/hooks/gcal-session-import': typeof ApiPublicHooksGcalSessionImportRoute
+  '/api/public/hooks/goal-intel-tick': typeof ApiPublicHooksGoalIntelTickRoute
+  '/api/public/hooks/jf-library-install': typeof ApiPublicHooksJfLibraryInstallRoute
+  '/api/public/hooks/lead-replies-tick': typeof ApiPublicHooksLeadRepliesTickRoute
   '/api/public/hooks/lift-archive-tick': typeof ApiPublicHooksLiftArchiveTickRoute
   '/api/public/hooks/media-archive': typeof ApiPublicHooksMediaArchiveRoute
+  '/api/public/hooks/meet-checklist-reminders': typeof ApiPublicHooksMeetChecklistRemindersRoute
+  '/api/public/hooks/meeting-suggestions-tick': typeof ApiPublicHooksMeetingSuggestionsTickRoute
+  '/api/public/hooks/nutrition-imports-tick': typeof ApiPublicHooksNutritionImportsTickRoute
+  '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
+  '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
   '/api/public/hooks/nutrition-tick': typeof ApiPublicHooksNutritionTickRoute
+  '/api/public/hooks/openipf-notify': typeof ApiPublicHooksOpenipfNotifyRoute
+  '/api/public/hooks/payment-proof-import': typeof ApiPublicHooksPaymentProofImportRoute
+  '/api/public/hooks/payment-reminder-sms': typeof ApiPublicHooksPaymentReminderSmsRoute
+  '/api/public/hooks/plan-changes-tick': typeof ApiPublicHooksPlanChangesTickRoute
+  '/api/public/hooks/plan-lifecycle-check': typeof ApiPublicHooksPlanLifecycleCheckRoute
+  '/api/public/hooks/post-decks-tick': typeof ApiPublicHooksPostDecksTickRoute
+  '/api/public/hooks/post-headlines-tick': typeof ApiPublicHooksPostHeadlinesTickRoute
+  '/api/public/hooks/post-pictures-tick': typeof ApiPublicHooksPostPicturesTickRoute
+  '/api/public/hooks/program-ai-tick': typeof ApiPublicHooksProgramAiTickRoute
+  '/api/public/hooks/program-gaps-tick': typeof ApiPublicHooksProgramGapsTickRoute
+  '/api/public/hooks/program-imports-tick': typeof ApiPublicHooksProgramImportsTickRoute
+  '/api/public/hooks/program-intel-tick': typeof ApiPublicHooksProgramIntelTickRoute
   '/api/public/hooks/progress-archive-tick': typeof ApiPublicHooksProgressArchiveTickRoute
+  '/api/public/hooks/schedule-sync': typeof ApiPublicHooksScheduleSyncRoute
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
+  '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
+  '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
+  '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
+  '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
+  '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
+  '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
+  '/api/public/hooks/training-roadmap-tick': typeof ApiPublicHooksTrainingRoadmapTickRoute
+  '/api/public/hooks/velocity-worker': typeof ApiPublicHooksVelocityWorkerRoute
+  '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
+  '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
@@ -2454,32 +3453,45 @@ export interface FileRoutesById {
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/_authenticated/admin/agreements-native/': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/_authenticated/admin/agreements/': typeof AuthenticatedAdminAgreementsIndexRoute
+  '/_authenticated/admin/challenges/': typeof AuthenticatedAdminChallengesIndexRoute
   '/_authenticated/admin/clients/': typeof AuthenticatedAdminClientsIndexRoute
   '/_authenticated/admin/coaches/': typeof AuthenticatedAdminCoachesIndexRoute
   '/_authenticated/admin/crm/': typeof AuthenticatedAdminCrmIndexRoute
   '/_authenticated/admin/events/': typeof AuthenticatedAdminEventsIndexRoute
+  '/_authenticated/admin/meetings/': typeof AuthenticatedAdminMeetingsIndexRoute
   '/_authenticated/admin/member-plans/': typeof AuthenticatedAdminMemberPlansIndexRoute
-  '/_authenticated/admin/member-resources/': typeof AuthenticatedAdminMemberResourcesIndexRoute
   '/_authenticated/admin/members/': typeof AuthenticatedAdminMembersIndexRoute
   '/_authenticated/admin/membership/': typeof AuthenticatedAdminMembershipIndexRoute
   '/_authenticated/admin/products-history/': typeof AuthenticatedAdminProductsHistoryIndexRoute
   '/_authenticated/admin/sales/': typeof AuthenticatedAdminSalesIndexRoute
-  '/_authenticated/m/nutrition/': typeof AuthenticatedMNutritionIndexRoute
-  '/_authenticated/m/workouts/': typeof AuthenticatedMWorkoutsIndexRoute
   '/_authenticated/portal/agreements/': typeof AuthenticatedPortalAgreementsIndexRoute
+  '/_authenticated/portal/events/': typeof AuthenticatedPortalEventsIndexRoute
+  '/_authenticated/portal/plans/': typeof AuthenticatedPortalPlansIndexRoute
+  '/_authenticated/portal/programs/': typeof AuthenticatedPortalProgramsIndexRoute
   '/_authenticated/portal/recipes/': typeof AuthenticatedPortalRecipesIndexRoute
+  '/_authenticated/portal/resources/': typeof AuthenticatedPortalResourcesIndexRoute
   '/_authenticated/portal/workouts/': typeof AuthenticatedPortalWorkoutsIndexRoute
+  '/_authenticated/admin/challenges/$id/edit': typeof AuthenticatedAdminChallengesIdEditRoute
   '/_authenticated/admin/client-programs/$clientId/analytics': typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
   '/_authenticated/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
+  '/_authenticated/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
+  '/_authenticated/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  '/_authenticated/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/_authenticated/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/_authenticated/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/_authenticated/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
+  '/_authenticated/admin/meetings/$sessionId/deck': typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
+  '/_authenticated/admin/meetings/$sessionId/present': typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
+  '/_authenticated/admin/meetings/$sessionId/script': typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
+  '/_authenticated/admin/meetings/by-booking/$ptSessionId': typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
   '/_authenticated/admin/nutrition-dashboard/review/$submissionId': typeof AuthenticatedAdminNutritionDashboardReviewSubmissionIdRoute
   '/_authenticated/admin/settings_/notifications/coaching-applications': typeof AuthenticatedAdminSettingsNotificationsCoachingApplicationsRoute
   '/_authenticated/m/forms/$assignmentId/complete': typeof AuthenticatedMFormsAssignmentIdCompleteRoute
   '/api/public/google/oauth/callback': typeof ApiPublicGoogleOauthCallbackRoute
+  '/api/public/wearables/oura/callback': typeof ApiPublicWearablesOuraCallbackRoute
+  '/_authenticated/admin/challenges/$id/': typeof AuthenticatedAdminChallengesIdIndexRoute
   '/_authenticated/admin/crm/contacts/': typeof AuthenticatedAdminCrmContactsIndexRoute
-  '/_authenticated/m/workouts/$enrollmentId/$week/$day': typeof AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute
+  '/_authenticated/admin/meetings/$sessionId/': typeof AuthenticatedAdminMeetingsSessionIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -2487,9 +3499,12 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/account-deletion'
+    | '/activate'
     | '/app'
     | '/apply'
     | '/auth'
+    | '/coaching-agreement'
+    | '/community-guidelines'
     | '/delete-account'
     | '/install'
     | '/join'
@@ -2503,28 +3518,39 @@ export interface FileRouteTypes {
     | '/setup'
     | '/sitemap'
     | '/staff-setup'
+    | '/support'
     | '/terms'
     | '/unsubscribe'
+    | '/welcome'
     | '/admin'
     | '/coach'
     | '/m'
     | '/portal'
     | '/book/'
+    | '/finance'
     | '/notifications'
     | '/api/drive-upload'
+    | '/athletes/$handle'
+    | '/autopay/$token'
+    | '/b/$token'
     | '/book/$slug'
     | '/coaching/apply'
     | '/email/unsubscribe'
+    | '/h/$token'
     | '/legal/$slug'
     | '/m/welcome'
+    | '/p/$postId'
     | '/pay/$token'
     | '/personal-trainer-selkirk/apply'
+    | '/share/$token'
     | '/sign/$token'
     | '/signup/jf'
+    | '/challenges/'
     | '/coaching/'
+    | '/admin/access-log'
     | '/admin/account'
+    | '/admin/activity'
     | '/admin/appointments'
-    | '/admin/approvals'
     | '/admin/apps'
     | '/admin/archives'
     | '/admin/athlete-records'
@@ -2543,22 +3569,28 @@ export interface FileRouteTypes {
     | '/admin/client-action-requests'
     | '/admin/client-pov'
     | '/admin/coaching'
+    | '/admin/coaching-agreements'
     | '/admin/communication'
+    | '/admin/community'
     | '/admin/content'
     | '/admin/content-ideas'
     | '/admin/discount-codes'
+    | '/admin/documents'
     | '/admin/exercises'
     | '/admin/faqs'
     | '/admin/feature-flags'
     | '/admin/fillout-submissions'
+    | '/admin/finance'
     | '/admin/floating-bar'
     | '/admin/forms'
     | '/admin/google-calendar'
+    | '/admin/insights'
+    | '/admin/leads'
+    | '/admin/league'
     | '/admin/legacy-migration'
     | '/admin/legal'
     | '/admin/lift-videos'
     | '/admin/media-archives'
-    | '/admin/media-review'
     | '/admin/membership'
     | '/admin/membership-library'
     | '/admin/messages'
@@ -2569,8 +3601,10 @@ export interface FileRouteTypes {
     | '/admin/onboarding'
     | '/admin/payment-links'
     | '/admin/payments'
+    | '/admin/plans'
     | '/admin/popups'
     | '/admin/program-assign'
+    | '/admin/program-gaps'
     | '/admin/program-library'
     | '/admin/program-submissions'
     | '/admin/programming'
@@ -2590,58 +3624,67 @@ export interface FileRouteTypes {
     | '/admin/training-intelligence'
     | '/admin/training-phases'
     | '/admin/transactions'
+    | '/admin/usage'
+    | '/admin/virtual-accounts'
+    | '/admin/voice'
     | '/admin/warmup-protocols'
     | '/coach/programs'
-    | '/m/account'
-    | '/m/announcements'
-    | '/m/billing'
-    | '/m/more'
-    | '/m/my-plans'
-    | '/m/plans'
-    | '/m/progress'
-    | '/m/resources'
-    | '/m/support'
-    | '/m/tools'
-    | '/m/upgrade'
+    | '/m/$'
     | '/portal/account'
     | '/portal/announcements'
     | '/portal/appointments'
     | '/portal/calendar'
+    | '/portal/cardio'
     | '/portal/check-in'
     | '/portal/check-ins'
-    | '/portal/events'
+    | '/portal/community'
+    | '/portal/competition'
+    | '/portal/documents'
     | '/portal/exercises'
     | '/portal/goals-setup'
     | '/portal/lift-videos'
     | '/portal/media'
+    | '/portal/membership'
     | '/portal/messages'
+    | '/portal/nutrition-studio'
     | '/portal/nutrition-targets'
+    | '/portal/plan'
     | '/portal/progress'
     | '/portal/progress-metrics'
     | '/portal/purchases'
-    | '/portal/resources'
     | '/portal/schedule'
+    | '/portal/support'
+    | '/portal/tools'
+    | '/portal/upgrade'
+    | '/api/public/app-pulse'
     | '/api/public/bulk-exercise-import'
+    | '/api/public/calendar-feed'
     | '/api/public/signnow-webhook'
     | '/api/public/stripe-webhook'
+    | '/challenges/$slug/display'
+    | '/challenges/$slug/join'
+    | '/challenges/$slug/run'
     | '/lovable/email/suppression'
     | '/admin/'
     | '/m/'
     | '/portal/'
+    | '/challenges/$slug/'
     | '/admin/agreements-native/$packageId'
     | '/admin/agreements-native/new'
     | '/admin/agreements/signed'
     | '/admin/blocks/$blockId'
     | '/admin/broadcasts/$broadcastId'
+    | '/admin/challenges/new'
     | '/admin/client-programs/$clientId'
     | '/admin/clients/$id'
     | '/admin/coaches/$id'
+    | '/admin/competition/$competitionId'
     | '/admin/events/$id'
     | '/admin/events/format-guide'
+    | '/admin/finance/books'
+    | '/admin/finance/payments'
     | '/admin/member-plans/$planId'
     | '/admin/member-plans/new'
-    | '/admin/member-resources/$resourceId'
-    | '/admin/member-resources/new'
     | '/admin/members/$memberId'
     | '/admin/members/new'
     | '/admin/membership/access-checklist'
@@ -2673,36 +3716,95 @@ export interface FileRouteTypes {
     | '/admin/sales/coaching'
     | '/admin/sales/coaching-applications'
     | '/admin/sales/membership'
+    | '/admin/settings/ai'
     | '/admin/settings/chat'
+    | '/admin/settings/cleo'
     | '/admin/settings/nutrition-automation'
     | '/admin/settings/sms'
-    | '/m/my-plans/$enrollmentId'
-    | '/m/nutrition/$recipeId'
-    | '/m/nutrition/targets-manage'
-    | '/m/nutrition/targets-setup'
-    | '/m/plans/$planId'
-    | '/m/resources/$slug'
+    | '/admin/settings/velocity'
     | '/portal/agreements-native/$packageId'
     | '/portal/check-ins/$formId'
     | '/portal/events/$id'
+    | '/portal/plans/$planId'
+    | '/portal/programs/$programId'
+    | '/portal/programs/history'
+    | '/portal/programs/import'
+    | '/portal/programs/new'
     | '/portal/purchases/$id'
     | '/portal/recipes/$recipeId'
+    | '/portal/resources/$slug'
     | '/portal/workouts/$dayId'
     | '/portal/workouts/analytics'
     | '/portal/workouts/prs'
+    | '/api/public/hooks/account-deletions-purge'
     | '/api/public/hooks/action-centre-tick'
+    | '/api/public/hooks/ai-benchmark'
+    | '/api/public/hooks/ai-health-tick'
+    | '/api/public/hooks/ai-models-check'
     | '/api/public/hooks/appointment-reminders'
+    | '/api/public/hooks/athlete-intel-tick'
+    | '/api/public/hooks/auto-pay-send'
     | '/api/public/hooks/birthday-notifications'
     | '/api/public/hooks/cleanup-pending-signups'
+    | '/api/public/hooks/cleo-attachments-sweep'
+    | '/api/public/hooks/cleo-bench'
+    | '/api/public/hooks/cleo-turn'
+    | '/api/public/hooks/client-calendars-tick'
+    | '/api/public/hooks/coach-automation-tick'
+    | '/api/public/hooks/coaching-package-stripe'
+    | '/api/public/hooks/coaching-sessions-selfcheck'
+    | '/api/public/hooks/coaching-sessions-tick'
+    | '/api/public/hooks/competition-intel-tick'
+    | '/api/public/hooks/competition-selfcheck'
+    | '/api/public/hooks/daily-visuals-tick'
+    | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/auth-email'
+    | '/api/public/hooks/backend-export'
+    | '/api/public/hooks/drive-mirror'
+    | '/api/public/hooks/email-check'
+    | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
+    | '/api/public/hooks/gcal-session-import'
+    | '/api/public/hooks/goal-intel-tick'
+    | '/api/public/hooks/jf-library-install'
+    | '/api/public/hooks/lead-replies-tick'
     | '/api/public/hooks/lift-archive-tick'
     | '/api/public/hooks/media-archive'
+    | '/api/public/hooks/meet-checklist-reminders'
+    | '/api/public/hooks/meeting-suggestions-tick'
+    | '/api/public/hooks/nutrition-imports-tick'
+    | '/api/public/hooks/nutrition-plans-tick'
+    | '/api/public/hooks/nutrition-roadmap-tick'
     | '/api/public/hooks/nutrition-tick'
+    | '/api/public/hooks/openipf-notify'
+    | '/api/public/hooks/payment-proof-import'
+    | '/api/public/hooks/payment-reminder-sms'
+    | '/api/public/hooks/plan-changes-tick'
+    | '/api/public/hooks/plan-lifecycle-check'
+    | '/api/public/hooks/post-decks-tick'
+    | '/api/public/hooks/post-headlines-tick'
+    | '/api/public/hooks/post-pictures-tick'
+    | '/api/public/hooks/program-ai-tick'
+    | '/api/public/hooks/program-gaps-tick'
+    | '/api/public/hooks/program-imports-tick'
+    | '/api/public/hooks/program-intel-tick'
     | '/api/public/hooks/progress-archive-tick'
+    | '/api/public/hooks/schedule-sync'
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
+    | '/api/public/hooks/secret-transfer'
+    | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
+    | '/api/public/hooks/storage-mirror'
+    | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/stripe-portal-config'
+    | '/api/public/hooks/stripe-sync'
+    | '/api/public/hooks/summer-voice-check'
+    | '/api/public/hooks/training-roadmap-tick'
+    | '/api/public/hooks/velocity-worker'
+    | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
+    | '/challenges/$slug/r/$code'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
     | '/lovable/email/queue/process'
@@ -2710,40 +3812,56 @@ export interface FileRouteTypes {
     | '/lovable/email/transactional/send'
     | '/admin/agreements-native/'
     | '/admin/agreements/'
+    | '/admin/challenges/'
     | '/admin/clients/'
     | '/admin/coaches/'
     | '/admin/crm/'
     | '/admin/events/'
+    | '/admin/meetings/'
     | '/admin/member-plans/'
-    | '/admin/member-resources/'
     | '/admin/members/'
     | '/admin/membership/'
     | '/admin/products-history/'
     | '/admin/sales/'
-    | '/m/nutrition/'
-    | '/m/workouts/'
     | '/portal/agreements/'
+    | '/portal/events/'
+    | '/portal/plans/'
+    | '/portal/programs/'
     | '/portal/recipes/'
+    | '/portal/resources/'
     | '/portal/workouts/'
+    | '/admin/challenges/$id/edit'
     | '/admin/client-programs/$clientId/analytics'
     | '/admin/client-programs/$clientId/history'
+    | '/admin/client-programs/$clientId/intelligence'
+    | '/admin/client-programs/$clientId/next-program'
+    | '/admin/client-programs/$clientId/generator'
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
+    | '/admin/meetings/$sessionId/deck'
+    | '/admin/meetings/$sessionId/present'
+    | '/admin/meetings/$sessionId/script'
+    | '/admin/meetings/by-booking/$ptSessionId'
     | '/admin/nutrition-dashboard/review/$submissionId'
     | '/admin/settings/notifications/coaching-applications'
     | '/m/forms/$assignmentId/complete'
     | '/api/public/google/oauth/callback'
+    | '/api/public/wearables/oura/callback'
+    | '/admin/challenges/$id/'
     | '/admin/crm/contacts/'
-    | '/m/workouts/$enrollmentId/$week/$day'
+    | '/admin/meetings/$sessionId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/about'
     | '/account-deletion'
+    | '/activate'
     | '/app'
     | '/apply'
     | '/auth'
+    | '/coaching-agreement'
+    | '/community-guidelines'
     | '/delete-account'
     | '/install'
     | '/join'
@@ -2757,25 +3875,36 @@ export interface FileRouteTypes {
     | '/setup'
     | '/sitemap'
     | '/staff-setup'
+    | '/support'
     | '/terms'
     | '/unsubscribe'
+    | '/welcome'
     | '/coach'
     | '/book'
+    | '/finance'
     | '/notifications'
     | '/api/drive-upload'
+    | '/athletes/$handle'
+    | '/autopay/$token'
+    | '/b/$token'
     | '/book/$slug'
     | '/coaching/apply'
     | '/email/unsubscribe'
+    | '/h/$token'
     | '/legal/$slug'
     | '/m/welcome'
+    | '/p/$postId'
     | '/pay/$token'
     | '/personal-trainer-selkirk/apply'
+    | '/share/$token'
     | '/sign/$token'
     | '/signup/jf'
+    | '/challenges'
     | '/coaching'
+    | '/admin/access-log'
     | '/admin/account'
+    | '/admin/activity'
     | '/admin/appointments'
-    | '/admin/approvals'
     | '/admin/apps'
     | '/admin/archives'
     | '/admin/athlete-records'
@@ -2794,22 +3923,28 @@ export interface FileRouteTypes {
     | '/admin/client-action-requests'
     | '/admin/client-pov'
     | '/admin/coaching'
+    | '/admin/coaching-agreements'
     | '/admin/communication'
+    | '/admin/community'
     | '/admin/content'
     | '/admin/content-ideas'
     | '/admin/discount-codes'
+    | '/admin/documents'
     | '/admin/exercises'
     | '/admin/faqs'
     | '/admin/feature-flags'
     | '/admin/fillout-submissions'
+    | '/admin/finance'
     | '/admin/floating-bar'
     | '/admin/forms'
     | '/admin/google-calendar'
+    | '/admin/insights'
+    | '/admin/leads'
+    | '/admin/league'
     | '/admin/legacy-migration'
     | '/admin/legal'
     | '/admin/lift-videos'
     | '/admin/media-archives'
-    | '/admin/media-review'
     | '/admin/membership-library'
     | '/admin/messages'
     | '/admin/native-forms'
@@ -2819,8 +3954,10 @@ export interface FileRouteTypes {
     | '/admin/onboarding'
     | '/admin/payment-links'
     | '/admin/payments'
+    | '/admin/plans'
     | '/admin/popups'
     | '/admin/program-assign'
+    | '/admin/program-gaps'
     | '/admin/program-library'
     | '/admin/program-submissions'
     | '/admin/programming'
@@ -2840,58 +3977,67 @@ export interface FileRouteTypes {
     | '/admin/training-intelligence'
     | '/admin/training-phases'
     | '/admin/transactions'
+    | '/admin/usage'
+    | '/admin/virtual-accounts'
+    | '/admin/voice'
     | '/admin/warmup-protocols'
     | '/coach/programs'
-    | '/m/account'
-    | '/m/announcements'
-    | '/m/billing'
-    | '/m/more'
-    | '/m/my-plans'
-    | '/m/plans'
-    | '/m/progress'
-    | '/m/resources'
-    | '/m/support'
-    | '/m/tools'
-    | '/m/upgrade'
+    | '/m/$'
     | '/portal/account'
     | '/portal/announcements'
     | '/portal/appointments'
     | '/portal/calendar'
+    | '/portal/cardio'
     | '/portal/check-in'
     | '/portal/check-ins'
-    | '/portal/events'
+    | '/portal/community'
+    | '/portal/competition'
+    | '/portal/documents'
     | '/portal/exercises'
     | '/portal/goals-setup'
     | '/portal/lift-videos'
     | '/portal/media'
+    | '/portal/membership'
     | '/portal/messages'
+    | '/portal/nutrition-studio'
     | '/portal/nutrition-targets'
+    | '/portal/plan'
     | '/portal/progress'
     | '/portal/progress-metrics'
     | '/portal/purchases'
-    | '/portal/resources'
     | '/portal/schedule'
+    | '/portal/support'
+    | '/portal/tools'
+    | '/portal/upgrade'
+    | '/api/public/app-pulse'
     | '/api/public/bulk-exercise-import'
+    | '/api/public/calendar-feed'
     | '/api/public/signnow-webhook'
     | '/api/public/stripe-webhook'
+    | '/challenges/$slug/display'
+    | '/challenges/$slug/join'
+    | '/challenges/$slug/run'
     | '/lovable/email/suppression'
     | '/admin'
     | '/m'
     | '/portal'
+    | '/challenges/$slug'
     | '/admin/agreements-native/$packageId'
     | '/admin/agreements-native/new'
     | '/admin/agreements/signed'
     | '/admin/blocks/$blockId'
     | '/admin/broadcasts/$broadcastId'
+    | '/admin/challenges/new'
     | '/admin/client-programs/$clientId'
     | '/admin/clients/$id'
     | '/admin/coaches/$id'
+    | '/admin/competition/$competitionId'
     | '/admin/events/$id'
     | '/admin/events/format-guide'
+    | '/admin/finance/books'
+    | '/admin/finance/payments'
     | '/admin/member-plans/$planId'
     | '/admin/member-plans/new'
-    | '/admin/member-resources/$resourceId'
-    | '/admin/member-resources/new'
     | '/admin/members/$memberId'
     | '/admin/members/new'
     | '/admin/membership/access-checklist'
@@ -2923,36 +4069,95 @@ export interface FileRouteTypes {
     | '/admin/sales/coaching'
     | '/admin/sales/coaching-applications'
     | '/admin/sales/membership'
+    | '/admin/settings/ai'
     | '/admin/settings/chat'
+    | '/admin/settings/cleo'
     | '/admin/settings/nutrition-automation'
     | '/admin/settings/sms'
-    | '/m/my-plans/$enrollmentId'
-    | '/m/nutrition/$recipeId'
-    | '/m/nutrition/targets-manage'
-    | '/m/nutrition/targets-setup'
-    | '/m/plans/$planId'
-    | '/m/resources/$slug'
+    | '/admin/settings/velocity'
     | '/portal/agreements-native/$packageId'
     | '/portal/check-ins/$formId'
     | '/portal/events/$id'
+    | '/portal/plans/$planId'
+    | '/portal/programs/$programId'
+    | '/portal/programs/history'
+    | '/portal/programs/import'
+    | '/portal/programs/new'
     | '/portal/purchases/$id'
     | '/portal/recipes/$recipeId'
+    | '/portal/resources/$slug'
     | '/portal/workouts/$dayId'
     | '/portal/workouts/analytics'
     | '/portal/workouts/prs'
+    | '/api/public/hooks/account-deletions-purge'
     | '/api/public/hooks/action-centre-tick'
+    | '/api/public/hooks/ai-benchmark'
+    | '/api/public/hooks/ai-health-tick'
+    | '/api/public/hooks/ai-models-check'
     | '/api/public/hooks/appointment-reminders'
+    | '/api/public/hooks/athlete-intel-tick'
+    | '/api/public/hooks/auto-pay-send'
     | '/api/public/hooks/birthday-notifications'
     | '/api/public/hooks/cleanup-pending-signups'
+    | '/api/public/hooks/cleo-attachments-sweep'
+    | '/api/public/hooks/cleo-bench'
+    | '/api/public/hooks/cleo-turn'
+    | '/api/public/hooks/client-calendars-tick'
+    | '/api/public/hooks/coach-automation-tick'
+    | '/api/public/hooks/coaching-package-stripe'
+    | '/api/public/hooks/coaching-sessions-selfcheck'
+    | '/api/public/hooks/coaching-sessions-tick'
+    | '/api/public/hooks/competition-intel-tick'
+    | '/api/public/hooks/competition-selfcheck'
+    | '/api/public/hooks/daily-visuals-tick'
+    | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/auth-email'
+    | '/api/public/hooks/backend-export'
+    | '/api/public/hooks/drive-mirror'
+    | '/api/public/hooks/email-check'
+    | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
+    | '/api/public/hooks/gcal-session-import'
+    | '/api/public/hooks/goal-intel-tick'
+    | '/api/public/hooks/jf-library-install'
+    | '/api/public/hooks/lead-replies-tick'
     | '/api/public/hooks/lift-archive-tick'
     | '/api/public/hooks/media-archive'
+    | '/api/public/hooks/meet-checklist-reminders'
+    | '/api/public/hooks/meeting-suggestions-tick'
+    | '/api/public/hooks/nutrition-imports-tick'
+    | '/api/public/hooks/nutrition-plans-tick'
+    | '/api/public/hooks/nutrition-roadmap-tick'
     | '/api/public/hooks/nutrition-tick'
+    | '/api/public/hooks/openipf-notify'
+    | '/api/public/hooks/payment-proof-import'
+    | '/api/public/hooks/payment-reminder-sms'
+    | '/api/public/hooks/plan-changes-tick'
+    | '/api/public/hooks/plan-lifecycle-check'
+    | '/api/public/hooks/post-decks-tick'
+    | '/api/public/hooks/post-headlines-tick'
+    | '/api/public/hooks/post-pictures-tick'
+    | '/api/public/hooks/program-ai-tick'
+    | '/api/public/hooks/program-gaps-tick'
+    | '/api/public/hooks/program-imports-tick'
+    | '/api/public/hooks/program-intel-tick'
     | '/api/public/hooks/progress-archive-tick'
+    | '/api/public/hooks/schedule-sync'
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
+    | '/api/public/hooks/secret-transfer'
+    | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
+    | '/api/public/hooks/storage-mirror'
+    | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/stripe-portal-config'
+    | '/api/public/hooks/stripe-sync'
+    | '/api/public/hooks/summer-voice-check'
+    | '/api/public/hooks/training-roadmap-tick'
+    | '/api/public/hooks/velocity-worker'
+    | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
+    | '/challenges/$slug/r/$code'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
     | '/lovable/email/queue/process'
@@ -2960,41 +4165,57 @@ export interface FileRouteTypes {
     | '/lovable/email/transactional/send'
     | '/admin/agreements-native'
     | '/admin/agreements'
+    | '/admin/challenges'
     | '/admin/clients'
     | '/admin/coaches'
     | '/admin/crm'
     | '/admin/events'
+    | '/admin/meetings'
     | '/admin/member-plans'
-    | '/admin/member-resources'
     | '/admin/members'
     | '/admin/membership'
     | '/admin/products-history'
     | '/admin/sales'
-    | '/m/nutrition'
-    | '/m/workouts'
     | '/portal/agreements'
+    | '/portal/events'
+    | '/portal/plans'
+    | '/portal/programs'
     | '/portal/recipes'
+    | '/portal/resources'
     | '/portal/workouts'
+    | '/admin/challenges/$id/edit'
     | '/admin/client-programs/$clientId/analytics'
     | '/admin/client-programs/$clientId/history'
+    | '/admin/client-programs/$clientId/intelligence'
+    | '/admin/client-programs/$clientId/next-program'
+    | '/admin/client-programs/$clientId/generator'
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
+    | '/admin/meetings/$sessionId/deck'
+    | '/admin/meetings/$sessionId/present'
+    | '/admin/meetings/$sessionId/script'
+    | '/admin/meetings/by-booking/$ptSessionId'
     | '/admin/nutrition-dashboard/review/$submissionId'
     | '/admin/settings/notifications/coaching-applications'
     | '/m/forms/$assignmentId/complete'
     | '/api/public/google/oauth/callback'
+    | '/api/public/wearables/oura/callback'
+    | '/admin/challenges/$id'
     | '/admin/crm/contacts'
-    | '/m/workouts/$enrollmentId/$week/$day'
+    | '/admin/meetings/$sessionId'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/about'
     | '/account-deletion'
+    | '/activate'
     | '/app'
     | '/apply'
     | '/auth'
+    | '/coaching-agreement'
+    | '/community-guidelines'
     | '/delete-account'
     | '/install'
     | '/join'
@@ -3008,28 +4229,39 @@ export interface FileRouteTypes {
     | '/setup'
     | '/sitemap'
     | '/staff-setup'
+    | '/support'
     | '/terms'
     | '/unsubscribe'
+    | '/welcome'
     | '/_authenticated/admin'
     | '/_authenticated/coach'
     | '/_authenticated/m'
     | '/_authenticated/portal'
     | '/book/'
+    | '/_authenticated/finance'
     | '/_authenticated/notifications'
     | '/api/drive-upload'
+    | '/athletes/$handle'
+    | '/autopay/$token'
+    | '/b/$token'
     | '/book/$slug'
     | '/coaching/apply'
     | '/email/unsubscribe'
+    | '/h/$token'
     | '/legal/$slug'
     | '/m/welcome'
+    | '/p/$postId'
     | '/pay/$token'
     | '/personal-trainer-selkirk/apply'
+    | '/share/$token'
     | '/sign/$token'
     | '/signup/jf'
+    | '/challenges/'
     | '/coaching/'
+    | '/_authenticated/admin/access-log'
     | '/_authenticated/admin/account'
+    | '/_authenticated/admin/activity'
     | '/_authenticated/admin/appointments'
-    | '/_authenticated/admin/approvals'
     | '/_authenticated/admin/apps'
     | '/_authenticated/admin/archives'
     | '/_authenticated/admin/athlete-records'
@@ -3048,22 +4280,28 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/client-action-requests'
     | '/_authenticated/admin/client-pov'
     | '/_authenticated/admin/coaching'
+    | '/_authenticated/admin/coaching-agreements'
     | '/_authenticated/admin/communication'
+    | '/_authenticated/admin/community'
     | '/_authenticated/admin/content'
     | '/_authenticated/admin/content-ideas'
     | '/_authenticated/admin/discount-codes'
+    | '/_authenticated/admin/documents'
     | '/_authenticated/admin/exercises'
     | '/_authenticated/admin/faqs'
     | '/_authenticated/admin/feature-flags'
     | '/_authenticated/admin/fillout-submissions'
+    | '/_authenticated/admin/finance'
     | '/_authenticated/admin/floating-bar'
     | '/_authenticated/admin/forms'
     | '/_authenticated/admin/google-calendar'
+    | '/_authenticated/admin/insights'
+    | '/_authenticated/admin/leads'
+    | '/_authenticated/admin/league'
     | '/_authenticated/admin/legacy-migration'
     | '/_authenticated/admin/legal'
     | '/_authenticated/admin/lift-videos'
     | '/_authenticated/admin/media-archives'
-    | '/_authenticated/admin/media-review'
     | '/_authenticated/admin/membership'
     | '/_authenticated/admin/membership-library'
     | '/_authenticated/admin/messages'
@@ -3074,8 +4312,10 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/onboarding'
     | '/_authenticated/admin/payment-links'
     | '/_authenticated/admin/payments'
+    | '/_authenticated/admin/plans'
     | '/_authenticated/admin/popups'
     | '/_authenticated/admin/program-assign'
+    | '/_authenticated/admin/program-gaps'
     | '/_authenticated/admin/program-library'
     | '/_authenticated/admin/program-submissions'
     | '/_authenticated/admin/programming'
@@ -3095,58 +4335,67 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/training-intelligence'
     | '/_authenticated/admin/training-phases'
     | '/_authenticated/admin/transactions'
+    | '/_authenticated/admin/usage'
+    | '/_authenticated/admin/virtual-accounts'
+    | '/_authenticated/admin/voice'
     | '/_authenticated/admin/warmup-protocols'
     | '/_authenticated/coach/programs'
-    | '/_authenticated/m/account'
-    | '/_authenticated/m/announcements'
-    | '/_authenticated/m/billing'
-    | '/_authenticated/m/more'
-    | '/_authenticated/m/my-plans'
-    | '/_authenticated/m/plans'
-    | '/_authenticated/m/progress'
-    | '/_authenticated/m/resources'
-    | '/_authenticated/m/support'
-    | '/_authenticated/m/tools'
-    | '/_authenticated/m/upgrade'
+    | '/_authenticated/m/$'
     | '/_authenticated/portal/account'
     | '/_authenticated/portal/announcements'
     | '/_authenticated/portal/appointments'
     | '/_authenticated/portal/calendar'
+    | '/_authenticated/portal/cardio'
     | '/_authenticated/portal/check-in'
     | '/_authenticated/portal/check-ins'
-    | '/_authenticated/portal/events'
+    | '/_authenticated/portal/community'
+    | '/_authenticated/portal/competition'
+    | '/_authenticated/portal/documents'
     | '/_authenticated/portal/exercises'
     | '/_authenticated/portal/goals-setup'
     | '/_authenticated/portal/lift-videos'
     | '/_authenticated/portal/media'
+    | '/_authenticated/portal/membership'
     | '/_authenticated/portal/messages'
+    | '/_authenticated/portal/nutrition-studio'
     | '/_authenticated/portal/nutrition-targets'
+    | '/_authenticated/portal/plan'
     | '/_authenticated/portal/progress'
     | '/_authenticated/portal/progress-metrics'
     | '/_authenticated/portal/purchases'
-    | '/_authenticated/portal/resources'
     | '/_authenticated/portal/schedule'
+    | '/_authenticated/portal/support'
+    | '/_authenticated/portal/tools'
+    | '/_authenticated/portal/upgrade'
+    | '/api/public/app-pulse'
     | '/api/public/bulk-exercise-import'
+    | '/api/public/calendar-feed'
     | '/api/public/signnow-webhook'
     | '/api/public/stripe-webhook'
+    | '/challenges/$slug/display'
+    | '/challenges/$slug/join'
+    | '/challenges/$slug/run'
     | '/lovable/email/suppression'
     | '/_authenticated/admin/'
     | '/_authenticated/m/'
     | '/_authenticated/portal/'
+    | '/challenges/$slug/'
     | '/_authenticated/admin/agreements-native/$packageId'
     | '/_authenticated/admin/agreements-native/new'
     | '/_authenticated/admin/agreements/signed'
     | '/_authenticated/admin/blocks/$blockId'
     | '/_authenticated/admin/broadcasts/$broadcastId'
+    | '/_authenticated/admin/challenges/new'
     | '/_authenticated/admin/client-programs/$clientId_'
     | '/_authenticated/admin/clients/$id'
     | '/_authenticated/admin/coaches/$id'
+    | '/_authenticated/admin/competition/$competitionId'
     | '/_authenticated/admin/events/$id'
     | '/_authenticated/admin/events/format-guide'
+    | '/_authenticated/admin/finance_/books'
+    | '/_authenticated/admin/finance_/payments'
     | '/_authenticated/admin/member-plans/$planId'
     | '/_authenticated/admin/member-plans/new'
-    | '/_authenticated/admin/member-resources/$resourceId'
-    | '/_authenticated/admin/member-resources/new'
     | '/_authenticated/admin/members/$memberId'
     | '/_authenticated/admin/members/new'
     | '/_authenticated/admin/membership/access-checklist'
@@ -3178,36 +4427,95 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/sales/coaching'
     | '/_authenticated/admin/sales/coaching-applications'
     | '/_authenticated/admin/sales/membership'
+    | '/_authenticated/admin/settings_/ai'
     | '/_authenticated/admin/settings_/chat'
+    | '/_authenticated/admin/settings_/cleo'
     | '/_authenticated/admin/settings_/nutrition-automation'
     | '/_authenticated/admin/settings_/sms'
-    | '/_authenticated/m/my-plans/$enrollmentId'
-    | '/_authenticated/m/nutrition/$recipeId'
-    | '/_authenticated/m/nutrition/targets-manage'
-    | '/_authenticated/m/nutrition/targets-setup'
-    | '/_authenticated/m/plans/$planId'
-    | '/_authenticated/m/resources/$slug'
+    | '/_authenticated/admin/settings_/velocity'
     | '/_authenticated/portal/agreements-native/$packageId'
-    | '/_authenticated/portal/check-ins/$formId'
+    | '/_authenticated/portal/check-ins_/$formId'
     | '/_authenticated/portal/events/$id'
+    | '/_authenticated/portal/plans/$planId'
+    | '/_authenticated/portal/programs/$programId'
+    | '/_authenticated/portal/programs/history'
+    | '/_authenticated/portal/programs/import'
+    | '/_authenticated/portal/programs/new'
     | '/_authenticated/portal/purchases/$id'
     | '/_authenticated/portal/recipes/$recipeId'
+    | '/_authenticated/portal/resources/$slug'
     | '/_authenticated/portal/workouts/$dayId'
     | '/_authenticated/portal/workouts/analytics'
     | '/_authenticated/portal/workouts/prs'
+    | '/api/public/hooks/account-deletions-purge'
     | '/api/public/hooks/action-centre-tick'
+    | '/api/public/hooks/ai-benchmark'
+    | '/api/public/hooks/ai-health-tick'
+    | '/api/public/hooks/ai-models-check'
     | '/api/public/hooks/appointment-reminders'
+    | '/api/public/hooks/athlete-intel-tick'
+    | '/api/public/hooks/auto-pay-send'
     | '/api/public/hooks/birthday-notifications'
     | '/api/public/hooks/cleanup-pending-signups'
+    | '/api/public/hooks/cleo-attachments-sweep'
+    | '/api/public/hooks/cleo-bench'
+    | '/api/public/hooks/cleo-turn'
+    | '/api/public/hooks/client-calendars-tick'
+    | '/api/public/hooks/coach-automation-tick'
+    | '/api/public/hooks/coaching-package-stripe'
+    | '/api/public/hooks/coaching-sessions-selfcheck'
+    | '/api/public/hooks/coaching-sessions-tick'
+    | '/api/public/hooks/competition-intel-tick'
+    | '/api/public/hooks/competition-selfcheck'
+    | '/api/public/hooks/daily-visuals-tick'
+    | '/api/public/hooks/documents-purge'
+    | '/api/public/hooks/auth-email'
+    | '/api/public/hooks/backend-export'
+    | '/api/public/hooks/drive-mirror'
+    | '/api/public/hooks/email-check'
+    | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
+    | '/api/public/hooks/gcal-session-import'
+    | '/api/public/hooks/goal-intel-tick'
+    | '/api/public/hooks/jf-library-install'
+    | '/api/public/hooks/lead-replies-tick'
     | '/api/public/hooks/lift-archive-tick'
     | '/api/public/hooks/media-archive'
+    | '/api/public/hooks/meet-checklist-reminders'
+    | '/api/public/hooks/meeting-suggestions-tick'
+    | '/api/public/hooks/nutrition-imports-tick'
+    | '/api/public/hooks/nutrition-plans-tick'
+    | '/api/public/hooks/nutrition-roadmap-tick'
     | '/api/public/hooks/nutrition-tick'
+    | '/api/public/hooks/openipf-notify'
+    | '/api/public/hooks/payment-proof-import'
+    | '/api/public/hooks/payment-reminder-sms'
+    | '/api/public/hooks/plan-changes-tick'
+    | '/api/public/hooks/plan-lifecycle-check'
+    | '/api/public/hooks/post-decks-tick'
+    | '/api/public/hooks/post-headlines-tick'
+    | '/api/public/hooks/post-pictures-tick'
+    | '/api/public/hooks/program-ai-tick'
+    | '/api/public/hooks/program-gaps-tick'
+    | '/api/public/hooks/program-imports-tick'
+    | '/api/public/hooks/program-intel-tick'
     | '/api/public/hooks/progress-archive-tick'
+    | '/api/public/hooks/schedule-sync'
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
+    | '/api/public/hooks/secret-transfer'
+    | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
+    | '/api/public/hooks/storage-mirror'
+    | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/stripe-portal-config'
+    | '/api/public/hooks/stripe-sync'
+    | '/api/public/hooks/summer-voice-check'
+    | '/api/public/hooks/training-roadmap-tick'
+    | '/api/public/hooks/velocity-worker'
+    | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
+    | '/challenges/$slug/r/$code'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
     | '/lovable/email/queue/process'
@@ -3215,32 +4523,45 @@ export interface FileRouteTypes {
     | '/lovable/email/transactional/send'
     | '/_authenticated/admin/agreements-native/'
     | '/_authenticated/admin/agreements/'
+    | '/_authenticated/admin/challenges/'
     | '/_authenticated/admin/clients/'
     | '/_authenticated/admin/coaches/'
     | '/_authenticated/admin/crm/'
     | '/_authenticated/admin/events/'
+    | '/_authenticated/admin/meetings/'
     | '/_authenticated/admin/member-plans/'
-    | '/_authenticated/admin/member-resources/'
     | '/_authenticated/admin/members/'
     | '/_authenticated/admin/membership/'
     | '/_authenticated/admin/products-history/'
     | '/_authenticated/admin/sales/'
-    | '/_authenticated/m/nutrition/'
-    | '/_authenticated/m/workouts/'
     | '/_authenticated/portal/agreements/'
+    | '/_authenticated/portal/events/'
+    | '/_authenticated/portal/plans/'
+    | '/_authenticated/portal/programs/'
     | '/_authenticated/portal/recipes/'
+    | '/_authenticated/portal/resources/'
     | '/_authenticated/portal/workouts/'
+    | '/_authenticated/admin/challenges/$id/edit'
     | '/_authenticated/admin/client-programs/$clientId/analytics'
     | '/_authenticated/admin/client-programs/$clientId/history'
+    | '/_authenticated/admin/client-programs/$clientId/intelligence'
+    | '/_authenticated/admin/client-programs/$clientId/next-program'
+    | '/_authenticated/admin/client-programs/$clientId/generator'
     | '/_authenticated/admin/clients/$id/progress'
     | '/_authenticated/admin/clients/$id/schedule'
     | '/_authenticated/admin/crm/contacts/$id'
+    | '/_authenticated/admin/meetings/$sessionId/deck'
+    | '/_authenticated/admin/meetings/$sessionId/present'
+    | '/_authenticated/admin/meetings/$sessionId/script'
+    | '/_authenticated/admin/meetings/by-booking/$ptSessionId'
     | '/_authenticated/admin/nutrition-dashboard/review/$submissionId'
     | '/_authenticated/admin/settings_/notifications/coaching-applications'
     | '/_authenticated/m/forms/$assignmentId/complete'
     | '/api/public/google/oauth/callback'
+    | '/api/public/wearables/oura/callback'
+    | '/_authenticated/admin/challenges/$id/'
     | '/_authenticated/admin/crm/contacts/'
-    | '/_authenticated/m/workouts/$enrollmentId/$week/$day'
+    | '/_authenticated/admin/meetings/$sessionId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -3248,9 +4569,12 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AboutRoute: typeof AboutRoute
   AccountDeletionRoute: typeof AccountDeletionRoute
+  ActivateRoute: typeof ActivateRoute
   AppRoute: typeof AppRoute
   ApplyRoute: typeof ApplyRoute
   AuthRoute: typeof AuthRoute
+  CoachingAgreementRoute: typeof CoachingAgreementRoute
+  CommunityGuidelinesRoute: typeof CommunityGuidelinesRoute
   DeleteAccountRoute: typeof DeleteAccountRoute
   InstallRoute: typeof InstallRoute
   JoinRoute: typeof JoinRoute
@@ -3264,42 +4588,114 @@ export interface RootRouteChildren {
   SetupRoute: typeof SetupRoute
   SitemapRoute: typeof SitemapRoute
   StaffSetupRoute: typeof StaffSetupRoute
+  SupportRoute: typeof SupportRoute
   TermsRoute: typeof TermsRoute
   UnsubscribeRoute: typeof UnsubscribeRoute
+  WelcomeRoute: typeof WelcomeRoute
   BookRoute: typeof BookRoute
   ApiDriveUploadRoute: typeof ApiDriveUploadRoute
+  AthletesHandleRoute: typeof AthletesHandleRoute
+  AutopayTokenRoute: typeof AutopayTokenRoute
+  BTokenRoute: typeof BTokenRoute
   BookSlugRoute: typeof BookSlugRoute
   CoachingApplyRoute: typeof CoachingApplyRoute
   EmailUnsubscribeRoute: typeof EmailUnsubscribeRoute
+  HTokenRoute: typeof HTokenRoute
   LegalSlugRoute: typeof LegalSlugRoute
   MWelcomeRoute: typeof MWelcomeRoute
+  PPostIdRoute: typeof PPostIdRoute
   PayTokenRoute: typeof PayTokenRoute
+  ShareTokenRoute: typeof ShareTokenRoute
   SignTokenRoute: typeof SignTokenRoute
   SignupJfRoute: typeof SignupJfRoute
+  ChallengesIndexRoute: typeof ChallengesIndexRoute
   CoachingIndexRoute: typeof CoachingIndexRoute
+  ApiPublicAppPulseRoute: typeof ApiPublicAppPulseRoute
   ApiPublicBulkExerciseImportRoute: typeof ApiPublicBulkExerciseImportRoute
+  ApiPublicCalendarFeedRoute: typeof ApiPublicCalendarFeedRoute
   ApiPublicSignnowWebhookRoute: typeof ApiPublicSignnowWebhookRoute
   ApiPublicStripeWebhookRoute: typeof ApiPublicStripeWebhookRoute
+  ChallengesSlugDisplayRoute: typeof ChallengesSlugDisplayRoute
+  ChallengesSlugJoinRoute: typeof ChallengesSlugJoinRoute
+  ChallengesSlugRunRoute: typeof ChallengesSlugRunRoute
   LovableEmailSuppressionRoute: typeof LovableEmailSuppressionRoute
+  ChallengesSlugIndexRoute: typeof ChallengesSlugIndexRoute
+  ApiPublicHooksAccountDeletionsPurgeRoute: typeof ApiPublicHooksAccountDeletionsPurgeRoute
   ApiPublicHooksActionCentreTickRoute: typeof ApiPublicHooksActionCentreTickRoute
+  ApiPublicHooksAiBenchmarkRoute: typeof ApiPublicHooksAiBenchmarkRoute
+  ApiPublicHooksAiHealthTickRoute: typeof ApiPublicHooksAiHealthTickRoute
+  ApiPublicHooksAiModelsCheckRoute: typeof ApiPublicHooksAiModelsCheckRoute
   ApiPublicHooksAppointmentRemindersRoute: typeof ApiPublicHooksAppointmentRemindersRoute
+  ApiPublicHooksAthleteIntelTickRoute: typeof ApiPublicHooksAthleteIntelTickRoute
+  ApiPublicHooksAutoPaySendRoute: typeof ApiPublicHooksAutoPaySendRoute
   ApiPublicHooksBirthdayNotificationsRoute: typeof ApiPublicHooksBirthdayNotificationsRoute
   ApiPublicHooksCleanupPendingSignupsRoute: typeof ApiPublicHooksCleanupPendingSignupsRoute
+  ApiPublicHooksCleoAttachmentsSweepRoute: typeof ApiPublicHooksCleoAttachmentsSweepRoute
+  ApiPublicHooksCleoBenchRoute: typeof ApiPublicHooksCleoBenchRoute
+  ApiPublicHooksCleoTurnRoute: typeof ApiPublicHooksCleoTurnRoute
+  ApiPublicHooksClientCalendarsTickRoute: typeof ApiPublicHooksClientCalendarsTickRoute
+  ApiPublicHooksCoachAutomationTickRoute: typeof ApiPublicHooksCoachAutomationTickRoute
+  ApiPublicHooksCoachingPackageStripeRoute: typeof ApiPublicHooksCoachingPackageStripeRoute
+  ApiPublicHooksCoachingSessionsSelfcheckRoute: typeof ApiPublicHooksCoachingSessionsSelfcheckRoute
+  ApiPublicHooksCoachingSessionsTickRoute: typeof ApiPublicHooksCoachingSessionsTickRoute
+  ApiPublicHooksCompetitionIntelTickRoute: typeof ApiPublicHooksCompetitionIntelTickRoute
+  ApiPublicHooksCompetitionSelfcheckRoute: typeof ApiPublicHooksCompetitionSelfcheckRoute
+  ApiPublicHooksDailyVisualsTickRoute: typeof ApiPublicHooksDailyVisualsTickRoute
+  ApiPublicHooksDocumentsPurgeRoute: typeof ApiPublicHooksDocumentsPurgeRoute
+  ApiPublicHooksAuthEmailRoute: typeof ApiPublicHooksAuthEmailRoute
+  ApiPublicHooksBackendExportRoute: typeof ApiPublicHooksBackendExportRoute
+  ApiPublicHooksDriveMirrorRoute: typeof ApiPublicHooksDriveMirrorRoute
+  ApiPublicHooksEmailCheckRoute: typeof ApiPublicHooksEmailCheckRoute
+  ApiPublicHooksFeedCopiesTickRoute: typeof ApiPublicHooksFeedCopiesTickRoute
   ApiPublicHooksFilloutRoute: typeof ApiPublicHooksFilloutRoute
+  ApiPublicHooksGcalSessionImportRoute: typeof ApiPublicHooksGcalSessionImportRoute
+  ApiPublicHooksGoalIntelTickRoute: typeof ApiPublicHooksGoalIntelTickRoute
+  ApiPublicHooksJfLibraryInstallRoute: typeof ApiPublicHooksJfLibraryInstallRoute
+  ApiPublicHooksLeadRepliesTickRoute: typeof ApiPublicHooksLeadRepliesTickRoute
   ApiPublicHooksLiftArchiveTickRoute: typeof ApiPublicHooksLiftArchiveTickRoute
   ApiPublicHooksMediaArchiveRoute: typeof ApiPublicHooksMediaArchiveRoute
+  ApiPublicHooksMeetChecklistRemindersRoute: typeof ApiPublicHooksMeetChecklistRemindersRoute
+  ApiPublicHooksMeetingSuggestionsTickRoute: typeof ApiPublicHooksMeetingSuggestionsTickRoute
+  ApiPublicHooksNutritionImportsTickRoute: typeof ApiPublicHooksNutritionImportsTickRoute
+  ApiPublicHooksNutritionPlansTickRoute: typeof ApiPublicHooksNutritionPlansTickRoute
+  ApiPublicHooksNutritionRoadmapTickRoute: typeof ApiPublicHooksNutritionRoadmapTickRoute
   ApiPublicHooksNutritionTickRoute: typeof ApiPublicHooksNutritionTickRoute
+  ApiPublicHooksOpenipfNotifyRoute: typeof ApiPublicHooksOpenipfNotifyRoute
+  ApiPublicHooksPaymentProofImportRoute: typeof ApiPublicHooksPaymentProofImportRoute
+  ApiPublicHooksPaymentReminderSmsRoute: typeof ApiPublicHooksPaymentReminderSmsRoute
+  ApiPublicHooksPlanChangesTickRoute: typeof ApiPublicHooksPlanChangesTickRoute
+  ApiPublicHooksPlanLifecycleCheckRoute: typeof ApiPublicHooksPlanLifecycleCheckRoute
+  ApiPublicHooksPostDecksTickRoute: typeof ApiPublicHooksPostDecksTickRoute
+  ApiPublicHooksPostHeadlinesTickRoute: typeof ApiPublicHooksPostHeadlinesTickRoute
+  ApiPublicHooksPostPicturesTickRoute: typeof ApiPublicHooksPostPicturesTickRoute
+  ApiPublicHooksProgramAiTickRoute: typeof ApiPublicHooksProgramAiTickRoute
+  ApiPublicHooksProgramGapsTickRoute: typeof ApiPublicHooksProgramGapsTickRoute
+  ApiPublicHooksProgramImportsTickRoute: typeof ApiPublicHooksProgramImportsTickRoute
+  ApiPublicHooksProgramIntelTickRoute: typeof ApiPublicHooksProgramIntelTickRoute
   ApiPublicHooksProgressArchiveTickRoute: typeof ApiPublicHooksProgressArchiveTickRoute
+  ApiPublicHooksScheduleSyncRoute: typeof ApiPublicHooksScheduleSyncRoute
   ApiPublicHooksScheduledMessagesWorkerRoute: typeof ApiPublicHooksScheduledMessagesWorkerRoute
   ApiPublicHooksScheduledSendWorkerRoute: typeof ApiPublicHooksScheduledSendWorkerRoute
+  ApiPublicHooksSecretTransferRoute: typeof ApiPublicHooksSecretTransferRoute
+  ApiPublicHooksSessionBookingsTickRoute: typeof ApiPublicHooksSessionBookingsTickRoute
   ApiPublicHooksSmsRemindersRoute: typeof ApiPublicHooksSmsRemindersRoute
+  ApiPublicHooksStorageMirrorRoute: typeof ApiPublicHooksStorageMirrorRoute
+  ApiPublicHooksStorageVerifyRoute: typeof ApiPublicHooksStorageVerifyRoute
+  ApiPublicHooksStripePortalConfigRoute: typeof ApiPublicHooksStripePortalConfigRoute
+  ApiPublicHooksStripeSyncRoute: typeof ApiPublicHooksStripeSyncRoute
+  ApiPublicHooksSummerVoiceCheckRoute: typeof ApiPublicHooksSummerVoiceCheckRoute
+  ApiPublicHooksTrainingRoadmapTickRoute: typeof ApiPublicHooksTrainingRoadmapTickRoute
+  ApiPublicHooksVelocityWorkerRoute: typeof ApiPublicHooksVelocityWorkerRoute
+  ApiPublicHooksWearablesSyncRoute: typeof ApiPublicHooksWearablesSyncRoute
   ApiPublicPushSubscriptionChangeRoute: typeof ApiPublicPushSubscriptionChangeRoute
+  ChallengesSlugRCodeRoute: typeof ChallengesSlugRCodeRoute
   LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
   LovableEmailAuthWebhookRoute: typeof LovableEmailAuthWebhookRoute
   LovableEmailQueueProcessRoute: typeof LovableEmailQueueProcessRoute
   LovableEmailTransactionalPreviewRoute: typeof LovableEmailTransactionalPreviewRoute
   LovableEmailTransactionalSendRoute: typeof LovableEmailTransactionalSendRoute
   ApiPublicGoogleOauthCallbackRoute: typeof ApiPublicGoogleOauthCallbackRoute
+  ApiPublicWearablesOuraCallbackRoute: typeof ApiPublicWearablesOuraCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -3332,6 +4728,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountDeletionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/activate': {
+      id: '/activate'
+      path: '/activate'
+      fullPath: '/activate'
+      preLoaderRoute: typeof ActivateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/app': {
       id: '/app'
       path: '/app'
@@ -3351,6 +4754,20 @@ declare module '@tanstack/react-router' {
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/coaching-agreement': {
+      id: '/coaching-agreement'
+      path: '/coaching-agreement'
+      fullPath: '/coaching-agreement'
+      preLoaderRoute: typeof CoachingAgreementRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/community-guidelines': {
+      id: '/community-guidelines'
+      path: '/community-guidelines'
+      fullPath: '/community-guidelines'
+      preLoaderRoute: typeof CommunityGuidelinesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/delete-account': {
@@ -3444,6 +4861,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StaffSetupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/support': {
+      id: '/support'
+      path: '/support'
+      fullPath: '/support'
+      preLoaderRoute: typeof SupportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/terms': {
       id: '/terms'
       path: '/terms'
@@ -3458,6 +4882,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UnsubscribeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/welcome': {
+      id: '/welcome'
+      path: '/welcome'
+      fullPath: '/welcome'
+      preLoaderRoute: typeof WelcomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authenticated/admin': {
       id: '/_authenticated/admin'
       path: '/admin'
@@ -3470,6 +4901,13 @@ declare module '@tanstack/react-router' {
       path: '/coach'
       fullPath: '/coach'
       preLoaderRoute: typeof AuthenticatedCoachRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/finance': {
+      id: '/_authenticated/finance'
+      path: '/finance'
+      fullPath: '/finance'
+      preLoaderRoute: typeof AuthenticatedFinanceRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/m': {
@@ -3500,6 +4938,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiDriveUploadRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/athletes/$handle': {
+      id: '/athletes/$handle'
+      path: '/athletes/$handle'
+      fullPath: '/athletes/$handle'
+      preLoaderRoute: typeof AthletesHandleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/autopay/$token': {
+      id: '/autopay/$token'
+      path: '/autopay/$token'
+      fullPath: '/autopay/$token'
+      preLoaderRoute: typeof AutopayTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/b/$token': {
+      id: '/b/$token'
+      path: '/b/$token'
+      fullPath: '/b/$token'
+      preLoaderRoute: typeof BTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/book/': {
       id: '/book/'
       path: '/book'
@@ -3512,6 +4971,13 @@ declare module '@tanstack/react-router' {
       path: '/book/$slug'
       fullPath: '/book/$slug'
       preLoaderRoute: typeof BookSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/challenges/': {
+      id: '/challenges/'
+      path: '/challenges'
+      fullPath: '/challenges/'
+      preLoaderRoute: typeof ChallengesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/coaching/': {
@@ -3535,6 +5001,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EmailUnsubscribeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/h/$token': {
+      id: '/h/$token'
+      path: '/h/$token'
+      fullPath: '/h/$token'
+      preLoaderRoute: typeof HTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/legal/$slug': {
       id: '/legal/$slug'
       path: '/legal/$slug'
@@ -3547,6 +5020,13 @@ declare module '@tanstack/react-router' {
       path: '/m/welcome'
       fullPath: '/m/welcome'
       preLoaderRoute: typeof MWelcomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/p/$postId': {
+      id: '/p/$postId'
+      path: '/p/$postId'
+      fullPath: '/p/$postId'
+      preLoaderRoute: typeof PPostIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pay/$token': {
@@ -3562,6 +5042,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/personal-trainer-selkirk/apply'
       preLoaderRoute: typeof PersonalTrainerSelkirkApplyRouteImport
       parentRoute: typeof PersonalTrainerSelkirkRoute
+    }
+    '/share/$token': {
+      id: '/share/$token'
+      path: '/share/$token'
+      fullPath: '/share/$token'
+      preLoaderRoute: typeof ShareTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/sign/$token': {
       id: '/sign/$token'
@@ -3584,6 +5071,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminIndexRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/access-log': {
+      id: '/_authenticated/admin/access-log'
+      path: '/access-log'
+      fullPath: '/admin/access-log'
+      preLoaderRoute: typeof AuthenticatedAdminAccessLogRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/account': {
       id: '/_authenticated/admin/account'
       path: '/account'
@@ -3591,18 +5085,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminAccountRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/activity': {
+      id: '/_authenticated/admin/activity'
+      path: '/activity'
+      fullPath: '/admin/activity'
+      preLoaderRoute: typeof AuthenticatedAdminActivityRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/appointments': {
       id: '/_authenticated/admin/appointments'
       path: '/appointments'
       fullPath: '/admin/appointments'
       preLoaderRoute: typeof AuthenticatedAdminAppointmentsRouteImport
-      parentRoute: typeof AuthenticatedAdminRouteRoute
-    }
-    '/_authenticated/admin/approvals': {
-      id: '/_authenticated/admin/approvals'
-      path: '/approvals'
-      fullPath: '/admin/approvals'
-      preLoaderRoute: typeof AuthenticatedAdminApprovalsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/apps': {
@@ -3731,11 +5225,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminCoachingRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/coaching-agreements': {
+      id: '/_authenticated/admin/coaching-agreements'
+      path: '/coaching-agreements'
+      fullPath: '/admin/coaching-agreements'
+      preLoaderRoute: typeof AuthenticatedAdminCoachingAgreementsRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/communication': {
       id: '/_authenticated/admin/communication'
       path: '/communication'
       fullPath: '/admin/communication'
       preLoaderRoute: typeof AuthenticatedAdminCommunicationRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/community': {
+      id: '/_authenticated/admin/community'
+      path: '/community'
+      fullPath: '/admin/community'
+      preLoaderRoute: typeof AuthenticatedAdminCommunityRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/content': {
@@ -3757,6 +5265,13 @@ declare module '@tanstack/react-router' {
       path: '/discount-codes'
       fullPath: '/admin/discount-codes'
       preLoaderRoute: typeof AuthenticatedAdminDiscountCodesRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/documents': {
+      id: '/_authenticated/admin/documents'
+      path: '/documents'
+      fullPath: '/admin/documents'
+      preLoaderRoute: typeof AuthenticatedAdminDocumentsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/exercises': {
@@ -3787,6 +5302,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminFilloutSubmissionsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/finance': {
+      id: '/_authenticated/admin/finance'
+      path: '/finance'
+      fullPath: '/admin/finance'
+      preLoaderRoute: typeof AuthenticatedAdminFinanceRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/floating-bar': {
       id: '/_authenticated/admin/floating-bar'
       path: '/floating-bar'
@@ -3806,6 +5328,27 @@ declare module '@tanstack/react-router' {
       path: '/google-calendar'
       fullPath: '/admin/google-calendar'
       preLoaderRoute: typeof AuthenticatedAdminGoogleCalendarRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/insights': {
+      id: '/_authenticated/admin/insights'
+      path: '/insights'
+      fullPath: '/admin/insights'
+      preLoaderRoute: typeof AuthenticatedAdminInsightsRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/leads': {
+      id: '/_authenticated/admin/leads'
+      path: '/leads'
+      fullPath: '/admin/leads'
+      preLoaderRoute: typeof AuthenticatedAdminLeadsRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/league': {
+      id: '/_authenticated/admin/league'
+      path: '/league'
+      fullPath: '/admin/league'
+      preLoaderRoute: typeof AuthenticatedAdminLeagueRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/legacy-migration': {
@@ -3834,13 +5377,6 @@ declare module '@tanstack/react-router' {
       path: '/media-archives'
       fullPath: '/admin/media-archives'
       preLoaderRoute: typeof AuthenticatedAdminMediaArchivesRouteImport
-      parentRoute: typeof AuthenticatedAdminRouteRoute
-    }
-    '/_authenticated/admin/media-review': {
-      id: '/_authenticated/admin/media-review'
-      path: '/media-review'
-      fullPath: '/admin/media-review'
-      preLoaderRoute: typeof AuthenticatedAdminMediaReviewRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/membership': {
@@ -3913,6 +5449,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminPaymentsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/plans': {
+      id: '/_authenticated/admin/plans'
+      path: '/plans'
+      fullPath: '/admin/plans'
+      preLoaderRoute: typeof AuthenticatedAdminPlansRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/popups': {
       id: '/_authenticated/admin/popups'
       path: '/popups'
@@ -3925,6 +5468,13 @@ declare module '@tanstack/react-router' {
       path: '/program-assign'
       fullPath: '/admin/program-assign'
       preLoaderRoute: typeof AuthenticatedAdminProgramAssignRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/program-gaps': {
+      id: '/_authenticated/admin/program-gaps'
+      path: '/program-gaps'
+      fullPath: '/admin/program-gaps'
+      preLoaderRoute: typeof AuthenticatedAdminProgramGapsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/program-library': {
@@ -4060,6 +5610,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminTransactionsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/usage': {
+      id: '/_authenticated/admin/usage'
+      path: '/usage'
+      fullPath: '/admin/usage'
+      preLoaderRoute: typeof AuthenticatedAdminUsageRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/virtual-accounts': {
+      id: '/_authenticated/admin/virtual-accounts'
+      path: '/virtual-accounts'
+      fullPath: '/admin/virtual-accounts'
+      preLoaderRoute: typeof AuthenticatedAdminVirtualAccountsRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/voice': {
+      id: '/_authenticated/admin/voice'
+      path: '/voice'
+      fullPath: '/admin/voice'
+      preLoaderRoute: typeof AuthenticatedAdminVoiceRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/warmup-protocols': {
       id: '/_authenticated/admin/warmup-protocols'
       path: '/warmup-protocols'
@@ -4081,81 +5652,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedMIndexRouteImport
       parentRoute: typeof AuthenticatedMRouteRoute
     }
-    '/_authenticated/m/account': {
-      id: '/_authenticated/m/account'
-      path: '/account'
-      fullPath: '/m/account'
-      preLoaderRoute: typeof AuthenticatedMAccountRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/announcements': {
-      id: '/_authenticated/m/announcements'
-      path: '/announcements'
-      fullPath: '/m/announcements'
-      preLoaderRoute: typeof AuthenticatedMAnnouncementsRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/billing': {
-      id: '/_authenticated/m/billing'
-      path: '/billing'
-      fullPath: '/m/billing'
-      preLoaderRoute: typeof AuthenticatedMBillingRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/more': {
-      id: '/_authenticated/m/more'
-      path: '/more'
-      fullPath: '/m/more'
-      preLoaderRoute: typeof AuthenticatedMMoreRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/my-plans': {
-      id: '/_authenticated/m/my-plans'
-      path: '/my-plans'
-      fullPath: '/m/my-plans'
-      preLoaderRoute: typeof AuthenticatedMMyPlansRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/plans': {
-      id: '/_authenticated/m/plans'
-      path: '/plans'
-      fullPath: '/m/plans'
-      preLoaderRoute: typeof AuthenticatedMPlansRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/progress': {
-      id: '/_authenticated/m/progress'
-      path: '/progress'
-      fullPath: '/m/progress'
-      preLoaderRoute: typeof AuthenticatedMProgressRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/resources': {
-      id: '/_authenticated/m/resources'
-      path: '/resources'
-      fullPath: '/m/resources'
-      preLoaderRoute: typeof AuthenticatedMResourcesRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/support': {
-      id: '/_authenticated/m/support'
-      path: '/support'
-      fullPath: '/m/support'
-      preLoaderRoute: typeof AuthenticatedMSupportRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/tools': {
-      id: '/_authenticated/m/tools'
-      path: '/tools'
-      fullPath: '/m/tools'
-      preLoaderRoute: typeof AuthenticatedMToolsRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/upgrade': {
-      id: '/_authenticated/m/upgrade'
-      path: '/upgrade'
-      fullPath: '/m/upgrade'
-      preLoaderRoute: typeof AuthenticatedMUpgradeRouteImport
+    '/_authenticated/m/$': {
+      id: '/_authenticated/m/$'
+      path: '/$'
+      fullPath: '/m/$'
+      preLoaderRoute: typeof AuthenticatedMSplatRouteImport
       parentRoute: typeof AuthenticatedMRouteRoute
     }
     '/_authenticated/portal/': {
@@ -4193,6 +5694,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalCalendarRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
+    '/_authenticated/portal/cardio': {
+      id: '/_authenticated/portal/cardio'
+      path: '/cardio'
+      fullPath: '/portal/cardio'
+      preLoaderRoute: typeof AuthenticatedPortalCardioRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
     '/_authenticated/portal/check-in': {
       id: '/_authenticated/portal/check-in'
       path: '/check-in'
@@ -4207,11 +5715,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalCheckInsRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
-    '/_authenticated/portal/events': {
-      id: '/_authenticated/portal/events'
-      path: '/events'
-      fullPath: '/portal/events'
-      preLoaderRoute: typeof AuthenticatedPortalEventsRouteImport
+    '/_authenticated/portal/community': {
+      id: '/_authenticated/portal/community'
+      path: '/community'
+      fullPath: '/portal/community'
+      preLoaderRoute: typeof AuthenticatedPortalCommunityRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/competition': {
+      id: '/_authenticated/portal/competition'
+      path: '/competition'
+      fullPath: '/portal/competition'
+      preLoaderRoute: typeof AuthenticatedPortalCompetitionRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/documents': {
+      id: '/_authenticated/portal/documents'
+      path: '/documents'
+      fullPath: '/portal/documents'
+      preLoaderRoute: typeof AuthenticatedPortalDocumentsRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
     '/_authenticated/portal/exercises': {
@@ -4242,6 +5764,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalMediaRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
+    '/_authenticated/portal/membership': {
+      id: '/_authenticated/portal/membership'
+      path: '/membership'
+      fullPath: '/portal/membership'
+      preLoaderRoute: typeof AuthenticatedPortalMembershipRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
     '/_authenticated/portal/messages': {
       id: '/_authenticated/portal/messages'
       path: '/messages'
@@ -4249,11 +5778,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalMessagesRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
+    '/_authenticated/portal/nutrition-studio': {
+      id: '/_authenticated/portal/nutrition-studio'
+      path: '/nutrition-studio'
+      fullPath: '/portal/nutrition-studio'
+      preLoaderRoute: typeof AuthenticatedPortalNutritionStudioRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
     '/_authenticated/portal/nutrition-targets': {
       id: '/_authenticated/portal/nutrition-targets'
       path: '/nutrition-targets'
       fullPath: '/portal/nutrition-targets'
       preLoaderRoute: typeof AuthenticatedPortalNutritionTargetsRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/plan': {
+      id: '/_authenticated/portal/plan'
+      path: '/plan'
+      fullPath: '/portal/plan'
+      preLoaderRoute: typeof AuthenticatedPortalPlanRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
     '/_authenticated/portal/progress': {
@@ -4277,13 +5820,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalPurchasesRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
-    '/_authenticated/portal/resources': {
-      id: '/_authenticated/portal/resources'
-      path: '/resources'
-      fullPath: '/portal/resources'
-      preLoaderRoute: typeof AuthenticatedPortalResourcesRouteImport
-      parentRoute: typeof AuthenticatedPortalRouteRoute
-    }
     '/_authenticated/portal/schedule': {
       id: '/_authenticated/portal/schedule'
       path: '/schedule'
@@ -4291,11 +5827,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalScheduleRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
+    '/_authenticated/portal/support': {
+      id: '/_authenticated/portal/support'
+      path: '/support'
+      fullPath: '/portal/support'
+      preLoaderRoute: typeof AuthenticatedPortalSupportRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/tools': {
+      id: '/_authenticated/portal/tools'
+      path: '/tools'
+      fullPath: '/portal/tools'
+      preLoaderRoute: typeof AuthenticatedPortalToolsRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/upgrade': {
+      id: '/_authenticated/portal/upgrade'
+      path: '/upgrade'
+      fullPath: '/portal/upgrade'
+      preLoaderRoute: typeof AuthenticatedPortalUpgradeRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/api/public/app-pulse': {
+      id: '/api/public/app-pulse'
+      path: '/api/public/app-pulse'
+      fullPath: '/api/public/app-pulse'
+      preLoaderRoute: typeof ApiPublicAppPulseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/bulk-exercise-import': {
       id: '/api/public/bulk-exercise-import'
       path: '/api/public/bulk-exercise-import'
       fullPath: '/api/public/bulk-exercise-import'
       preLoaderRoute: typeof ApiPublicBulkExerciseImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/calendar-feed': {
+      id: '/api/public/calendar-feed'
+      path: '/api/public/calendar-feed'
+      fullPath: '/api/public/calendar-feed'
+      preLoaderRoute: typeof ApiPublicCalendarFeedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/signnow-webhook': {
@@ -4310,6 +5881,34 @@ declare module '@tanstack/react-router' {
       path: '/api/public/stripe-webhook'
       fullPath: '/api/public/stripe-webhook'
       preLoaderRoute: typeof ApiPublicStripeWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/challenges/$slug/': {
+      id: '/challenges/$slug/'
+      path: '/challenges/$slug'
+      fullPath: '/challenges/$slug/'
+      preLoaderRoute: typeof ChallengesSlugIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/challenges/$slug/display': {
+      id: '/challenges/$slug/display'
+      path: '/challenges/$slug/display'
+      fullPath: '/challenges/$slug/display'
+      preLoaderRoute: typeof ChallengesSlugDisplayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/challenges/$slug/join': {
+      id: '/challenges/$slug/join'
+      path: '/challenges/$slug/join'
+      fullPath: '/challenges/$slug/join'
+      preLoaderRoute: typeof ChallengesSlugJoinRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/challenges/$slug/run': {
+      id: '/challenges/$slug/run'
+      path: '/challenges/$slug/run'
+      fullPath: '/challenges/$slug/run'
+      preLoaderRoute: typeof ChallengesSlugRunRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/lovable/email/suppression': {
@@ -4368,6 +5967,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminBroadcastsBroadcastIdRouteImport
       parentRoute: typeof AuthenticatedAdminBroadcastsRoute
     }
+    '/_authenticated/admin/challenges/': {
+      id: '/_authenticated/admin/challenges/'
+      path: '/challenges'
+      fullPath: '/admin/challenges/'
+      preLoaderRoute: typeof AuthenticatedAdminChallengesIndexRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/challenges/new': {
+      id: '/_authenticated/admin/challenges/new'
+      path: '/challenges/new'
+      fullPath: '/admin/challenges/new'
+      preLoaderRoute: typeof AuthenticatedAdminChallengesNewRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/client-programs/$clientId_': {
       id: '/_authenticated/admin/client-programs/$clientId_'
       path: '/client-programs/$clientId'
@@ -4403,6 +6016,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminCoachesIdRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/competition/$competitionId': {
+      id: '/_authenticated/admin/competition/$competitionId'
+      path: '/competition/$competitionId'
+      fullPath: '/admin/competition/$competitionId'
+      preLoaderRoute: typeof AuthenticatedAdminCompetitionCompetitionIdRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/crm/': {
       id: '/_authenticated/admin/crm/'
       path: '/crm'
@@ -4431,6 +6051,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminEventsFormatGuideRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/finance_/books': {
+      id: '/_authenticated/admin/finance_/books'
+      path: '/finance/books'
+      fullPath: '/admin/finance/books'
+      preLoaderRoute: typeof AuthenticatedAdminFinanceBooksRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/finance_/payments': {
+      id: '/_authenticated/admin/finance_/payments'
+      path: '/finance/payments'
+      fullPath: '/admin/finance/payments'
+      preLoaderRoute: typeof AuthenticatedAdminFinancePaymentsRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/meetings/': {
+      id: '/_authenticated/admin/meetings/'
+      path: '/meetings'
+      fullPath: '/admin/meetings/'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsIndexRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/member-plans/': {
       id: '/_authenticated/admin/member-plans/'
       path: '/member-plans'
@@ -4450,27 +6091,6 @@ declare module '@tanstack/react-router' {
       path: '/member-plans/new'
       fullPath: '/admin/member-plans/new'
       preLoaderRoute: typeof AuthenticatedAdminMemberPlansNewRouteImport
-      parentRoute: typeof AuthenticatedAdminRouteRoute
-    }
-    '/_authenticated/admin/member-resources/': {
-      id: '/_authenticated/admin/member-resources/'
-      path: '/member-resources'
-      fullPath: '/admin/member-resources/'
-      preLoaderRoute: typeof AuthenticatedAdminMemberResourcesIndexRouteImport
-      parentRoute: typeof AuthenticatedAdminRouteRoute
-    }
-    '/_authenticated/admin/member-resources/$resourceId': {
-      id: '/_authenticated/admin/member-resources/$resourceId'
-      path: '/member-resources/$resourceId'
-      fullPath: '/admin/member-resources/$resourceId'
-      preLoaderRoute: typeof AuthenticatedAdminMemberResourcesResourceIdRouteImport
-      parentRoute: typeof AuthenticatedAdminRouteRoute
-    }
-    '/_authenticated/admin/member-resources/new': {
-      id: '/_authenticated/admin/member-resources/new'
-      path: '/member-resources/new'
-      fullPath: '/admin/member-resources/new'
-      preLoaderRoute: typeof AuthenticatedAdminMemberResourcesNewRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/members/': {
@@ -4718,11 +6338,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminSalesMembershipRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/settings_/ai': {
+      id: '/_authenticated/admin/settings_/ai'
+      path: '/settings/ai'
+      fullPath: '/admin/settings/ai'
+      preLoaderRoute: typeof AuthenticatedAdminSettingsAiRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/settings_/chat': {
       id: '/_authenticated/admin/settings_/chat'
       path: '/settings/chat'
       fullPath: '/admin/settings/chat'
       preLoaderRoute: typeof AuthenticatedAdminSettingsChatRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/settings_/cleo': {
+      id: '/_authenticated/admin/settings_/cleo'
+      path: '/settings/cleo'
+      fullPath: '/admin/settings/cleo'
+      preLoaderRoute: typeof AuthenticatedAdminSettingsCleoRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/settings_/nutrition-automation': {
@@ -4739,61 +6373,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminSettingsSmsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
-    '/_authenticated/m/my-plans/$enrollmentId': {
-      id: '/_authenticated/m/my-plans/$enrollmentId'
-      path: '/$enrollmentId'
-      fullPath: '/m/my-plans/$enrollmentId'
-      preLoaderRoute: typeof AuthenticatedMMyPlansEnrollmentIdRouteImport
-      parentRoute: typeof AuthenticatedMMyPlansRoute
-    }
-    '/_authenticated/m/nutrition/': {
-      id: '/_authenticated/m/nutrition/'
-      path: '/nutrition'
-      fullPath: '/m/nutrition/'
-      preLoaderRoute: typeof AuthenticatedMNutritionIndexRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/nutrition/$recipeId': {
-      id: '/_authenticated/m/nutrition/$recipeId'
-      path: '/nutrition/$recipeId'
-      fullPath: '/m/nutrition/$recipeId'
-      preLoaderRoute: typeof AuthenticatedMNutritionRecipeIdRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/nutrition/targets-manage': {
-      id: '/_authenticated/m/nutrition/targets-manage'
-      path: '/nutrition/targets-manage'
-      fullPath: '/m/nutrition/targets-manage'
-      preLoaderRoute: typeof AuthenticatedMNutritionTargetsManageRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/nutrition/targets-setup': {
-      id: '/_authenticated/m/nutrition/targets-setup'
-      path: '/nutrition/targets-setup'
-      fullPath: '/m/nutrition/targets-setup'
-      preLoaderRoute: typeof AuthenticatedMNutritionTargetsSetupRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
-    }
-    '/_authenticated/m/plans/$planId': {
-      id: '/_authenticated/m/plans/$planId'
-      path: '/$planId'
-      fullPath: '/m/plans/$planId'
-      preLoaderRoute: typeof AuthenticatedMPlansPlanIdRouteImport
-      parentRoute: typeof AuthenticatedMPlansRoute
-    }
-    '/_authenticated/m/resources/$slug': {
-      id: '/_authenticated/m/resources/$slug'
-      path: '/$slug'
-      fullPath: '/m/resources/$slug'
-      preLoaderRoute: typeof AuthenticatedMResourcesSlugRouteImport
-      parentRoute: typeof AuthenticatedMResourcesRoute
-    }
-    '/_authenticated/m/workouts/': {
-      id: '/_authenticated/m/workouts/'
-      path: '/workouts'
-      fullPath: '/m/workouts/'
-      preLoaderRoute: typeof AuthenticatedMWorkoutsIndexRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
+    '/_authenticated/admin/settings_/velocity': {
+      id: '/_authenticated/admin/settings_/velocity'
+      path: '/settings/velocity'
+      fullPath: '/admin/settings/velocity'
+      preLoaderRoute: typeof AuthenticatedAdminSettingsVelocityRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/portal/agreements-native/$packageId': {
       id: '/_authenticated/portal/agreements-native/$packageId'
@@ -4809,19 +6394,75 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalAgreementsIndexRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
-    '/_authenticated/portal/check-ins/$formId': {
-      id: '/_authenticated/portal/check-ins/$formId'
-      path: '/$formId'
+    '/_authenticated/portal/check-ins_/$formId': {
+      id: '/_authenticated/portal/check-ins_/$formId'
+      path: '/check-ins/$formId'
       fullPath: '/portal/check-ins/$formId'
       preLoaderRoute: typeof AuthenticatedPortalCheckInsFormIdRouteImport
-      parentRoute: typeof AuthenticatedPortalCheckInsRoute
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/events/': {
+      id: '/_authenticated/portal/events/'
+      path: '/events'
+      fullPath: '/portal/events/'
+      preLoaderRoute: typeof AuthenticatedPortalEventsIndexRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
     }
     '/_authenticated/portal/events/$id': {
       id: '/_authenticated/portal/events/$id'
-      path: '/$id'
+      path: '/events/$id'
       fullPath: '/portal/events/$id'
       preLoaderRoute: typeof AuthenticatedPortalEventsIdRouteImport
-      parentRoute: typeof AuthenticatedPortalEventsRoute
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/plans/': {
+      id: '/_authenticated/portal/plans/'
+      path: '/plans'
+      fullPath: '/portal/plans/'
+      preLoaderRoute: typeof AuthenticatedPortalPlansIndexRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/plans/$planId': {
+      id: '/_authenticated/portal/plans/$planId'
+      path: '/plans/$planId'
+      fullPath: '/portal/plans/$planId'
+      preLoaderRoute: typeof AuthenticatedPortalPlansPlanIdRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/programs/': {
+      id: '/_authenticated/portal/programs/'
+      path: '/programs'
+      fullPath: '/portal/programs/'
+      preLoaderRoute: typeof AuthenticatedPortalProgramsIndexRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/programs/$programId': {
+      id: '/_authenticated/portal/programs/$programId'
+      path: '/programs/$programId'
+      fullPath: '/portal/programs/$programId'
+      preLoaderRoute: typeof AuthenticatedPortalProgramsProgramIdRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/programs/history': {
+      id: '/_authenticated/portal/programs/history'
+      path: '/programs/history'
+      fullPath: '/portal/programs/history'
+      preLoaderRoute: typeof AuthenticatedPortalProgramsHistoryRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/programs/import': {
+      id: '/_authenticated/portal/programs/import'
+      path: '/programs/import'
+      fullPath: '/portal/programs/import'
+      preLoaderRoute: typeof AuthenticatedPortalProgramsImportRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/programs/new': {
+      id: '/_authenticated/portal/programs/new'
+      path: '/programs/new'
+      fullPath: '/portal/programs/new'
+      preLoaderRoute: typeof AuthenticatedPortalProgramsNewRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
     }
     '/_authenticated/portal/purchases/$id': {
       id: '/_authenticated/portal/purchases/$id'
@@ -4842,6 +6483,20 @@ declare module '@tanstack/react-router' {
       path: '/recipes/$recipeId'
       fullPath: '/portal/recipes/$recipeId'
       preLoaderRoute: typeof AuthenticatedPortalRecipesRecipeIdRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/resources/': {
+      id: '/_authenticated/portal/resources/'
+      path: '/resources'
+      fullPath: '/portal/resources/'
+      preLoaderRoute: typeof AuthenticatedPortalResourcesIndexRouteImport
+      parentRoute: typeof AuthenticatedPortalRouteRoute
+    }
+    '/_authenticated/portal/resources/$slug': {
+      id: '/_authenticated/portal/resources/$slug'
+      path: '/resources/$slug'
+      fullPath: '/portal/resources/$slug'
+      preLoaderRoute: typeof AuthenticatedPortalResourcesSlugRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
     '/_authenticated/portal/workouts/': {
@@ -4872,6 +6527,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPortalWorkoutsPrsRouteImport
       parentRoute: typeof AuthenticatedPortalRouteRoute
     }
+    '/api/public/hooks/account-deletions-purge': {
+      id: '/api/public/hooks/account-deletions-purge'
+      path: '/api/public/hooks/account-deletions-purge'
+      fullPath: '/api/public/hooks/account-deletions-purge'
+      preLoaderRoute: typeof ApiPublicHooksAccountDeletionsPurgeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/action-centre-tick': {
       id: '/api/public/hooks/action-centre-tick'
       path: '/api/public/hooks/action-centre-tick'
@@ -4879,11 +6541,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksActionCentreTickRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/ai-benchmark': {
+      id: '/api/public/hooks/ai-benchmark'
+      path: '/api/public/hooks/ai-benchmark'
+      fullPath: '/api/public/hooks/ai-benchmark'
+      preLoaderRoute: typeof ApiPublicHooksAiBenchmarkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/ai-health-tick': {
+      id: '/api/public/hooks/ai-health-tick'
+      path: '/api/public/hooks/ai-health-tick'
+      fullPath: '/api/public/hooks/ai-health-tick'
+      preLoaderRoute: typeof ApiPublicHooksAiHealthTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/ai-models-check': {
+      id: '/api/public/hooks/ai-models-check'
+      path: '/api/public/hooks/ai-models-check'
+      fullPath: '/api/public/hooks/ai-models-check'
+      preLoaderRoute: typeof ApiPublicHooksAiModelsCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/appointment-reminders': {
       id: '/api/public/hooks/appointment-reminders'
       path: '/api/public/hooks/appointment-reminders'
       fullPath: '/api/public/hooks/appointment-reminders'
       preLoaderRoute: typeof ApiPublicHooksAppointmentRemindersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/athlete-intel-tick': {
+      id: '/api/public/hooks/athlete-intel-tick'
+      path: '/api/public/hooks/athlete-intel-tick'
+      fullPath: '/api/public/hooks/athlete-intel-tick'
+      preLoaderRoute: typeof ApiPublicHooksAthleteIntelTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/auto-pay-send': {
+      id: '/api/public/hooks/auto-pay-send'
+      path: '/api/public/hooks/auto-pay-send'
+      fullPath: '/api/public/hooks/auto-pay-send'
+      preLoaderRoute: typeof ApiPublicHooksAutoPaySendRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/birthday-notifications': {
@@ -4900,11 +6597,158 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksCleanupPendingSignupsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/cleo-attachments-sweep': {
+      id: '/api/public/hooks/cleo-attachments-sweep'
+      path: '/api/public/hooks/cleo-attachments-sweep'
+      fullPath: '/api/public/hooks/cleo-attachments-sweep'
+      preLoaderRoute: typeof ApiPublicHooksCleoAttachmentsSweepRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/cleo-bench': {
+      id: '/api/public/hooks/cleo-bench'
+      path: '/api/public/hooks/cleo-bench'
+      fullPath: '/api/public/hooks/cleo-bench'
+      preLoaderRoute: typeof ApiPublicHooksCleoBenchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/cleo-turn': {
+      id: '/api/public/hooks/cleo-turn'
+      path: '/api/public/hooks/cleo-turn'
+      fullPath: '/api/public/hooks/cleo-turn'
+      preLoaderRoute: typeof ApiPublicHooksCleoTurnRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/client-calendars-tick': {
+      id: '/api/public/hooks/client-calendars-tick'
+      path: '/api/public/hooks/client-calendars-tick'
+      fullPath: '/api/public/hooks/client-calendars-tick'
+      preLoaderRoute: typeof ApiPublicHooksClientCalendarsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/coach-automation-tick': {
+      id: '/api/public/hooks/coach-automation-tick'
+      path: '/api/public/hooks/coach-automation-tick'
+      fullPath: '/api/public/hooks/coach-automation-tick'
+      preLoaderRoute: typeof ApiPublicHooksCoachAutomationTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/coaching-package-stripe': {
+      id: '/api/public/hooks/coaching-package-stripe'
+      path: '/api/public/hooks/coaching-package-stripe'
+      fullPath: '/api/public/hooks/coaching-package-stripe'
+      preLoaderRoute: typeof ApiPublicHooksCoachingPackageStripeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/coaching-sessions-selfcheck': {
+      id: '/api/public/hooks/coaching-sessions-selfcheck'
+      path: '/api/public/hooks/coaching-sessions-selfcheck'
+      fullPath: '/api/public/hooks/coaching-sessions-selfcheck'
+      preLoaderRoute: typeof ApiPublicHooksCoachingSessionsSelfcheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/coaching-sessions-tick': {
+      id: '/api/public/hooks/coaching-sessions-tick'
+      path: '/api/public/hooks/coaching-sessions-tick'
+      fullPath: '/api/public/hooks/coaching-sessions-tick'
+      preLoaderRoute: typeof ApiPublicHooksCoachingSessionsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/competition-intel-tick': {
+      id: '/api/public/hooks/competition-intel-tick'
+      path: '/api/public/hooks/competition-intel-tick'
+      fullPath: '/api/public/hooks/competition-intel-tick'
+      preLoaderRoute: typeof ApiPublicHooksCompetitionIntelTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/competition-selfcheck': {
+      id: '/api/public/hooks/competition-selfcheck'
+      path: '/api/public/hooks/competition-selfcheck'
+      fullPath: '/api/public/hooks/competition-selfcheck'
+      preLoaderRoute: typeof ApiPublicHooksCompetitionSelfcheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/daily-visuals-tick': {
+      id: '/api/public/hooks/daily-visuals-tick'
+      path: '/api/public/hooks/daily-visuals-tick'
+      fullPath: '/api/public/hooks/daily-visuals-tick'
+      preLoaderRoute: typeof ApiPublicHooksDailyVisualsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/documents-purge': {
+      id: '/api/public/hooks/documents-purge'
+      path: '/api/public/hooks/documents-purge'
+      fullPath: '/api/public/hooks/documents-purge'
+      preLoaderRoute: typeof ApiPublicHooksDocumentsPurgeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/auth-email': {
+      id: '/api/public/hooks/auth-email'
+      path: '/api/public/hooks/auth-email'
+      fullPath: '/api/public/hooks/auth-email'
+      preLoaderRoute: typeof ApiPublicHooksAuthEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/backend-export': {
+      id: '/api/public/hooks/backend-export'
+      path: '/api/public/hooks/backend-export'
+      fullPath: '/api/public/hooks/backend-export'
+      preLoaderRoute: typeof ApiPublicHooksBackendExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/drive-mirror': {
+      id: '/api/public/hooks/drive-mirror'
+      path: '/api/public/hooks/drive-mirror'
+      fullPath: '/api/public/hooks/drive-mirror'
+      preLoaderRoute: typeof ApiPublicHooksDriveMirrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/email-check': {
+      id: '/api/public/hooks/email-check'
+      path: '/api/public/hooks/email-check'
+      fullPath: '/api/public/hooks/email-check'
+      preLoaderRoute: typeof ApiPublicHooksEmailCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/feed-copies-tick': {
+      id: '/api/public/hooks/feed-copies-tick'
+      path: '/api/public/hooks/feed-copies-tick'
+      fullPath: '/api/public/hooks/feed-copies-tick'
+      preLoaderRoute: typeof ApiPublicHooksFeedCopiesTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/fillout': {
       id: '/api/public/hooks/fillout'
       path: '/api/public/hooks/fillout'
       fullPath: '/api/public/hooks/fillout'
       preLoaderRoute: typeof ApiPublicHooksFilloutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/gcal-session-import': {
+      id: '/api/public/hooks/gcal-session-import'
+      path: '/api/public/hooks/gcal-session-import'
+      fullPath: '/api/public/hooks/gcal-session-import'
+      preLoaderRoute: typeof ApiPublicHooksGcalSessionImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/goal-intel-tick': {
+      id: '/api/public/hooks/goal-intel-tick'
+      path: '/api/public/hooks/goal-intel-tick'
+      fullPath: '/api/public/hooks/goal-intel-tick'
+      preLoaderRoute: typeof ApiPublicHooksGoalIntelTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/jf-library-install': {
+      id: '/api/public/hooks/jf-library-install'
+      path: '/api/public/hooks/jf-library-install'
+      fullPath: '/api/public/hooks/jf-library-install'
+      preLoaderRoute: typeof ApiPublicHooksJfLibraryInstallRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/lead-replies-tick': {
+      id: '/api/public/hooks/lead-replies-tick'
+      path: '/api/public/hooks/lead-replies-tick'
+      fullPath: '/api/public/hooks/lead-replies-tick'
+      preLoaderRoute: typeof ApiPublicHooksLeadRepliesTickRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/lift-archive-tick': {
@@ -4921,6 +6765,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksMediaArchiveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/meet-checklist-reminders': {
+      id: '/api/public/hooks/meet-checklist-reminders'
+      path: '/api/public/hooks/meet-checklist-reminders'
+      fullPath: '/api/public/hooks/meet-checklist-reminders'
+      preLoaderRoute: typeof ApiPublicHooksMeetChecklistRemindersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/meeting-suggestions-tick': {
+      id: '/api/public/hooks/meeting-suggestions-tick'
+      path: '/api/public/hooks/meeting-suggestions-tick'
+      fullPath: '/api/public/hooks/meeting-suggestions-tick'
+      preLoaderRoute: typeof ApiPublicHooksMeetingSuggestionsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/nutrition-imports-tick': {
+      id: '/api/public/hooks/nutrition-imports-tick'
+      path: '/api/public/hooks/nutrition-imports-tick'
+      fullPath: '/api/public/hooks/nutrition-imports-tick'
+      preLoaderRoute: typeof ApiPublicHooksNutritionImportsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/nutrition-plans-tick': {
+      id: '/api/public/hooks/nutrition-plans-tick'
+      path: '/api/public/hooks/nutrition-plans-tick'
+      fullPath: '/api/public/hooks/nutrition-plans-tick'
+      preLoaderRoute: typeof ApiPublicHooksNutritionPlansTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/nutrition-roadmap-tick': {
+      id: '/api/public/hooks/nutrition-roadmap-tick'
+      path: '/api/public/hooks/nutrition-roadmap-tick'
+      fullPath: '/api/public/hooks/nutrition-roadmap-tick'
+      preLoaderRoute: typeof ApiPublicHooksNutritionRoadmapTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/nutrition-tick': {
       id: '/api/public/hooks/nutrition-tick'
       path: '/api/public/hooks/nutrition-tick'
@@ -4928,11 +6807,102 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksNutritionTickRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/openipf-notify': {
+      id: '/api/public/hooks/openipf-notify'
+      path: '/api/public/hooks/openipf-notify'
+      fullPath: '/api/public/hooks/openipf-notify'
+      preLoaderRoute: typeof ApiPublicHooksOpenipfNotifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/payment-proof-import': {
+      id: '/api/public/hooks/payment-proof-import'
+      path: '/api/public/hooks/payment-proof-import'
+      fullPath: '/api/public/hooks/payment-proof-import'
+      preLoaderRoute: typeof ApiPublicHooksPaymentProofImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/payment-reminder-sms': {
+      id: '/api/public/hooks/payment-reminder-sms'
+      path: '/api/public/hooks/payment-reminder-sms'
+      fullPath: '/api/public/hooks/payment-reminder-sms'
+      preLoaderRoute: typeof ApiPublicHooksPaymentReminderSmsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/plan-changes-tick': {
+      id: '/api/public/hooks/plan-changes-tick'
+      path: '/api/public/hooks/plan-changes-tick'
+      fullPath: '/api/public/hooks/plan-changes-tick'
+      preLoaderRoute: typeof ApiPublicHooksPlanChangesTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/plan-lifecycle-check': {
+      id: '/api/public/hooks/plan-lifecycle-check'
+      path: '/api/public/hooks/plan-lifecycle-check'
+      fullPath: '/api/public/hooks/plan-lifecycle-check'
+      preLoaderRoute: typeof ApiPublicHooksPlanLifecycleCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/post-decks-tick': {
+      id: '/api/public/hooks/post-decks-tick'
+      path: '/api/public/hooks/post-decks-tick'
+      fullPath: '/api/public/hooks/post-decks-tick'
+      preLoaderRoute: typeof ApiPublicHooksPostDecksTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/post-headlines-tick': {
+      id: '/api/public/hooks/post-headlines-tick'
+      path: '/api/public/hooks/post-headlines-tick'
+      fullPath: '/api/public/hooks/post-headlines-tick'
+      preLoaderRoute: typeof ApiPublicHooksPostHeadlinesTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/post-pictures-tick': {
+      id: '/api/public/hooks/post-pictures-tick'
+      path: '/api/public/hooks/post-pictures-tick'
+      fullPath: '/api/public/hooks/post-pictures-tick'
+      preLoaderRoute: typeof ApiPublicHooksPostPicturesTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/program-ai-tick': {
+      id: '/api/public/hooks/program-ai-tick'
+      path: '/api/public/hooks/program-ai-tick'
+      fullPath: '/api/public/hooks/program-ai-tick'
+      preLoaderRoute: typeof ApiPublicHooksProgramAiTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/program-gaps-tick': {
+      id: '/api/public/hooks/program-gaps-tick'
+      path: '/api/public/hooks/program-gaps-tick'
+      fullPath: '/api/public/hooks/program-gaps-tick'
+      preLoaderRoute: typeof ApiPublicHooksProgramGapsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/program-imports-tick': {
+      id: '/api/public/hooks/program-imports-tick'
+      path: '/api/public/hooks/program-imports-tick'
+      fullPath: '/api/public/hooks/program-imports-tick'
+      preLoaderRoute: typeof ApiPublicHooksProgramImportsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/program-intel-tick': {
+      id: '/api/public/hooks/program-intel-tick'
+      path: '/api/public/hooks/program-intel-tick'
+      fullPath: '/api/public/hooks/program-intel-tick'
+      preLoaderRoute: typeof ApiPublicHooksProgramIntelTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/progress-archive-tick': {
       id: '/api/public/hooks/progress-archive-tick'
       path: '/api/public/hooks/progress-archive-tick'
       fullPath: '/api/public/hooks/progress-archive-tick'
       preLoaderRoute: typeof ApiPublicHooksProgressArchiveTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/schedule-sync': {
+      id: '/api/public/hooks/schedule-sync'
+      path: '/api/public/hooks/schedule-sync'
+      fullPath: '/api/public/hooks/schedule-sync'
+      preLoaderRoute: typeof ApiPublicHooksScheduleSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/scheduled-messages-worker': {
@@ -4949,6 +6919,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksScheduledSendWorkerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/secret-transfer': {
+      id: '/api/public/hooks/secret-transfer'
+      path: '/api/public/hooks/secret-transfer'
+      fullPath: '/api/public/hooks/secret-transfer'
+      preLoaderRoute: typeof ApiPublicHooksSecretTransferRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/session-bookings-tick': {
+      id: '/api/public/hooks/session-bookings-tick'
+      path: '/api/public/hooks/session-bookings-tick'
+      fullPath: '/api/public/hooks/session-bookings-tick'
+      preLoaderRoute: typeof ApiPublicHooksSessionBookingsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/sms-reminders': {
       id: '/api/public/hooks/sms-reminders'
       path: '/api/public/hooks/sms-reminders'
@@ -4956,11 +6940,74 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksSmsRemindersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/storage-mirror': {
+      id: '/api/public/hooks/storage-mirror'
+      path: '/api/public/hooks/storage-mirror'
+      fullPath: '/api/public/hooks/storage-mirror'
+      preLoaderRoute: typeof ApiPublicHooksStorageMirrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/storage-verify': {
+      id: '/api/public/hooks/storage-verify'
+      path: '/api/public/hooks/storage-verify'
+      fullPath: '/api/public/hooks/storage-verify'
+      preLoaderRoute: typeof ApiPublicHooksStorageVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/stripe-portal-config': {
+      id: '/api/public/hooks/stripe-portal-config'
+      path: '/api/public/hooks/stripe-portal-config'
+      fullPath: '/api/public/hooks/stripe-portal-config'
+      preLoaderRoute: typeof ApiPublicHooksStripePortalConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/stripe-sync': {
+      id: '/api/public/hooks/stripe-sync'
+      path: '/api/public/hooks/stripe-sync'
+      fullPath: '/api/public/hooks/stripe-sync'
+      preLoaderRoute: typeof ApiPublicHooksStripeSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/summer-voice-check': {
+      id: '/api/public/hooks/summer-voice-check'
+      path: '/api/public/hooks/summer-voice-check'
+      fullPath: '/api/public/hooks/summer-voice-check'
+      preLoaderRoute: typeof ApiPublicHooksSummerVoiceCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/training-roadmap-tick': {
+      id: '/api/public/hooks/training-roadmap-tick'
+      path: '/api/public/hooks/training-roadmap-tick'
+      fullPath: '/api/public/hooks/training-roadmap-tick'
+      preLoaderRoute: typeof ApiPublicHooksTrainingRoadmapTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/velocity-worker': {
+      id: '/api/public/hooks/velocity-worker'
+      path: '/api/public/hooks/velocity-worker'
+      fullPath: '/api/public/hooks/velocity-worker'
+      preLoaderRoute: typeof ApiPublicHooksVelocityWorkerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/wearables-sync': {
+      id: '/api/public/hooks/wearables-sync'
+      path: '/api/public/hooks/wearables-sync'
+      fullPath: '/api/public/hooks/wearables-sync'
+      preLoaderRoute: typeof ApiPublicHooksWearablesSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/push/subscription-change': {
       id: '/api/public/push/subscription-change'
       path: '/api/public/push/subscription-change'
       fullPath: '/api/public/push/subscription-change'
       preLoaderRoute: typeof ApiPublicPushSubscriptionChangeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/challenges/$slug/r/$code': {
+      id: '/challenges/$slug/r/$code'
+      path: '/challenges/$slug/r/$code'
+      fullPath: '/challenges/$slug/r/$code'
+      preLoaderRoute: typeof ChallengesSlugRCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/lovable/email/auth/preview': {
@@ -4998,6 +7045,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LovableEmailTransactionalSendRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/admin/challenges/$id/': {
+      id: '/_authenticated/admin/challenges/$id/'
+      path: '/challenges/$id'
+      fullPath: '/admin/challenges/$id/'
+      preLoaderRoute: typeof AuthenticatedAdminChallengesIdIndexRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/challenges/$id/edit': {
+      id: '/_authenticated/admin/challenges/$id/edit'
+      path: '/challenges/$id/edit'
+      fullPath: '/admin/challenges/$id/edit'
+      preLoaderRoute: typeof AuthenticatedAdminChallengesIdEditRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/client-programs/$clientId/analytics': {
       id: '/_authenticated/admin/client-programs/$clientId/analytics'
       path: '/client-programs/$clientId/analytics'
@@ -5010,6 +7071,27 @@ declare module '@tanstack/react-router' {
       path: '/client-programs/$clientId/history'
       fullPath: '/admin/client-programs/$clientId/history'
       preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdHistoryRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/client-programs/$clientId/intelligence': {
+      id: '/_authenticated/admin/client-programs/$clientId/intelligence'
+      path: '/client-programs/$clientId/intelligence'
+      fullPath: '/admin/client-programs/$clientId/intelligence'
+      preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/client-programs/$clientId/next-program': {
+      id: '/_authenticated/admin/client-programs/$clientId/next-program'
+      path: '/client-programs/$clientId/next-program'
+      fullPath: '/admin/client-programs/$clientId/next-program'
+      preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/client-programs/$clientId/generator': {
+      id: '/_authenticated/admin/client-programs/$clientId/generator'
+      path: '/client-programs/$clientId/generator'
+      fullPath: '/admin/client-programs/$clientId/generator'
+      preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/clients/$id/progress': {
@@ -5040,6 +7122,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminCrmContactsIdRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/meetings/$sessionId/': {
+      id: '/_authenticated/admin/meetings/$sessionId/'
+      path: '/meetings/$sessionId'
+      fullPath: '/admin/meetings/$sessionId/'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsSessionIdIndexRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/meetings/$sessionId/deck': {
+      id: '/_authenticated/admin/meetings/$sessionId/deck'
+      path: '/meetings/$sessionId/deck'
+      fullPath: '/admin/meetings/$sessionId/deck'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsSessionIdDeckRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/meetings/$sessionId/present': {
+      id: '/_authenticated/admin/meetings/$sessionId/present'
+      path: '/meetings/$sessionId/present'
+      fullPath: '/admin/meetings/$sessionId/present'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsSessionIdPresentRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/meetings/$sessionId/script': {
+      id: '/_authenticated/admin/meetings/$sessionId/script'
+      path: '/meetings/$sessionId/script'
+      fullPath: '/admin/meetings/$sessionId/script'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsSessionIdScriptRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/meetings/by-booking/$ptSessionId': {
+      id: '/_authenticated/admin/meetings/by-booking/$ptSessionId'
+      path: '/meetings/by-booking/$ptSessionId'
+      fullPath: '/admin/meetings/by-booking/$ptSessionId'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/nutrition-dashboard/review/$submissionId': {
       id: '/_authenticated/admin/nutrition-dashboard/review/$submissionId'
       path: '/review/$submissionId'
@@ -5068,12 +7185,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicGoogleOauthCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/m/workouts/$enrollmentId/$week/$day': {
-      id: '/_authenticated/m/workouts/$enrollmentId/$week/$day'
-      path: '/workouts/$enrollmentId/$week/$day'
-      fullPath: '/m/workouts/$enrollmentId/$week/$day'
-      preLoaderRoute: typeof AuthenticatedMWorkoutsEnrollmentIdWeekDayRouteImport
-      parentRoute: typeof AuthenticatedMRouteRoute
+    '/api/public/wearables/oura/callback': {
+      id: '/api/public/wearables/oura/callback'
+      path: '/api/public/wearables/oura/callback'
+      fullPath: '/api/public/wearables/oura/callback'
+      preLoaderRoute: typeof ApiPublicWearablesOuraCallbackRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -5237,9 +7354,10 @@ const AuthenticatedAdminClientsIdRouteWithChildren =
   )
 
 interface AuthenticatedAdminRouteRouteChildren {
+  AuthenticatedAdminAccessLogRoute: typeof AuthenticatedAdminAccessLogRoute
   AuthenticatedAdminAccountRoute: typeof AuthenticatedAdminAccountRoute
+  AuthenticatedAdminActivityRoute: typeof AuthenticatedAdminActivityRoute
   AuthenticatedAdminAppointmentsRoute: typeof AuthenticatedAdminAppointmentsRoute
-  AuthenticatedAdminApprovalsRoute: typeof AuthenticatedAdminApprovalsRoute
   AuthenticatedAdminAppsRoute: typeof AuthenticatedAdminAppsRoute
   AuthenticatedAdminArchivesRoute: typeof AuthenticatedAdminArchivesRoute
   AuthenticatedAdminAthleteRecordsRoute: typeof AuthenticatedAdminAthleteRecordsRoute
@@ -5258,22 +7376,28 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminClientActionRequestsRoute: typeof AuthenticatedAdminClientActionRequestsRoute
   AuthenticatedAdminClientPovRoute: typeof AuthenticatedAdminClientPovRoute
   AuthenticatedAdminCoachingRoute: typeof AuthenticatedAdminCoachingRoute
+  AuthenticatedAdminCoachingAgreementsRoute: typeof AuthenticatedAdminCoachingAgreementsRoute
   AuthenticatedAdminCommunicationRoute: typeof AuthenticatedAdminCommunicationRoute
+  AuthenticatedAdminCommunityRoute: typeof AuthenticatedAdminCommunityRoute
   AuthenticatedAdminContentRoute: typeof AuthenticatedAdminContentRoute
   AuthenticatedAdminContentIdeasRoute: typeof AuthenticatedAdminContentIdeasRoute
   AuthenticatedAdminDiscountCodesRoute: typeof AuthenticatedAdminDiscountCodesRoute
+  AuthenticatedAdminDocumentsRoute: typeof AuthenticatedAdminDocumentsRoute
   AuthenticatedAdminExercisesRoute: typeof AuthenticatedAdminExercisesRoute
   AuthenticatedAdminFaqsRoute: typeof AuthenticatedAdminFaqsRoute
   AuthenticatedAdminFeatureFlagsRoute: typeof AuthenticatedAdminFeatureFlagsRoute
   AuthenticatedAdminFilloutSubmissionsRoute: typeof AuthenticatedAdminFilloutSubmissionsRoute
+  AuthenticatedAdminFinanceRoute: typeof AuthenticatedAdminFinanceRoute
   AuthenticatedAdminFloatingBarRoute: typeof AuthenticatedAdminFloatingBarRoute
   AuthenticatedAdminFormsRoute: typeof AuthenticatedAdminFormsRoute
   AuthenticatedAdminGoogleCalendarRoute: typeof AuthenticatedAdminGoogleCalendarRoute
+  AuthenticatedAdminInsightsRoute: typeof AuthenticatedAdminInsightsRoute
+  AuthenticatedAdminLeadsRoute: typeof AuthenticatedAdminLeadsRoute
+  AuthenticatedAdminLeagueRoute: typeof AuthenticatedAdminLeagueRoute
   AuthenticatedAdminLegacyMigrationRoute: typeof AuthenticatedAdminLegacyMigrationRoute
   AuthenticatedAdminLegalRoute: typeof AuthenticatedAdminLegalRoute
   AuthenticatedAdminLiftVideosRoute: typeof AuthenticatedAdminLiftVideosRoute
   AuthenticatedAdminMediaArchivesRoute: typeof AuthenticatedAdminMediaArchivesRoute
-  AuthenticatedAdminMediaReviewRoute: typeof AuthenticatedAdminMediaReviewRoute
   AuthenticatedAdminMembershipRoute: typeof AuthenticatedAdminMembershipRouteWithChildren
   AuthenticatedAdminMembershipLibraryRoute: typeof AuthenticatedAdminMembershipLibraryRoute
   AuthenticatedAdminMessagesRoute: typeof AuthenticatedAdminMessagesRoute
@@ -5284,8 +7408,10 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminOnboardingRoute: typeof AuthenticatedAdminOnboardingRoute
   AuthenticatedAdminPaymentLinksRoute: typeof AuthenticatedAdminPaymentLinksRoute
   AuthenticatedAdminPaymentsRoute: typeof AuthenticatedAdminPaymentsRoute
+  AuthenticatedAdminPlansRoute: typeof AuthenticatedAdminPlansRoute
   AuthenticatedAdminPopupsRoute: typeof AuthenticatedAdminPopupsRoute
   AuthenticatedAdminProgramAssignRoute: typeof AuthenticatedAdminProgramAssignRouteWithChildren
+  AuthenticatedAdminProgramGapsRoute: typeof AuthenticatedAdminProgramGapsRoute
   AuthenticatedAdminProgramLibraryRoute: typeof AuthenticatedAdminProgramLibraryRoute
   AuthenticatedAdminProgramSubmissionsRoute: typeof AuthenticatedAdminProgramSubmissionsRoute
   AuthenticatedAdminProgrammingRoute: typeof AuthenticatedAdminProgrammingRoute
@@ -5305,21 +7431,26 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminTrainingIntelligenceRoute: typeof AuthenticatedAdminTrainingIntelligenceRoute
   AuthenticatedAdminTrainingPhasesRoute: typeof AuthenticatedAdminTrainingPhasesRoute
   AuthenticatedAdminTransactionsRoute: typeof AuthenticatedAdminTransactionsRoute
+  AuthenticatedAdminUsageRoute: typeof AuthenticatedAdminUsageRoute
+  AuthenticatedAdminVirtualAccountsRoute: typeof AuthenticatedAdminVirtualAccountsRoute
+  AuthenticatedAdminVoiceRoute: typeof AuthenticatedAdminVoiceRoute
   AuthenticatedAdminWarmupProtocolsRoute: typeof AuthenticatedAdminWarmupProtocolsRoute
   AuthenticatedAdminIndexRoute: typeof AuthenticatedAdminIndexRoute
   AuthenticatedAdminAgreementsNativePackageIdRoute: typeof AuthenticatedAdminAgreementsNativePackageIdRoute
   AuthenticatedAdminAgreementsNativeNewRoute: typeof AuthenticatedAdminAgreementsNativeNewRoute
   AuthenticatedAdminAgreementsSignedRoute: typeof AuthenticatedAdminAgreementsSignedRoute
   AuthenticatedAdminBlocksBlockIdRoute: typeof AuthenticatedAdminBlocksBlockIdRoute
+  AuthenticatedAdminChallengesNewRoute: typeof AuthenticatedAdminChallengesNewRoute
   AuthenticatedAdminClientProgramsClientIdRoute: typeof AuthenticatedAdminClientProgramsClientIdRoute
   AuthenticatedAdminClientsIdRoute: typeof AuthenticatedAdminClientsIdRouteWithChildren
   AuthenticatedAdminCoachesIdRoute: typeof AuthenticatedAdminCoachesIdRoute
+  AuthenticatedAdminCompetitionCompetitionIdRoute: typeof AuthenticatedAdminCompetitionCompetitionIdRoute
   AuthenticatedAdminEventsIdRoute: typeof AuthenticatedAdminEventsIdRoute
   AuthenticatedAdminEventsFormatGuideRoute: typeof AuthenticatedAdminEventsFormatGuideRoute
+  AuthenticatedAdminFinanceBooksRoute: typeof AuthenticatedAdminFinanceBooksRoute
+  AuthenticatedAdminFinancePaymentsRoute: typeof AuthenticatedAdminFinancePaymentsRoute
   AuthenticatedAdminMemberPlansPlanIdRoute: typeof AuthenticatedAdminMemberPlansPlanIdRoute
   AuthenticatedAdminMemberPlansNewRoute: typeof AuthenticatedAdminMemberPlansNewRoute
-  AuthenticatedAdminMemberResourcesResourceIdRoute: typeof AuthenticatedAdminMemberResourcesResourceIdRoute
-  AuthenticatedAdminMemberResourcesNewRoute: typeof AuthenticatedAdminMemberResourcesNewRoute
   AuthenticatedAdminMembersMemberIdRoute: typeof AuthenticatedAdminMembersMemberIdRoute
   AuthenticatedAdminMembersNewRoute: typeof AuthenticatedAdminMembersNewRoute
   AuthenticatedAdminProductsHistoryOfferIdRoute: typeof AuthenticatedAdminProductsHistoryOfferIdRoute
@@ -5327,32 +7458,47 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminSalesCoachingRoute: typeof AuthenticatedAdminSalesCoachingRoute
   AuthenticatedAdminSalesCoachingApplicationsRoute: typeof AuthenticatedAdminSalesCoachingApplicationsRoute
   AuthenticatedAdminSalesMembershipRoute: typeof AuthenticatedAdminSalesMembershipRoute
+  AuthenticatedAdminSettingsAiRoute: typeof AuthenticatedAdminSettingsAiRoute
   AuthenticatedAdminSettingsChatRoute: typeof AuthenticatedAdminSettingsChatRoute
+  AuthenticatedAdminSettingsCleoRoute: typeof AuthenticatedAdminSettingsCleoRoute
   AuthenticatedAdminSettingsNutritionAutomationRoute: typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   AuthenticatedAdminSettingsSmsRoute: typeof AuthenticatedAdminSettingsSmsRoute
+  AuthenticatedAdminSettingsVelocityRoute: typeof AuthenticatedAdminSettingsVelocityRoute
   AuthenticatedAdminAgreementsNativeIndexRoute: typeof AuthenticatedAdminAgreementsNativeIndexRoute
   AuthenticatedAdminAgreementsIndexRoute: typeof AuthenticatedAdminAgreementsIndexRoute
+  AuthenticatedAdminChallengesIndexRoute: typeof AuthenticatedAdminChallengesIndexRoute
   AuthenticatedAdminClientsIndexRoute: typeof AuthenticatedAdminClientsIndexRoute
   AuthenticatedAdminCoachesIndexRoute: typeof AuthenticatedAdminCoachesIndexRoute
   AuthenticatedAdminCrmIndexRoute: typeof AuthenticatedAdminCrmIndexRoute
   AuthenticatedAdminEventsIndexRoute: typeof AuthenticatedAdminEventsIndexRoute
+  AuthenticatedAdminMeetingsIndexRoute: typeof AuthenticatedAdminMeetingsIndexRoute
   AuthenticatedAdminMemberPlansIndexRoute: typeof AuthenticatedAdminMemberPlansIndexRoute
-  AuthenticatedAdminMemberResourcesIndexRoute: typeof AuthenticatedAdminMemberResourcesIndexRoute
   AuthenticatedAdminMembersIndexRoute: typeof AuthenticatedAdminMembersIndexRoute
   AuthenticatedAdminProductsHistoryIndexRoute: typeof AuthenticatedAdminProductsHistoryIndexRoute
   AuthenticatedAdminSalesIndexRoute: typeof AuthenticatedAdminSalesIndexRoute
+  AuthenticatedAdminChallengesIdEditRoute: typeof AuthenticatedAdminChallengesIdEditRoute
   AuthenticatedAdminClientProgramsClientIdAnalyticsRoute: typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
   AuthenticatedAdminClientProgramsClientIdHistoryRoute: typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
+  AuthenticatedAdminClientProgramsClientIdIntelligenceRoute: typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
+  AuthenticatedAdminClientProgramsClientIdNextProgramRoute: typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
+  AuthenticatedAdminClientProgramsClientIdGeneratorRoute: typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   AuthenticatedAdminCrmContactsIdRoute: typeof AuthenticatedAdminCrmContactsIdRoute
+  AuthenticatedAdminMeetingsSessionIdDeckRoute: typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
+  AuthenticatedAdminMeetingsSessionIdPresentRoute: typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
+  AuthenticatedAdminMeetingsSessionIdScriptRoute: typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
+  AuthenticatedAdminMeetingsByBookingPtSessionIdRoute: typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
   AuthenticatedAdminSettingsNotificationsCoachingApplicationsRoute: typeof AuthenticatedAdminSettingsNotificationsCoachingApplicationsRoute
+  AuthenticatedAdminChallengesIdIndexRoute: typeof AuthenticatedAdminChallengesIdIndexRoute
   AuthenticatedAdminCrmContactsIndexRoute: typeof AuthenticatedAdminCrmContactsIndexRoute
+  AuthenticatedAdminMeetingsSessionIdIndexRoute: typeof AuthenticatedAdminMeetingsSessionIdIndexRoute
 }
 
 const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren =
   {
+    AuthenticatedAdminAccessLogRoute: AuthenticatedAdminAccessLogRoute,
     AuthenticatedAdminAccountRoute: AuthenticatedAdminAccountRoute,
+    AuthenticatedAdminActivityRoute: AuthenticatedAdminActivityRoute,
     AuthenticatedAdminAppointmentsRoute: AuthenticatedAdminAppointmentsRoute,
-    AuthenticatedAdminApprovalsRoute: AuthenticatedAdminApprovalsRoute,
     AuthenticatedAdminAppsRoute: AuthenticatedAdminAppsRoute,
     AuthenticatedAdminArchivesRoute: AuthenticatedAdminArchivesRoute,
     AuthenticatedAdminAthleteRecordsRoute:
@@ -5377,25 +7523,32 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
       AuthenticatedAdminClientActionRequestsRoute,
     AuthenticatedAdminClientPovRoute: AuthenticatedAdminClientPovRoute,
     AuthenticatedAdminCoachingRoute: AuthenticatedAdminCoachingRoute,
+    AuthenticatedAdminCoachingAgreementsRoute:
+      AuthenticatedAdminCoachingAgreementsRoute,
     AuthenticatedAdminCommunicationRoute: AuthenticatedAdminCommunicationRoute,
+    AuthenticatedAdminCommunityRoute: AuthenticatedAdminCommunityRoute,
     AuthenticatedAdminContentRoute: AuthenticatedAdminContentRoute,
     AuthenticatedAdminContentIdeasRoute: AuthenticatedAdminContentIdeasRoute,
     AuthenticatedAdminDiscountCodesRoute: AuthenticatedAdminDiscountCodesRoute,
+    AuthenticatedAdminDocumentsRoute: AuthenticatedAdminDocumentsRoute,
     AuthenticatedAdminExercisesRoute: AuthenticatedAdminExercisesRoute,
     AuthenticatedAdminFaqsRoute: AuthenticatedAdminFaqsRoute,
     AuthenticatedAdminFeatureFlagsRoute: AuthenticatedAdminFeatureFlagsRoute,
     AuthenticatedAdminFilloutSubmissionsRoute:
       AuthenticatedAdminFilloutSubmissionsRoute,
+    AuthenticatedAdminFinanceRoute: AuthenticatedAdminFinanceRoute,
     AuthenticatedAdminFloatingBarRoute: AuthenticatedAdminFloatingBarRoute,
     AuthenticatedAdminFormsRoute: AuthenticatedAdminFormsRoute,
     AuthenticatedAdminGoogleCalendarRoute:
       AuthenticatedAdminGoogleCalendarRoute,
+    AuthenticatedAdminInsightsRoute: AuthenticatedAdminInsightsRoute,
+    AuthenticatedAdminLeadsRoute: AuthenticatedAdminLeadsRoute,
+    AuthenticatedAdminLeagueRoute: AuthenticatedAdminLeagueRoute,
     AuthenticatedAdminLegacyMigrationRoute:
       AuthenticatedAdminLegacyMigrationRoute,
     AuthenticatedAdminLegalRoute: AuthenticatedAdminLegalRoute,
     AuthenticatedAdminLiftVideosRoute: AuthenticatedAdminLiftVideosRoute,
     AuthenticatedAdminMediaArchivesRoute: AuthenticatedAdminMediaArchivesRoute,
-    AuthenticatedAdminMediaReviewRoute: AuthenticatedAdminMediaReviewRoute,
     AuthenticatedAdminMembershipRoute:
       AuthenticatedAdminMembershipRouteWithChildren,
     AuthenticatedAdminMembershipLibraryRoute:
@@ -5410,9 +7563,11 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminOnboardingRoute: AuthenticatedAdminOnboardingRoute,
     AuthenticatedAdminPaymentLinksRoute: AuthenticatedAdminPaymentLinksRoute,
     AuthenticatedAdminPaymentsRoute: AuthenticatedAdminPaymentsRoute,
+    AuthenticatedAdminPlansRoute: AuthenticatedAdminPlansRoute,
     AuthenticatedAdminPopupsRoute: AuthenticatedAdminPopupsRoute,
     AuthenticatedAdminProgramAssignRoute:
       AuthenticatedAdminProgramAssignRouteWithChildren,
+    AuthenticatedAdminProgramGapsRoute: AuthenticatedAdminProgramGapsRoute,
     AuthenticatedAdminProgramLibraryRoute:
       AuthenticatedAdminProgramLibraryRoute,
     AuthenticatedAdminProgramSubmissionsRoute:
@@ -5437,6 +7592,10 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminTrainingPhasesRoute:
       AuthenticatedAdminTrainingPhasesRoute,
     AuthenticatedAdminTransactionsRoute: AuthenticatedAdminTransactionsRoute,
+    AuthenticatedAdminUsageRoute: AuthenticatedAdminUsageRoute,
+    AuthenticatedAdminVirtualAccountsRoute:
+      AuthenticatedAdminVirtualAccountsRoute,
+    AuthenticatedAdminVoiceRoute: AuthenticatedAdminVoiceRoute,
     AuthenticatedAdminWarmupProtocolsRoute:
       AuthenticatedAdminWarmupProtocolsRoute,
     AuthenticatedAdminIndexRoute: AuthenticatedAdminIndexRoute,
@@ -5447,22 +7606,24 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminAgreementsSignedRoute:
       AuthenticatedAdminAgreementsSignedRoute,
     AuthenticatedAdminBlocksBlockIdRoute: AuthenticatedAdminBlocksBlockIdRoute,
+    AuthenticatedAdminChallengesNewRoute: AuthenticatedAdminChallengesNewRoute,
     AuthenticatedAdminClientProgramsClientIdRoute:
       AuthenticatedAdminClientProgramsClientIdRoute,
     AuthenticatedAdminClientsIdRoute:
       AuthenticatedAdminClientsIdRouteWithChildren,
     AuthenticatedAdminCoachesIdRoute: AuthenticatedAdminCoachesIdRoute,
+    AuthenticatedAdminCompetitionCompetitionIdRoute:
+      AuthenticatedAdminCompetitionCompetitionIdRoute,
     AuthenticatedAdminEventsIdRoute: AuthenticatedAdminEventsIdRoute,
     AuthenticatedAdminEventsFormatGuideRoute:
       AuthenticatedAdminEventsFormatGuideRoute,
+    AuthenticatedAdminFinanceBooksRoute: AuthenticatedAdminFinanceBooksRoute,
+    AuthenticatedAdminFinancePaymentsRoute:
+      AuthenticatedAdminFinancePaymentsRoute,
     AuthenticatedAdminMemberPlansPlanIdRoute:
       AuthenticatedAdminMemberPlansPlanIdRoute,
     AuthenticatedAdminMemberPlansNewRoute:
       AuthenticatedAdminMemberPlansNewRoute,
-    AuthenticatedAdminMemberResourcesResourceIdRoute:
-      AuthenticatedAdminMemberResourcesResourceIdRoute,
-    AuthenticatedAdminMemberResourcesNewRoute:
-      AuthenticatedAdminMemberResourcesNewRoute,
     AuthenticatedAdminMembersMemberIdRoute:
       AuthenticatedAdminMembersMemberIdRoute,
     AuthenticatedAdminMembersNewRoute: AuthenticatedAdminMembersNewRoute,
@@ -5475,35 +7636,60 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
       AuthenticatedAdminSalesCoachingApplicationsRoute,
     AuthenticatedAdminSalesMembershipRoute:
       AuthenticatedAdminSalesMembershipRoute,
+    AuthenticatedAdminSettingsAiRoute: AuthenticatedAdminSettingsAiRoute,
     AuthenticatedAdminSettingsChatRoute: AuthenticatedAdminSettingsChatRoute,
+    AuthenticatedAdminSettingsCleoRoute: AuthenticatedAdminSettingsCleoRoute,
     AuthenticatedAdminSettingsNutritionAutomationRoute:
       AuthenticatedAdminSettingsNutritionAutomationRoute,
     AuthenticatedAdminSettingsSmsRoute: AuthenticatedAdminSettingsSmsRoute,
+    AuthenticatedAdminSettingsVelocityRoute:
+      AuthenticatedAdminSettingsVelocityRoute,
     AuthenticatedAdminAgreementsNativeIndexRoute:
       AuthenticatedAdminAgreementsNativeIndexRoute,
     AuthenticatedAdminAgreementsIndexRoute:
       AuthenticatedAdminAgreementsIndexRoute,
+    AuthenticatedAdminChallengesIndexRoute:
+      AuthenticatedAdminChallengesIndexRoute,
     AuthenticatedAdminClientsIndexRoute: AuthenticatedAdminClientsIndexRoute,
     AuthenticatedAdminCoachesIndexRoute: AuthenticatedAdminCoachesIndexRoute,
     AuthenticatedAdminCrmIndexRoute: AuthenticatedAdminCrmIndexRoute,
     AuthenticatedAdminEventsIndexRoute: AuthenticatedAdminEventsIndexRoute,
+    AuthenticatedAdminMeetingsIndexRoute: AuthenticatedAdminMeetingsIndexRoute,
     AuthenticatedAdminMemberPlansIndexRoute:
       AuthenticatedAdminMemberPlansIndexRoute,
-    AuthenticatedAdminMemberResourcesIndexRoute:
-      AuthenticatedAdminMemberResourcesIndexRoute,
     AuthenticatedAdminMembersIndexRoute: AuthenticatedAdminMembersIndexRoute,
     AuthenticatedAdminProductsHistoryIndexRoute:
       AuthenticatedAdminProductsHistoryIndexRoute,
     AuthenticatedAdminSalesIndexRoute: AuthenticatedAdminSalesIndexRoute,
+    AuthenticatedAdminChallengesIdEditRoute:
+      AuthenticatedAdminChallengesIdEditRoute,
     AuthenticatedAdminClientProgramsClientIdAnalyticsRoute:
       AuthenticatedAdminClientProgramsClientIdAnalyticsRoute,
     AuthenticatedAdminClientProgramsClientIdHistoryRoute:
       AuthenticatedAdminClientProgramsClientIdHistoryRoute,
+    AuthenticatedAdminClientProgramsClientIdIntelligenceRoute:
+      AuthenticatedAdminClientProgramsClientIdIntelligenceRoute,
+    AuthenticatedAdminClientProgramsClientIdNextProgramRoute:
+      AuthenticatedAdminClientProgramsClientIdNextProgramRoute,
+    AuthenticatedAdminClientProgramsClientIdGeneratorRoute:
+      AuthenticatedAdminClientProgramsClientIdGeneratorRoute,
     AuthenticatedAdminCrmContactsIdRoute: AuthenticatedAdminCrmContactsIdRoute,
+    AuthenticatedAdminMeetingsSessionIdDeckRoute:
+      AuthenticatedAdminMeetingsSessionIdDeckRoute,
+    AuthenticatedAdminMeetingsSessionIdPresentRoute:
+      AuthenticatedAdminMeetingsSessionIdPresentRoute,
+    AuthenticatedAdminMeetingsSessionIdScriptRoute:
+      AuthenticatedAdminMeetingsSessionIdScriptRoute,
+    AuthenticatedAdminMeetingsByBookingPtSessionIdRoute:
+      AuthenticatedAdminMeetingsByBookingPtSessionIdRoute,
     AuthenticatedAdminSettingsNotificationsCoachingApplicationsRoute:
       AuthenticatedAdminSettingsNotificationsCoachingApplicationsRoute,
+    AuthenticatedAdminChallengesIdIndexRoute:
+      AuthenticatedAdminChallengesIdIndexRoute,
     AuthenticatedAdminCrmContactsIndexRoute:
       AuthenticatedAdminCrmContactsIndexRoute,
+    AuthenticatedAdminMeetingsSessionIdIndexRoute:
+      AuthenticatedAdminMeetingsSessionIdIndexRoute,
   }
 
 const AuthenticatedAdminRouteRouteWithChildren =
@@ -5525,124 +7711,21 @@ const AuthenticatedCoachRouteRouteWithChildren =
     AuthenticatedCoachRouteRouteChildren,
   )
 
-interface AuthenticatedMMyPlansRouteChildren {
-  AuthenticatedMMyPlansEnrollmentIdRoute: typeof AuthenticatedMMyPlansEnrollmentIdRoute
-}
-
-const AuthenticatedMMyPlansRouteChildren: AuthenticatedMMyPlansRouteChildren = {
-  AuthenticatedMMyPlansEnrollmentIdRoute:
-    AuthenticatedMMyPlansEnrollmentIdRoute,
-}
-
-const AuthenticatedMMyPlansRouteWithChildren =
-  AuthenticatedMMyPlansRoute._addFileChildren(
-    AuthenticatedMMyPlansRouteChildren,
-  )
-
-interface AuthenticatedMPlansRouteChildren {
-  AuthenticatedMPlansPlanIdRoute: typeof AuthenticatedMPlansPlanIdRoute
-}
-
-const AuthenticatedMPlansRouteChildren: AuthenticatedMPlansRouteChildren = {
-  AuthenticatedMPlansPlanIdRoute: AuthenticatedMPlansPlanIdRoute,
-}
-
-const AuthenticatedMPlansRouteWithChildren =
-  AuthenticatedMPlansRoute._addFileChildren(AuthenticatedMPlansRouteChildren)
-
-interface AuthenticatedMResourcesRouteChildren {
-  AuthenticatedMResourcesSlugRoute: typeof AuthenticatedMResourcesSlugRoute
-}
-
-const AuthenticatedMResourcesRouteChildren: AuthenticatedMResourcesRouteChildren =
-  {
-    AuthenticatedMResourcesSlugRoute: AuthenticatedMResourcesSlugRoute,
-  }
-
-const AuthenticatedMResourcesRouteWithChildren =
-  AuthenticatedMResourcesRoute._addFileChildren(
-    AuthenticatedMResourcesRouteChildren,
-  )
-
 interface AuthenticatedMRouteRouteChildren {
-  AuthenticatedMAccountRoute: typeof AuthenticatedMAccountRoute
-  AuthenticatedMAnnouncementsRoute: typeof AuthenticatedMAnnouncementsRoute
-  AuthenticatedMBillingRoute: typeof AuthenticatedMBillingRoute
-  AuthenticatedMMoreRoute: typeof AuthenticatedMMoreRoute
-  AuthenticatedMMyPlansRoute: typeof AuthenticatedMMyPlansRouteWithChildren
-  AuthenticatedMPlansRoute: typeof AuthenticatedMPlansRouteWithChildren
-  AuthenticatedMProgressRoute: typeof AuthenticatedMProgressRoute
-  AuthenticatedMResourcesRoute: typeof AuthenticatedMResourcesRouteWithChildren
-  AuthenticatedMSupportRoute: typeof AuthenticatedMSupportRoute
-  AuthenticatedMToolsRoute: typeof AuthenticatedMToolsRoute
-  AuthenticatedMUpgradeRoute: typeof AuthenticatedMUpgradeRoute
+  AuthenticatedMSplatRoute: typeof AuthenticatedMSplatRoute
   AuthenticatedMIndexRoute: typeof AuthenticatedMIndexRoute
-  AuthenticatedMNutritionRecipeIdRoute: typeof AuthenticatedMNutritionRecipeIdRoute
-  AuthenticatedMNutritionTargetsManageRoute: typeof AuthenticatedMNutritionTargetsManageRoute
-  AuthenticatedMNutritionTargetsSetupRoute: typeof AuthenticatedMNutritionTargetsSetupRoute
-  AuthenticatedMNutritionIndexRoute: typeof AuthenticatedMNutritionIndexRoute
-  AuthenticatedMWorkoutsIndexRoute: typeof AuthenticatedMWorkoutsIndexRoute
   AuthenticatedMFormsAssignmentIdCompleteRoute: typeof AuthenticatedMFormsAssignmentIdCompleteRoute
-  AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute: typeof AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute
 }
 
 const AuthenticatedMRouteRouteChildren: AuthenticatedMRouteRouteChildren = {
-  AuthenticatedMAccountRoute: AuthenticatedMAccountRoute,
-  AuthenticatedMAnnouncementsRoute: AuthenticatedMAnnouncementsRoute,
-  AuthenticatedMBillingRoute: AuthenticatedMBillingRoute,
-  AuthenticatedMMoreRoute: AuthenticatedMMoreRoute,
-  AuthenticatedMMyPlansRoute: AuthenticatedMMyPlansRouteWithChildren,
-  AuthenticatedMPlansRoute: AuthenticatedMPlansRouteWithChildren,
-  AuthenticatedMProgressRoute: AuthenticatedMProgressRoute,
-  AuthenticatedMResourcesRoute: AuthenticatedMResourcesRouteWithChildren,
-  AuthenticatedMSupportRoute: AuthenticatedMSupportRoute,
-  AuthenticatedMToolsRoute: AuthenticatedMToolsRoute,
-  AuthenticatedMUpgradeRoute: AuthenticatedMUpgradeRoute,
+  AuthenticatedMSplatRoute: AuthenticatedMSplatRoute,
   AuthenticatedMIndexRoute: AuthenticatedMIndexRoute,
-  AuthenticatedMNutritionRecipeIdRoute: AuthenticatedMNutritionRecipeIdRoute,
-  AuthenticatedMNutritionTargetsManageRoute:
-    AuthenticatedMNutritionTargetsManageRoute,
-  AuthenticatedMNutritionTargetsSetupRoute:
-    AuthenticatedMNutritionTargetsSetupRoute,
-  AuthenticatedMNutritionIndexRoute: AuthenticatedMNutritionIndexRoute,
-  AuthenticatedMWorkoutsIndexRoute: AuthenticatedMWorkoutsIndexRoute,
   AuthenticatedMFormsAssignmentIdCompleteRoute:
     AuthenticatedMFormsAssignmentIdCompleteRoute,
-  AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute:
-    AuthenticatedMWorkoutsEnrollmentIdWeekDayRoute,
 }
 
 const AuthenticatedMRouteRouteWithChildren =
   AuthenticatedMRouteRoute._addFileChildren(AuthenticatedMRouteRouteChildren)
-
-interface AuthenticatedPortalCheckInsRouteChildren {
-  AuthenticatedPortalCheckInsFormIdRoute: typeof AuthenticatedPortalCheckInsFormIdRoute
-}
-
-const AuthenticatedPortalCheckInsRouteChildren: AuthenticatedPortalCheckInsRouteChildren =
-  {
-    AuthenticatedPortalCheckInsFormIdRoute:
-      AuthenticatedPortalCheckInsFormIdRoute,
-  }
-
-const AuthenticatedPortalCheckInsRouteWithChildren =
-  AuthenticatedPortalCheckInsRoute._addFileChildren(
-    AuthenticatedPortalCheckInsRouteChildren,
-  )
-
-interface AuthenticatedPortalEventsRouteChildren {
-  AuthenticatedPortalEventsIdRoute: typeof AuthenticatedPortalEventsIdRoute
-}
-
-const AuthenticatedPortalEventsRouteChildren: AuthenticatedPortalEventsRouteChildren =
-  {
-    AuthenticatedPortalEventsIdRoute: AuthenticatedPortalEventsIdRoute,
-  }
-
-const AuthenticatedPortalEventsRouteWithChildren =
-  AuthenticatedPortalEventsRoute._addFileChildren(
-    AuthenticatedPortalEventsRouteChildren,
-  )
 
 interface AuthenticatedPortalPurchasesRouteChildren {
   AuthenticatedPortalPurchasesIdRoute: typeof AuthenticatedPortalPurchasesIdRoute
@@ -5663,28 +7746,48 @@ interface AuthenticatedPortalRouteRouteChildren {
   AuthenticatedPortalAnnouncementsRoute: typeof AuthenticatedPortalAnnouncementsRoute
   AuthenticatedPortalAppointmentsRoute: typeof AuthenticatedPortalAppointmentsRoute
   AuthenticatedPortalCalendarRoute: typeof AuthenticatedPortalCalendarRoute
+  AuthenticatedPortalCardioRoute: typeof AuthenticatedPortalCardioRoute
   AuthenticatedPortalCheckInRoute: typeof AuthenticatedPortalCheckInRoute
-  AuthenticatedPortalCheckInsRoute: typeof AuthenticatedPortalCheckInsRouteWithChildren
-  AuthenticatedPortalEventsRoute: typeof AuthenticatedPortalEventsRouteWithChildren
+  AuthenticatedPortalCheckInsRoute: typeof AuthenticatedPortalCheckInsRoute
+  AuthenticatedPortalCommunityRoute: typeof AuthenticatedPortalCommunityRoute
+  AuthenticatedPortalCompetitionRoute: typeof AuthenticatedPortalCompetitionRoute
+  AuthenticatedPortalDocumentsRoute: typeof AuthenticatedPortalDocumentsRoute
   AuthenticatedPortalExercisesRoute: typeof AuthenticatedPortalExercisesRoute
   AuthenticatedPortalGoalsSetupRoute: typeof AuthenticatedPortalGoalsSetupRoute
   AuthenticatedPortalLiftVideosRoute: typeof AuthenticatedPortalLiftVideosRoute
   AuthenticatedPortalMediaRoute: typeof AuthenticatedPortalMediaRoute
+  AuthenticatedPortalMembershipRoute: typeof AuthenticatedPortalMembershipRoute
   AuthenticatedPortalMessagesRoute: typeof AuthenticatedPortalMessagesRoute
+  AuthenticatedPortalNutritionStudioRoute: typeof AuthenticatedPortalNutritionStudioRoute
   AuthenticatedPortalNutritionTargetsRoute: typeof AuthenticatedPortalNutritionTargetsRoute
+  AuthenticatedPortalPlanRoute: typeof AuthenticatedPortalPlanRoute
   AuthenticatedPortalProgressRoute: typeof AuthenticatedPortalProgressRoute
   AuthenticatedPortalProgressMetricsRoute: typeof AuthenticatedPortalProgressMetricsRoute
   AuthenticatedPortalPurchasesRoute: typeof AuthenticatedPortalPurchasesRouteWithChildren
-  AuthenticatedPortalResourcesRoute: typeof AuthenticatedPortalResourcesRoute
   AuthenticatedPortalScheduleRoute: typeof AuthenticatedPortalScheduleRoute
+  AuthenticatedPortalSupportRoute: typeof AuthenticatedPortalSupportRoute
+  AuthenticatedPortalToolsRoute: typeof AuthenticatedPortalToolsRoute
+  AuthenticatedPortalUpgradeRoute: typeof AuthenticatedPortalUpgradeRoute
   AuthenticatedPortalIndexRoute: typeof AuthenticatedPortalIndexRoute
   AuthenticatedPortalAgreementsNativePackageIdRoute: typeof AuthenticatedPortalAgreementsNativePackageIdRoute
+  AuthenticatedPortalCheckInsFormIdRoute: typeof AuthenticatedPortalCheckInsFormIdRoute
+  AuthenticatedPortalEventsIdRoute: typeof AuthenticatedPortalEventsIdRoute
+  AuthenticatedPortalPlansPlanIdRoute: typeof AuthenticatedPortalPlansPlanIdRoute
+  AuthenticatedPortalProgramsProgramIdRoute: typeof AuthenticatedPortalProgramsProgramIdRoute
+  AuthenticatedPortalProgramsHistoryRoute: typeof AuthenticatedPortalProgramsHistoryRoute
+  AuthenticatedPortalProgramsImportRoute: typeof AuthenticatedPortalProgramsImportRoute
+  AuthenticatedPortalProgramsNewRoute: typeof AuthenticatedPortalProgramsNewRoute
   AuthenticatedPortalRecipesRecipeIdRoute: typeof AuthenticatedPortalRecipesRecipeIdRoute
+  AuthenticatedPortalResourcesSlugRoute: typeof AuthenticatedPortalResourcesSlugRoute
   AuthenticatedPortalWorkoutsDayIdRoute: typeof AuthenticatedPortalWorkoutsDayIdRoute
   AuthenticatedPortalWorkoutsAnalyticsRoute: typeof AuthenticatedPortalWorkoutsAnalyticsRoute
   AuthenticatedPortalWorkoutsPrsRoute: typeof AuthenticatedPortalWorkoutsPrsRoute
   AuthenticatedPortalAgreementsIndexRoute: typeof AuthenticatedPortalAgreementsIndexRoute
+  AuthenticatedPortalEventsIndexRoute: typeof AuthenticatedPortalEventsIndexRoute
+  AuthenticatedPortalPlansIndexRoute: typeof AuthenticatedPortalPlansIndexRoute
+  AuthenticatedPortalProgramsIndexRoute: typeof AuthenticatedPortalProgramsIndexRoute
   AuthenticatedPortalRecipesIndexRoute: typeof AuthenticatedPortalRecipesIndexRoute
+  AuthenticatedPortalResourcesIndexRoute: typeof AuthenticatedPortalResourcesIndexRoute
   AuthenticatedPortalWorkoutsIndexRoute: typeof AuthenticatedPortalWorkoutsIndexRoute
 }
 
@@ -5695,29 +7798,50 @@ const AuthenticatedPortalRouteRouteChildren: AuthenticatedPortalRouteRouteChildr
       AuthenticatedPortalAnnouncementsRoute,
     AuthenticatedPortalAppointmentsRoute: AuthenticatedPortalAppointmentsRoute,
     AuthenticatedPortalCalendarRoute: AuthenticatedPortalCalendarRoute,
+    AuthenticatedPortalCardioRoute: AuthenticatedPortalCardioRoute,
     AuthenticatedPortalCheckInRoute: AuthenticatedPortalCheckInRoute,
-    AuthenticatedPortalCheckInsRoute:
-      AuthenticatedPortalCheckInsRouteWithChildren,
-    AuthenticatedPortalEventsRoute: AuthenticatedPortalEventsRouteWithChildren,
+    AuthenticatedPortalCheckInsRoute: AuthenticatedPortalCheckInsRoute,
+    AuthenticatedPortalCommunityRoute: AuthenticatedPortalCommunityRoute,
+    AuthenticatedPortalCompetitionRoute: AuthenticatedPortalCompetitionRoute,
+    AuthenticatedPortalDocumentsRoute: AuthenticatedPortalDocumentsRoute,
     AuthenticatedPortalExercisesRoute: AuthenticatedPortalExercisesRoute,
     AuthenticatedPortalGoalsSetupRoute: AuthenticatedPortalGoalsSetupRoute,
     AuthenticatedPortalLiftVideosRoute: AuthenticatedPortalLiftVideosRoute,
     AuthenticatedPortalMediaRoute: AuthenticatedPortalMediaRoute,
+    AuthenticatedPortalMembershipRoute: AuthenticatedPortalMembershipRoute,
     AuthenticatedPortalMessagesRoute: AuthenticatedPortalMessagesRoute,
+    AuthenticatedPortalNutritionStudioRoute:
+      AuthenticatedPortalNutritionStudioRoute,
     AuthenticatedPortalNutritionTargetsRoute:
       AuthenticatedPortalNutritionTargetsRoute,
+    AuthenticatedPortalPlanRoute: AuthenticatedPortalPlanRoute,
     AuthenticatedPortalProgressRoute: AuthenticatedPortalProgressRoute,
     AuthenticatedPortalProgressMetricsRoute:
       AuthenticatedPortalProgressMetricsRoute,
     AuthenticatedPortalPurchasesRoute:
       AuthenticatedPortalPurchasesRouteWithChildren,
-    AuthenticatedPortalResourcesRoute: AuthenticatedPortalResourcesRoute,
     AuthenticatedPortalScheduleRoute: AuthenticatedPortalScheduleRoute,
+    AuthenticatedPortalSupportRoute: AuthenticatedPortalSupportRoute,
+    AuthenticatedPortalToolsRoute: AuthenticatedPortalToolsRoute,
+    AuthenticatedPortalUpgradeRoute: AuthenticatedPortalUpgradeRoute,
     AuthenticatedPortalIndexRoute: AuthenticatedPortalIndexRoute,
     AuthenticatedPortalAgreementsNativePackageIdRoute:
       AuthenticatedPortalAgreementsNativePackageIdRoute,
+    AuthenticatedPortalCheckInsFormIdRoute:
+      AuthenticatedPortalCheckInsFormIdRoute,
+    AuthenticatedPortalEventsIdRoute: AuthenticatedPortalEventsIdRoute,
+    AuthenticatedPortalPlansPlanIdRoute: AuthenticatedPortalPlansPlanIdRoute,
+    AuthenticatedPortalProgramsProgramIdRoute:
+      AuthenticatedPortalProgramsProgramIdRoute,
+    AuthenticatedPortalProgramsHistoryRoute:
+      AuthenticatedPortalProgramsHistoryRoute,
+    AuthenticatedPortalProgramsImportRoute:
+      AuthenticatedPortalProgramsImportRoute,
+    AuthenticatedPortalProgramsNewRoute: AuthenticatedPortalProgramsNewRoute,
     AuthenticatedPortalRecipesRecipeIdRoute:
       AuthenticatedPortalRecipesRecipeIdRoute,
+    AuthenticatedPortalResourcesSlugRoute:
+      AuthenticatedPortalResourcesSlugRoute,
     AuthenticatedPortalWorkoutsDayIdRoute:
       AuthenticatedPortalWorkoutsDayIdRoute,
     AuthenticatedPortalWorkoutsAnalyticsRoute:
@@ -5725,7 +7849,13 @@ const AuthenticatedPortalRouteRouteChildren: AuthenticatedPortalRouteRouteChildr
     AuthenticatedPortalWorkoutsPrsRoute: AuthenticatedPortalWorkoutsPrsRoute,
     AuthenticatedPortalAgreementsIndexRoute:
       AuthenticatedPortalAgreementsIndexRoute,
+    AuthenticatedPortalEventsIndexRoute: AuthenticatedPortalEventsIndexRoute,
+    AuthenticatedPortalPlansIndexRoute: AuthenticatedPortalPlansIndexRoute,
+    AuthenticatedPortalProgramsIndexRoute:
+      AuthenticatedPortalProgramsIndexRoute,
     AuthenticatedPortalRecipesIndexRoute: AuthenticatedPortalRecipesIndexRoute,
+    AuthenticatedPortalResourcesIndexRoute:
+      AuthenticatedPortalResourcesIndexRoute,
     AuthenticatedPortalWorkoutsIndexRoute:
       AuthenticatedPortalWorkoutsIndexRoute,
   }
@@ -5740,6 +7870,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedCoachRouteRoute: typeof AuthenticatedCoachRouteRouteWithChildren
   AuthenticatedMRouteRoute: typeof AuthenticatedMRouteRouteWithChildren
   AuthenticatedPortalRouteRoute: typeof AuthenticatedPortalRouteRouteWithChildren
+  AuthenticatedFinanceRoute: typeof AuthenticatedFinanceRoute
   AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
 }
 
@@ -5748,6 +7879,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedCoachRouteRoute: AuthenticatedCoachRouteRouteWithChildren,
   AuthenticatedMRouteRoute: AuthenticatedMRouteRouteWithChildren,
   AuthenticatedPortalRouteRoute: AuthenticatedPortalRouteRouteWithChildren,
+  AuthenticatedFinanceRoute: AuthenticatedFinanceRoute,
   AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
 }
 
@@ -5773,9 +7905,12 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AboutRoute: AboutRoute,
   AccountDeletionRoute: AccountDeletionRoute,
+  ActivateRoute: ActivateRoute,
   AppRoute: AppRoute,
   ApplyRoute: ApplyRoute,
   AuthRoute: AuthRoute,
+  CoachingAgreementRoute: CoachingAgreementRoute,
+  CommunityGuidelinesRoute: CommunityGuidelinesRoute,
   DeleteAccountRoute: DeleteAccountRoute,
   InstallRoute: InstallRoute,
   JoinRoute: JoinRoute,
@@ -5789,48 +7924,135 @@ const rootRouteChildren: RootRouteChildren = {
   SetupRoute: SetupRoute,
   SitemapRoute: SitemapRoute,
   StaffSetupRoute: StaffSetupRoute,
+  SupportRoute: SupportRoute,
   TermsRoute: TermsRoute,
   UnsubscribeRoute: UnsubscribeRoute,
+  WelcomeRoute: WelcomeRoute,
   BookRoute: BookRoute,
   ApiDriveUploadRoute: ApiDriveUploadRoute,
+  AthletesHandleRoute: AthletesHandleRoute,
+  AutopayTokenRoute: AutopayTokenRoute,
+  BTokenRoute: BTokenRoute,
   BookSlugRoute: BookSlugRoute,
   CoachingApplyRoute: CoachingApplyRoute,
   EmailUnsubscribeRoute: EmailUnsubscribeRoute,
+  HTokenRoute: HTokenRoute,
   LegalSlugRoute: LegalSlugRoute,
   MWelcomeRoute: MWelcomeRoute,
+  PPostIdRoute: PPostIdRoute,
   PayTokenRoute: PayTokenRoute,
+  ShareTokenRoute: ShareTokenRoute,
   SignTokenRoute: SignTokenRoute,
   SignupJfRoute: SignupJfRoute,
+  ChallengesIndexRoute: ChallengesIndexRoute,
   CoachingIndexRoute: CoachingIndexRoute,
+  ApiPublicAppPulseRoute: ApiPublicAppPulseRoute,
   ApiPublicBulkExerciseImportRoute: ApiPublicBulkExerciseImportRoute,
+  ApiPublicCalendarFeedRoute: ApiPublicCalendarFeedRoute,
   ApiPublicSignnowWebhookRoute: ApiPublicSignnowWebhookRoute,
   ApiPublicStripeWebhookRoute: ApiPublicStripeWebhookRoute,
+  ChallengesSlugDisplayRoute: ChallengesSlugDisplayRoute,
+  ChallengesSlugJoinRoute: ChallengesSlugJoinRoute,
+  ChallengesSlugRunRoute: ChallengesSlugRunRoute,
   LovableEmailSuppressionRoute: LovableEmailSuppressionRoute,
+  ChallengesSlugIndexRoute: ChallengesSlugIndexRoute,
+  ApiPublicHooksAccountDeletionsPurgeRoute:
+    ApiPublicHooksAccountDeletionsPurgeRoute,
   ApiPublicHooksActionCentreTickRoute: ApiPublicHooksActionCentreTickRoute,
+  ApiPublicHooksAiBenchmarkRoute: ApiPublicHooksAiBenchmarkRoute,
+  ApiPublicHooksAiHealthTickRoute: ApiPublicHooksAiHealthTickRoute,
+  ApiPublicHooksAiModelsCheckRoute: ApiPublicHooksAiModelsCheckRoute,
   ApiPublicHooksAppointmentRemindersRoute:
     ApiPublicHooksAppointmentRemindersRoute,
+  ApiPublicHooksAthleteIntelTickRoute: ApiPublicHooksAthleteIntelTickRoute,
+  ApiPublicHooksAutoPaySendRoute: ApiPublicHooksAutoPaySendRoute,
   ApiPublicHooksBirthdayNotificationsRoute:
     ApiPublicHooksBirthdayNotificationsRoute,
   ApiPublicHooksCleanupPendingSignupsRoute:
     ApiPublicHooksCleanupPendingSignupsRoute,
+  ApiPublicHooksCleoAttachmentsSweepRoute:
+    ApiPublicHooksCleoAttachmentsSweepRoute,
+  ApiPublicHooksCleoBenchRoute: ApiPublicHooksCleoBenchRoute,
+  ApiPublicHooksCleoTurnRoute: ApiPublicHooksCleoTurnRoute,
+  ApiPublicHooksClientCalendarsTickRoute:
+    ApiPublicHooksClientCalendarsTickRoute,
+  ApiPublicHooksCoachAutomationTickRoute:
+    ApiPublicHooksCoachAutomationTickRoute,
+  ApiPublicHooksCoachingPackageStripeRoute:
+    ApiPublicHooksCoachingPackageStripeRoute,
+  ApiPublicHooksCoachingSessionsSelfcheckRoute:
+    ApiPublicHooksCoachingSessionsSelfcheckRoute,
+  ApiPublicHooksCoachingSessionsTickRoute:
+    ApiPublicHooksCoachingSessionsTickRoute,
+  ApiPublicHooksCompetitionIntelTickRoute:
+    ApiPublicHooksCompetitionIntelTickRoute,
+  ApiPublicHooksCompetitionSelfcheckRoute:
+    ApiPublicHooksCompetitionSelfcheckRoute,
+  ApiPublicHooksDailyVisualsTickRoute: ApiPublicHooksDailyVisualsTickRoute,
+  ApiPublicHooksDocumentsPurgeRoute: ApiPublicHooksDocumentsPurgeRoute,
+  ApiPublicHooksAuthEmailRoute: ApiPublicHooksAuthEmailRoute,
+  ApiPublicHooksBackendExportRoute: ApiPublicHooksBackendExportRoute,
+  ApiPublicHooksDriveMirrorRoute: ApiPublicHooksDriveMirrorRoute,
+  ApiPublicHooksEmailCheckRoute: ApiPublicHooksEmailCheckRoute,
+  ApiPublicHooksFeedCopiesTickRoute: ApiPublicHooksFeedCopiesTickRoute,
   ApiPublicHooksFilloutRoute: ApiPublicHooksFilloutRoute,
+  ApiPublicHooksGcalSessionImportRoute: ApiPublicHooksGcalSessionImportRoute,
+  ApiPublicHooksGoalIntelTickRoute: ApiPublicHooksGoalIntelTickRoute,
+  ApiPublicHooksJfLibraryInstallRoute: ApiPublicHooksJfLibraryInstallRoute,
+  ApiPublicHooksLeadRepliesTickRoute: ApiPublicHooksLeadRepliesTickRoute,
   ApiPublicHooksLiftArchiveTickRoute: ApiPublicHooksLiftArchiveTickRoute,
   ApiPublicHooksMediaArchiveRoute: ApiPublicHooksMediaArchiveRoute,
+  ApiPublicHooksMeetChecklistRemindersRoute:
+    ApiPublicHooksMeetChecklistRemindersRoute,
+  ApiPublicHooksMeetingSuggestionsTickRoute:
+    ApiPublicHooksMeetingSuggestionsTickRoute,
+  ApiPublicHooksNutritionImportsTickRoute:
+    ApiPublicHooksNutritionImportsTickRoute,
+  ApiPublicHooksNutritionPlansTickRoute: ApiPublicHooksNutritionPlansTickRoute,
+  ApiPublicHooksNutritionRoadmapTickRoute:
+    ApiPublicHooksNutritionRoadmapTickRoute,
   ApiPublicHooksNutritionTickRoute: ApiPublicHooksNutritionTickRoute,
+  ApiPublicHooksOpenipfNotifyRoute: ApiPublicHooksOpenipfNotifyRoute,
+  ApiPublicHooksPaymentProofImportRoute: ApiPublicHooksPaymentProofImportRoute,
+  ApiPublicHooksPaymentReminderSmsRoute: ApiPublicHooksPaymentReminderSmsRoute,
+  ApiPublicHooksPlanChangesTickRoute: ApiPublicHooksPlanChangesTickRoute,
+  ApiPublicHooksPlanLifecycleCheckRoute: ApiPublicHooksPlanLifecycleCheckRoute,
+  ApiPublicHooksPostDecksTickRoute: ApiPublicHooksPostDecksTickRoute,
+  ApiPublicHooksPostHeadlinesTickRoute: ApiPublicHooksPostHeadlinesTickRoute,
+  ApiPublicHooksPostPicturesTickRoute: ApiPublicHooksPostPicturesTickRoute,
+  ApiPublicHooksProgramAiTickRoute: ApiPublicHooksProgramAiTickRoute,
+  ApiPublicHooksProgramGapsTickRoute: ApiPublicHooksProgramGapsTickRoute,
+  ApiPublicHooksProgramImportsTickRoute: ApiPublicHooksProgramImportsTickRoute,
+  ApiPublicHooksProgramIntelTickRoute: ApiPublicHooksProgramIntelTickRoute,
   ApiPublicHooksProgressArchiveTickRoute:
     ApiPublicHooksProgressArchiveTickRoute,
+  ApiPublicHooksScheduleSyncRoute: ApiPublicHooksScheduleSyncRoute,
   ApiPublicHooksScheduledMessagesWorkerRoute:
     ApiPublicHooksScheduledMessagesWorkerRoute,
   ApiPublicHooksScheduledSendWorkerRoute:
     ApiPublicHooksScheduledSendWorkerRoute,
+  ApiPublicHooksSecretTransferRoute: ApiPublicHooksSecretTransferRoute,
+  ApiPublicHooksSessionBookingsTickRoute:
+    ApiPublicHooksSessionBookingsTickRoute,
   ApiPublicHooksSmsRemindersRoute: ApiPublicHooksSmsRemindersRoute,
+  ApiPublicHooksStorageMirrorRoute: ApiPublicHooksStorageMirrorRoute,
+  ApiPublicHooksStorageVerifyRoute: ApiPublicHooksStorageVerifyRoute,
+  ApiPublicHooksStripePortalConfigRoute: ApiPublicHooksStripePortalConfigRoute,
+  ApiPublicHooksStripeSyncRoute: ApiPublicHooksStripeSyncRoute,
+  ApiPublicHooksSummerVoiceCheckRoute: ApiPublicHooksSummerVoiceCheckRoute,
+  ApiPublicHooksTrainingRoadmapTickRoute:
+    ApiPublicHooksTrainingRoadmapTickRoute,
+  ApiPublicHooksVelocityWorkerRoute: ApiPublicHooksVelocityWorkerRoute,
+  ApiPublicHooksWearablesSyncRoute: ApiPublicHooksWearablesSyncRoute,
   ApiPublicPushSubscriptionChangeRoute: ApiPublicPushSubscriptionChangeRoute,
+  ChallengesSlugRCodeRoute: ChallengesSlugRCodeRoute,
   LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,
   LovableEmailAuthWebhookRoute: LovableEmailAuthWebhookRoute,
   LovableEmailQueueProcessRoute: LovableEmailQueueProcessRoute,
   LovableEmailTransactionalPreviewRoute: LovableEmailTransactionalPreviewRoute,
   LovableEmailTransactionalSendRoute: LovableEmailTransactionalSendRoute,
   ApiPublicGoogleOauthCallbackRoute: ApiPublicGoogleOauthCallbackRoute,
+  ApiPublicWearablesOuraCallbackRoute: ApiPublicWearablesOuraCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

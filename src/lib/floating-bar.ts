@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import type { NavItem } from "@/components/app-shell";
 import { Search, Eye, MoreHorizontal } from "lucide-react";
 
-const KEY = "jf-floating-bar-v2";
+// v5: every staff bar was reset to Crew (far left, where the app opens),
+// Dashboard, Clients, Messages, Tasks (More in the header), so bars saved
+// before that start fresh.
+const KEY = "jf-floating-bar-v5";
 const EVT = "floating-bar-updated";
 
 /**
@@ -51,15 +54,38 @@ export function withBarActionItems(nav: NavItem[]): NavItem[] {
   return out;
 }
 
+/** The page is one of `pages` or under one of them (a tab's `activeOn`). */
+export function onPages(pages: string[] | undefined, pathname: string): boolean {
+  return !!pages?.some((p) => pathname === p || pathname.startsWith(p + "/"));
+}
+
+/**
+ * The plain bar tab whose path is the deepest prefix of the current page, if
+ * no tab matches it exactly. Single-segment homes (/admin, /portal) never
+ * match by prefix, or they'd light up on every page.
+ */
+export function barPrefixMatch(items: NavItem[], pathname: string): string | null {
+  if (items.some((i) => !i.children && (i.to === pathname || onPages(i.activeOn, pathname)))) return null;
+  let best: string | null = null;
+  for (const i of items) {
+    if (i.children || i.to.includes("?") || i.to.split("/").filter(Boolean).length < 2) continue;
+    if (pathname.startsWith(i.to + "/") && (best === null || i.to.length > best.length)) best = i.to;
+  }
+  return best;
+}
+
 /**
  * Canonical visible-bar contract: at most five buttons TOTAL.
  *
  * "More" is one of those five, never an extra sixth button. When a layout does
  * not configure More explicitly, the last position is reserved for it so the
- * overflow drawer stays reachable.
+ * overflow drawer stays reachable, unless the layout opens More from the top
+ * bar instead (`more: false`).
  */
-export function resolveVisibleBarItems(items: NavItem[]): NavItem[] {
+export function resolveVisibleBarItems(items: NavItem[], { more = true }: { more?: boolean } = {}): NavItem[] {
   const capped = items.slice(0, MAX_BAR_SLOTS);
+  // More opens from somewhere else (the top bar): five destinations.
+  if (!more) return capped.filter((i) => i.to !== MORE_BAR_TO);
   if (capped.some((i) => i.to === MORE_BAR_TO)) return capped;
   return [...capped.slice(0, MAX_BAR_SLOTS - 1), MORE_BAR_ITEM];
 }

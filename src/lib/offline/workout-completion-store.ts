@@ -12,6 +12,7 @@ export type OfflineWorkoutCompletion = {
   id: string;
   dayId: string;
   clientId: string;
+  userId?: string;
   /** Opaque payload accepted by the future sync handler. */
   payload: Record<string, unknown>;
   savedAt: number;
@@ -28,18 +29,19 @@ function readAll(): OfflineWorkoutCompletion[] {
 }
 
 function writeAll(items: OfflineWorkoutCompletion[]) {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined") return false;
   try {
     window.localStorage.setItem(KEY, JSON.stringify(items));
+    return true;
   } catch {
-    /* quota — best effort */
+    return false;
   }
 }
 
 export function saveOfflineCompletion(entry: Omit<OfflineWorkoutCompletion, "savedAt">) {
   const items = readAll().filter((i) => i.id !== entry.id);
   items.push({ ...entry, savedAt: Date.now() });
-  writeAll(items);
+  return writeAll(items);
 }
 
 export function getOfflineCompletion(dayId: string, clientId: string): OfflineWorkoutCompletion | null {

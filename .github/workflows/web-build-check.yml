@@ -3,6 +3,8 @@ name: Web Build Check
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -18,8 +20,79 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      # bun.lock is the lockfile the published app is built from (Lovable).
+      # `npm install` ignored it and resolved newer versions from package.json's
+      # ranges, and vite-plugin-pwa then failed with "Could not resolve entry
+      # module index.html" on every push. Its tarball URLs point at Lovable's
+      # private npm mirror; the same files (same integrity hashes) are on the
+      # public registry, so they're rewritten for this runner only.
+      - name: Install dependencies (exactly as locked)
+        run: |
+          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
+          bun install --frozen-lockfile --ignore-scripts
+
+      # The whole suite passes (Dec 10 2026); it runs in full so no test goes stale unseen.
+      - name: Run the full test suite
+        run: npm test
+
+      - name: Run coach Add client regression tests
+        run: npm test -- src/test/coach-add-client.test.ts src/test/coach-pov-add-client.test.ts src/test/coach-program-audience.test.ts src/test/program-library.test.ts
+
+      - name: Run separate account sign-in and creation tests
+        run: npm test -- src/test/remembered-sign-ins.test.ts src/test/sign-in-form.test.ts src/test/auth-login-resilience.test.ts src/test/coach-creation-workspace.test.ts src/test/private-account-onboarding.test.ts src/test/team-login-test.test.ts
+
+      - name: Run agreements and requirements tests
+        run: npm test -- src/test/requirements-engine.test.ts src/test/requirements-loader.test.ts src/test/requirements-migration.test.ts src/test/forms-oversight.test.ts src/test/legal-applies.test.ts src/test/membership-agreement.test.ts
+
+      - name: Run analytics regression tests
+        run: npm test -- src/test/performance-ring.test.ts src/test/analytics-redesign.test.ts src/test/analytics-unified.test.ts src/test/analytics-plain-language.test.ts src/test/workouts-analytics-areas.test.ts src/test/regional-anatomy.test.ts src/test/injury-detail.test.ts src/test/body-camera.test.ts src/test/gesture-arena.test.ts
+
+      - name: Run Cleo permission and execution regression tests
+        run: npm test -- src/test/cleo-actions-run-as-requester.test.ts src/test/cleo-competition-evidence.test.ts src/test/cleo-local-attempts.test.ts src/test/cleo-local-client.test.ts src/test/cleo-tasks.test.ts src/test/cleo-task-execution.test.ts src/test/cleo-control-center.test.ts src/test/cleo-control-center-ui.test.tsx src/test/cleo-control-center-execution.test.ts
+
+      - name: Run AI execution and historical reply regression tests
+        run: npm test -- src/test/ai-execution.test.ts src/test/ai-consent-gaps.test.ts src/test/ai-reliability.test.ts src/test/ai-model-client.test.ts src/test/athlete-intel-pipeline.test.ts
+
+      - name: Run meeting intelligence regression tests
+        run: npm test -- src/test/coaching-sessions-after.test.ts src/test/meeting-intelligence.test.ts src/test/meeting-memory.test.ts
+
+      - name: Run POV identity and parity regression tests
+        run: npm test -- src/test/pov-passive-activity.test.ts src/test/pov-scoped-reads.test.ts src/test/coach-pov-target.test.ts src/test/coach-pov-session-contract.test.ts src/test/coach-pov-transport.test.ts src/test/coach-pov-workspace.test.ts src/test/coach-pov-read-context.test.ts src/test/finance-admin-view.test.ts src/test/pov-safety.test.ts src/test/ios-top-edge.test.ts src/test/ios-edge-room.test.ts
+
+      - name: Run prep request regression tests
+        run: npm test -- src/test/lift-request-template.test.ts src/test/lift-recorded-date.test.ts src/test/lift-request-send.test.ts src/test/form-quick-answers.test.ts
+
+      - name: Run camera framing, motion and audio regression tests
+        run: npm test -- src/test/crew-camera-tools.test.ts src/test/workout-camera-guides.test.ts src/test/workout-level-permission.test.ts src/test/film-music.test.ts src/test/crew-camera-framing.test.ts src/test/crew-create-flow.test.ts
+
+      - name: Run Program Intelligence and authorization regression tests
+        run: npm test -- src/test/program-intel-first-program.test.ts src/test/program-intel-history-draft.test.ts src/test/program-intel-direction-send.test.ts src/test/program-intel-generator.test.ts src/test/program-intel-insights.test.ts src/test/program-intel-consistency.test.ts src/test/program-intel-generation.test.ts src/test/program-intel-worker.test.ts src/test/program-run-progress.test.ts src/test/ai-consent.test.ts src/lib/program-ai/internal-edit.test.ts src/lib/program-ai/local-operations.test.ts src/test/adaptive-training.test.ts src/test/recovery-reassessment.test.ts src/test/plan-quality-adaptive.test.ts src/test/program-ai-wiring.test.ts src/test/plan-quality-intel.test.ts
+
+      - name: Run coach creation and invite regression tests
+        run: npm test -- src/test/coach-creation-workspace.test.ts src/test/coach-invite-accept.test.ts
+
+      - name: Run staff client messaging regression tests
+        run: npm test -- src/test/staff-direct-client-actions.test.ts src/test/direct-message-requests.test.ts src/test/member-support-in-messages.test.ts
+
+      - name: Run monthly recap and Rankings regression tests
+        run: npm test -- src/test/league-recap.test.ts src/test/crew-feed-tabs.test.ts src/test/rankings-swipe-recap.test.ts src/test/workout-finish-story.test.ts
+
+      - name: Run training calendar regression tests
+        run: npm test -- src/test/training-date-calendar.test.ts src/test/schedule-calendar-chips.test.ts src/test/block-schedule-model.test.ts src/test/coach-schedule.test.ts
+
+      - name: Run membership submission and contact persistence regression tests
+        run: npm test -- src/test/membership-apply.test.ts src/test/membership-resubmission.test.ts src/test/applications-lifecycle.test.ts src/test/member-invite-actions.test.ts
+
+      - name: Run Crew preferences regression tests
+        run: npm test -- src/test/crew-preferences.test.ts src/test/crew-settings.test.ts src/test/crew-discover.test.ts src/test/crew-privacy-settings.test.ts src/test/profile-post-navigation.test.ts
+
+      - name: TypeScript validation
+        run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
 
       - name: Build production app
         run: npm run build

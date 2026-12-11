@@ -1,17 +1,16 @@
 /**
- * Chill lo-fi loop for the monthly League Recap, synthesized live with the
- * Web Audio API — no audio files, no licensing. Warm Rhodes-style chords
+ * The shared workout and monthly recap music, played on the app audio context.
+ * The lo-fi loop uses warm Rhodes-style chords
  * (Fmaj9 → Em7 → Dm9 → Cmaj7, ~78 bpm), a soft sub bass, a lazy kick +
  * brushed hat groove, a sparse bell melody and light vinyl crackle, all
  * through a low-pass "tape" filter.
  *
- * iOS only lets audio start inside a user gesture, so callers create the
- * player any time and call `start()` again from a tap if it was blocked.
+ * The shared audio context is unlocked by the app’s gesture handler, including
+ * taps that open a lazy-loaded story.
  */
 
-const BPM = 78;
-const BEAT = 60 / BPM;
-const BAR = BEAT * 4;
+import { claimForegroundSoundtrack } from "@/lib/audio-session";
+import { appAudioContext, appAudioForeground, appAudioVisibilityVersion, appSoundBus, appSoundsEnabled, subscribeAppAudioForeground } from "@/lib/app-sounds";
 
 // MIDI note numbers.
 const CHORDS: number[][] = [
@@ -38,31 +37,44 @@ export type RecapMusic = {
   /** One-shot sound effect layered over the music (silent when muted). */
   sfx: (name: RecapSfx, opts?: { pitch?: number; gain?: number; dur?: number }) => void;
   setMuted: (m: boolean) => void;
+  /** Next musical beat after the minimum reveal delay. */
+  beatDelay?: (minimumMs: number) => number | undefined;
   duck: (on: boolean) => void;
-  stop: () => void;
+  stop: (immediate?: boolean) => void;
 };
 
-export function createRecapMusic(volume = 0.32): RecapMusic | null {
-  if (typeof window === "undefined") return null;
-  const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
-  if (!Ctx) return null;
+export const STORY_SOUNDTRACK_BPM = 78;
 
+export function createRecapMusic(volume = 0.32, bpm = STORY_SOUNDTRACK_BPM, priority = 2): RecapMusic | null {
+  const BEAT = 60 / bpm;
+  const BAR = BEAT * 4;
+  if (typeof window === "undefined") return null;
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   let fx: GainNode | null = null;
   let bus: GainNode | null = null;
   let timer: number | null = null;
   let nextBar = 0;
+  let beatZero: number | null = null;
   let barIndex = 0;
   let muted = false;
   let ducked = false;
   let stopped = false;
+  let modulation: OscillatorNode | null = null;
   let crackle: AudioBufferSourceNode | null = null;
+  let drumNoise: AudioBuffer | null = null;
+  let releaseHold: (() => void) | null = null;
+  let releaseVisibility: (() => void) | null = null;
+  let startVersion = 0;
+  const routing: AudioNode[] = [];
+
+  const output = () => appSoundBus(ctx!);
 
   const target = () => (muted ? 0 : ducked ? volume * 0.45 : volume);
 
   function setup() {
-    ctx = new Ctx() as AudioContext;
+    ctx = appAudioContext();
+    if (!ctx) return;
     master = ctx.createGain();
     master.gain.value = 0;
     // Tape-ish tone: gentle low-pass + soft compression.
@@ -75,14 +87,12 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
     comp.ratio.value = 3;
     bus = ctx.createGain();
     bus.gain.value = 1;
-    bus.connect(lp).connect(comp).connect(master).connect(ctx.destination);
-    // Effects skip the tape filter so they stay crisp, and don't duck.
-    fx = ctx.createGain();
-    fx.gain.value = muted ? 0 : 0.55;
-    fx.connect(ctx.destination);
+    bus.connect(lp).connect(comp).connect(master).connect(output());
+    routing.push(bus, lp, comp, master);
 
     // Wow/flutter on the filter for that warm, slightly wobbly feel.
     const lfo = ctx.createOscillator();
+    modulation = lfo;
     const lfoGain = ctx.createGain();
     lfo.frequency.value = 0.18;
     lfoGain.gain.value = 260;
@@ -154,12 +164,13 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
 
   function noiseHit(t: number, dur: number, vel: number, freq: number) {
     const c = ctx!;
-    const len = Math.ceil(c.sampleRate * dur);
-    const buf = c.createBuffer(1, len, c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    if (!drumNoise) {
+      drumNoise = c.createBuffer(1, Math.ceil(c.sampleRate * 0.25), c.sampleRate);
+      const samples = drumNoise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    }
     const s = c.createBufferSource();
-    s.buffer = buf;
+    s.buffer = drumNoise;
     const hp = c.createBiquadFilter();
     hp.type = "bandpass";
     hp.frequency.value = freq;
@@ -168,7 +179,7 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
     g.gain.setValueAtTime(vel, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(hp).connect(g).connect(bus!);
-    s.start(t);
+    s.start(t, Math.random() * Math.max(0, drumNoise.duration - dur), dur);
   }
 
   function bell(t: number, midi: number) {
@@ -212,7 +223,11 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
   }
 
   function pump() {
-    if (!ctx || stopped) return;
+    if (!ctx || stopped || muted || !appAudioForeground() || !appSoundsEnabled()) return;
+    if (nextBar < ctx.currentTime) {
+      const firstBeat = Math.ceil((ctx.currentTime + 0.035 - beatZero!) / BEAT);
+      nextBar = beatZero! + firstBeat * BEAT;
+    }
     while (nextBar < ctx.currentTime + 1.2) {
       scheduleBar(nextBar, barIndex++);
       nextBar += BAR;
@@ -265,7 +280,7 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
   }
 
   function playSfx(name: RecapSfx, o: { pitch?: number; gain?: number; dur?: number } = {}) {
-    if (!ctx || !fx || ctx.state !== "running" || muted || stopped) return;
+    if (!ctx || !fx || ctx.state !== "running" || muted || stopped || !appAudioForeground() || !appSoundsEnabled()) return;
     const t = ctx.currentTime + 0.01;
     const v = o.gain ?? 1;
     const p = o.pitch ?? 1;
@@ -298,19 +313,57 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
     }
   }
 
+  function pause() {
+    muted = true;
+    startVersion++;
+    if (ctx && master) {
+      master.gain.cancelScheduledValues(ctx.currentTime);
+      master.gain.setValueAtTime(0, ctx.currentTime);
+    }
+    // Disconnect the old cue bus so a tail cannot become audible on resume.
+    fx?.disconnect();
+    fx = null;
+    if (timer !== null) window.clearInterval(timer);
+    timer = null;
+    releaseVisibility?.();
+    releaseVisibility = null;
+    releaseHold?.();
+    releaseHold = null;
+  }
+
   return {
     sfx: playSfx,
+    beatDelay(minimumMs) {
+      if (!ctx || muted || beatZero === null || stopped) return undefined;
+      const minTime = ctx.currentTime + minimumMs / 1000;
+      const beat = Math.ceil((minTime - beatZero) / BEAT);
+      return Math.max(minimumMs, Math.round((beatZero + beat * BEAT - ctx.currentTime) * 1000));
+    },
     async start() {
-      if (stopped) return false;
+      if (stopped || muted || !appAudioForeground() || !appSoundsEnabled()) return false;
+      if (timer !== null) return true;
+      const version = ++startVersion;
+      const requestedIn = appAudioVisibilityVersion();
       try {
         if (!ctx) setup();
-        if (ctx!.state !== "running") await ctx!.resume();
-        if (ctx!.state !== "running") return false;
-        if (timer == null) {
-          nextBar = ctx!.currentTime + 0.1;
+        if (!ctx) return false;
+        if (ctx.state !== "running") await ctx.resume();
+        if (version !== startVersion || requestedIn !== appAudioVisibilityVersion() || stopped || muted || !appAudioForeground() || ctx.state !== "running") return false;
+        releaseHold ??= claimForegroundSoundtrack(priority, pause);
+        if (!releaseHold) return false;
+        releaseVisibility = subscribeAppAudioForeground((active) => {
+          if (!active) pause();
+        });
+        if (!fx) {
+          fx = ctx.createGain();
+          fx.gain.value = 0.55;
+          fx.connect(output());
+        }
+        if (timer === null) {
+          if (beatZero === null) nextBar = beatZero = ctx.currentTime + 0.035;
           pump();
           timer = window.setInterval(pump, 250);
-          ramp(target(), 2.5);
+          ramp(target(), 0.42);
         }
         return true;
       } catch {
@@ -318,19 +371,17 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
       }
     },
     setMuted(m) {
-      muted = m;
-      ramp(target(), 0.4);
-      if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.05);
+      if (m) pause();
+      else muted = false;
     },
-    duck(on) { ducked = on; ramp(target(), 0.5); },
+    duck(on) { ducked = on; if (!muted && releaseHold) ramp(target(), 0.5); },
     stop() {
+      if (stopped) return;
       stopped = true;
-      if (timer != null) window.clearInterval(timer);
-      timer = null;
-      const c = ctx;
-      if (!c) return;
-      ramp(0, 0.8);
-      window.setTimeout(() => { try { crackle?.stop(); } catch {} void c.close().catch(() => {}); }, 900);
+      pause();
+      modulation?.stop();
+      crackle?.stop();
+      for (const node of routing) node.disconnect();
     },
   };
 }

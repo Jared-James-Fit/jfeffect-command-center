@@ -1,0 +1,9 @@
+# Competition worksheet verification
+
+- Inline lift worksheet: three attempts with independently editable lower, selected and upper kg; warm-ups (kg, reps, minutes before opener), source notes and cues beside each lift. Keyboard Enter advances, tab/newline attempt paste is bounded to the addressed cells. Serialized autosave and action flush preserve edits made during a save.
+- Top actions: coach files through the existing private Athlete Intelligence intake, athlete-safe preview, copy the existing secure handling link, saved-worksheet PDF. Versions and suggestions remain secondary. Forms and actual results remain reachable from Itinerary & Checklist.
+- No gameplans regenerated or changed during verification. Ariana v3 hash `d23df54aba8bfa91c1798dafa51e2ec1`, Rebecca v2 `78f5112fa15cb8e4a24a09c758008e81`, Shaina v2 `e7332c7a6f416f56a5c84d343e323d2a`.
+- The only production data change sets the three missing competition time zones to America/Winnipeg. Saved 07:45 weigh-in / 09:45 lifting and verification marks preserved; Rebecca's times remain unverified.
+- 65 focused tests passed. Letter and A4 PDF tests verify at most two pages and editable actual-results/checklist fields. Rendered and visually inspected two-page sample.
+- Authenticated browser could restore the owner's session but the preview never left Checking your account. Dev-server logs show an existing client import-protection failure through settings AI → recovery capabilities → permissions.server.ts. No authenticated editing, preview, secure-link, file-upload or download button flow can be claimed verified.
+- Coach-file extraction remains the existing background pipeline and explicit suggestion review; no new model or auto-apply path added. Secure handling link is copied without renewing it or publishing a working draft; the athlete's released version remains protected by existing approval rules.

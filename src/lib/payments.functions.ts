@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertAdminOr } from "@/lib/permissions.server";
+
 
 async function assertAdmin(supabase: any, userId: string) {
   const { data } = await supabase.from("user_roles").select("role").eq("user_id", userId);
@@ -8,43 +10,9 @@ async function assertAdmin(supabase: any, userId: string) {
   if (!roles.includes("admin")) throw new Error("Forbidden: admin only");
 }
 
-const UpdatePayment = z.object({
-  id: z.string().uuid(),
-  payment_status: z.string().min(1).max(60),
-  amount_paid: z.number().nonnegative().optional(),
-  stripe_receipt_url: z.string().url().max(2000).optional().nullable(),
-  note: z.string().max(2000).optional().nullable(),
-});
-
-export const updatePurchasePayment = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => UpdatePayment.parse(d))
-  .handler(async ({ data, context }) => {
-    const { supabase, userId } = context as any;
-    await assertAdmin(supabase, userId);
-    const patch: any = {
-      payment_status: data.payment_status,
-      last_payment_update_source: "manual",
-      last_payment_update_at: new Date().toISOString(),
-    };
-    if (data.amount_paid !== undefined) patch.amount_paid = data.amount_paid;
-    if (data.stripe_receipt_url !== undefined) patch.stripe_receipt_url = data.stripe_receipt_url;
-    if (data.payment_status === "Paid") {
-      patch.paid_at = new Date().toISOString();
-    }
-    const { error } = await supabase.from("purchase_records").update(patch).eq("id", data.id);
-    if (error) throw new Error(error.message);
-    if (data.note) {
-      await supabase.from("client_activity_log").insert({
-        client_id: (await supabase.from("purchase_records").select("client_id").eq("id", data.id).single()).data?.client_id,
-        actor_user_id: userId,
-        actor_role: "admin",
-        action: "purchase_payment_updated_manually",
-        details: { purchase_id: data.id, status: data.payment_status, note: data.note },
-      });
-    }
-    return { ok: true };
-  });
+// There is no "set the payment status / amount paid" call: money on a sale only changes through
+// payment rows (recordPayment, recordRefund, voidLedgerRow in billing.functions.ts), which the
+// database adds up (recompute_purchase_totals).
 
 const UpdateService = z.object({
   id: z.string().uuid(),
@@ -75,8 +43,11 @@ export const sendPaymentLinkEmail = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => SendLink.parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context as any;
-    await assertAdmin(supabase, userId);
+    let { supabase } = context as any;
+    // The admin, or a payments.request login (finance) sending the link for
+    // an existing purchase.
+    const { viewOnly } = await assertAdminOr(context as any, "payments.request");
+    if (viewOnly) supabase = (await import("@/integrations/supabase/client.server")).supabaseAdmin;
     const { data: rec } = await supabase
       .from("purchase_records")
       .select("*, clients(full_name, email)")
@@ -86,52 +57,27 @@ export const sendPaymentLinkEmail = createServerFn({ method: "POST" })
     if (!rec.stripe_payment_link) throw new Error("No Stripe payment link on this purchase. Attach one first.");
     if (!rec.clients?.email) throw new Error("Client has no email on file.");
 
-    const { data: settings } = await supabase
-      .from("email_sender_settings").select("*").eq("singleton", true).maybeSingle();
-
-    const subject = `Action required: Set up payment for ${rec.offer_name}`;
-    const body = [
-      `Hi ${rec.clients.full_name?.split(" ")[0] ?? "there"},`,
-      ``,
-      `Here's your payment link for ${rec.offer_name}:`,
-      rec.stripe_payment_link,
-      ``,
-      `Amount: ${rec.currency ?? "USD"} ${Number(rec.full_payable_amount ?? 0).toLocaleString()}`,
-      rec.payment_structure ? `Payment structure: ${rec.payment_structure}` : "",
-      ``,
-      `Reach out if you have any questions before completing payment.`,
-      ``,
-      `— Coach Jared / JF Effect`,
-    ].filter(Boolean).join("\n");
-
-    if (!settings || settings.provider !== "gmail" || !process.env.GOOGLE_MAIL_API_KEY || !process.env.LOVABLE_API_KEY) {
-      return { ok: false, sent: false, reason: "Email sender not configured. Copy the link manually." };
-    }
-
-    const from = `${settings.sender_name} <${settings.sender_email}>`;
-    const replyTo = settings.reply_to_email;
-    const raw = [
-      `From: ${from}`,
-      `To: ${rec.clients.email}`,
-      `Reply-To: ${replyTo}`,
-      `Subject: ${subject}`,
-      `Content-Type: text/plain; charset="UTF-8"`,
-      ``,
-      body,
-    ].join("\r\n");
-    const b64 = Buffer.from(raw, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    const res = await fetch("https://connector-gateway.lovable.dev/google_mail/gmail/v1/users/me/messages/send", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.LOVABLE_API_KEY}`,
-        "X-Connection-Api-Key": process.env.GOOGLE_MAIL_API_KEY!,
+    // Branded template on the verified notify.jfeffect.com sender (Reply-To billing@).
+    // A coach may resend a link on purpose, so no idempotency key.
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
+    const amount = Number(rec.full_payable_amount ?? 0);
+    const result = await sendTemplateEmail(supabaseAdmin, {
+      template: "payment-link",
+      to: rec.clients.email,
+      data: {
+        first_name: rec.clients.full_name?.split(" ")[0] ?? "there",
+        offer_name: rec.offer_name,
+        payment_url: rec.stripe_payment_link,
+        amount_label: amount > 0 ? `${rec.currency ?? "USD"} ${amount.toLocaleString()}` : undefined,
+        payment_structure: rec.payment_structure || undefined,
       },
-      body: JSON.stringify({ raw: b64 }),
     });
-    if (!res.ok) {
-      const t = await res.text();
-      throw new Error(`Gmail send failed (${res.status}): ${t.slice(0, 200)}`);
+    if (!result.sent) {
+      if (result.reason === "suppressed") {
+        return { ok: false, sent: false, reason: "This client has unsubscribed from email. Copy the link and send it by DM." };
+      }
+      throw new Error(`Payment link email failed: ${result.error ?? result.reason}`);
     }
     return { ok: true, sent: true };
   });

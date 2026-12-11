@@ -8,7 +8,8 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { ToolRow } from "./tool-tile";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { addDays, format } from "date-fns";
@@ -19,7 +20,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/integrations/supabase/client";
-import { getClientWorkouts } from "@/lib/pl-programs";
+import { clientWorkoutsQuery, primaryWorkouts } from "@/lib/client-workouts-query";
 import { getCoachAssignedMealPlan } from "@/lib/nutrition-targets/member-targets.functions";
 import { mondayWeekDates, resolveClientWeekDays, resolveWorkoutDatesFromItems } from "@/lib/resolved-client-days";
 import { parseLocalDate, toLocalISO, todayLocalISO } from "@/lib/today";
@@ -35,6 +36,7 @@ import {
 } from "@/lib/grocery-shopping-state";
 import { cn } from "@/lib/utils";
 import { groceryListKey } from "@/lib/grocery-query-keys";
+import { weekdayForISO } from "@/lib/client-nutrition-day";
 
 function mondayOf(dateISO: string): string {
   const d = parseLocalDate(dateISO) ?? new Date();
@@ -57,6 +59,7 @@ export function GroceryListSheet({
   coachPreview?: boolean;
 }) {
   const getPlanFn = useServerFn(getCoachAssignedMealPlan);
+  const qc = useQueryClient();
   const [weekOffset, setWeekOffset] = useState<0 | 1>(0);
   const [span, setSpan] = useState<1 | 2>(1);
   const [hideChecked, setHideChecked] = useState(false);
@@ -83,7 +86,8 @@ export function GroceryListSheet({
         (supabase.from("nutrition_day_overrides") as any)
           .select("override_date,day_label")
           .eq("client_id", clientId!),
-        getClientWorkouts(clientId!),
+        // the program the Nutrition page already has (one shared copy, never a second download)
+        qc.fetchQuery(clientWorkoutsQuery(clientId!)).then((items) => primaryWorkouts(items)),
       ]);
       const client = clientRes.data as any;
       const workoutDates = resolveWorkoutDatesFromItems(
@@ -119,9 +123,20 @@ export function GroceryListSheet({
   const targetId = (q.data?.plan?.id as string | undefined) ?? null;
   const planDays = (q.data?.plan?.days ?? []) as any[];
 
+  // every date shops for the plan day it gets on the Nutrition page
+  const dates = useMemo(
+    () =>
+      (q.data?.days ?? []).map((d) => ({
+        dayType: d.nutritionDayType,
+        baseType: d.hasCommittedWorkout ? ("training" as const) : ("non_training" as const),
+        weekday: weekdayForISO(d.date),
+      })),
+    [q.data],
+  );
+
   const result = useMemo(
-    () => buildGroceryList({ planDays, dayCounts }),
-    [planDays, dayCounts],
+    () => buildGroceryList({ planDays, dayCounts, dates }),
+    [planDays, dayCounts, dates],
   );
 
   // Local-only shopping ticks, keyed by target + week start (+ span).
@@ -163,7 +178,7 @@ export function GroceryListSheet({
   const downloadPdf = async () => {
     try {
       const { downloadGroceryListPdf } = await import("@/lib/grocery-list-pdf");
-      downloadGroceryListPdf({
+      await downloadGroceryListPdf({
         clientName: (q.data?.plan?.client_name as string | undefined) ?? null,
         rangeLabel,
         spanLabel: span === 2 ? "2 weeks" : "1 week",
@@ -181,9 +196,9 @@ export function GroceryListSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="h-[92vh] overflow-y-auto p-0">
-        <SheetHeader className="space-y-1 border-b border-border px-4 pb-3 pt-16 text-left">
-          <SheetTitle className="text-lg font-black">
+      <SheetContent side="bottom" safeTopClose className="h-[92vh] overflow-y-auto p-0">
+        <SheetHeader className="space-y-1 border-b border-border px-4 pb-3 pt-4 text-left">
+          <SheetTitle className="text-lg font-bold">
             🛒 {span === 2 ? "2 weeks" : "1 week"} of groceries
           </SheetTitle>
           <SheetDescription className="text-xs">
@@ -229,7 +244,7 @@ export function GroceryListSheet({
             </div>
           ) : !hasPlan ? (
             <div className="rounded-lg border border-border bg-secondary/20 p-6 text-center">
-              <div className="text-sm font-black">No grocery list yet</div>
+              <div className="text-sm font-bold">No grocery list yet</div>
               <div className="mt-1 text-xs text-muted-foreground">
                 Your grocery list will appear when your coach assigns a meal plan.
               </div>
@@ -312,7 +327,7 @@ export function GroceryListSheet({
                   if (visible.length === 0) return null;
                   return (
                     <div key={group.aisle} className="space-y-2">
-                      <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-muted-foreground">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                         <span aria-hidden>{STORE_AISLE_EMOJI[group.aisle]}</span> {group.aisle}
                       </div>
                       <ul className="space-y-1.5">
@@ -335,7 +350,7 @@ export function GroceryListSheet({
                                   <span className={cn("block break-words text-sm font-bold capitalize", isChecked && "line-through")}>
                                     {item.name}
                                   </span>
-                                  <span className="block text-sm font-black text-primary">{item.buy}</span>
+                                  <span className="block text-sm font-bold text-primary">{item.buy}</span>
                                   {item.detail && <span className="block text-[11px] text-muted-foreground">{item.detail}</span>}
                                   {item.tip && !isChecked && (
                                     <span className="mt-0.5 block text-[11px] italic text-muted-foreground/90">💡 {item.tip}</span>
@@ -352,7 +367,7 @@ export function GroceryListSheet({
               </div>
 
               <div className="rounded-lg border border-border bg-secondary/20 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
-                <div className="mb-1 font-black uppercase tracking-widest text-foreground">🇨🇦 Save money</div>
+                <div className="mb-1 font-bold uppercase tracking-widest text-foreground">🇨🇦 Save money</div>
                 No Frills, Food Basics, FreshCo and Walmart are cheapest for staples. Costco wins on chicken, eggs, rice and whey.
                 Buy family packs and freeze what you won't eat in 3 days. Frozen fruit and veg are just as good as fresh.
               </div>
@@ -364,7 +379,10 @@ export function GroceryListSheet({
   );
 }
 
-/** Prominent entry point card shown next to Meal Plan. */
+/**
+ * The Grocery List's way in: a plain tool row (icon, name) right under the
+ * meal plan, the same look as How to weigh your food beside it.
+ */
 export function GroceryListEntryCard({
   clientId,
   viewAsUserId,
@@ -376,17 +394,14 @@ export function GroceryListEntryCard({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className={cn("overflow-hidden rounded-xl border border-primary/30 bg-gradient-to-br from-primary/10 via-card to-card p-4 md:p-5", className)}>
-      <button type="button" onClick={() => setOpen(true)} disabled={!clientId} className="flex w-full items-center gap-3 text-left">
-        <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-          <ShoppingCart className="h-5 w-5" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-black uppercase tracking-widest">Grocery List</div>
-          <div className="text-[12px] text-muted-foreground">1 or 2 weeks of food from your plan · sorted by store aisle</div>
-        </div>
-        <span className="shrink-0 rounded-full bg-primary px-3 py-1.5 text-xs font-black text-primary-foreground">Open</span>
-      </button>
+    <>
+      <ToolRow
+        icon={ShoppingCart}
+        title="Grocery List"
+        onClick={() => setOpen(true)}
+        disabled={!clientId}
+        className={className}
+      />
       {open && (
         <GroceryListSheet
           open={open}
@@ -395,6 +410,6 @@ export function GroceryListEntryCard({
           viewAsUserId={viewAsUserId}
         />
       )}
-    </div>
+    </>
   );
 }

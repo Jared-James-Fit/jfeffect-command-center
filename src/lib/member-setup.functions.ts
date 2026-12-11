@@ -1,6 +1,10 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import { povTargetInput } from "@/lib/pov/pov-target";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { setupMissing, type SetupMember } from "@/lib/member-setup-steps";
 
 const SetupPatch = z.object({
   avatar_url: z.string().min(1).optional(),
@@ -51,6 +55,30 @@ export const updateMyMemberProfile = createServerFn({ method: "POST" })
     const { error } = await supabase.from("app_members").update(patch as any).eq("id", me.id);
     if (error) throw new Error(error.message);
 
+    // the days they train are the committed schedule the calendar runs on
+    // (clients), not just a setup answer: save them there and move their
+    // upcoming workouts onto them, the same as the Training Schedule card
+    if (data.committed_training_days?.length) {
+      try {
+        const { normalizeCommittedDays } = await import("@/lib/committed-schedule-realign");
+        const days = normalizeCommittedDays(data.committed_training_days);
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { data: client } = await supabaseAdmin
+          .from("clients")
+          .select("id, committed_training_days, training_schedule_completed")
+          .eq("user_id", userId)
+          .maybeSingle();
+        const c = client as { id: string; committed_training_days: string[] | null; training_schedule_completed: boolean | null } | null;
+        if (c && days.length && (days.join() !== (c.committed_training_days ?? []).join() || !c.training_schedule_completed)) {
+          const { writeCommittedDays, realignClientToCommittedDays } = await import("@/lib/schedule-bulk.functions");
+          await writeCommittedDays({ clientId: c.id, userId, role: "client", days });
+          await realignClientToCommittedDays({ clientId: c.id, userId, role: "client", includePinned: true });
+        }
+      } catch (e) {
+        console.error("[updateMyMemberProfile] committed schedule sync failed", e);
+      }
+    }
+
     // Mark setup complete if all required fields are now present.
     const { data: ok } = await supabase.rpc("member_setup_complete", { _member_id: me.id });
     if (ok) {
@@ -63,33 +91,23 @@ export const updateMyMemberProfile = createServerFn({ method: "POST" })
     return { ok: true, setupComplete: !!ok };
   });
 
+async function readSetupStatus(supabase: SupabaseClient<Database>, userId: string) {
+  const { data: m, error } = await supabase
+    .from("app_members")
+    .select("id, account_type, avatar_url, phone, sms_opt_out, sms_consent_at, date_of_birth, address_line1, address_city, address_state, address_zip, address_country, emergency_contact_name, emergency_contact_phone, goals, goals_tags, experience_level, training_background, full_name, setup_completed_at, is_admin_sandbox, committed_training_days, committed_training_frequency, subscription_status, stripe_subscription_id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw new Error("Could not load your membership setup.");
+  if (!m) return { member: null, complete: true, missing: [] as string[] };
+  if (m.is_admin_sandbox) return { member: m, complete: true, missing: [] };
+  // a free account is asked only for its goal, experience and training days (member-setup-steps.ts)
+  const missing = setupMissing(m as SetupMember);
+  return { member: m, complete: missing.length === 0, missing };
+}
+
 export const getMySetupStatus = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    const { data: m } = await supabase
-      .from("app_members")
-      .select("id, account_type, avatar_url, phone, sms_opt_out, sms_consent_at, date_of_birth, address_line1, address_city, address_state, address_zip, address_country, emergency_contact_name, emergency_contact_phone, goals, goals_tags, experience_level, training_background, full_name, setup_completed_at, is_admin_sandbox, committed_training_days, committed_training_frequency")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (!m) return { member: null, complete: true, missing: [] as string[] };
-    if (m.is_admin_sandbox) return { member: m, complete: true, missing: [] };
-    const missing: string[] = [];
-    if (!m.avatar_url) missing.push("avatar_url");
-    if (!m.phone) missing.push("phone");
-    if (m.sms_opt_out && !m.sms_consent_at) missing.push("sms_consent");
-    if (!m.date_of_birth) missing.push("date_of_birth");
-    if (!m.address_line1) missing.push("address_line1");
-    if (!m.emergency_contact_name) missing.push("emergency_contact_name");
-    if (!m.emergency_contact_phone) missing.push("emergency_contact_phone");
-    const hasGoals = !!m.goals || (Array.isArray(m.goals_tags) && m.goals_tags.length > 0);
-    if (!hasGoals) missing.push("goals");
-    const hasBackground = !!m.training_background || !!m.experience_level;
-    if (!hasBackground) missing.push("training_background");
-    const days = (m as any).committed_training_days as string[] | null | undefined;
-    if (!days || days.length === 0) missing.push("committed_training_days");
-    return { member: m, complete: missing.length === 0, missing };
-  });
+  .handler(async ({ context }) => readSetupStatus(context.supabase, context.userId));
 
 // Admin: update any member's setup fields.
 const AdminSetupPatch = SetupPatch.extend({ memberId: z.string().uuid() });
@@ -112,4 +130,14 @@ export const adminUpdateMemberSetup = createServerFn({ method: "POST" })
     const { error } = await supabaseAdmin.from("app_members").update(patch as any).eq("id", memberId);
     if (error) throw new Error(error.message);
     return { ok: true };
+  });
+/** Staff POV: return the same existing intake, never the staff member's own answers. */
+export const previewMemberSetup = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => povTargetInput.parse(input))
+  .handler(async ({ data, context }) => {
+    const { requirePovTarget } = await import("@/lib/pov/require-pov-target.server");
+    await requirePovTarget(context, data);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    return readSetupStatus(supabaseAdmin, data.userId);
   });

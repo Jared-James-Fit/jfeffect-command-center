@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSingleFlight } from "@/hooks/use-load-phase";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -27,7 +28,7 @@ import {
   type ProgressOwnerType, type ProgressVideoFormat,
   listSubmissions, getSubmission, createSubmission, updateSubmission, deleteSubmission,
   submitForReview, listMediaForSubmission, createMedia, updateMedia, deleteMedia,
-  uploadProgressFile, getSignedMediaUrl, listBodyweight, logBodyweight, deleteBodyweight,
+  uploadProgressFile, uploadProgressVideo, getSignedMediaUrl, listBodyweight, logBodyweight, deleteBodyweight,
   updateBodyweight,
   listMeasurements, logMeasurement, deleteMeasurement, bodyweightStats,
   listReviewResponses, addReviewResponse,
@@ -36,8 +37,15 @@ import {
 } from "@/lib/progress";
 import { format, parseISO } from "date-fns";
 import { WaterTrackerCard } from "./water-tracker-card";
+import { PhotoCompareDialog } from "./photo-compare";
 import { convertWeight, type ProgressMetric } from "@/lib/progress-metrics";
 import { compressImage } from "@/lib/image-compress";
+import { useVideoTrimmer } from "@/components/video-trimmer";
+import { looksLikeVideo, pickVideo } from "@/lib/video-edit/pick";
+import { videoLimit } from "@/lib/video-edit/limits";
+import { useFilmCamera } from "@/components/camera/use-film-camera";
+import { PoseFigure, PoseGuideButton } from "@/components/progress/pose-guide";
+import { POSE_CUES, SINGLE_VIDEO_CUE } from "@/lib/progress-pose-guide";
 
 /**
  * Mobile-safe date picker: defaults to today and shows a plain text
@@ -108,6 +116,16 @@ export type ProgressInitialAction =
   | "measure"
   | "history";
 
+const PROGRESS_TABS = [
+  { value: "overview", label: "Overview" },
+  { value: "photos", label: "Photos" },
+  { value: "videos", label: "Videos" },
+  { value: "bodyweight", label: "Weight" },
+  { value: "water", label: "Water" },
+  { value: "measurements", label: "Measure" },
+  { value: "timeline", label: "History" },
+] as const;
+
 export function ProgressSection({
   ctx, initialAction, actionOnly = false, onActionClose,
 }: {
@@ -123,6 +141,16 @@ export function ProgressSection({
   const [measureDialog, setMeasureDialog] = useState(false);
   const [compareDialog, setCompareDialog] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  // keep the open tab in view in the sideways-scrolling row (History opens from Home)
+  useEffect(() => {
+    const row = tabsRef.current;
+    const active = row?.querySelector<HTMLElement>('[data-state="active"]');
+    if (!row || !active || row.scrollWidth <= row.clientWidth) return;
+    const a = active.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    if (a.left < r.left || a.right > r.right) row.scrollBy({ left: a.left - r.left - 16, behavior: "smooth" });
+  }, [tab]);
 
   // Auto-open the right dialog when navigated from a Home action button.
   useEffect(() => {
@@ -155,14 +183,17 @@ export function ProgressSection({
   return (
     <div className="space-y-4 p-3 pb-[max(5rem,env(safe-area-inset-bottom))] md:p-6 md:pb-12">
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-4 md:grid-cols-7 h-auto">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="photos">Photos</TabsTrigger>
-          <TabsTrigger value="videos">Videos</TabsTrigger>
-          <TabsTrigger value="bodyweight">Weight</TabsTrigger>
-          <TabsTrigger value="water">Water</TabsTrigger>
-          <TabsTrigger value="measurements">Measure</TabsTrigger>
-          <TabsTrigger value="timeline">History</TabsTrigger>
+        {/* One row on any phone: it scrolls sideways (the tab you're on kept in
+            view) instead of wrapping to a second row; a full-width row on wider screens. */}
+        <TabsList
+          ref={tabsRef}
+          className="flex h-auto w-full justify-start gap-0.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] md:grid md:grid-cols-7 [&::-webkit-scrollbar]:hidden"
+        >
+          {PROGRESS_TABS.map((t) => (
+            <TabsTrigger key={t.value} value={t.value} className="min-h-9 shrink-0 md:shrink">
+              {t.label}
+            </TabsTrigger>
+          ))}
         </TabsList>
 
         <TabsContent value="overview">
@@ -202,7 +233,7 @@ export function ProgressSection({
       {videoDialog && <VideoSubmissionDialog ctx={ctx} open={videoDialog} onOpenChange={setVideoDialog} />}
       {weightDialog && <BodyweightDialog ctx={ctx} open={weightDialog} onOpenChange={setWeightDialog} />}
       {measureDialog && <MeasurementDialog ctx={ctx} open={measureDialog} onOpenChange={setMeasureDialog} />}
-      {compareDialog && <ComparisonDialog ctx={ctx} open={compareDialog} onOpenChange={setCompareDialog} />}
+      {compareDialog && <PhotoCompareDialog userId={ctx.userId} unit={ctx.preferredWeightUnit ?? "lb"} open={compareDialog} onOpenChange={setCompareDialog} />}
       {detailId && <SubmissionDetailDialog ctx={ctx} submissionId={detailId} onClose={() => setDetailId(null)} />}
     </div>
   );
@@ -307,22 +338,19 @@ function OverviewTab({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-4 gap-2">
-        <Button variant="outline" className="h-auto flex-col gap-1 py-3 text-[10px] font-bold" onClick={onLogWeight}>
+      {/* The three adds people use; measurements (rare) are a quiet link further down and the Measure tab. */}
+      <div className="grid grid-cols-3 gap-2">
+        <Button variant="outline" className="h-auto min-h-16 min-w-0 flex-col gap-1 whitespace-normal px-1 py-2.5 text-center text-[11px] font-semibold leading-tight" onClick={onLogWeight}>
           <Scale className="h-4 w-4" />
           Log Weight
         </Button>
-        <Button variant="outline" className="h-auto flex-col gap-1 py-3 text-[10px] font-bold" onClick={onAddPhotos}>
+        <Button variant="outline" className="h-auto min-h-16 min-w-0 flex-col gap-1 whitespace-normal px-1 py-2.5 text-center text-[11px] font-semibold leading-tight" onClick={onAddPhotos}>
           <Camera className="h-4 w-4" />
           Add Photos
         </Button>
-        <Button variant="outline" className="h-auto flex-col gap-1 py-3 text-[10px] font-bold" onClick={onAddVideo}>
+        <Button variant="outline" className="h-auto min-h-16 min-w-0 flex-col gap-1 whitespace-normal px-1 py-2.5 text-center text-[11px] font-semibold leading-tight" onClick={onAddVideo}>
           <VideoIcon className="h-4 w-4" />
           Add Video
-        </Button>
-        <Button variant="outline" className="h-auto flex-col gap-1 py-3 text-[10px] font-bold" onClick={onAddMeasurements}>
-          <Ruler className="h-4 w-4" />
-          Add Measurements
         </Button>
       </div>
 
@@ -330,13 +358,13 @@ function OverviewTab({
       <Card className="p-4">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-sm font-semibold">Weight</h3>
-          {stats && <button onClick={() => onViewTab("bodyweight")} className="text-xs text-primary font-medium hover:underline">View all</button>}
+          {stats && <button onClick={() => onViewTab("bodyweight")} className="-my-2 inline-flex min-h-10 items-center text-xs font-medium text-muted-foreground hover:text-foreground">View all</button>}
         </div>
         {stats ? (
           <div>
             <div className="flex items-end gap-3">
               <div>
-                <p className="text-3xl font-black tabular-nums leading-none">{stats.latest}</p>
+                <p className="text-3xl font-bold tabular-nums leading-none">{stats.latest}</p>
                 <p className="text-sm text-muted-foreground mt-0.5">{stats.unit}{stats.avg7 != null ? ` · 7-day avg ${stats.avg7}` : ""}</p>
               </div>
               {stats.count > 1 && (
@@ -374,55 +402,55 @@ function OverviewTab({
         )}
       </Card>
 
+      {/* Photos, videos and body composition show once there's something in them:
+          an empty one only repeated the Add tiles above. */}
+      {(photoSubs.length > 0 || videoSubs.length > 0 || measRows.length > 0) && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* Photos */}
+        {photoSubs.length > 0 && (
         <Card className="p-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Photos</h3>
-            {photoSubs.length > 0 && <button onClick={() => onViewTab("photos")} className="text-xs text-primary font-medium hover:underline">View all</button>}
+            <button onClick={() => onViewTab("photos")} className="-my-2 inline-flex min-h-10 items-center text-xs font-medium text-muted-foreground hover:text-foreground">View all</button>
           </div>
-          {photoSubs.length > 0 ? (
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {photoSubs.slice(0, 2).map((sub) => (
-                <button
-                  key={sub.id}
-                  onClick={() => onOpenSubmission(sub.id)}
-                  className="relative aspect-square overflow-hidden rounded bg-muted text-left"
-                >
-                  <LazyMount className="h-full w-full">
-                    <SubmissionThumb sub={sub} />
-                  </LazyMount>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <MiniEmpty body="No photos yet." actionLabel="Add photos" onAction={onAddPhotos} />
-          )}
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {photoSubs.slice(0, 2).map((sub) => (
+              <button
+                key={sub.id}
+                onClick={() => onOpenSubmission(sub.id)}
+                className="relative aspect-square overflow-hidden rounded bg-muted text-left"
+              >
+                <LazyMount className="h-full w-full">
+                  <SubmissionThumb sub={sub} />
+                </LazyMount>
+              </button>
+            ))}
+          </div>
         </Card>
+        )}
 
         {/* Videos */}
+        {videoSubs.length > 0 && (
         <Card className="p-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Videos</h3>
-            {videoSubs.length > 0 && <button onClick={() => onViewTab("videos")} className="text-xs text-primary font-medium hover:underline">View all</button>}
+            <button onClick={() => onViewTab("videos")} className="-my-2 inline-flex min-h-10 items-center text-xs font-medium text-muted-foreground hover:text-foreground">View all</button>
           </div>
-          {videoSubs.length > 0 ? (
-            <p className="mt-2 text-sm">
-              <span className="font-semibold">{videoSubs.length}</span>{" "}
-              <span className="text-muted-foreground">total · last {fmtDate(videoSubs[0].submission_date)}</span>
-            </p>
-          ) : (
-            <MiniEmpty body="No videos yet." actionLabel="Add video" onAction={onAddVideo} />
-          )}
+          <p className="mt-2 text-sm">
+            <span className="font-semibold">{videoSubs.length}</span>{" "}
+            <span className="text-muted-foreground">total · last {fmtDate(videoSubs[0].submission_date)}</span>
+          </p>
         </Card>
+        )}
 
-        {/* Body Composition — show actual latest measurement values */}
+        {/* Body Composition — the latest measurement values, only once there are some */}
+        {measRows.length > 0 && (
         <Card className="p-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold">Body Composition</h3>
-            {measRows.length > 0 && <button onClick={() => onViewTab("measurements")} className="text-xs text-primary font-medium hover:underline">View all</button>}
+            <h3 className="text-sm font-semibold">Body composition</h3>
+            <button onClick={() => onViewTab("measurements")} className="-my-2 inline-flex min-h-10 items-center text-xs font-medium text-muted-foreground hover:text-foreground">View all</button>
           </div>
-          {measRows.length > 0 ? (() => {
+          {(() => {
             const latest = measRows[0];
             const unit = latest.unit;
             const keyFields = ["waist", "hips", "chest", "arm_l", "thigh_l"] as const;
@@ -442,15 +470,25 @@ function OverviewTab({
                 </div>
               </div>
             );
-          })() : (
-            <MiniEmpty body="No measurements yet." actionLabel="Add measurements" onAction={onAddMeasurements} />
-          )}
+          })()}
         </Card>
+        )}
       </div>
+      )}
+
+      {measRows.length === 0 && (
+        <button
+          type="button"
+          onClick={onAddMeasurements}
+          className="-my-1 inline-flex min-h-10 items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground transition hover:text-foreground"
+        >
+          <Ruler className="h-4 w-4" aria-hidden /> Add measurements
+        </button>
+      )}
 
       {/* Recent activity list */}
       <Card className="p-3">
-        <h3 className="text-sm font-semibold">Recent Activity</h3>
+        <h3 className="text-sm font-semibold">Recent activity</h3>
         {activities.length > 0 ? (
           <ul className="mt-2 divide-y divide-border/60">
             {activities.map((a) => {
@@ -462,7 +500,7 @@ function OverviewTab({
               return (
                 <li key={`${a.type}-${a.id}`} className="flex items-center justify-between gap-3 py-2 text-sm">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Icon className="h-4 w-4 shrink-0 text-primary" />
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <span className="truncate">{a.label}</span>
                   </div>
                   <div className="text-xs text-muted-foreground shrink-0">
@@ -702,10 +740,10 @@ function SubmissionGridSkeleton() {
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {Array.from({ length: 6 }).map((_, i) => (
         <Card key={i} className="overflow-hidden">
-          <div className="aspect-square w-full animate-pulse bg-muted" />
+          <div className="aspect-square w-full jf-skeleton bg-muted" />
           <div className="p-3 space-y-2">
-            <div className="h-3 w-3/4 animate-pulse rounded bg-muted" />
-            <div className="h-2 w-1/2 animate-pulse rounded bg-muted" />
+            <div className="h-3 w-3/4 jf-skeleton rounded bg-muted" />
+            <div className="h-2 w-1/2 jf-skeleton rounded bg-muted" />
           </div>
         </Card>
       ))}
@@ -875,7 +913,8 @@ function PhotoSubmissionDialog({ ctx, open, onOpenChange }: { ctx: ProgressConte
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add Progress Photos</DialogTitle>
-          <p className="text-sm text-muted-foreground">Tap a tile to add a photo — or upload all four at once.</p>
+          <p className="text-sm text-muted-foreground">Tap a pose to add its photo, or upload all four at once.</p>
+          <PoseGuideButton kind="photo" />
         </DialogHeader>
 
         <div className="space-y-4">
@@ -957,7 +996,26 @@ function AngleUploadCard({
 }) {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  // a video is filmed in the app's own camera (1080p, the phone's own mic, no call processing), not iOS's
+  // "Take Video" (480 × 360, squeezed sound); Library inside it opens the phone's picker
+  const camera = useFilmCamera({
+    maxSeconds: videoLimit("coach"),
+    title: angle === "all" ? "Progress video" : `${ANGLE_LABEL[angle]} · progress video`,
+    onClip: (f) => void onFile(f),
+    onLibrary: () => fileRef.current?.click(),
+  });
+  // a photo: the shared capture camera (media/capture.ts, purpose "progress": 3:4 with the grid, the same framing
+  // every time), Library inside it for one already taken
+  const photoCamera = useFilmCamera({
+    purpose: "progress",
+    title: angle === "all" ? "Progress photo" : `${ANGLE_LABEL[angle]} · progress photo`,
+    onClip: (f) => void onFile(f),
+    onLibrary: () => fileRef.current?.click(),
+  });
   const [progress, setProgress] = useState<number | null>(null);
+  // a video is trimmed (longer than 10 minutes, or what this phone can send) and shrunk before it uploads
+  const [phase, setPhase] = useState<"preparing" | "uploading">("uploading");
+  const trimmer = useVideoTrimmer();
   const [err, setErr] = useState<string | null>(null);
   const [localPreview, setLocalPreview] = useState<string | null>(null);
   const localPreviewRef = useRef<string | null>(null);
@@ -977,6 +1035,18 @@ function AngleUploadCard({
   async function onFile(f: File) {
     setErr(null);
     let uploadedPath: string | null = null;
+    // a video: read it first (and trim it when it's too long); only the part that goes uploads
+    let video: Extract<Awaited<ReturnType<typeof pickVideo>>, { ok: true }>["video"] | null = null;
+    if (mediaType === "video" || looksLikeVideo(f)) {
+      setProgress(1);
+      const picked = await pickVideo(f, "coach", { trim: trimmer.request });
+      if (!picked.ok) {
+        setProgress(null);
+        if (!picked.cancelled) setErr(picked.reason);
+        return;
+      }
+      video = picked.video;
+    }
     try {
       // Instant local preview + status. Yield one frame before any image work so
       // iPhone users see feedback immediately after choosing the file.
@@ -1004,11 +1074,20 @@ function AngleUploadCard({
       // Start the DB submission creation and the storage upload together.
       // Previously these were three serial round-trips before/after transfer.
       const subPromise = getSubId();
-      const uploadPromise = uploadProgressFile({
-        file: fileToUpload,
-        userId: ctx.userId,
-        onProgress: (p) => setProgress((prev) => Math.max(prev ?? 0, p)),
-      });
+      const uploadPromise = video
+        ? uploadProgressVideo({
+            video,
+            userId: ctx.userId,
+            onProgress: (p, ph) => {
+              setPhase(ph === "preparing" ? "preparing" : "uploading");
+              setProgress((prev) => Math.max(prev ?? 0, p));
+            },
+          })
+        : uploadProgressFile({
+            file: fileToUpload,
+            userId: ctx.userId,
+            onProgress: (p) => setProgress((prev) => Math.max(prev ?? 0, p)),
+          });
       const [sid, res] = await Promise.all([subPromise, uploadPromise]);
       uploadedPath = res.path;
 
@@ -1063,7 +1142,11 @@ function AngleUploadCard({
     <div className="space-y-1">
       <button
         type="button"
-        onClick={() => fileRef.current?.click()}
+        onClick={() => {
+          if (mediaType === "video" && camera.start()) return;
+          if (mediaType === "photo" && photoCamera.start()) return;
+          fileRef.current?.click();
+        }}
         className="group relative block aspect-square w-full overflow-hidden rounded-xl border-2 border-dashed border-border bg-muted/60 transition active:scale-[0.98] hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         aria-label={existing ? `Replace ${ANGLE_LABEL[angle]} photo` : `Upload ${ANGLE_LABEL[angle]} photo`}
       >
@@ -1077,10 +1160,21 @@ function AngleUploadCard({
         ) : existing ? (
           <div className="progress-thumb-in h-full w-full"><MediaThumb m={existing} /></div>
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-muted-foreground">
-            {mediaType === "video" ? <VideoIcon className="h-10 w-10" /> : <Camera className="h-10 w-10" />}
-            <span className="text-[13px] font-bold">{ANGLE_LABEL[angle]}</span>
-            <span className="text-[11px]">Tap to {mediaType === "video" ? "record" : "add photo"}</span>
+          // Empty: how to stand for this pose (a single video: the turn), so
+          // every check-in is taken the same way.
+          <div className="relative flex h-full w-full flex-col items-center justify-center gap-1 px-2 text-muted-foreground" data-pose-tile={angle}>
+            {angle === "all" ? (
+              <VideoIcon className="h-10 w-10" />
+            ) : (
+              <PoseFigure angle={angle} className="h-[46%]" />
+            )}
+            <span className="text-[13px] font-semibold text-foreground">{ANGLE_LABEL[angle]}</span>
+            <span className="text-center text-[11px] leading-snug">
+              {angle === "all" ? SINGLE_VIDEO_CUE : POSE_CUES[angle]}
+            </span>
+            <span className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-background/70">
+              {mediaType === "video" ? <VideoIcon className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+            </span>
           </div>
         )}
 
@@ -1091,7 +1185,7 @@ function AngleUploadCard({
             <div className="progress-shimmer" />
             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2">
               <ProgressBar value={progress} className="h-1.5" />
-              <p className="mt-1 text-[11px] font-semibold text-white">{progress <= 3 ? "Preparing…" : `Uploading… ${progress}%`}</p>
+              <p className="mt-1 text-[11px] font-semibold text-white">{progress <= 3 ? "Preparing…" : phase === "preparing" ? `Preparing… ${progress}%` : `Uploading… ${progress}%`}</p>
             </div>
           </>
         )}
@@ -1127,6 +1221,9 @@ function AngleUploadCard({
         onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }}
       />
       {err && <p className="text-xs text-destructive">{err}</p>}
+      {trimmer.element}
+      {camera.element}
+      {photoCamera.element}
     </div>
   );
 }
@@ -1187,6 +1284,7 @@ function VideoSubmissionDialog({ ctx, open, onOpenChange }: { ctx: ProgressConte
         <DialogHeader>
           <DialogTitle>Add Progress Video</DialogTitle>
           <p className="text-sm text-muted-foreground">Tap the tile to record or pick a video from your library.</p>
+          <PoseGuideButton kind="video" />
         </DialogHeader>
         <div className="space-y-4">
           {/* Format toggle — quick, big, single row */}
@@ -1429,7 +1527,7 @@ function BodyweightTab({
             </ResponsiveContainer>
           </div>
           {selectedPoint ? (
-            <div className="mt-2 rounded-md border border-primary/30 bg-primary/10 px-3 py-2 text-sm">
+            <div className="mt-2 rounded-md border border-border px-3 py-2 text-sm">
               <div className="font-semibold">{selectedPoint.value.toFixed(1)} {selectedPoint.unit}</div>
               <div className="text-xs text-muted-foreground">{fmtDate(selectedPoint.date)}{selectedPoint.note ? ` · ${selectedPoint.note}` : ""}</div>
             </div>
@@ -1729,90 +1827,9 @@ function MeasurementDialog({ ctx, open, onOpenChange }: { ctx: ProgressContext; 
   );
 }
 
-// ============== Comparison ==============
-
-function ComparisonDialog({ ctx, open, onOpenChange }: { ctx: ProgressContext; open: boolean; onOpenChange: (b: boolean) => void }) {
-  const { data: subs = [] } = useQuery({
-    queryKey: ["progress-subs-photo", ctx.userId],
-    queryFn: () => listSubmissions({ userId: ctx.userId, type: "photo" }),
-    staleTime: 60_000,
-  });
-  const [aId, setA] = useState<string | null>(null);
-  const [bId, setB] = useState<string | null>(null);
-  const [angle, setAngle] = useState<ProgressAngle>("front");
-
-  useEffect(() => {
-    if (!aId && subs.length >= 2) { setA(subs[subs.length - 1].id); setB(subs[0].id); }
-    else if (!aId && subs.length === 1) { setA(subs[0].id); setB(subs[0].id); }
-  }, [subs, aId]);
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>Compare Progress</DialogTitle></DialogHeader>
-        <div className="grid grid-cols-2 gap-3 mb-3">
-          <SubmissionPicker label="Starting date" value={aId} onChange={setA} subs={subs} />
-          <SubmissionPicker label="Comparison date" value={bId} onChange={setB} subs={subs} />
-        </div>
-        <div className="grid grid-cols-4 gap-1 mb-3">
-          {PHOTO_ANGLES.map((a) => (
-            <Button key={a} size="sm" variant={angle === a ? "default" : "outline"} onClick={() => setAngle(a)}>
-              {ANGLE_LABEL[a]}
-            </Button>
-          ))}
-        </div>
-        {aId && bId && (
-          <div className="grid grid-cols-2 gap-3">
-            <ComparePane subId={aId} angle={angle} />
-            <ComparePane subId={bId} angle={angle} />
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function SubmissionPicker({ label, value, onChange, subs }: {
-  label: string; value: string | null; onChange: (id: string) => void; subs: ProgressSubmission[];
-}) {
-  return (
-    <div>
-      <Label className="text-xs">{label}</Label>
-      <Select value={value ?? ""} onValueChange={onChange}>
-        <SelectTrigger><SelectValue placeholder="Pick a check-in" /></SelectTrigger>
-        <SelectContent>
-          {subs.map((s) => <SelectItem key={s.id} value={s.id}>{fmtDate(s.submission_date)} — {s.check_in_label || "Photos"}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
-
-function ComparePane({ subId, angle }: { subId: string; angle: ProgressAngle }) {
-  const { data: sub } = useQuery({ queryKey: ["progress-sub", subId], queryFn: () => getSubmission(subId), staleTime: 60_000 });
-  const { data: media = [] } = useQuery({ queryKey: ["progress-media", subId], queryFn: () => listMediaForSubmission(subId), staleTime: 60 * 60 * 1000 });
-  const m = media.find((mm) => mm.angle === angle);
-  const { data: url } = useQuery({
-    queryKey: ["sig", m?.storage_path],
-    enabled: !!m?.storage_path,
-    queryFn: () => getSignedMediaUrl(m!.storage_path!),
-    staleTime: 60 * 60 * 1000,
-  });
-  return (
-    <div>
-      <div className="aspect-square bg-muted rounded overflow-hidden">
-        {url ? <img loading="lazy" src={url} alt={angle} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No {ANGLE_LABEL[angle]} photo</div>}
-      </div>
-      <p className="text-xs text-muted-foreground mt-1">
-        {sub ? fmtDate(sub.submission_date) : ""} {sub?.bodyweight ? `· ${sub.bodyweight} ${sub.weight_unit}` : ""}
-      </p>
-    </div>
-  );
-}
-
 // ============== Submission detail (gallery + review) ==============
 
-function SubmissionDetailDialog({ ctx, submissionId, onClose }: { ctx: ProgressContext; submissionId: string; onClose: () => void }) {
+export function SubmissionDetailDialog({ ctx, submissionId, onClose }: { ctx: ProgressContext; submissionId: string; onClose: () => void }) {
   const qc = useQueryClient();
   const { data: sub } = useQuery({ queryKey: ["progress-sub", submissionId], queryFn: () => getSubmission(submissionId), staleTime: 60_000 });
   const { data: media = [] } = useQuery({ queryKey: ["progress-media", submissionId], queryFn: () => listMediaForSubmission(submissionId), staleTime: 60 * 60 * 1000 });
@@ -1865,19 +1882,27 @@ function SubmissionDetailDialog({ ctx, submissionId, onClose }: { ctx: ProgressC
     } finally { setSavingEdit(false); }
   }
 
-  async function submitReply() {
+  // One send at a time (a double tap posted the feedback twice), and a failure is said, never silent.
+  const replying = useSingleFlight(async () => {
     if (!body.trim()) return;
-    await addReviewResponse({
-      submission_id: submissionId, reviewer_id: ctx.userId,
-      body, kind: internal ? "internal" : "overall",
-    });
+    try {
+      await addReviewResponse({
+        submission_id: submissionId, reviewer_id: ctx.userId,
+        body, kind: internal ? "internal" : "overall",
+      });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't send the feedback");
+      return;
+    }
     setBody(""); setInternal(false);
     qc.invalidateQueries({ queryKey: ["progress-reviews", submissionId] });
+    qc.invalidateQueries({ queryKey: ["recovery-queue"] });
     qc.invalidateQueries({ queryKey: ["progress-sub", submissionId] });
     qc.invalidateQueries({ queryKey: ["progress-subs", ctx.userId] });
     qc.invalidateQueries({ queryKey: ["progress-subs-paged", ctx.userId] });
     toast.success("Sent");
-  }
+  });
+  const submitReply = () => void replying.run();
 
   async function removeSub() {
     if (!confirm("Delete this whole check-in (photos/videos and feedback)?")) return;
@@ -1983,7 +2008,7 @@ function SubmissionDetailDialog({ ctx, submissionId, onClose }: { ctx: ProgressC
                   <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
                   Internal note (hidden from client)
                 </label>
-                <Button size="sm" onClick={submitReply} disabled={!body.trim()}>Send</Button>
+                <Button size="sm" onClick={submitReply} disabled={!body.trim()} loading={replying.pending}>Send</Button>
               </div>
             </div>
           )}
@@ -2060,9 +2085,9 @@ function TimelineTab({ ctx, onOpen }: { ctx: ProgressContext; onOpen: (id: strin
 
   return (
     <div className="space-y-3">
-      <div className="flex gap-1 overflow-x-auto">
+      <div className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {(["all", "photos", "videos", "weight", "measure"] as const).map((k) => (
-          <Button key={k} size="sm" variant={filter === k ? "default" : "outline"} onClick={() => setFilter(k)}>{k}</Button>
+          <Button key={k} size="sm" variant={filter === k ? "secondary" : "ghost"} className="h-9 shrink-0 capitalize" onClick={() => setFilter(k)}>{k}</Button>
         ))}
       </div>
       {!items.length ? (
@@ -2109,8 +2134,8 @@ function EmptyState({ icon: Icon, title, body, actionLabel, onAction }: { icon: 
   return (
     <Card className="p-3">
       <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10">
-          <Icon className="h-4 w-4 text-primary" />
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
+          <Icon className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold leading-tight">{title}</p>

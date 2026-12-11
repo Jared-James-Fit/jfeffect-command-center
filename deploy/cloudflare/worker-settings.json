@@ -1,0 +1,27 @@
+{
+  "//": "Merged into the wrangler.json Nitro writes to .output/server by scripts/deploy/prepare-wrangler.mjs. Non-secret settings only: secrets live in Cloudflare (docs/runbooks/deploy-and-rollback.md).",
+  "common": {
+    "compatibility_date": "2026-12-09",
+    "compatibility_flags": ["nodejs_compat"],
+    "limits": { "cpu_ms": 300000 },
+    "observability": { "enabled": true, "head_sampling_rate": 1 },
+    "vars": {
+      "SUPABASE_URL": "https://ojrsinmwkqfuukfmtryx.supabase.co",
+      "SUPABASE_PUBLISHABLE_KEY": "from-.env",
+      "TZ": "UTC"
+    }
+  },
+  "staging": {
+    "name": "jfeffect-staging",
+    "workers_dev": true,
+    "preview_urls": true,
+    "vars": { "SITE_URL": "https://staging.jfeffect.com", "JF_DEPLOY_ENV": "staging" }
+  },
+  "production": {
+    "name": "jfeffect",
+    "workers_dev": false,
+    "preview_urls": false,
+    "vars": { "SITE_URL": "https://jfeffect.com", "PUBLIC_APP_URL": "https://jfeffect.com", "JF_DEPLOY_ENV": "production" },
+    "domains": ["jfeffect.com", "www.jfeffect.com"]
+  }
+}

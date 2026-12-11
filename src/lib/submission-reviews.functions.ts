@@ -18,6 +18,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { casualize } from "@/lib/coach-voice";
+import { voicePromptForClient } from "@/lib/coach-voice.functions";
+import { PROGRAM_CONTEXT_RULES, programContextText } from "@/lib/program-context";
+import { assertAdminView } from "@/lib/permissions.server";
+import { SHELF_FIRST_ADVICE } from "@/lib/nutrition-targets/plan-foods";
 
 // ---------- Input validators -------------------------------------------------
 
@@ -269,7 +274,11 @@ export const listSubmissionReviews = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => ListInput.parse(d))
   .handler(async ({ data, context }) => {
-    await assertCoachOrAdmin(context.supabase, context.userId);
+    // A view-only login (finance) sees the list the admin sees.
+    const staff = await assertCoachOrAdmin(context.supabase, context.userId).catch(async (e) => {
+      await assertAdminView(context as any).catch(() => { throw e; });
+      return { isAdmin: true as const };
+    });
     const sb = await admin();
 
     let q = sb
@@ -300,11 +309,7 @@ export const listSubmissionReviews = createServerFn({ method: "POST" })
 
     // Coach RLS-equivalent filter (the admin client bypasses RLS, so we
     // re-enforce here in code).
-    const { data: isAdmin } = await context.supabase.rpc("has_role", {
-      _user_id: context.userId,
-      _role: "admin",
-    });
-    if (isAdmin) return rows;
+    if (staff.isAdmin) return rows;
     const filtered: any[] = [];
     for (const r of rows ?? []) {
       if (!r.client_id) continue;
@@ -561,11 +566,21 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
         )
       : null;
 
+    // Jared's voice for this client (Admin → My Voice) shapes client_response.
+    const { loadProgramContext } = await import("@/lib/program-context.server");
+    const [voice, program] = await Promise.all([
+      voicePromptForClient(sb, row.client_id),
+      // Where they are in their training program right now.
+      loadProgramContext(sb, row.client_id),
+    ]);
+    const programText = programContextText(program);
     const systemPrompt = [
       "You are an AI assistant helping a strength & conditioning coach review a client submission.",
       "Reply ONLY in the structured JSON schema requested. Never fabricate medical advice.",
       globalCfg?.brand_voice && `BRAND VOICE: ${globalCfg.brand_voice}`,
       globalCfg?.tone && `TONE: ${globalCfg.tone}`,
+      `CLIENT_RESPONSE VOICE (applies to client_response only; the analysis fields stay plain and clear):\n${voice}`,
+      programText && PROGRAM_CONTEXT_RULES,
       globalCfg?.safety_rules && `SAFETY RULES: ${globalCfg.safety_rules}`,
       globalCfg?.escalation_rules && `ESCALATION: ${globalCfg.escalation_rules}`,
       formCfg?.instructions && `FORM-SPECIFIC INSTRUCTIONS: ${formCfg.instructions}`,
@@ -575,6 +590,7 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
         "Do NOT recommend specific programming changes. Suggestions only.",
       formCfg?.allow_recommend_nutrition === false &&
         "Do NOT recommend specific nutrition changes. Suggestions only.",
+      `FOODS: ${SHELF_FIRST_ADVICE}`,
       data.submissionInstruction &&
         `COACH'S INSTRUCTION FOR THIS GENERATION ONLY: ${data.submissionInstruction}`,
     ]
@@ -584,6 +600,7 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
     const userPrompt = [
       `Form: ${formTitle}`,
       safeClient ? `Client context: ${JSON.stringify(safeClient)}` : "",
+      programText ? `\nPROGRAM CONTEXT:\n${programText}` : "",
       "",
       "Submission:",
       detailText.slice(0, 8000),
@@ -600,7 +617,8 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
       .insert({
         review_id: row.id,
         status: "running",
-        model: formCfg?.model || globalCfg?.default_model || "google/gemini-3-flash-preview",
+        // the coach_write route answers (routing.ts); the model that did is recorded when it finishes
+        model: "openai:gpt-5-mini",
         global_config_version: globalCfg?.version ?? null,
         form_config_version: formCfg?.version ?? null,
         submission_instruction: data.submissionInstruction ?? null,
@@ -622,10 +640,7 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
     // doesn't support AI SDK's responseFormat protocol, so we instruct the
     // model to return JSON directly and parse + validate with Zod.)
     try {
-      const { createLovableAiGateway, DEFAULT_AI_MODEL } = await import("@/lib/ai-gateway.server");
-      const { generateText } = await import("ai");
-      const gateway = createLovableAiGateway();
-      const modelId = gen.model || DEFAULT_AI_MODEL;
+      const { askRoute } = await import("@/lib/ai/route-call.server");
 
       const jsonInstruction = [
         "",
@@ -638,11 +653,24 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
         '  "client_response": string }',
       ].join("\n");
 
-      const result = await generateText({
-        model: gateway(modelId),
-        system: systemPrompt + jsonInstruction,
-        prompt: userPrompt,
-      });
+      // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key
+      const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+      const result = await withInternalAiFallback(
+        async () => {
+          const r = await askRoute("coach_write", { system: systemPrompt + jsonInstruction, prompt: userPrompt, timeoutMs: 60_000 }, { sb, scope: { clientId: row.client_id } });
+          return { text: r.text, model: r.model, usage: r.usage as typeof r.usage | null };
+        },
+        () => ({
+          model: "internal",
+          usage: null,
+          text: JSON.stringify({
+            summary: `${formTitle} submitted. Review the answers and any attachments before replying.`,
+            wins: [], concerns: [], risks: [], recommendations: [], follow_up_questions: [], suggested_actions: [],
+            urgency: "normal",
+            client_response: "I've got your form. I'll go through the details and come back to you with the next step.",
+          }),
+        }),
+      );
 
       const stripped = (result.text ?? "")
         .replace(/^```(?:json)?\s*/i, "")
@@ -659,6 +687,7 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
       }
       // Validate strictly with Zod (rejects malformed/missing fields)
       const safe = AiOutputSchema.parse(parsed);
+      safe.client_response = casualize(safe.client_response);
 
       const updated = await sb
         .from("submission_ai_generations")
@@ -669,6 +698,7 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
           client_response: safe.client_response,
           urgency: safe.urgency,
           usage: (result as any).usage ?? null,
+          model: result.model,
         })
         .eq("id", gen.id)
         .select("*")

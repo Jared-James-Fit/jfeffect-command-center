@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertAdminView } from "@/lib/permissions.server";
 
 /**
  * Admin archive / restore / safe-delete for the exercise library.
@@ -49,6 +50,17 @@ async function countReferences(exerciseId: string): Promise<Record<string, numbe
     if (error) throw new Error(`Reference check failed on ${ref.table}: ${error.message}`);
     counts[ref.table] = count ?? 0;
   }
+  // Programs people build keep their exercises in a JSON list of days
+  // (athlete_programs.days[].exercises[].exercise_id); starting one writes
+  // pl_exercise_rows from it, so a deleted exercise would break every start.
+  {
+    const { count, error } = await supabaseAdmin
+      .from("athlete_programs" as any)
+      .select("id", { count: "exact", head: true })
+      .contains("days", JSON.stringify([{ exercises: [{ exercise_id: exerciseId }] }]));
+    if (error) throw new Error(`Reference check failed on athlete_programs: ${error.message}`);
+    counts.athlete_programs = count ?? 0;
+  }
   return counts;
 }
 
@@ -56,7 +68,7 @@ export const getExerciseReferenceCounts = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => IdInput.parse(data))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context as any);
+    await assertAdminView(context as any);
     const counts = await countReferences(data.exerciseId);
     const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
     return { counts, total, safeToDelete: total === 0 };

@@ -12,7 +12,11 @@ const birthdayWidget = readFileSync(
 describe("birthday toast safe-area contract", () => {
   it("keeps a status-area fallback when standalone PWA safe-area values arrive late", () => {
     expect(TOAST_PWA_SAFE_AREA_TOP).toContain("max(3.5rem, env(safe-area-inset-top))");
-    expect(styles).toContain(`top: ${TOAST_PWA_SAFE_AREA_TOP} !important;`);
+    // Toasts moved to bottom-center (ios-edge-room.test.ts): the toaster clears the home
+    // indicator with a fixed 12px floor and a 0px fallback when the safe-area value is late.
+    expect(styles).toContain(
+      "--toast-bottom: calc(12px + max(env(safe-area-inset-bottom, 0px), var(--keyboard-layout-inset, 0px), var(--toast-controls)));",
+    );
   });
 
   it("keeps the birthday notification content and one-toast-per-day guard unchanged", () => {

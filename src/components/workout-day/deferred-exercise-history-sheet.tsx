@@ -7,6 +7,8 @@ export default function DeferredExerciseHistorySheet({
   exerciseName,
   displayUnit,
   currentDayIndex,
+  currentDayId,
+  editable,
   onClose,
 }: {
   clientId: string;
@@ -14,6 +16,9 @@ export default function DeferredExerciseHistorySheet({
   exerciseName: string;
   displayUnit?: "kg" | "lb";
   currentDayIndex?: number | null;
+  /** The workout it's opened from: left out of the list, its split marked. */
+  currentDayId?: string | null;
+  editable?: boolean;
   onClose: () => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -30,6 +35,8 @@ export default function DeferredExerciseHistorySheet({
       exerciseName={exerciseName}
       displayUnit={displayUnit}
       currentDayIndex={currentDayIndex}
+      currentDayId={currentDayId}
+      editable={editable}
     />
   );
 }

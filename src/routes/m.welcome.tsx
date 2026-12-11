@@ -1,22 +1,23 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { SlowLoadHint } from "@/components/slow-load-hint";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { publicPageHead } from "@/lib/share-meta";
 import { completeJfSignup } from "@/lib/jf-billing.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, Sparkles, Loader2, AlertCircle } from "lucide-react";
+import { CheckCircle2, Loader2, AlertCircle } from "lucide-react";
 
 export const Route = createFileRoute("/m/welcome")({
   component: Welcome,
   validateSearch: (s) => z.object({ session_id: z.string().optional() }).parse(s),
-  head: () => ({
-    meta: [
-      { title: "Welcome — JF Membership" },
-      { name: "description", content: "Finalizing your JF Membership account." },
-      { name: "robots", content: "noindex" },
-    ],
+  head: () => publicPageHead({
+    label: "Membership Setup",
+    shareTitle: "Finish your JF Effect membership setup",
+    description: "Complete your JF Effect membership setup after checkout.",
+    extraMeta: [{ name: "robots", content: "noindex" }],
   }),
 });
 
@@ -88,7 +89,7 @@ function Welcome() {
           if (signedIn) {
             // Auto-redirect — REPLACE so Back doesn't return to /m/welcome.
             setTimeout(() => {
-              if (!cancelled) navigate({ to: "/m", replace: true });
+              if (!cancelled) navigate({ to: "/portal", replace: true });
             }, 600);
             // Fallback: if for any reason the redirect didn't take, surface
             // the "Continue to Membership" CTA prominently after 4s.
@@ -117,7 +118,7 @@ function Welcome() {
       <div className="container mx-auto max-w-2xl px-4 py-12 space-y-6">
         <Card className="border-emerald-500/30 bg-emerald-500/5 p-6">
           <div className="flex items-center gap-3">
-            <Sparkles className="h-6 w-6 text-emerald-400" />
+            <CheckCircle2 className="h-6 w-6 text-emerald-400" />
             <div>
               <h1 className="text-2xl font-bold">Welcome to JF Membership</h1>
               <p className="text-sm text-muted-foreground">Finalizing your account…</p>
@@ -125,8 +126,11 @@ function Welcome() {
           </div>
 
           {state.kind === "loading" && (
-            <div className="mt-5 flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" /> Setting up your membership…
+            <div className="mt-5 space-y-1">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Setting up your membership…
+              </div>
+              <SlowLoadHint />
             </div>
           )}
 
@@ -151,7 +155,7 @@ function Welcome() {
               )}
               <div className="flex flex-wrap gap-2 pt-2">
                 {state.signedIn ? (
-                  <Button onClick={() => navigate({ to: "/m", replace: true })}>
+                  <Button onClick={() => navigate({ to: "/portal", replace: true })}>
                     Continue to Membership
                   </Button>
                 ) : (

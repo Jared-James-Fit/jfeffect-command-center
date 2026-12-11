@@ -5,6 +5,7 @@ import { Play, Pause, RotateCcw, X, Check, Plus, Timer as TimerIcon, Clock } fro
 import { cn } from "@/lib/utils";
 import { formatDuration, formatDurationShort } from "@/lib/duration";
 import { DurationInput } from "@/components/duration-input";
+import { feedback } from "@/lib/feedback";
 
 type CompletionMethod = "countdown_timer" | "stopwatch" | "manual_entry";
 
@@ -37,26 +38,6 @@ function fmtClock(totalMs: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-function beep() {
-  try {
-    const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
-    if (!AC) return;
-    const ctx = new AC();
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.frequency.value = 880;
-    o.connect(g); g.connect(ctx.destination);
-    g.gain.setValueAtTime(0.001, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.7);
-    o.start(); o.stop(ctx.currentTime + 0.75);
-  } catch { /* no-op */ }
-}
-function vibrate(pattern: number | number[]) {
-  if (typeof navigator !== "undefined" && navigator.vibrate) {
-    try { navigator.vibrate(pattern); } catch { /* no-op */ }
-  }
-}
 
 /**
  * Full-screen mobile / desktop-centred countdown sheet.
@@ -161,8 +142,8 @@ export function WorkoutTimerSheet({
     setEndsAt(null);
     setRemainingMs(0);
     setDone(true);
-    beep();
-    vibrate([180, 80, 180]);
+    // the shared "time's up": the timer chime and its long buzz, each following its setting
+    feedback("timer");
   }, [countdownReachedZero]);
 
   const startCountdown = () => {
@@ -248,7 +229,7 @@ export function WorkoutTimerSheet({
     <Sheet open={open} onOpenChange={(v) => (v ? onOpenChange(true) : close(false))}>
       <SheetContent side="bottom" className="h-[100dvh] p-0 sm:h-[90vh]">
         <SheetHeader className="border-b border-border px-4 py-3 text-left">
-          <SheetTitle className="text-base font-black tracking-tight">{exerciseName}</SheetTitle>
+          <SheetTitle className="text-base font-bold tracking-tight">{exerciseName}</SheetTitle>
           <SheetDescription className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold">Set {setIndex} of {setCount}</span>
             <span className="text-muted-foreground">·</span>
@@ -277,7 +258,7 @@ export function WorkoutTimerSheet({
 
           <div className="flex flex-col items-center gap-2">
             <div className={cn(
-              "select-none font-black tabular-nums leading-none tracking-tight",
+              "select-none font-bold tabular-nums leading-none tracking-tight",
               done ? "text-emerald-500" : "text-foreground",
               "text-[26vw] sm:text-[160px]",
             )}
@@ -285,7 +266,7 @@ export function WorkoutTimerSheet({
               {fmtClock(displayMs)}
             </div>
             {done && (
-              <p className="text-sm font-bold uppercase tracking-widest text-emerald-500">Time complete</p>
+              <p className="text-sm font-semibold text-emerald-500">Time complete</p>
             )}
             {!done && !isRunning && isCountdown && remainingMs !== totalMs && (
               <p className="text-xs text-muted-foreground">Paused</p>

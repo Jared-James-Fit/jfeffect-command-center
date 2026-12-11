@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isViewingAsClient } from "@/lib/pov-guard";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -15,6 +16,7 @@ import {
   type ReviewMessage,
 } from "@/lib/manual-check-in-reviews";
 import { cn } from "@/lib/utils";
+import { listenChannel } from "@/lib/realtime-channel";
 
 type Props = {
   review: ManualCheckInReview;
@@ -67,8 +69,7 @@ export function CheckInReviewThread({ review, viewerRole, autoMarkRead = true, c
 
   // Realtime: refetch on inserts in this thread
   useEffect(() => {
-    const ch = supabase
-      .channel(`review-thread-${review.id}`)
+    const ch = listenChannel(`review-thread-${review.id}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "manual_check_in_review_messages", filter: `review_id=eq.${review.id}` },
@@ -83,11 +84,14 @@ export function CheckInReviewThread({ review, viewerRole, autoMarkRead = true, c
     if (!autoMarkRead) return;
     markThreadRead(review.id, viewerRole).catch(() => {});
     if (viewerRole === "client" && !review.read_at) {
-      // also legacy read_at so existing dot/badge clears
-      (supabase.from("manual_check_in_reviews") as any)
-        .update({ read_at: new Date().toISOString() })
-        .eq("id", review.id)
-        .then(() => {});
+      // also legacy read_at so existing dot/badge clears (never while a coach is viewing as the client)
+      void isViewingAsClient().then((pov) => {
+        if (pov) return;
+        (supabase.from("manual_check_in_reviews") as any)
+          .update({ read_at: new Date().toISOString() })
+          .eq("id", review.id)
+          .then(() => {});
+      });
     }
   }, [review.id, viewerRole, autoMarkRead, messages.length]);
 
@@ -180,7 +184,7 @@ export function CheckInReviewThread({ review, viewerRole, autoMarkRead = true, c
           onClick={send}
           disabled={!draft.trim() || sending}
           size="icon"
-          className="bg-gradient-primary"
+          className="bg-primary"
           aria-label="Send reply"
         >
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}

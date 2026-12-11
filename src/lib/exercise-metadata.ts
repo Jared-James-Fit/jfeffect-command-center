@@ -16,6 +16,8 @@
  *   card_color                 (manual override; otherwise category default)
  */
 
+import { resolveMovementFamily } from "@/lib/exercise-family";
+
 export type ExerciseCategory = "competition" | "variation" | "assistance";
 export type CompetitionLiftType = "squat" | "bench" | "deadlift" | null;
 
@@ -23,6 +25,8 @@ export interface ExerciseMeta {
   exercise_category?: ExerciseCategory | null;
   is_competition_lift?: boolean | null;
   competition_lift_type?: CompetitionLiftType;
+  /** squat | bench | deadlift | accessory — drives card colour (see exercise-family.ts). */
+  movement_family?: string | null;
   name?: string | null;
 }
 
@@ -33,18 +37,17 @@ export function resolveCategory(ex?: ExerciseMeta | null): ExerciseCategory {
   return "assistance";
 }
 
-/** Default card color for an exercise based on its metadata. */
+/**
+ * Card colour NAME for an exercise (yellow / blue / green / red). Delegates to
+ * the movement family so there is exactly one colour rule in the app.
+ */
 export function defaultCardColor(ex?: ExerciseMeta | null): string {
-  if (ex?.is_competition_lift) {
-    switch (ex.competition_lift_type) {
-      case "squat":    return "yellow";
-      case "bench":    return "sky";
-      case "deadlift": return "emerald";
-    }
+  switch (resolveMovementFamily(ex)) {
+    case "squat":    return "yellow";
+    case "bench":    return "blue";
+    case "deadlift": return "green";
+    default:         return "red";
   }
-  // variations get amber, everything else (assistance) gets red
-  if (resolveCategory(ex) === "variation") return "amber";
-  return "red";
 }
 
 /**
@@ -74,6 +77,35 @@ export function effectiveRestSeconds(
   if (row.rest_seconds_override != null) return row.rest_seconds_override;
   if (row.rest_seconds != null) return row.rest_seconds;
   return defaultRestSeconds(ex);
+}
+
+/** A card's exercise as its metadata (the library fields that decide its category). */
+export function exerciseMetaOf(exercise: Partial<ExerciseMeta> | null | undefined): ExerciseMeta | null {
+  return exercise
+    ? {
+        exercise_category: exercise.exercise_category ?? null,
+        is_competition_lift: exercise.is_competition_lift ?? null,
+        competition_lift_type: exercise.competition_lift_type ?? null,
+        movement_family: exercise.movement_family ?? null,
+        name: exercise.name ?? null,
+      }
+    : null;
+}
+
+/**
+ * The rest a card shows the athlete ("Rest 3 min" above its sets): the
+ * program's, else the usual one for the kind of exercise (`usual`). One
+ * reading for the logger and the coach's workout quick view.
+ */
+export function cardRest(row: {
+  rest_seconds_override?: number | null;
+  rest_seconds?: number | null;
+  exercises?: Partial<ExerciseMeta> | null;
+}): { seconds: number | null; usual: boolean } {
+  return {
+    seconds: effectiveRestSeconds(row, exerciseMetaOf(row.exercises)),
+    usual: row.rest_seconds_override == null && row.rest_seconds == null,
+  };
 }
 
 /** Human-readable rest range label, e.g. "3–12 min". */
@@ -190,22 +222,25 @@ export function deriveWeeklyPurposeLabelByRowId<
   return byRowId;
 }
 
-/** Badge color class for a purpose label. */
-export function purposeLabelBadgeClass(label: string | null | undefined): string {
+/**
+ * Badge class for a purpose label: neutral for every label. The purpose is
+ * read from its words; colour on an exercise card belongs to the movement
+ * family stripe (and status), not a second colour code.
+ */
+export function purposeLabelBadgeClass(_label?: string | null): string {
+  return "border-border bg-muted text-muted-foreground";
+}
+
+/**
+ * A purpose label as shown on a badge, in sentence case: "Warm-Up" → "Warm-up",
+ * "competition" → "Competition". Later words lose a leading capital only when
+ * they're plain Title Case, so a coach's "Back-Off AMRAP" keeps its acronym.
+ */
+export function purposeLabelText(label: string | null | undefined): string {
   const l = (label ?? "").trim();
-  if (l === "Assistance") {
-    return "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400";
-  }
-  if (l === "Primary") {
-    return "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-400";
-  }
-  if (l === "Secondary") {
-    return "border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-400";
-  }
-  if (["Tertiary", "Quaternary"].includes(l)) {
-    return "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-400";
-  }
-  return "border-muted-foreground/30 bg-muted text-muted-foreground";
+  if (!l) return "";
+  const rest = l.slice(1).replace(/([\s-])([A-Z])([a-z]+)\b/g, (_m, sep: string, first: string, tail: string) => `${sep}${first.toLowerCase()}${tail}`);
+  return l.charAt(0).toUpperCase() + rest;
 }
 
 /** Suggested purpose-label options shown in the manual override picker. */

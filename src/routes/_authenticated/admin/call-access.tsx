@@ -7,8 +7,9 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { AddClientDialog } from "@/components/clients/add-client-dialog";
+import { AddTeamAccountDialog } from "@/components/account/add-team-account-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -167,10 +168,10 @@ function CallAccessPage() {
       </Card>
 
       <div className="grid gap-3 sm:grid-cols-4">
-        <Card className="p-3"><div className="text-xs text-muted-foreground">Active clients</div><div className="text-2xl font-black">{stats.total}</div></Card>
-        <Card className="p-3"><div className="text-xs text-muted-foreground">Access enabled</div><div className="text-2xl font-black text-emerald-600">{stats.enabled}</div></Card>
-        <Card className="p-3"><div className="text-xs text-muted-foreground">Callable now</div><div className="text-2xl font-black">{stats.callable}</div></Card>
-        <Card className="p-3"><div className="text-xs text-muted-foreground">Missing phone</div><div className="text-2xl font-black text-amber-600">{stats.noPhone}</div></Card>
+        <Card className="p-3"><div className="text-xs text-muted-foreground">Active clients</div><div className="text-2xl font-bold">{stats.total}</div></Card>
+        <Card className="p-3"><div className="text-xs text-muted-foreground">Access enabled</div><div className="text-2xl font-bold text-emerald-600">{stats.enabled}</div></Card>
+        <Card className="p-3"><div className="text-xs text-muted-foreground">Callable now</div><div className="text-2xl font-bold">{stats.callable}</div></Card>
+        <Card className="p-3"><div className="text-xs text-muted-foreground">Missing phone</div><div className="text-2xl font-bold text-amber-600">{stats.noPhone}</div></Card>
       </div>
 
       <Tabs defaultValue="clients" className="space-y-4">
@@ -351,108 +352,7 @@ function CallAccessPage() {
       </Tabs>
 
       <AddClientDialog open={addClientOpen} onOpenChange={setAddClientOpen} coaches={coaches ?? []} onCreated={() => qc.invalidateQueries({ queryKey: ["call-access-clients"] })} />
-      <AddCoachDialog open={addCoachOpen} onOpenChange={setAddCoachOpen} onCreated={() => qc.invalidateQueries({ queryKey: ["call-access-coaches"] })} />
+      <AddTeamAccountDialog kind="coach" open={addCoachOpen} onOpenChange={setAddCoachOpen} onCreated={() => qc.invalidateQueries({ queryKey: ["call-access-coaches"] })} />
     </div>
-  );
-}
-
-function AddClientDialog({ open, onOpenChange, coaches, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; coaches: any[]; onCreated: () => void; }) {
-  const empty = { first_name: "", last_name: "", email: "", phone: "", assigned_coach_id: "none", call_access_enabled: true };
-  const [f, setF] = useState<any>(empty);
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    if (!f.first_name || !f.email) return toast.error("First name and email required");
-    setBusy(true);
-    const full_name = `${f.first_name} ${f.last_name}`.trim();
-    const { error } = await supabase.from("clients").insert({
-      first_name: f.first_name, last_name: f.last_name || null, full_name,
-      email: f.email.toLowerCase().trim(), phone: f.phone || null,
-      assigned_coach_id: f.assigned_coach_id === "none" ? null : f.assigned_coach_id,
-      call_access_enabled: !!f.call_access_enabled, status: "Active",
-    } as any);
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    toast.success("Contact added");
-    onOpenChange(false); onCreated();
-    setF(empty);
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Add client contact</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2">
-            <div><Label>First name *</Label><Input value={f.first_name} onChange={(e) => setF({ ...f, first_name: e.target.value })} /></div>
-            <div><Label>Last name</Label><Input value={f.last_name} onChange={(e) => setF({ ...f, last_name: e.target.value })} /></div>
-          </div>
-          <div><Label>Email *</Label><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-          <div><Label>Phone</Label><Input value={f.phone} placeholder="+15551234567" onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
-          <div><Label>Assigned coach</Label>
-            <Select value={f.assigned_coach_id} onValueChange={(v) => setF({ ...f, assigned_coach_id: v })}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Unassigned</SelectItem>
-                {coaches.map((co) => <SelectItem key={co.id} value={co.id}>{co.full_name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center justify-between rounded border border-border p-2">
-            <Label>Enable call access</Label>
-            <Switch checked={!!f.call_access_enabled} onCheckedChange={(v) => setF({ ...f, call_access_enabled: v })} />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Add contact"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function AddCoachDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: () => void; }) {
-  const empty = { first_name: "", last_name: "", email: "", phone: "", status: "Active" };
-  const [f, setF] = useState<any>(empty);
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    if (!f.first_name || !f.email || !f.phone) return toast.error("First name, email, and phone are required");
-    setBusy(true);
-    const full_name = `${f.first_name} ${f.last_name}`.trim();
-    const { error } = await supabase.from("coaches").insert({
-      first_name: f.first_name, last_name: f.last_name || null, full_name,
-      email: f.email.toLowerCase().trim(), phone: f.phone.trim(), status: f.status,
-    } as any);
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    toast.success("Coach added");
-    onOpenChange(false); onCreated();
-    setF(empty);
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Add coach</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2">
-            <div><Label>First name *</Label><Input value={f.first_name} onChange={(e) => setF({ ...f, first_name: e.target.value })} /></div>
-            <div><Label>Last name</Label><Input value={f.last_name} onChange={(e) => setF({ ...f, last_name: e.target.value })} /></div>
-          </div>
-          <div><Label>Email *</Label><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-          <div><Label>Phone *</Label><Input required value={f.phone} placeholder="+15551234567" onChange={(e) => setF({ ...f, phone: e.target.value })} /><p className="text-[11px] text-muted-foreground mt-1">Required — powers the team directory dial buttons.</p></div>
-          <div><Label>Status</Label>
-            <Select value={f.status} onValueChange={(v) => setF({ ...f, status: v })}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {["Active", "Pending Invite", "Paused", "Inactive"].map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Add coach"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

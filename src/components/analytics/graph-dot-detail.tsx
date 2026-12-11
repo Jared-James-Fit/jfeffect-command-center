@@ -93,15 +93,26 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
     queryKey: ["workout-review-for-dot", clientId, point?.day_id, point?.date],
     enabled: open && !!clientId && !!point?.day_id,
     queryFn: async () => {
-      // Find the member enrollment for this client and look up the review
-      // by day_id via member_workout_completions → member_workout_reviews
-      const { data } = await supabase
-        .from("member_workout_reviews")
-        .select("overall_rating, strength_feel, fatigue_feel, hit_target, pain, session_rpe, client_note, review_submitted_at, completion_id, enrollment_id")
-        .order("review_submitted_at", { ascending: false })
+      // The review for THIS workout: coached clients' reviews live in
+      // pl_workout_feedback keyed by client + day. (This used to read the
+      // newest member review of any workout, so old sets showed the wrong one.)
+      const { data } = await (supabase as any)
+        .from("pl_workout_feedback")
+        .select("overall_rating, strength_feel, fatigue_feel, hit_target, pain, session_rpe, client_note, review_submitted_at")
+        .eq("client_id", clientId)
+        .eq("day_id", point!.day_id)
+        .order("review_submitted_at", { ascending: false, nullsFirst: false })
         .limit(1)
         .maybeSingle();
-      return data;
+      return data as {
+        overall_rating: number;
+        strength_feel: string | null;
+        fatigue_feel: string | null;
+        hit_target: string | null;
+        pain: boolean;
+        session_rpe: number;
+        client_note: string | null;
+      } | null;
     },
     staleTime: 60_000,
   });
@@ -136,7 +147,7 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
     <Sheet open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
       <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto rounded-t-2xl pb-safe">
         <SheetHeader className="pb-3 border-b border-border">
-          <SheetTitle className="text-base font-black">{point.exercise_name}</SheetTitle>
+          <SheetTitle className="text-base font-bold">{point.exercise_name}</SheetTitle>
           <div className="text-xs text-muted-foreground">
             {format(new Date(point.date), "EEEE, MMM d, yyyy · h:mma")}
           </div>
@@ -147,9 +158,9 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
           <div className={`grid grid-cols-2 gap-3 ${point.velocity_mps != null ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
             <StatCard label="Weight" value={`${fmtNum(displayLoad)} ${displayUnit}`} />
             <StatCard label="Reps" value={String(point.reps)} />
-            <StatCard label="Volume" value={`${fmtNum(volume)} ${displayUnit}`} />
-            <StatCard label="Est 1RM" value={`${fmtNum(point.est_1rm)} ${displayUnit}`} highlight />
-            {point.velocity_mps != null && <StatCard label="Mean velocity" value={`${Number(point.velocity_mps).toFixed(2)} m/s`} />}
+            <StatCard label="Weight × reps" value={`${fmtNum(volume)} ${displayUnit}`} />
+            <StatCard label="Estimated max" value={`${fmtNum(point.est_1rm)} ${displayUnit}`} highlight />
+            {point.velocity_mps != null && <StatCard label="Bar speed" value={`${Number(point.velocity_mps).toFixed(2)} m/s`} />}
           </div>
 
           {/* ── RPE / RIR ── */}
@@ -167,7 +178,7 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
                 <Dumbbell className="h-3 w-3" /> RIR
               </div>
               <div className={`text-sm font-bold ${point.rir ? "text-foreground" : "text-muted-foreground"}`}>
-                {point.rir ? `${point.rir} RIR` : "RIR not logged"}
+                {point.rir ? `${point.rir} reps left in the tank (RIR)` : "Reps left not logged"}
               </div>
             </div>
           </div>
@@ -183,7 +194,7 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
           {/* ── Exercise note ── */}
           <div ref={notesRef} className="rounded-lg border border-border bg-muted/30 p-3">
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mb-1 flex items-center gap-1">
-              <FileText className="h-3 w-3" /> Exercise Note
+              <FileText className="h-3 w-3" /> Exercise note
             </div>
             {noteContent ? (
               <p className="text-sm text-foreground whitespace-pre-wrap">{noteContent}</p>
@@ -196,7 +207,7 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
           {review ? (
             <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1">
-                <Star className="h-3 w-3" /> Workout Review
+                <Star className="h-3 w-3" /> Workout review
               </div>
               <div className="flex items-center gap-3 flex-wrap">
                 <RatingStars rating={review.overall_rating} />
@@ -210,7 +221,7 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
                   <ReviewBadge label="Fatigue" value={review.fatigue_feel} />
                 )}
                 {review.hit_target && (
-                  <ReviewBadge label="Hit Target" value={review.hit_target} />
+                  <ReviewBadge label="Hit target" value={review.hit_target} />
                 )}
               </div>
               {review.client_note && (
@@ -220,7 +231,7 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
           ) : (
             <div className="rounded-lg border border-border bg-muted/30 p-3">
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mb-1 flex items-center gap-1">
-                <Star className="h-3 w-3" /> Workout Review
+                <Star className="h-3 w-3" /> Workout review
               </div>
               <p className="text-sm text-muted-foreground">No review submitted</p>
             </div>
@@ -264,19 +275,19 @@ export function GraphDotDetail({ point, clientId, onClose, canOpenLog = false }:
           <div className="flex flex-col gap-2 pt-2 border-t border-border">
             {noteContent && (
               <Button variant="outline" className="w-full" size="lg" onClick={scrollToNotes}>
-                <FileText className="mr-2 h-4 w-4" /> View Notes
+                <FileText className="mr-2 h-4 w-4" /> View notes
               </Button>
             )}
             {canOpenLog && clientId && point.day_id ? (
               <Button asChild className="w-full" size="lg">
-                <Link to="/admin/client-programs/$clientId" params={{ clientId }}>
-                  <ExternalLink className="mr-2 h-4 w-4" /> View Workout
+                <Link to="/admin/clients/$id" params={{ id: clientId }} search={{ tab: "training" } as any}>
+                  <ExternalLink className="mr-2 h-4 w-4" /> View workout
                 </Link>
               </Button>
             ) : point.day_id ? (
               <Button asChild className="w-full" size="lg">
                 <Link to="/portal/workouts/$dayId" params={{ dayId: point.day_id }}>
-                  <ExternalLink className="mr-2 h-4 w-4" /> View Workout
+                  <ExternalLink className="mr-2 h-4 w-4" /> View workout
                 </Link>
               </Button>
             ) : null}
@@ -294,7 +305,7 @@ function StatCard({ label, value, highlight = false }: { label: string; value: s
   return (
     <div className={`rounded-lg border p-3 ${highlight ? "border-primary/30 bg-primary/5" : "border-border bg-muted/30"}`}>
       <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mb-1">{label}</div>
-      <div className={`text-base font-black ${highlight ? "text-primary" : "text-foreground"}`}>{value}</div>
+      <div className={`text-base font-bold ${highlight ? "text-primary" : "text-foreground"}`}>{value}</div>
     </div>
   );
 }

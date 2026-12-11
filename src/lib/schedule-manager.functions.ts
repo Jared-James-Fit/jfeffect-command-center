@@ -48,17 +48,38 @@ async function resolveActorAccess(
     }
   }
 
-  // The client themselves.
+  // The client themselves: they can always move their own (not yet done)
+  // workouts. There's no lock on that, from the account or from a coach.
   if (client.user_id && client.user_id === userId) {
-    if (client.schedule_locked) {
-      throw new Error(
-        "Schedule editing is locked for this account. Reach out to your coach to make changes.",
-      );
-    }
     return { role: "client", client };
   }
 
   throw new Error("You don't have permission to change this schedule.");
+}
+
+/** Of these workouts, the ones in this client's own program (read as the server). */
+async function daysOfClient(admin: any, dayIds: string[], clientId: string): Promise<Set<string>> {
+  // 150 ids a request: one long URL of ids is refused by the API.
+  const byIds = async (table: string, cols: string, ids: string[], extra?: (q: any) => any) => {
+    const out: any[] = [];
+    for (let i = 0; i < ids.length; i += 150) {
+      let q = admin.from(table).select(cols).in("id", ids.slice(i, i + 150));
+      if (extra) q = extra(q);
+      const { data, error } = await q;
+      if (error) throw new Error(error.message);
+      out.push(...(data ?? []));
+    }
+    return out;
+  };
+  const ids = [...new Set(dayIds.filter(Boolean))];
+  const days = ids.length ? await byIds("pl_days", "id, week_id", ids) : [];
+  const weekIds = [...new Set(days.map((d) => d.week_id).filter(Boolean))] as string[];
+  const weeks = weekIds.length ? await byIds("pl_weeks", "id, block_id", weekIds) : [];
+  const blockIds = [...new Set(weeks.map((w) => w.block_id).filter(Boolean))] as string[];
+  const blocks = blockIds.length ? await byIds("pl_blocks", "id", blockIds, (q) => q.eq("client_id", clientId)) : [];
+  const ownBlocks = new Set(blocks.map((b) => b.id));
+  const ownWeeks = new Set(weeks.filter((w) => ownBlocks.has(w.block_id)).map((w) => w.id));
+  return new Set(days.filter((d) => ownWeeks.has(d.week_id)).map((d) => d.id as string));
 }
 
 /** Loads the day + its block/week metadata + the client's completion row. */
@@ -107,14 +128,8 @@ export const moveWorkout = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { day, week, block } = await loadDayContext(supabase, data.dayId);
-    const { role } = await resolveActorAccess(
-      { supabase, userId },
-      block.client_id,
-    );
-
-    if (day.schedule_locked && role !== "admin" && role !== "coach") {
-      throw new Error("This workout's date is locked by your coach.");
-    }
+    // who's asking: admin, their coach, or the client (anyone else is refused)
+    const { role } = await resolveActorAccess({ supabase, userId }, block.client_id);
 
     // Slice 2d: this legacy path may only mutate pl_days.scheduled_date
     // for genuinely legacy program days that have NO pl_scheduled_workouts
@@ -212,17 +227,7 @@ export const swapWorkouts = createServerFn({ method: "POST" })
     if (a.block.client_id !== b.block.client_id) {
       throw new Error("These workouts belong to different clients.");
     }
-    const { role } = await resolveActorAccess(
-      { supabase, userId },
-      a.block.client_id,
-    );
-    if (
-      (a.day.schedule_locked || b.day.schedule_locked) &&
-      role !== "admin" &&
-      role !== "coach"
-    ) {
-      throw new Error("One of these workouts is date-locked by your coach.");
-    }
+    const { role } = await resolveActorAccess({ supabase, userId }, a.block.client_id);
 
     // Slice 2d: reject if EITHER day is instance-backed. Swapping via
     // pl_days.scheduled_date would desync from the canonical instance list.
@@ -337,12 +342,18 @@ export const undoScheduleChange = createServerFn({ method: "POST" })
 
     // All rows in a batch share a client_id; authorize once.
     const clientId = rows[0].client_id as string;
+    if (rows.some((r) => r.client_id !== clientId)) throw new Error("That change is no longer available to undo.");
     const { role } = await resolveActorAccess({ supabase, userId }, clientId);
 
     const newBatchId = crypto.randomUUID();
     let undone = 0;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    // Audit rows can be written by the caller (RLS only checks the client), so
+    // a row's day is put back only when it's in this client's own program:
+    // never a day of someone else's, whatever the row says.
+    const own = await daysOfClient(supabaseAdmin, rows.map((r) => r.day_id as string), clientId);
     for (const r of rows) {
+      if (!own.has(r.day_id)) continue;
       const { error: uerr } = await supabaseAdmin
         .from("pl_days")
         .update({
@@ -506,7 +517,17 @@ export const getMoveContext = createServerFn({ method: "GET" })
         .from("pl_scheduled_workouts")
         .select("id, source_day_id, scheduled_date, scheduled_time, order_index")
         .eq("client_id", instance.client_id);
-      siblingInstances = sibs ?? [];
+      // Titles for the move picker's day list: block days are already loaded,
+      // anything from another block is one small lookup.
+      const titleById = new Map<string, string | null>(
+        decorated.map((d: any) => [d.id, d.title?.trim() || `Day ${d.day_index}`]),
+      );
+      const missing = [...new Set((sibs ?? []).map((s: any) => s.source_day_id).filter((id: any) => id && !titleById.has(id)))];
+      if (missing.length) {
+        const { data: extra } = await supabase.from("pl_days").select("id, title, day_index").in("id", missing);
+        for (const d of extra ?? []) titleById.set(d.id, d.title?.trim() || `Day ${d.day_index}`);
+      }
+      siblingInstances = (sibs ?? []).map((s: any) => ({ ...s, title: titleById.get(s.source_day_id) ?? null }));
     }
 
     let completion: any = null;

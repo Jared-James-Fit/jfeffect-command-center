@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,8 @@ import { Play, CheckCircle2, Share, Plus, Smartphone, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
+import { MEMBER_SETUP_STATUS_KEY, setupStillOpen } from "@/lib/member-setup-steps";
+import { useServiceTier } from "@/lib/service-tier";
 
 const sb = supabase as any;
 
@@ -24,6 +26,12 @@ function isIOS(): boolean {
 
 const SESSION_KEY = "jf-setup-prompts-shown";
 
+function uiIsClear() {
+  return !document.querySelector(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-vaul-drawer][data-state="open"]',
+  );
+}
+
 type Prompt = {
   id: string;
   title: string;
@@ -41,6 +49,12 @@ type Prompt = {
 export function HomeScreenSetupGate() {
   const { user } = useAuth();
   const qc = useQueryClient();
+  // the account's tier decides whether a setup gate is coming (read by the wait below)
+  const { loading: tierLoading, isSelfServe } = useServiceTier();
+  const tierRef = useRef({ loading: tierLoading, selfServe: isSelfServe });
+  useEffect(() => {
+    tierRef.current = { loading: tierLoading, selfServe: isSelfServe };
+  }, [tierLoading, isSelfServe]);
   const standalone = useMemo(() => isStandalone(), []);
   const ios = useMemo(() => isIOS(), []);
   const [open, setOpen] = useState(false);
@@ -77,10 +91,23 @@ export function HomeScreenSetupGate() {
 
   useEffect(() => {
     if (!current || standalone) return;
-    if (sessionStorage.getItem(SESSION_KEY + ":" + current.id)) return;
-    setOpen(true);
-    try { sessionStorage.setItem(SESSION_KEY + ":" + current.id, "1"); } catch {}
-  }, [current, standalone]);
+    const key = SESSION_KEY + ":" + current.id;
+    try { if (sessionStorage.getItem(key)) return; } catch { /* storage unavailable */ }
+    // Never on top of another popup or a new member's setup: wait for both.
+    let stopped = false;
+    let timer = 0;
+    const tick = () => {
+      if (stopped) return;
+      if (uiIsClear() && !setupStillOpen(qc.getQueryState(MEMBER_SETUP_STATUS_KEY), tierRef.current)) {
+        try { sessionStorage.setItem(key, "1"); } catch { /* storage unavailable */ }
+        setOpen(true);
+        return;
+      }
+      timer = window.setTimeout(tick, 1200);
+    };
+    timer = window.setTimeout(tick, 1500);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [current, standalone, qc]);
 
   async function upsertDismissal(status: "done" | "remind") {
     if (!current || !user?.id) return;
@@ -144,7 +171,7 @@ export function HomeScreenSetupGate() {
             <Button variant="ghost" size="sm" onClick={() => upsertDismissal("remind")}>
               Remind Me Later
             </Button>
-            <Button size="sm" onClick={() => upsertDismissal("done")} className="bg-gradient-primary font-bold">
+            <Button size="sm" onClick={() => upsertDismissal("done")} className="bg-primary font-semibold">
               <CheckCircle2 className="mr-1 h-4 w-4" /> Mark as Done
             </Button>
           </DialogFooter>
@@ -153,7 +180,7 @@ export function HomeScreenSetupGate() {
 
       {current.video_embed_url && (
         <Dialog open={showVideo} onOpenChange={setShowVideo}>
-          <DialogContent className="max-w-2xl p-0 overflow-hidden">
+          <DialogContent showBackButton={false} className="max-w-2xl p-0 overflow-hidden">
             <DialogHeader className="sr-only"><DialogTitle>{current.title} video</DialogTitle></DialogHeader>
             <button
               onClick={() => setShowVideo(false)}

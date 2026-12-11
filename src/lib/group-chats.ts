@@ -1,4 +1,6 @@
+import { insertChatMessage } from "./chat-delivery";
 import { supabase } from "@/integrations/supabase/client";
+import { isViewingAsClient } from "@/lib/pov-guard";
 
 export type GroupPermissionMode = "everyone" | "admins_only" | "read_only";
 export type GroupMemberRole = "admin" | "member";
@@ -12,6 +14,8 @@ export type ChatGroup = {
   archived: boolean;
   created_at: string;
   updated_at: string;
+  /** "direct" = a member-to-member chat (see direct-chats.ts); everything here is "group". */
+  kind?: "group" | "direct";
 };
 
 export type ChatGroupMember = {
@@ -32,8 +36,13 @@ export type GroupAttachment = {
   storage_path?: string;
   duration?: number;
   peaks?: number[];
-  kind?: "sound" | "gif" | "payment_request" | "form_request" | "signature_request" | "recipe_share";
+  kind?: "sound" | "gif" | "sticker" | "payment_request" | "form_request" | "signature_request" | "recipe_share" | "community_post" | "checkin_request" | "message_reply";
   fallback_emoji?: string;
+  post_id?: string;
+  reply?: boolean;
+  thumb_path?: string;
+  thumbnail_storage_path?: string;
+  thumbnail_url?: string;
   category?: string;
   purchase_id?: string;
   payment_url?: string;
@@ -50,6 +59,10 @@ export type GroupAttachment = {
   agreement_client_map?: { client_id: string; agreement_id: string }[];
   request_title?: string;
   request_note?: string;
+  client_id?: string;
+  checkin_submission_id?: string;
+  checkin_task_type?: import("@/lib/messenger-checkins.functions").MessengerCheckinTaskType;
+  source_message_id?: string;
 };
 
 export type GroupMessage = {
@@ -95,14 +108,15 @@ function normalizeGroupMessage(row: any): GroupMessage {
   } as GroupMessage;
 }
 
+// Coach-run groups only. Member-to-member chats come from listDirectThreads().
 export async function listMyGroups(): Promise<ChatGroup[]> {
-  const { data, error } = await db.from("chat_groups").select("*").eq("archived", false).order("updated_at", { ascending: false });
+  const { data, error } = await db.from("chat_groups").select("*").eq("kind", "group").eq("archived", false).order("updated_at", { ascending: false });
   if (error) throw error;
   return data ?? [];
 }
 
 export async function listAllGroupsForAdmin(): Promise<ChatGroup[]> {
-  const { data, error } = await db.from("chat_groups").select("*").order("updated_at", { ascending: false });
+  const { data, error } = await db.from("chat_groups").select("*").eq("kind", "group").neq("name", "").order("updated_at", { ascending: false });
   if (error) throw error;
   return data ?? [];
 }
@@ -142,6 +156,7 @@ export async function listMyGroupMemberships(userId: string): Promise<ChatGroupM
 }
 
 export async function sendGroupMessage(input: {
+  id?: string;
   groupId: string;
   senderId: string;
   senderRole: string;
@@ -149,17 +164,22 @@ export async function sendGroupMessage(input: {
   attachments?: GroupAttachment[];
 }) {
   const row = {
+    ...(input.id ? { id: input.id } : {}),
     group_id: input.groupId,
     sender_id: input.senderId,
     sender_role: input.senderRole,
     body: input.body,
     attachments: input.attachments ?? [],
   };
-  const { data, error } = await db.from("group_messages").insert(row).select().single();
-  if (error) throw error;
-  // bump group updated_at for sort order
-  await db.from("chat_groups").update({ updated_at: new Date().toISOString() }).eq("id", input.groupId);
-  // Fire-and-forget push. Never block the send on push failures.
+  const { row: data, inserted } = await insertChatMessage<GroupMessage>(input.id,
+    () => db.from("group_messages").insert(row).select().single(),
+    () => db.from("group_messages").select("*").eq("id", input.id).eq("group_id", input.groupId)
+      .eq("sender_id", input.senderId).single(),
+  );
+  // Bump group updated_at for sort order, without making the sender wait for it.
+  if (inserted) void db.from("chat_groups").update({ updated_at: new Date().toISOString() }).eq("id", input.groupId)
+    .then(() => {}, () => {});
+  // Push is deduplicated by message ID, including after recovering a committed insert.
   if (data?.id) {
     void (async () => {
       try {
@@ -187,9 +207,11 @@ export async function deleteGroupMessageForEveryone(messageId: string) {
   if (error) throw error;
 }
 
-export async function markGroupRead(groupId: string, userId: string) {
+export async function markGroupRead(groupId: string, userId: string, at: string = new Date().toISOString()) {
+  // Viewing as a client: peeking must not leave a "seen" mark on anyone's membership.
+  if (await isViewingAsClient()) return;
   await db.from("chat_group_members")
-    .update({ last_read_at: new Date().toISOString() })
+    .update({ last_read_at: at })
     .eq("group_id", groupId)
     .eq("user_id", userId);
 }
@@ -216,7 +238,7 @@ export async function toggleGroupReaction(messageId: string, userId: string, emo
   await db.from("group_message_reactions").insert({ message_id: messageId, user_id: userId, emoji });
 }
 
-export const GROUP_REACTION_EMOJIS = ["👍", "🔥", "💪", "✅", "👀", "❤️", "😂"];
+export const GROUP_REACTION_EMOJIS = ["❤️", "🔥", "💪", "👍", "😂", "👀", "✅"];
 
 export async function uploadGroupAttachment(groupId: string, file: File): Promise<GroupAttachment> {
   const ext = file.name.includes(".") ? file.name.split(".").pop() : "";

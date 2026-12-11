@@ -75,3 +75,33 @@ describe("canonical exercise reuse", () => {
     expect(findCanonicalExerciseMatch(canonical, "Band Incline Y Raise")?.id).toBe("y-raise");
   });
 });
+
+describe("popularity", () => {
+  const squats: SearchableExercise[] = [
+    { id: "belt", name: "Belt Squat" },
+    { id: "box", name: "Box Squat" },
+    { id: "burpee", name: "Burpee Squat" },
+    { id: "comp", name: "Competition Squat" },
+    { id: "exact", name: "Squat" },
+  ];
+  const popularity = new Map([["comp", 806], ["belt", 40], ["box", 4], ["burpee", 0]]);
+
+  it("ranks the staple first among names that tie", () => {
+    const pool = squats.filter((e) => e.id !== "exact");
+    expect(searchExercises(pool, "squat").results[0]?.exercise.name).toBe("Belt Squat");
+    const ranked = searchExercises(pool, "squat", { popularity }).results.map((r) => r.exercise.name);
+    expect(ranked).toEqual(["Competition Squat", "Belt Squat", "Box Squat", "Burpee Squat"]);
+  });
+
+  it("never lifts a lower tier over an exact name", () => {
+    const ranked = searchExercises(squats, "squat", { popularity: new Map([["comp", 100000]]) }).results;
+    expect(ranked[0]?.exercise.name).toBe("Squat");
+    expect(ranked[1]?.exercise.name).toBe("Competition Squat");
+  });
+
+  it("stays weaker than the athlete's recent boost", () => {
+    const pool = squats.filter((e) => e.id !== "exact");
+    const top = searchExercises(pool, "squat", { popularity, boost: new Map([["box", 1]]) }).results[0];
+    expect(top?.exercise.name).toBe("Box Squat");
+  });
+});

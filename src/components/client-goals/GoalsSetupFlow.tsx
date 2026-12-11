@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useViewingAsClient } from "@/lib/client-impersonation";
 import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -13,13 +14,22 @@ import { Plus, Trash2, ChevronLeft, ChevronRight, Loader2, CheckCircle2, AlertTr
 import { toast } from "sonner";
 import { ChipGrid } from "./chip-grid";
 import {
-  MAIN_GOALS, TRAINING_DAYS, WEEKDAYS, WEEKDAY_LABELS, WORKOUT_LENGTHS,
+  MAIN_GOALS, WEEKDAYS, WEEKDAY_LABELS, WORKOUT_LENGTHS,
   EXPERIENCE_LEVELS, TRAINING_STYLES, TRAINING_LOCATIONS, EQUIPMENT_OPTIONS,
   NUTRITION_GOALS, NUTRITION_PREFS, NUTRITION_CHALLENGES, NUTRITION_CHALLENGES_MAX,
   EDITABLE_GOALS_FIELDS,
   type ClientGoalsSetupRow,
 } from "@/lib/client-goals/schema";
-import { saveGoalsSetupFn } from "@/lib/client-goals/goals.functions";
+import { getAccountSetupPrefillFn, saveGoalsSetupFn } from "@/lib/client-goals/goals.functions";
+import {
+  availabilityWith, codesToDays, daysToCodes, pickTrainingDays, sameDays, weekOrder,
+} from "@/lib/client-goals/schedule-sync";
+import { listDays, longestRun } from "@/lib/plan-days-fit";
+import { rescheduleFromCommittedDays } from "@/lib/schedule-bulk.functions";
+import { refreshScheduleViews, toastScheduleSaved } from "@/components/training-schedule-card";
+import { SHORT_DAY, WEEK_DAYS, type WeekDay } from "@/lib/training-schedule";
+import { cn } from "@/lib/utils";
+import { LifestyleStep } from "@/components/client-context/lifestyle-questions";
 import {
   classifyLocation,
   EQUIPMENT_GROUPS,
@@ -32,25 +42,35 @@ type Props = {
   onComplete?: () => void;
   /** Render compact in a sheet (skip the full progress header). */
   compact?: boolean;
+  nutritionOnly?: boolean;
 };
 
 const STEPS = [
   "Goals",
   "Training availability",
   "Training experience",
+  "Work & lifestyle",
   "Gym & equipment",
   "Nutrition",
   "Injuries",
   "Final notes",
 ] as const;
 
-export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
+export function GoalsSetupFlow({ clientId, onComplete, compact, nutritionOnly = false }: Props) {
+  const preview = useViewingAsClient();
+  const steps = nutritionOnly ? [STEPS[5], STEPS[7]] : STEPS;
+  const activeStepIndex = (index: number) => nutritionOnly ? (index === 0 ? 5 : 7) : index;
   const qc = useQueryClient();
   const [step, setStep] = useState(0);
   const saveGoalsSetup = useServerFn(saveGoalsSetupFn);
+  const readPrefill = useServerFn(getAccountSetupPrefillFn);
+  const prefill = useQuery({ queryKey: ["account-setup-prefill", clientId], queryFn: () => readPrefill({ data: { clientId } }), retry: false });
+  const reschedule = useServerFn(rescheduleFromCommittedDays);
   const navigate = useNavigate();
   const [saveFailed, setSaveFailed] = useState<string | null>(null);
   const [stepSaveFailed, setStepSaveFailed] = useState<string | null>(null);
+  // Work & lifestyle saves each answer itself (client_lifestyle); a new client answers employment first
+  const [lifestyleReady, setLifestyleReady] = useState(true);
   const draftKey = `goals-setup-draft:${clientId}`;
 
   const { data: row, isLoading } = useQuery({
@@ -66,36 +86,67 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
     },
   });
 
+  // The program schedule: "days a week" and "which days" here ARE these days
+  // (a save writes them and moves upcoming workouts; the DB mirrors changes
+  // made anywhere else back into Goals & Setup).
+  const { data: committedDays, isLoading: scheduleLoading } = useQuery({
+    queryKey: ["client-committed-days", clientId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("clients")
+        .select("committed_training_days")
+        .eq("id", clientId)
+        .maybeSingle();
+      if (error) throw error;
+      return weekOrder((data as { committed_training_days: string[] | null } | null)?.committed_training_days);
+    },
+  });
+
   // Local working copy hydrated from server.
   const [local, setLocal] = useState<Partial<ClientGoalsSetupRow>>({});
+  // The exact training days picked here, and the schedule they were picked
+  // from (sent only when they differ, so an untouched step never overwrites a
+  // schedule changed elsewhere since).
+  const [trainingDays, setTrainingDays] = useState<WeekDay[]>([]);
+  const scheduleBaseRef = useRef<WeekDay[]>([]);
   const hydratedClientRef = useRef<string | null>(null);
   useEffect(() => {
     // Re-hydrate whenever the target client changes (coach switching
     // between client profiles in the admin sheet).
     if (hydratedClientRef.current === clientId) return;
-    if (isLoading) return;
+    if (isLoading || scheduleLoading || prefill.isPending) return;
     // Merge server row with any local draft from this device — the draft
     // wins so a tab reload doesn't lose unsaved typing.
     let draft: Partial<ClientGoalsSetupRow> | null = null;
     try {
-      if (typeof window !== "undefined") {
+      if (!preview && typeof window !== "undefined") {
         const raw = window.localStorage.getItem(draftKey);
         if (raw) draft = JSON.parse(raw);
       }
     } catch { /* ignore parse / quota errors */ }
-    setLocal({ ...(row ?? {}), ...(draft ?? {}) });
+    const merged: Partial<ClientGoalsSetupRow> = { ...(row ?? {}), ...(draft ?? {}) };
+    if (!nutritionOnly && !merged.main_goal && !(draft && Object.prototype.hasOwnProperty.call(draft, "main_goal")) && prefill.data?.goals.main_goal) merged.main_goal = prefill.data.goals.main_goal;
+    const live = committedDays ?? [];
+    if (live.length) {
+      // The schedule wins over this device's draft: it may have changed since.
+      merged.training_days_per_week = live.length;
+      merged.available_weekdays = availabilityWith(merged.available_weekdays, live) as any;
+    }
+    scheduleBaseRef.current = live;
+    setTrainingDays(live);
+    setLocal(merged);
     hydratedClientRef.current = clientId;
-  }, [row, isLoading, clientId, draftKey]);
+  }, [row, isLoading, committedDays, scheduleLoading, clientId, draftKey, prefill.isPending, prefill.data, nutritionOnly, preview]);
 
   // Persist working copy as a draft on this device — survives reload, tab
   // close, and network failures. Cleared after a successful save.
   useEffect(() => {
-    if (hydratedClientRef.current !== clientId) return;
+    if (preview || hydratedClientRef.current !== clientId) return;
     if (typeof window === "undefined") return;
     try {
       window.localStorage.setItem(draftKey, JSON.stringify(local));
     } catch { /* quota: ignore */ }
-  }, [local, clientId, draftKey]);
+  }, [local, clientId, draftKey, preview]);
 
   // When the user toggles "No" to a conditional question, drop any stale
   // free-text detail so they're not confused by a hidden value.
@@ -120,6 +171,7 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
     const merged: any = { ...local, ...(extra ?? {}) };
     const out: Record<string, unknown> = {};
     for (const key of EDITABLE_GOALS_FIELDS) {
+      if (nutritionOnly && !(key.startsWith("nutrition_") || ["food_restrictions_has", "food_restrictions_details", "cooking_skill", "food_dislikes", "final_notes"].includes(key))) continue;
       if (!(key in merged)) continue;
       let v: any = merged[key];
       if (typeof v === "string") {
@@ -133,9 +185,20 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
 
   const upsert = useMutation({
     mutationFn: async (patch: Partial<ClientGoalsSetupRow> & { completed?: boolean }) => {
-      await saveGoalsSetup({ data: { clientId, patch } });
+      const days = !nutritionOnly && trainingDays.length && !sameDays(trainingDays, scheduleBaseRef.current) ? trainingDays : undefined;
+      const res = await saveGoalsSetup({ data: { clientId, patch, trainingDays: days } });
+      if (days) scheduleBaseRef.current = days;
+      return res;
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
+      if (res?.schedule) {
+        // New training days: the program moved onto them.
+        refreshScheduleViews(qc, clientId);
+        toastScheduleSaved(res.schedule, res.schedule.days.length, async () => {
+          await reschedule({ data: { clientId, includePinned: true } });
+          refreshScheduleViews(qc, clientId);
+        });
+      }
       qc.invalidateQueries({ queryKey: ["client-goals-setup", clientId] });
       // Make sure dependent surfaces (Action Centre, banners) refresh too.
       qc.invalidateQueries({ queryKey: ["my-client"] });
@@ -147,11 +210,12 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
   });
 
   const saveAndAdvance = async (extra?: Partial<ClientGoalsSetupRow>) => {
+    if (preview) { setStep(s => Math.min(steps.length - 1, s + 1)); return; }
     try {
       setSaveFailed(null);
       setStepSaveFailed(null);
       await upsert.mutateAsync(buildPatch(extra) as any);
-      setStep((s) => Math.min(STEPS.length - 1, s + 1));
+      setStep((s) => Math.min(steps.length - 1, s + 1));
     } catch (e: any) {
       // Don't trap the user — answers persist locally and will retry.
       setStepSaveFailed(
@@ -160,11 +224,12 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
           : "We couldn't save your latest changes — they're saved on this device.",
       );
       toast.error("Couldn't save right now — your answers are kept on this device.");
-      setStep((s) => Math.min(STEPS.length - 1, s + 1));
+      setStep((s) => Math.min(steps.length - 1, s + 1));
     }
   };
 
   const saveAndExit = async () => {
+    if (preview) { if (onComplete) onComplete(); else await navigate({ to: "/portal" }); return; }
     try {
       await upsert.mutateAsync(buildPatch() as any);
       toast.success("Saved — you can finish later");
@@ -177,7 +242,9 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
   };
 
   const finish = async () => {
+    if (preview) { if (onComplete) onComplete(); else await navigate({ to: "/portal" }); return; }
     if (upsert.isPending) return; // dedupe double-taps
+    if (nutritionOnly && !local.nutrition_goal) { toast.error("Choose your nutrition goal first"); setStep(0); return; }
     setSaveFailed(null);
     setStepSaveFailed(null);
     try {
@@ -197,7 +264,7 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
     }
   };
 
-  if (isLoading) {
+  if (isLoading || scheduleLoading) {
     return (
       <div className="flex h-48 items-center justify-center text-muted-foreground">
         <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading…
@@ -205,30 +272,42 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
     );
   }
 
-  const pct = Math.round(((step + 1) / STEPS.length) * 100);
+  const pct = Math.round(((step + 1) / steps.length) * 100);
 
   return (
     <div className="space-y-4">
+      {preview && <p className="text-xs text-muted-foreground">Client preview · nothing is saved.</p>}
       {!compact && (
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold uppercase tracking-wide text-muted-foreground">
-              Step {step + 1} of {STEPS.length}
+              Step {step + 1} of {steps.length}
             </span>
-            <span className="text-muted-foreground">{STEPS[step]}</span>
+            <span className="text-muted-foreground">{steps[step]}</span>
           </div>
           <Progress value={pct} />
         </div>
       )}
 
       <Card className="p-4 sm:p-5">
-        {step === 0 && <GoalsStep value={local} setField={setField} />}
-        {step === 1 && <AvailabilityStep value={local} setField={setField} />}
-        {step === 2 && <ExperienceStep value={local} setField={setField} />}
-        {step === 3 && <EquipmentStep value={local} setField={setField} />}
-        {step === 4 && <NutritionStep value={local} setField={setField} />}
-        {step === 5 && <InjuriesStep value={local} setField={setField} />}
-        {step === 6 && <FinalStep value={local} setField={setField} />}
+        {activeStepIndex(step) === 0 && <GoalsStep value={local} setField={setField} />}
+        {activeStepIndex(step) === 1 && (
+          <AvailabilityStep
+            value={local}
+            setField={setField}
+            trainingDays={trainingDays}
+            onTrainingDays={setTrainingDays}
+            scheduled={scheduleBaseRef.current.length > 0}
+          />
+        )}
+        {activeStepIndex(step) === 2 && <ExperienceStep value={local} setField={setField} />}
+        {activeStepIndex(step) === 3 && (
+          <LifestyleStep preview={preview} clientId={clientId} requireEmployment={!row?.completed_at} onReady={setLifestyleReady} onSkip={() => void saveAndAdvance()} />
+        )}
+        {activeStepIndex(step) === 4 && <EquipmentStep key={clientId} value={local} setField={setField} />}
+        {activeStepIndex(step) === 5 && <NutritionStep value={local} setField={setField} />}
+        {activeStepIndex(step) === 6 && <InjuriesStep value={local} setField={setField} />}
+        {activeStepIndex(step) === 7 && <FinalStep value={local} setField={setField} />}
       </Card>
 
       {saveFailed && (
@@ -298,15 +377,15 @@ export function GoalsSetupFlow({ clientId, onComplete, compact }: Props) {
           </Button>
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={saveAndExit} disabled={upsert.isPending}>
-              Save & continue later
+              {preview ? "Close preview" : "Save & continue later"}
             </Button>
-            {step < STEPS.length - 1 ? (
-              <Button onClick={() => saveAndAdvance()} disabled={upsert.isPending}>
+            {step < steps.length - 1 ? (
+              <Button onClick={() => saveAndAdvance()} disabled={upsert.isPending || (!preview && steps[step] === "Work & lifestyle" && !lifestyleReady)}>
                 {upsert.isPending ? <><Loader2 className="mr-1 h-4 w-4 animate-spin" />Saving</> : <>Next <ChevronRight className="ml-1 h-4 w-4" /></>}
               </Button>
             ) : (
               <Button onClick={finish} disabled={upsert.isPending}>
-                {upsert.isPending ? <><Loader2 className="mr-1 h-4 w-4 animate-spin" />Saving</> : <>Finish <CheckCircle2 className="ml-1 h-4 w-4" /></>}
+                {upsert.isPending ? <><Loader2 className="mr-1 h-4 w-4 animate-spin" />Saving</> : <>{preview ? "Close preview" : "Finish"} <CheckCircle2 className="ml-1 h-4 w-4" /></>}
               </Button>
             )}
           </div>
@@ -378,36 +457,126 @@ function GoalsStep({ value, setField }: StepProps) {
 }
 
 /* ---------- Step 2: Training availability ---------- */
-function AvailabilityStep({ value, setField }: StepProps) {
+// "Days a week" and the training days are one answer: the program schedule.
+// Picking a number fits the days (keeps the ones they train, then the days
+// they're available, spread out with rest between); tapping a day changes the
+// number to match, so the two can never disagree.
+const DAYS_A_WEEK = [1, 2, 3, 4, 5, 6, 7] as const;
+
+function AvailabilityStep({
+  value, setField, trainingDays, onTrainingDays, scheduled,
+}: StepProps & {
+  trainingDays: WeekDay[];
+  onTrainingDays: (days: WeekDay[]) => void;
+  /** They already have a training schedule (changing it moves their workouts). */
+  scheduled: boolean;
+}) {
+  const training = new Set(trainingDays);
+  const available = new Set(codesToDays(value.available_weekdays));
+
+  const apply = (next: WeekDay[]) => {
+    const days = weekOrder(next);
+    onTrainingDays(days);
+    setField("training_days_per_week", days.length || null);
+    // Training days are always available days; a day taken off training stays available.
+    setField("available_weekdays", availabilityWith(value.available_weekdays, days) as any);
+  };
+
+  // A days-a-week answer with no days picked yet (no schedule): pick them now,
+  // so what's saved is what's on screen.
+  const count = value.training_days_per_week ?? null;
+  useEffect(() => {
+    if (!trainingDays.length && count) {
+      apply(pickTrainingDays({ current: [], perWeek: count, available: value.available_weekdays }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pickCount = (n: number) => {
+    if (n === trainingDays.length) return;
+    apply(pickTrainingDays({ current: trainingDays, perWeek: n, available: value.available_weekdays }));
+  };
+  const toggleTraining = (d: WeekDay) =>
+    apply(training.has(d) ? trainingDays.filter((x) => x !== d) : [...trainingDays, d]);
+  const toggleAvailable = (d: WeekDay) => {
+    const next = available.has(d) ? [...available].filter((x) => x !== d) : [...available, d];
+    setField("available_weekdays", availabilityWith(daysToCodes(next), trainingDays) as any);
+  };
+
+  const run = longestRun(trainingDays);
   return (
     <div className="space-y-6">
       <div className="space-y-3">
-        <Q required>How many days per week can you realistically train?</Q>
-        <ChipGrid
-          options={TRAINING_DAYS}
-          value={value.training_days_per_week ?? null}
-          onChange={(v) => setField("training_days_per_week", v)}
-          labelFor={(n) => `${n} days`}
-        />
-      </div>
-      <div className="space-y-3">
-        <Q>Which days are you available?</Q>
-        <ChipGrid
-          options={WEEKDAYS}
-          value={(value.available_weekdays ?? []) as any}
-          onChange={(v) => {
-            const order = WEEKDAYS as readonly string[];
-            const sorted = [...(v as string[])].sort(
-              (a, b) => order.indexOf(a) - order.indexOf(b),
+        <Q required>How many days a week can you realistically train?</Q>
+        <div role="radiogroup" aria-label="Days a week" className="grid grid-cols-7 gap-1.5">
+          {DAYS_A_WEEK.map((n) => {
+            const on = trainingDays.length === n;
+            return (
+              <button
+                key={n}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                aria-label={`${n} day${n === 1 ? "" : "s"} a week`}
+                onClick={() => pickCount(n)}
+                className={cn(
+                  "h-12 min-w-0 rounded-xl border text-base font-bold transition active:scale-[0.97]",
+                  on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-primary/40",
+                )}
+              >
+                {n}
+              </button>
             );
-            setField("available_weekdays", sorted as any);
-          }}
-          multi
-          labelFor={(d) => WEEKDAY_LABELS[d as keyof typeof WEEKDAY_LABELS]}
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <div>
+          <Q required>Your training days</Q>
+          <Sub>
+            {scheduled
+              ? "Your workouts are on these days. Change them and your upcoming workouts move with them."
+              : "Your workouts go on these days."}
+          </Sub>
+        </div>
+        <WeekStrip
+          label="Training days"
+          isOn={(d) => training.has(d)}
+          onToggle={toggleTraining}
+          tone="solid"
+        />
+        <p
+          className={cn("text-xs", trainingDays.length === 0 || run >= 3 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}
+          data-training-days-note
+        >
+          {trainingDays.length === 0
+            ? "Pick the days you'll train."
+            : `${trainingDays.length} day${trainingDays.length === 1 ? "" : "s"} a week: ${listDays(trainingDays)}.${
+                run >= 3 && trainingDays.length < 7
+                  ? ` That's ${run} days in a row. A rest day between them helps you recover.`
+                  : " Tap a day to change it."
+              }`}
+        </p>
+      </div>
+
+      <div className="space-y-3">
+        <div>
+          <Q>Any other days you could train?</Q>
+          <Sub>Optional. If a week gets busy, a workout can move to one of these.</Sub>
+        </div>
+        <WeekStrip
+          label="Other days you could train"
+          isOn={(d) => available.has(d) && !training.has(d)}
+          isLocked={(d) => training.has(d)}
+          onToggle={toggleAvailable}
+          tone="soft"
         />
       </div>
+
       <div className="space-y-3">
         <Q required>How long can each workout be?</Q>
+        <Sub>Includes warm-ups and rest. Excludes additional cardio.</Sub>
         <ChipGrid
           options={WORKOUT_LENGTHS}
           value={value.workout_length_minutes ?? null}
@@ -415,6 +584,50 @@ function AvailabilityStep({ value, setField }: StepProps) {
           labelFor={(n) => `${n} min`}
         />
       </div>
+    </div>
+  );
+}
+
+/** Seven day buttons in one row (fits a 320px phone). */
+function WeekStrip({
+  label, isOn, isLocked, onToggle, tone,
+}: {
+  label: string;
+  isOn: (d: WeekDay) => boolean;
+  /** Shown as a training day and not tappable here. */
+  isLocked?: (d: WeekDay) => boolean;
+  onToggle: (d: WeekDay) => void;
+  tone: "solid" | "soft";
+}) {
+  return (
+    <div role="group" aria-label={label} className="grid grid-cols-7 gap-1.5">
+      {WEEK_DAYS.map((d) => {
+        const locked = isLocked?.(d) ?? false;
+        const on = !locked && isOn(d);
+        return (
+          <button
+            key={d}
+            type="button"
+            aria-pressed={locked ? undefined : on}
+            aria-label={locked ? `${d}: training day` : d}
+            disabled={locked}
+            onClick={() => onToggle(d)}
+            className={cn(
+              "flex h-12 min-w-0 flex-col items-center justify-center rounded-xl border text-[13px] font-semibold leading-tight transition active:scale-[0.97]",
+              locked
+                ? "border-dashed border-border bg-secondary/40 text-muted-foreground"
+                : on
+                  ? tone === "solid"
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-primary bg-primary/15 text-primary"
+                  : "border-border bg-card text-muted-foreground hover:border-primary/40",
+            )}
+          >
+            <span>{SHORT_DAY[d]}</span>
+            {locked && <span className="text-[9px] font-medium uppercase tracking-wide">Train</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -524,11 +737,36 @@ function handleEquipmentChange(
 }
 
 /* ---------- Step 4: Gym & equipment ---------- */
+// Keep transient text (including a blank or duplicate name while editing) in
+// the input, without replacing or losing the location's saved equipment.
+function LocationNameInput({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Input
+      value={draft ?? name}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        onRename(next.trim());
+      }}
+      onBlur={() => setDraft(null)}
+      autoComplete="off"
+      placeholder="Location name (e.g. Home, Hotel gym)"
+      className="font-medium"
+    />
+  );
+}
+
 function EquipmentStep({ value, setField }: StepProps) {
   const kind = classifyLocation(value.training_location);
   const multiLoc = kind === "multi";
   const byLoc = (value.equipment_by_location as Record<string, string[]>) ?? {};
   const locKeys = Object.keys(byLoc);
+  // Location names are storage keys, not React identities. Keep a separate
+  // identity for each row throughout edits so the keyboard/caret stay put.
+  const [locationIds, setLocationIds] = useState(() => new Map<string, string>());
+  const nextLocationId = useRef(0);
+  const locationId = (name: string) => locationIds.get(name) ?? `saved:${name}`;
   const [showAll, setShowAll] = useState(false);
 
   const eq = value.equipment ?? [];
@@ -550,11 +788,18 @@ function EquipmentStep({ value, setField }: StepProps) {
   };
 
   const renameLoc = (oldKey: string, newKey: string) => {
-    if (!newKey.trim() || newKey === oldKey) return;
-    const next = { ...byLoc };
-    next[newKey] = next[oldKey] ?? [];
-    delete next[oldKey];
-    setField("equipment_by_location", next);
+    if (!newKey || newKey === oldKey || Object.prototype.hasOwnProperty.call(byLoc, newKey)) return;
+    const id = locationId(oldKey);
+    setLocationIds((prev) => {
+      const next = new Map(prev);
+      next.delete(oldKey);
+      next.set(newKey, id);
+      return next;
+    });
+    // Replace the entry in place rather than deleting and appending it.
+    setField("equipment_by_location", Object.fromEntries(
+      Object.entries(byLoc).map(([key, equipment]) => [key === oldKey ? newKey : key, equipment]),
+    ));
   };
   const setLocEquip = (k: string, eq: string[]) => {
     setField("equipment_by_location", { ...byLoc, [k]: eq });
@@ -562,11 +807,18 @@ function EquipmentStep({ value, setField }: StepProps) {
   const addLoc = () => {
     let i = 1;
     let name = "Location 1";
-    while (byLoc[name]) { i++; name = `Location ${i}`; }
+    while (Object.prototype.hasOwnProperty.call(byLoc, name)) { i++; name = `Location ${i}`; }
+    const id = `new:${nextLocationId.current++}`;
+    setLocationIds((prev) => new Map(prev).set(name, id));
     setField("equipment_by_location", { ...byLoc, [name]: [] });
   };
   const removeLoc = (k: string) => {
     const next = { ...byLoc }; delete next[k];
+    setLocationIds((prev) => {
+      const ids = new Map(prev);
+      ids.delete(k);
+      return ids;
+    });
     setField("equipment_by_location", next);
   };
 
@@ -688,14 +940,9 @@ function EquipmentStep({ value, setField }: StepProps) {
           )}
           <div className="space-y-4">
             {locKeys.map((k) => (
-              <Card key={k} className="space-y-3 p-3">
+              <Card key={locationId(k)} className="space-y-3 p-3">
                 <div className="flex items-center gap-2">
-                  <Input
-                    value={k}
-                    onChange={(e) => renameLoc(k, e.target.value)}
-                    placeholder="Location name (e.g. Home, Hotel gym)"
-                    className="font-medium"
-                  />
+                  <LocationNameInput name={k} onRename={(name) => renameLoc(k, name)} />
                   <Button size="icon" variant="ghost" onClick={() => removeLoc(k)} aria-label="Remove location">
                     <Trash2 className="h-4 w-4" />
                   </Button>

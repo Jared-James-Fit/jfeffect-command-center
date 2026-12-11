@@ -18,6 +18,13 @@
  *      would have required changing shared RLS for every client, which is
  *      out of scope for this feature. Adherence semantics are unchanged;
  *      backup sessions are tagged distinctly in the UI instead.
+ *
+ * Workouts logged off-program ("Log a workout", any client or member) live in
+ * the same sessions block: it's the one place every program surface, schedule
+ * job and SQL check (program gaps, cardio sync, realign, member program
+ * history) already leaves out, while the logger, Workouts calendar, history,
+ * records and analytics read it like any workout. A logged workout is a
+ * session day with no `at_home_backup_session_key` (a backup always has one).
  */
 
 export const AT_HOME_BACKUP_DEFINITIONS_KEY = "at_home_backup_definitions_v1";
@@ -85,6 +92,44 @@ export function isAtHomeBackupSessionBlock(
   block: { source_template_block_key?: string | null } | null | undefined,
 ): boolean {
   return block?.source_template_block_key === AT_HOME_BACKUP_SESSIONS_KEY;
+}
+
+/** A logged workout's day title: generic, so its name is read from its exercises (workout-title.ts). */
+export const LOGGED_WORKOUT_TITLE = "Workout";
+/**
+ * What an unnamed logged workout is called before it has exercises to name it
+ * by ("Push", "Squat & Bench" once it does). Never "Day N": that reads as a
+ * program day, and the number only counts every workout logged so far.
+ */
+export const LOGGED_WORKOUT_FALLBACK_TITLE = "Custom workout";
+/** Longest name the athlete can give a logged workout. */
+export const LOGGED_WORKOUT_NAME_MAX = 40;
+
+/** A name the athlete typed, cleaned: one line, single spaces, capped. "" means "name it for me". */
+export function normalizeLoggedWorkoutName(raw: string | null | undefined): string {
+  return String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, LOGGED_WORKOUT_NAME_MAX)
+    .trim();
+}
+
+/** The name the athlete gave a logged workout, or null while it's still the automatic one. */
+export function loggedWorkoutOwnName(title: string | null | undefined): string | null {
+  const name = normalizeLoggedWorkoutName(title);
+  return name && name !== LOGGED_WORKOUT_TITLE ? name : null;
+}
+
+/** The sessions block's name when it's first made by logging a workout. */
+export const LOGGED_WORKOUTS_BLOCK_NAME = "Logged workouts";
+
+/** A workout logged off-program: a session day that isn't an at-home backup. */
+export function isLoggedWorkout(
+  block: { source_template_block_key?: string | null } | null | undefined,
+  day: { at_home_backup_session_key?: string | null } | null | undefined,
+): boolean {
+  return isAtHomeBackupSessionBlock(block) && !!day && !day.at_home_backup_session_key;
 }
 
 /** True when a pl_blocks row is the private definitions block. */

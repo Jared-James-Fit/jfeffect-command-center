@@ -1,43 +1,26 @@
+import { nutritionAccount } from "@/lib/nutrition-account.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { PovInput, resolvePovUserId, type PovArgs } from "@/lib/client-pov.server";
+import { PovInput, isPovRequest } from "@/lib/client-pov.server";
+import { plausibleDay, plausibleWeekStart } from "@/lib/food-log";
 
 const povShape = PovInput.shape;
 
-/**
- * Session identity, or — in coach "View as client" — the viewed client's
- * user id. POV reads/writes go through the service client because member
- * food-log tables are owner-only under RLS; resolvePovUserId has already
- * confirmed the caller is an admin or that client's coach.
- */
-async function nutritionCtx(context: any, pov: PovArgs) {
-  const { supabase, userId } = context;
-  if (!pov?.viewAsUserId || pov.viewAsUserId === userId) return { supabase, userId };
-  const uid = await resolvePovUserId(supabase, userId, pov);
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  return { supabase: supabaseAdmin as any, userId: uid };
+async function findMember(supabase: any, userId: string) {
+  const { data, error } = await supabase.from("app_members").select("id, user_id").eq("user_id", userId).maybeSingle();
+  if (error) throw error;
+  return data;
 }
 
-async function loadMember(supabase: any, userId: string) {
-  const { data } = await supabase
-    .from("app_members")
-    .select("id, user_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (data?.id) return data;
+async function loadMember(supabase: any, userId: string, provision = true) {
+  const member = await findMember(supabase, userId);
+  if (member || !provision) return member;
 
-  // No app_members row yet (e.g. coaching-only client). Lazily provision one
-  // via the admin client so the same nutrition tracker works for everyone.
+  // Coaching-only logins may start without a tracker. A preview read never creates one.
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
-  // Re-check with admin in case RLS hid an existing row.
-  const existing = await supabaseAdmin
-    .from("app_members")
-    .select("id, user_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (existing.data?.id) return existing.data;
+  const existing = await findMember(supabaseAdmin, userId);
+  if (existing) return existing;
 
   const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(userId);
   const email =
@@ -50,19 +33,21 @@ async function loadMember(supabase: any, userId: string) {
 
   // Reuse any pre-existing row that matches this email (case-insensitive),
   // since app_members has a unique lower(email) index.
-  const { data: byEmail } = await supabaseAdmin
+  const { data: byEmail, error: emailError } = await supabaseAdmin
     .from("app_members")
     .select("id, user_id")
-    .ilike("email", email)
+    .ilike("email", email.replace(/[\\%_]/g, (char) => `\\${char}`))
     .maybeSingle();
+  if (emailError) throw emailError;
   if (byEmail?.id) {
-    if (!byEmail.user_id) {
-      await supabaseAdmin
-        .from("app_members")
-        .update({ user_id: userId })
-        .eq("id", byEmail.id);
-    }
-    return { id: byEmail.id, user_id: userId };
+    if (byEmail.user_id) return byEmail.user_id === userId ? byEmail : null;
+    const { data: linked, error } = await supabaseAdmin.from("app_members")
+      .update({ user_id: userId }).eq("id", byEmail.id).is("user_id", null)
+      .select("id, user_id").maybeSingle();
+    if (error) throw error;
+    if (linked) return linked;
+    // A simultaneous request may have linked it to this login first.
+    return findMember(supabaseAdmin, userId);
   }
 
   const { data: created, error } = await supabaseAdmin
@@ -76,24 +61,48 @@ async function loadMember(supabase: any, userId: string) {
     })
     .select("id, user_id")
     .single();
-  if (error) return null;
+  if (error?.code === "23505") return findMember(supabaseAdmin, userId);
+  if (error) throw error;
   return created;
 }
 
 function dayBoundsUTC(dateISO: string) {
-  // dateISO: YYYY-MM-DD (treat as local-ish midnight to midnight UTC bucket)
+  // dateISO: YYYY-MM-DD, as a UTC day: only for older app builds that don't send their own day
   const start = new Date(`${dateISO}T00:00:00.000Z`);
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
+/**
+ * The person's own day (local midnight to midnight, sent by the phone) when
+ * it's a plausible day, else the UTC fallback. A UTC day filed every evening
+ * meal under tomorrow (8 PM in Winnipeg is 01:00 UTC).
+ */
+function dayBounds(dateISO: string, dayStart?: string, dayEnd?: string) {
+  if (dayStart && dayEnd && plausibleDay(dayStart, dayEnd)) {
+    return { start: new Date(dayStart).toISOString(), end: new Date(dayEnd).toISOString() };
+  }
+  return dayBoundsUTC(dateISO);
+}
+
+const DayWindow = z.object({
+  dayStart: z.string().datetime({ offset: true }).optional(),
+  dayEnd: z.string().datetime({ offset: true }).optional(),
+});
+
 // =================== Dashboard read =====================================
 export const getNutritionDashboard = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).extend(povShape).parse(d))
+  .inputValidator((d) =>
+    z
+      .object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), weekStart: z.string().datetime({ offset: true }).optional() })
+      .extend(DayWindow.shape)
+      .extend(povShape)
+      .parse(d),
+  )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
-    const member = await loadMember(supabase, userId);
+    const { supabase, userId } = await nutritionAccount(context, data);
+    const member = await loadMember(supabase, userId, !isPovRequest(context.userId, data));
     if (!member?.id) {
       return {
         member: null,
@@ -107,8 +116,11 @@ export const getNutritionDashboard = createServerFn({ method: "POST" })
       };
     }
 
-    const { start, end } = dayBoundsUTC(data.date);
-    const weekStart = new Date(new Date(start).getTime() - 6 * 24 * 60 * 60 * 1000).toISOString();
+    const { start, end } = dayBounds(data.date, data.dayStart, data.dayEnd);
+    const weekStart =
+      data.weekStart && plausibleWeekStart(data.weekStart, start)
+        ? new Date(data.weekStart).toISOString()
+        : new Date(new Date(start).getTime() - 6 * 24 * 60 * 60 * 1000).toISOString();
 
     const [
       { data: targetRow },
@@ -189,7 +201,7 @@ export const logMeal = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => MealInput.extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const member = await loadMember(supabase, userId);
     if (!member?.id) throw new Error("Member profile not found");
     const { data: inserted, error } = await supabase
@@ -230,14 +242,14 @@ export const updateMeal = createServerFn({ method: "POST" })
     z.object({
       id: z.string().uuid(),
       name: z.string().trim().min(1).max(120),
-      calories: z.number().int().min(0),
-      protein_g: z.number().min(0),
-      carbs_g: z.number().min(0),
-      fat_g: z.number().min(0),
+      calories: z.number().int().min(0).max(10000),
+      protein_g: z.number().min(0).max(1000),
+      carbs_g: z.number().min(0).max(1000),
+      fat_g: z.number().min(0).max(1000),
     }).extend(povShape).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_meal_logs")
       .update({
@@ -257,7 +269,7 @@ export const deleteMeal = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid() }).extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_meal_logs")
       .delete()
@@ -271,7 +283,7 @@ export const deletePreset = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid() }).extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_meal_presets")
       .delete()
@@ -293,7 +305,7 @@ export const upsertSupplement = createServerFn({ method: "POST" })
     }).extend(povShape).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const member = await loadMember(supabase, userId);
     if (!member?.id) throw new Error("Member profile not found");
     if (data.id) {
@@ -324,7 +336,7 @@ export const deleteSupplement = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid() }).extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_supplements")
       .delete()
@@ -344,7 +356,7 @@ export const logSupplement = createServerFn({ method: "POST" })
     }).extend(povShape).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const member = await loadMember(supabase, userId);
     if (!member?.id) throw new Error("Member profile not found");
     const { error } = await supabase.from("member_supplement_logs").insert({
@@ -361,12 +373,16 @@ export const logSupplement = createServerFn({ method: "POST" })
 export const undoSupplementLog = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) =>
-    z.object({ supplement_id: z.string().uuid().nullable().optional(), supplement_name: z.string() }).extend(povShape).parse(d),
+    z
+      .object({ supplement_id: z.string().uuid().nullable().optional(), supplement_name: z.string() })
+      .extend(DayWindow.shape)
+      .extend(povShape)
+      .parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
-    // Delete most recent log today matching supplement
-    const { start, end } = dayBoundsUTC(new Date().toISOString().slice(0, 10));
+    const { supabase, userId } = await nutritionAccount(context, data);
+    // Delete the most recent log today (the person's day) matching the supplement
+    const { start, end } = dayBounds(new Date().toISOString().slice(0, 10), data.dayStart, data.dayEnd);
     let q = supabase
       .from("member_supplement_logs")
       .select("id")
@@ -385,49 +401,52 @@ export const undoSupplementLog = createServerFn({ method: "POST" })
   });
 
 // =================== AI parse =====================================
+/**
+ * The AI food log: estimate a typed meal's macros. Metered with AI credits
+ * (src/lib/ai-credits): out of credits answers `{ ok: false, outOfCredits }`
+ * with where they stand, never an error; a call that fails or can't be read
+ * gives its credit back. Runs on the OpenAI key (route `meal_estimate`),
+ * never Lovable credits. It always runs as the person signed in, so a coach
+ * previewing a client never spends the client's credits.
+ */
 export const parseMealFromText = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ text: z.string().trim().min(2).max(500) }).parse(d))
-  .handler(async ({ data }) => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("AI is not configured");
-    const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Lovable-API-Key": key,
-      },
-      body: JSON.stringify({
-        model: "google/gemini-3-flash-preview",
-        messages: [
-          {
-            role: "system",
-            content:
-              "You estimate the macronutrient content of a meal from a short text description. Reply with ONLY a JSON object of the form {\"name\":string,\"calories\":number,\"protein_g\":number,\"carbs_g\":number,\"fat_g\":number}. Use realistic best-guess values. No prose, no markdown.",
-          },
-          { role: "user", content: data.text },
-        ],
-      }),
+  .handler(async ({ data, context }) => {
+    const { userId } = context as any;
+    const [{ withAiCredits, MeteredCallError }, { callModelNow }, { resolveRoute }, { MEAL_ESTIMATE_SYSTEM, parseMealEstimate }] = await Promise.all([
+      import("@/lib/ai-credits/meter.server"),
+      import("@/lib/ai/model-client.server"),
+      import("@/lib/ai/routing"),
+      import("@/lib/ai-credits/meal-estimate"),
+    ]);
+    const route = resolveRoute("meal_estimate");
+    const r = await withAiCredits(userId, "meal_estimate", async () => {
+      let lastError = "no answer";
+      for (const model of route.models) {
+        try {
+          const reply = await callModelNow(model, {
+            system: MEAL_ESTIMATE_SYSTEM,
+            prompt: data.text,
+            effort: route.effort,
+            maxOutputTokens: route.maxOutputTokens,
+            timeoutMs: 25_000,
+            tag: "meal_estimate",
+            scope: { userId },
+          });
+          const value = parseMealEstimate(reply.text, data.text);
+          if (!value) throw new MeteredCallError("Couldn't make sense of that, so no credit was used. Try saying it another way.", reply.model, reply.usage);
+          return { value, model: reply.model, usage: reply.usage };
+        } catch (e: any) {
+          if (e instanceof MeteredCallError) throw e;
+          lastError = e?.message ?? lastError;
+          console.error("[meal-estimate] model failed", { model, message: lastError });
+        }
+      }
+      throw new MeteredCallError(`Couldn't estimate that right now, so no credit was used. Try again in a minute.`);
     });
-    if (resp.status === 429) throw new Error("Rate limit hit. Try again in a moment.");
-    if (resp.status === 402) throw new Error("AI credits exhausted. Add credits in Settings → Plans & credits.");
-    if (!resp.ok) throw new Error(`AI request failed (${resp.status})`);
-    const json = await resp.json();
-    const content: string = json?.choices?.[0]?.message?.content ?? "";
-    const cleaned = content.trim().replace(/^```json|^```|```$/g, "").trim();
-    let parsed: any;
-    try {
-      parsed = JSON.parse(cleaned);
-    } catch {
-      throw new Error("Couldn't read the AI response. Try rephrasing.");
-    }
-    return {
-      name: String(parsed.name ?? data.text).slice(0, 120),
-      calories: Math.max(0, Math.round(Number(parsed.calories) || 0)),
-      protein_g: Math.max(0, Math.round(Number(parsed.protein_g) || 0)),
-      carbs_g: Math.max(0, Math.round(Number(parsed.carbs_g) || 0)),
-      fat_g: Math.max(0, Math.round(Number(parsed.fat_g) || 0)),
-    };
+    if (!r.ok) return { ok: false as const, outOfCredits: true as const, credits: r.credits };
+    return { ok: true as const, ...r.value, credits: r.credits };
   });
 
 // =================== Coach approval =====================================

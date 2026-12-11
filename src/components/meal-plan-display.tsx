@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { ChevronDown, Dumbbell, Zap } from "lucide-react";
+import { Dumbbell, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { WorkoutMealInfo } from "@/components/nutrition/WorkoutMealInfo";
 import {
   MEAL_TIMING_HINT,
   MEAL_TIMING_LABEL,
@@ -8,22 +8,20 @@ import {
   stripTimingText,
   type MealTiming,
 } from "@/lib/nutrition-targets/meal-timing";
+import { DAILY_TOTAL_HEADING, macroItems, readMacroLine } from "@/lib/nutrition-targets/macro-line";
+import { FLEX_HEADING } from "@/lib/nutrition-targets/meal-plan-structure";
 
 type Props = {
   text?: string | null;
   className?: string;
-  /**
-   * Client-facing scanability option: keep Meal 1 expanded and collapse the
-   * later meals. Purely presentational — the coach-authored text is unchanged.
-   */
-  collapsibleMeals?: boolean;
 };
 
 // Parses pasted meal plan text into structured sections so each meal renders
 // as ONE compact card with its ingredients and an inline "Approx" macro row,
 // instead of being fragmented into multiple cards per blank line.
-const MEAL_HEADING = /^\s*(meal\s*\d+|pre[- ]?workout|post[- ]?workout|intra[- ]?workout|snack\s*\d*|breakfast|lunch|dinner)\b/i;
-const TOTAL_HEADING = /^\s*(daily\s*total|totals?)\b/i;
+export const MEAL_HEADING = /^\s*(meal\s*\d+|pre[- ]?workout|post[- ]?workout|intra[- ]?workout|snack\s*\d*|breakfast|lunch|dinner)\b/i;
+/** A day's total ("Daily Total", "Approximate Daily Total", "Totals"): macro-line.ts's, one heading for every reader. */
+export const TOTAL_HEADING = DAILY_TOTAL_HEADING;
 const HIGHDAY_HEADING = /^\s*high\s*day\s*(changes?|adjustments?)?\s*$/i;
 const APPROX_LABEL = /^\s*approx[:.]?\s*$/i;
 const APPROX_INLINE = /^\s*approx[:.]\s*(.+)$/i;
@@ -32,7 +30,7 @@ const NATURAL_MACRO = /^\s*~?\s*\d+(?:\.\d+)?\s*g?\s*(protein|carbohydrates?|car
 const MACRO_TOKEN = /^~?\s*\d+(?:\.\d+)?\s*[pcfPCF]\s*$/;
 const MACRO_COMBINED = /^\s*~?\s*\d+\s*[pP]\s*[\/,]\s*~?\s*\d+\s*[cC]\s*[\/,]\s*~?\s*\d+\s*[fF]\b/;
 
-type Section =
+export type MealPlanSection =
   | { kind: "meal"; title: string; subtitle?: string; timing?: MealTiming; items: string[]; approx?: string; approxMacros?: { title: string; items: string[] } }
   | { kind: "total"; title: string; macros?: string }
   | { kind: "highday"; title: string; items: string[] }
@@ -45,10 +43,11 @@ function normalizeMacroLine(s: string) {
   return s.replace(/\s*[\/,]\s*/g, " / ").replace(/\s+/g, " ").trim().toUpperCase();
 }
 
-function parse(text: string): Section[] {
+/** Coach paste text → ordered sections (meals, totals, high-day changes, notes). */
+export function parseMealPlanText(text: string): MealPlanSection[] {
   const lines = text.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
-  const sections: Section[] = [];
-  let cur: Section | null = null;
+  const sections: MealPlanSection[] = [];
+  let cur: MealPlanSection | null = null;
   let approxBuf: string[] = [];
   let collectingApprox = false;
   let collectingApproxBlock = false;
@@ -149,13 +148,35 @@ function parse(text: string): Section[] {
         continue;
       }
     }
+    // Flexible calories: the day's own section after the meals, never a food in the last meal.
+    if (FLEX_HEADING.test(line)) {
+      flushApprox();
+      flushApproxBlock();
+      cur = { kind: "other", items: [line] };
+      sections.push(cur);
+      continue;
+    }
+    // Macros written on one line ("36 g protein, 65 g carbohydrates, 12 g fat", "41 g protein / 68 g carbs / 24 g fat"):
+    // the meal's macros, never a food (the coach's plan view, the PDF and the food log read them the same way).
+    const oneLine = cur?.kind === "meal" || cur?.kind === "total" ? readMacroLine(line) : null;
+    if (oneLine) {
+      flushApprox();
+      if (cur?.kind === "meal") {
+        cur.approxMacros ??= { title: "Approximate macros", items: [] };
+        cur.approxMacros.items.push(...macroItems(oneLine));
+        collectingApproxBlock = true;
+      } else if (cur?.kind === "total") {
+        cur.macros = cur.macros ? `${cur.macros} / ${line}` : line;
+      }
+      continue;
+    }
     // Regular item line — exit any approx block first
     if (collectingApproxBlock) flushApproxBlock();
     flushApprox();
     if (!cur) { cur = { kind: "other", items: [] }; sections.push(cur); }
     if (cur.kind === "total") {
-      const prev = cur as Extract<Section, { kind: "total" }>;
-      const replaced: Section = { kind: "other", items: [prev.title, ...(prev.macros ? [prev.macros] : []), line] };
+      const prev = cur as Extract<MealPlanSection, { kind: "total" }>;
+      const replaced: MealPlanSection = { kind: "other", items: [prev.title, ...(prev.macros ? [prev.macros] : []), line] };
       cur = replaced;
       sections[sections.length - 1] = cur;
     } else if (cur.kind === "meal" || cur.kind === "highday" || cur.kind === "other") {
@@ -175,19 +196,16 @@ function formatMacroValue(line: string) {
   return line.replace(/\s+/g, " ").trim();
 }
 
-export function MealPlanDisplay({ text, className, collapsibleMeals = false }: Props) {
+export function MealPlanDisplay({ text, className }: Props) {
   if (!text || !text.trim()) return null;
-  const sections = parse(text);
+  const sections = parseMealPlanText(text);
   if (!sections.length) return null;
-
-  let mealIndex = -1;
 
   return (
     <div className={cn("space-y-3 text-sm leading-relaxed", className)}>
       {sections.map((s, i) => {
         if (s.kind === "meal") {
-          mealIndex += 1;
-          const body = (
+          return (
             <div
               key={i}
               className={cn(
@@ -196,14 +214,17 @@ export function MealPlanDisplay({ text, className, collapsibleMeals = false }: P
               )}
             >
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <div className="text-[11px] font-black uppercase tracking-widest text-primary">{titleCase(s.title)}</div>
+                <div className="text-[11px] font-bold uppercase tracking-widest text-primary">{titleCase(s.title)}</div>
                 {s.timing && <MealTimingBadge timing={s.timing} />}
                 {s.subtitle && (
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">— {s.subtitle}</div>
                 )}
               </div>
               {s.timing && (
-                <div className="mt-0.5 text-[11px] text-muted-foreground">{MEAL_TIMING_HINT[s.timing]}</div>
+                <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <span>{MEAL_TIMING_HINT[s.timing]}</span>
+                  <WorkoutMealInfo />
+                </div>
               )}
               {s.items.length > 0 && (
                 <ul className="mt-1.5 space-y-0.5">
@@ -219,7 +240,7 @@ export function MealPlanDisplay({ text, className, collapsibleMeals = false }: P
               )}
               {s.approxMacros && s.approxMacros.items.length > 0 && (
                 <div className="mt-4 rounded-md border border-border/60 bg-secondary/30 px-3 py-2.5">
-                  <div className="text-[11px] font-black uppercase tracking-widest text-primary">{titleCase(s.approxMacros.title)}</div>
+                  <div className="text-[11px] font-bold uppercase tracking-widest text-primary">{titleCase(s.approxMacros.title)}</div>
                   <ul className="mt-2 space-y-1">
                     {s.approxMacros.items.map((it, j) => (
                       <li key={j} className="flex items-center justify-between text-[13px] text-foreground/90">
@@ -231,23 +252,11 @@ export function MealPlanDisplay({ text, className, collapsibleMeals = false }: P
               )}
             </div>
           );
-          if (!collapsibleMeals) return body;
-          return (
-            <CollapsibleMeal
-              key={i}
-              title={titleCase(s.title)}
-              subtitle={s.subtitle}
-              timing={s.timing}
-              defaultOpen={mealIndex === 0 || !!s.timing}
-            >
-              {body}
-            </CollapsibleMeal>
-          );
         }
         if (s.kind === "total") {
           return (
             <div key={i} className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2.5">
-              <div className="text-[11px] font-black uppercase tracking-widest text-primary">{titleCase(s.title)}</div>
+              <div className="text-[11px] font-bold uppercase tracking-widest text-primary">{titleCase(s.title)}</div>
               {s.macros && <div className="mt-1 text-sm font-bold">{s.macros}</div>}
             </div>
           );
@@ -255,7 +264,7 @@ export function MealPlanDisplay({ text, className, collapsibleMeals = false }: P
         if (s.kind === "highday") {
           return (
             <div key={i} className="rounded-md border border-warning/40 bg-warning/5 px-3 py-2.5">
-              <div className="text-[11px] font-black uppercase tracking-widest text-warning">{titleCase(s.title)}</div>
+              <div className="text-[11px] font-bold uppercase tracking-widest text-warning">{titleCase(s.title)}</div>
               {s.items.length > 0 && (
                 <ul className="mt-1.5 space-y-0.5">
                   {s.items.map((it, j) => {
@@ -295,7 +304,7 @@ export function MealTimingBadge({ timing, className }: { timing: Exclude<MealTim
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider",
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider",
         timing === "pre" && "bg-amber-500/15 text-amber-600 dark:text-amber-400",
         timing === "post" && "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
         timing === "pre_post" && "bg-sky-500/15 text-sky-600 dark:text-sky-400",
@@ -305,58 +314,5 @@ export function MealTimingBadge({ timing, className }: { timing: Exclude<MealTim
       <Icon className="h-3 w-3" />
       {MEAL_TIMING_LABEL[timing]}
     </span>
-  );
-}
-
-function CollapsibleMeal({
-  title,
-  subtitle,
-  timing,
-  defaultOpen,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  timing?: MealTiming;
-  defaultOpen?: boolean;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(!!defaultOpen);
-  if (open) {
-    return (
-      <div>
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          aria-expanded
-          className="mb-1 flex w-full items-center justify-between text-left text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-        >
-          <span>Hide {title}</span>
-          <ChevronDown className="h-3.5 w-3.5 rotate-180" />
-        </button>
-        {children}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      onClick={() => setOpen(true)}
-      aria-expanded={false}
-      className="flex w-full items-center justify-between rounded-md border border-border bg-secondary/20 px-3 py-2.5 text-left transition hover:border-primary/40"
-    >
-      <span className="min-w-0">
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-[11px] font-black uppercase tracking-widest text-primary">{title}</span>
-          {timing && <MealTimingBadge timing={timing} />}
-        </span>
-        {subtitle && (
-          <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {subtitle}
-          </span>
-        )}
-      </span>
-      <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
-    </button>
   );
 }

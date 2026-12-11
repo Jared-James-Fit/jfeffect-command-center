@@ -6,6 +6,10 @@ import {
   AT_HOME_BACKUP_SESSIONS_BLOCK_NAME,
   AT_HOME_BACKUP_SESSIONS_KEY,
   AT_HOME_BACKUP_SUBTITLE,
+  LOGGED_WORKOUT_NAME_MAX,
+  LOGGED_WORKOUT_TITLE,
+  normalizeLoggedWorkoutName,
+  LOGGED_WORKOUTS_BLOCK_NAME,
   backupSessionDedupeKey,
   backupSessionTitle,
   cloneBackupRow,
@@ -25,8 +29,13 @@ import {
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD");
 
-async function authorize(ctx: { supabase: any; userId: string }, clientId: string) {
-  if (!isAtHomeBackupClient(clientId)) {
+/**
+ * The athlete, an admin or their own coach. `backup` (the default) also needs
+ * the at-home backup rollout; acting on a session day (a logged workout or a
+ * backup: state, remove, cancel) and logging a workout don't.
+ */
+async function authorize(ctx: { supabase: any; userId: string }, clientId: string, opts: { backup?: boolean } = {}) {
+  if (opts.backup !== false && !isAtHomeBackupClient(clientId)) {
     throw new Error("At-home backup workouts are not enabled for this client.");
   }
   const { data: client } = await ctx.supabase
@@ -77,7 +86,7 @@ async function loadBackupSessionSnapshot(db: any, clientId: string, dayId: strin
     .eq("id", dayId)
     .maybeSingle();
   if (dayReadError) throw new Error(dayReadError.message);
-  if (!day) throw new Error("Backup workout not found.");
+  if (!day) throw new Error("Workout not found.");
 
   const { data: week, error: weekReadError } = await db
     .from("pl_weeks")
@@ -98,7 +107,7 @@ async function loadBackupSessionSnapshot(db: any, clientId: string, dayId: strin
     block.client_id !== clientId ||
     block.source_template_block_key !== AT_HOME_BACKUP_SESSIONS_KEY
   ) {
-    throw new Error("This workout is not an active at-home backup session.");
+    throw new Error("This workout isn't a session you can change here.");
   }
 
   const { data: instance, error: instanceReadError } = await db
@@ -174,6 +183,66 @@ async function loadBackupSessionSnapshot(db: any, clientId: string, dayId: strin
   });
 
   return { day, instance: instance ?? null, completion: completion ?? null, lifecycle };
+}
+
+/**
+ * The client's sessions block and its one week, made once (race-safe on the
+ * block's unique key). Holds at-home backups and workouts logged off-program.
+ */
+async function ensureSessionsWeek(db: any, clientId: string, nameIfNew: string): Promise<{ blockId: string; weekId: string }> {
+  const findBlock = async () => {
+    const { data } = await db
+      .from("pl_blocks")
+      .select("id")
+      .eq("client_id", clientId)
+      .eq("source_template_block_key", AT_HOME_BACKUP_SESSIONS_KEY)
+      .maybeSingle();
+    return data as { id: string } | null;
+  };
+  let sessBlock = await findBlock();
+  if (!sessBlock) {
+    const { data: created, error } = await db
+      .from("pl_blocks")
+      .insert({
+        client_id: clientId,
+        name: nameIfNew,
+        // See src/lib/at-home-backup.ts for why sessions are visible.
+        client_visible: true,
+        status: "Active",
+        weeks: 1,
+        sort_order: 901,
+        source_template_block_key: AT_HOME_BACKUP_SESSIONS_KEY,
+        goal: nameIfNew === LOGGED_WORKOUTS_BLOCK_NAME ? "Logged workouts" : "At-home backup",
+      })
+      .select("id")
+      .single();
+    if (error) {
+      if ((error as any).code !== "23505") throw error;
+      sessBlock = await findBlock();
+      if (!sessBlock) throw error;
+    } else {
+      sessBlock = created;
+    }
+  }
+  const { data: week } = await db
+    .from("pl_weeks")
+    .select("id")
+    .eq("block_id", sessBlock!.id)
+    .eq("week_index", 1)
+    .maybeSingle();
+  if (week) return { blockId: sessBlock!.id, weekId: week.id };
+  const { data: createdWeek, error: weekErr } = await db
+    .from("pl_weeks")
+    .insert({ block_id: sessBlock!.id, week_index: 1, notes: "Off-program sessions" })
+    .select("id")
+    .single();
+  if (weekErr) {
+    // a concurrent first log made it
+    const { data: raced } = await db.from("pl_weeks").select("id").eq("block_id", sessBlock!.id).eq("week_index", 1).maybeSingle();
+    if (raced) return { blockId: sessBlock!.id, weekId: raced.id };
+    throw weekErr;
+  }
+  return { blockId: sessBlock!.id, weekId: createdWeek.id };
 }
 
 /** List the coach-authored at-home backup templates for a client. */
@@ -277,60 +346,8 @@ export const startAtHomeBackupSession = createServerFn({ method: "POST" })
     }
 
     // 2) Ensure the sessions block + week exist (created lazily, once).
-    let { data: sessBlock } = await db
-      .from("pl_blocks")
-      .select("id")
-      .eq("client_id", data.clientId)
-      .eq("source_template_block_key", AT_HOME_BACKUP_SESSIONS_KEY)
-      .maybeSingle();
-    if (!sessBlock) {
-      const { data: created, error } = await db
-        .from("pl_blocks")
-        .insert({
-          client_id: data.clientId,
-          name: AT_HOME_BACKUP_SESSIONS_BLOCK_NAME,
-          // See src/lib/at-home-backup.ts for why sessions are visible.
-          client_visible: true,
-          status: "Active",
-          weeks: 1,
-          sort_order: 901,
-          source_template_block_key: AT_HOME_BACKUP_SESSIONS_KEY,
-          goal: "At-home backup",
-        })
-        .select("id")
-        .single();
-      if (error) {
-        if ((error as any).code === "23505") {
-          const { data: raced } = await db
-            .from("pl_blocks")
-            .select("id")
-            .eq("client_id", data.clientId)
-            .eq("source_template_block_key", AT_HOME_BACKUP_SESSIONS_KEY)
-            .maybeSingle();
-          if (raced) sessBlock = raced;
-          else throw error;
-        } else {
-          throw error;
-        }
-      } else {
-        sessBlock = created;
-      }
-    }
-    let { data: sessWeek } = await db
-      .from("pl_weeks")
-      .select("id")
-      .eq("block_id", sessBlock!.id)
-      .eq("week_index", 1)
-      .maybeSingle();
-    if (!sessWeek) {
-      const { data: created, error } = await db
-        .from("pl_weeks")
-        .insert({ block_id: sessBlock!.id, week_index: 1, notes: "At-home backup sessions" })
-        .select("id")
-        .single();
-      if (error) throw error;
-      sessWeek = created;
-    }
+    const { weekId: sessWeekId } = await ensureSessionsWeek(db, data.clientId, AT_HOME_BACKUP_SESSIONS_BLOCK_NAME);
+    const sessWeek = { id: sessWeekId };
 
     // 3) Reuse any existing session for the same definition+date. The
     // database key also makes this race-safe across tabs and devices.
@@ -437,6 +454,129 @@ export const startAtHomeBackupSession = createServerFn({ method: "POST" })
     return { dayId: newDay!.id as string, scheduledWorkoutId: instance!.id as string, reused: false };
   });
 
+const LoggedWorkoutInput = z.object({ clientId: z.string().uuid(), date: isoDate });
+
+/**
+ * Log a workout off-program: a dated day in the client's sessions block,
+ * opened in the logger with no exercises (they add what they did). An empty,
+ * unfinished one already on that date is reused, so a second tap never leaves
+ * two. Never a future date (a day of slack for time zones).
+ */
+export const startLoggedWorkout = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => LoggedWorkoutInput.parse(d))
+  .handler(async ({ data, context }) => {
+    await authorize(context as any, data.clientId, { backup: false });
+    const latest = new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10);
+    if (data.date > latest) throw new Error("You can log a workout for today or a past day.");
+    const db = await admin();
+    const { weekId } = await ensureSessionsWeek(db, data.clientId, LOGGED_WORKOUTS_BLOCK_NAME);
+
+    // An empty, unfinished logged workout on that date: open it again.
+    const { data: sameDay, error: sameErr } = await db
+      .from("pl_days")
+      .select("id, pl_exercise_rows(id)")
+      .eq("week_id", weekId)
+      .eq("scheduled_date", data.date)
+      .eq("archived", false)
+      .is("at_home_backup_session_key", null);
+    if (sameErr) throw sameErr;
+    const emptyIds = ((sameDay ?? []) as any[]).filter((d) => !(d.pl_exercise_rows ?? []).length).map((d) => d.id as string);
+    if (emptyIds.length) {
+      const { data: done } = await db
+        .from("pl_day_completions")
+        .select("day_id")
+        .eq("client_id", data.clientId)
+        .in("day_id", emptyIds)
+        .not("completed_at", "is", null);
+      const finished = new Set(((done ?? []) as any[]).map((c) => c.day_id));
+      const reuse = emptyIds.find((id) => !finished.has(id));
+      if (reuse) {
+        const { data: inst } = await db
+          .from("pl_scheduled_workouts")
+          .select("id")
+          .eq("client_id", data.clientId)
+          .eq("source_day_id", reuse)
+          .maybeSingle();
+        return { dayId: reuse, scheduledWorkoutId: (inst?.id ?? null) as string | null, reused: true };
+      }
+    }
+
+    const { data: lastDay } = await db
+      .from("pl_days")
+      .select("day_index")
+      .eq("week_id", weekId)
+      .order("day_index", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const { data: newDay, error: dayErr } = await db
+      .from("pl_days")
+      .insert({
+        week_id: weekId,
+        day_index: ((lastDay?.day_index as number | undefined) ?? 0) + 1,
+        title: LOGGED_WORKOUT_TITLE,
+        is_custom: true,
+        // Off-program: done it counts, left empty it's never a missed workout.
+        is_optional: true,
+        scheduled_date: data.date,
+        schedule_source: "manual",
+        schedule_locked: true,
+      })
+      .select("id")
+      .single();
+    if (dayErr) throw dayErr;
+    const { data: instance, error: instErr } = await db
+      .from("pl_scheduled_workouts")
+      .insert({
+        client_id: data.clientId,
+        source_day_id: newDay!.id,
+        scheduled_date: data.date,
+        schedule_source: "manual",
+      })
+      .select("id")
+      .single();
+    if (instErr) {
+      await db.from("pl_days").delete().eq("id", newDay!.id);
+      throw instErr;
+    }
+    return { dayId: newDay!.id as string, scheduledWorkoutId: instance!.id as string, reused: false };
+  });
+
+/**
+ * Name a workout logged off-program ("Upper Pump", "Hotel gym"). An empty name
+ * hands it back to the automatic one (its focus, e.g. "Push"). Only a logged
+ * workout of this client: a program's or an at-home backup's name is the coach's.
+ */
+export const renameLoggedWorkout = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        clientId: z.string().uuid(),
+        dayId: z.string().uuid(),
+        // generous here: the name is cleaned and capped below
+        name: z.string().max(LOGGED_WORKOUT_NAME_MAX * 4),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await authorize(context as any, data.clientId, { backup: false });
+    const db = await admin();
+    // ownership: a day in this client's sessions block
+    await loadBackupSessionSnapshot(db, data.clientId, data.dayId);
+    const { data: day, error: readErr } = await db
+      .from("pl_days")
+      .select("id, at_home_backup_session_key")
+      .eq("id", data.dayId)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message);
+    if (!day || day.at_home_backup_session_key) throw new Error("Only a workout you logged yourself can be renamed.");
+    const title = normalizeLoggedWorkoutName(data.name) || LOGGED_WORKOUT_TITLE;
+    const { error } = await db.from("pl_days").update({ title }).eq("id", data.dayId);
+    if (error) throw new Error(error.message);
+    return { ok: true as const, title };
+  });
+
 /** Client-safe state for an instantiated backup. The server remains authoritative. */
 export const getAtHomeBackupSessionState = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -444,7 +584,7 @@ export const getAtHomeBackupSessionState = createServerFn({ method: "GET" })
     z.object({ clientId: z.string().uuid(), dayId: z.string().uuid() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    await authorize(context as any, data.clientId);
+    await authorize(context as any, data.clientId, { backup: false });
     const snapshot = await loadBackupSessionSnapshot(await admin(), data.clientId, data.dayId);
     return {
       lifecycle: snapshot.lifecycle,
@@ -460,11 +600,11 @@ export const removeEmptyAtHomeBackupSession = createServerFn({ method: "POST" })
     z.object({ clientId: z.string().uuid(), dayId: z.string().uuid() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    await authorize(context as any, data.clientId);
+    await authorize(context as any, data.clientId, { backup: false });
     const db = await admin();
     const snapshot = await loadBackupSessionSnapshot(db, data.clientId, data.dayId);
     if (snapshot.lifecycle !== "empty") {
-      throw new Error("This backup has training data. Cancel it instead to keep the log.");
+      throw new Error("This workout has logged sets, so it can't be removed.");
     }
 
     // Empty completion shells are disposable, but result/note/feedback data is
@@ -491,6 +631,57 @@ export const removeEmptyAtHomeBackupSession = createServerFn({ method: "POST" })
     return { ok: true as const, lifecycle: "removed" as const };
   });
 
+/**
+ * Delete a workout the athlete logged themselves, whatever is in it (Dec 10
+ * 2026). The database never deletes a day holding logged training
+ * (pl_guard_history_delete): that guard keeps program edits from wiping
+ * history. Deleting your own off-program workout is the deliberate case, so its
+ * logged sets and its finish go first (neither is guarded), then the day, which
+ * takes its rows, warm-ups, notes, review and Crew post with it. Set videos stay
+ * in the athlete's library (their link is set null). Each step only removes
+ * more, so a failure part way leaves less behind and Delete can simply be
+ * tapped again. Program workouts and at-home backups are refused.
+ */
+export const deleteLoggedWorkout = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z.object({ clientId: z.string().uuid(), dayId: z.string().uuid() }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await authorize(context as any, data.clientId, { backup: false });
+    const db = await admin();
+    // ownership: a day in this client's sessions block
+    const snapshot = await loadBackupSessionSnapshot(db, data.clientId, data.dayId);
+    const { data: day, error: readErr } = await db
+      .from("pl_days")
+      .select("id, at_home_backup_session_key")
+      .eq("id", data.dayId)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message);
+    if (!day || day.at_home_backup_session_key) throw new Error("Only a workout you logged yourself can be deleted here.");
+
+    const { data: rows, error: rowsErr } = await db.from("pl_exercise_rows").select("id").eq("day_id", data.dayId);
+    if (rowsErr) throw new Error(rowsErr.message);
+    const rowIds = ((rows ?? []) as any[]).map((r) => r.id as string);
+    let deletedSets = 0;
+    if (rowIds.length) {
+      const { data: gone, error } = await db.from("pl_row_results").delete().in("row_id", rowIds).select("id");
+      if (error) throw new Error(error.message);
+      deletedSets = (gone ?? []).length;
+    }
+    const { error: completionErr } = await db.from("pl_day_completions").delete().eq("day_id", data.dayId);
+    if (completionErr) throw new Error(completionErr.message);
+    const { error: instanceErr } = await db
+      .from("pl_scheduled_workouts")
+      .delete()
+      .eq("client_id", data.clientId)
+      .eq("source_day_id", data.dayId);
+    if (instanceErr) throw new Error(instanceErr.message);
+    const { error: dayErr } = await db.from("pl_days").delete().eq("id", snapshot.day.id);
+    if (dayErr) throw new Error(dayErr.message);
+    return { ok: true as const, deletedSets };
+  });
+
 /** Archive a logged backup so its history remains while it stops being active today. */
 export const cancelAtHomeBackupSession = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -498,7 +689,7 @@ export const cancelAtHomeBackupSession = createServerFn({ method: "POST" })
     z.object({ clientId: z.string().uuid(), dayId: z.string().uuid() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    await authorize(context as any, data.clientId);
+    await authorize(context as any, data.clientId, { backup: false });
     const db = await admin();
     const snapshot = await loadBackupSessionSnapshot(db, data.clientId, data.dayId);
     if (snapshot.lifecycle === "completed") {

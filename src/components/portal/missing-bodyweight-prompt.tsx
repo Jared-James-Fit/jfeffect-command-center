@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { latestLoggedUnit, useBodyweightUnit } from "@/lib/use-bodyweight-unit";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Scale, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -28,7 +29,6 @@ export function MissingBodyweightPrompt({ userId, defaultUnit = "lb" }: { userId
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [val, setVal] = useState("");
-  const [unit, setUnit] = useState<"kg" | "lb">(defaultUnit);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
@@ -38,6 +38,9 @@ export function MissingBodyweightPrompt({ userId, defaultUnit = "lb" }: { userId
     queryFn: () => getCombinedBodyweightSeries(userId, 200),
     staleTime: 30_000,
   });
+  // kg / lb is remembered on the account every time it's toggled
+  const lastLoggedUnit = useMemo(() => latestLoggedUnit(rows ?? []), [rows]);
+  const { unit, setUnit } = useBodyweightUnit(userId, { lastLogged: lastLoggedUnit, fallback: defaultUnit });
   const hasBodyweight = (rows ?? []).some((r) => Number.isFinite(r.value) && r.value > 0);
   const eligible = role === "client" && isSuccess && !hasBodyweight;
 
@@ -96,12 +99,12 @@ export function MissingBodyweightPrompt({ userId, defaultUnit = "lb" }: { userId
 
   return (
     <Sheet open={open} onOpenChange={(o) => { if (!saving) setOpen(o); }}>
-      <SheetContent side="bottom" className="rounded-t-2xl px-5 pt-6" style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}>
+      <SheetContent side="bottom" hideCloseButton className="rounded-t-2xl px-5 pt-6" style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}>
         <div className="mx-auto w-full max-w-md">
           <div className="mb-3 grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-primary">
             <Scale className="h-6 w-6" />
           </div>
-          <SheetTitle className="text-lg font-black">Add your bodyweight</SheetTitle>
+          <SheetTitle className="text-lg font-bold">Add your bodyweight</SheetTitle>
           <SheetDescription className="mt-1 text-sm">
             One quick entry qualifies you for the Performance League and makes your strength and progress tracking more accurate.
           </SheetDescription>

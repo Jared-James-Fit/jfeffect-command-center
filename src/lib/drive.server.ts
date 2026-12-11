@@ -44,8 +44,9 @@ export async function driveGetFile(fileId: string) {
     webViewLink?: string;
     thumbnailLink?: string;
     videoMediaMetadata?: { durationMillis?: string };
+    parents?: string[];
   }>(
-    `/drive/v3/files/${fileId}?fields=id,name,mimeType,size,webViewLink,thumbnailLink,videoMediaMetadata&supportsAllDrives=true`,
+    `/drive/v3/files/${fileId}?fields=id,name,mimeType,size,webViewLink,thumbnailLink,videoMediaMetadata,parents&supportsAllDrives=true`,
   );
 }
 
@@ -151,4 +152,23 @@ export async function driveMultipartUpload(params: {
     throw new Error(`Drive multipart upload ${res.status}: ${text.slice(0, 500)}`);
   }
   return (await res.json()) as { id: string; name: string; mimeType: string; size?: string; webViewLink?: string; thumbnailLink?: string };
+}
+/** Size, MD5 and type of a file, for the R2 backup (drive-mirror.server.ts). */
+export async function driveFileMeta(fileId: string) {
+  const f = await driveJson<{ size?: string; md5Checksum?: string; mimeType?: string }>(
+    `/drive/v3/files/${encodeURIComponent(fileId)}?fields=size,md5Checksum,mimeType&supportsAllDrives=true`,
+  );
+  return {
+    size: Number(f.size ?? 0),
+    md5: f.md5Checksum ? f.md5Checksum.toLowerCase() : null,
+    mimeType: f.mimeType || "application/octet-stream",
+  };
+}
+
+/** The file's bytes as a stream (not read here), for the R2 backup. */
+export async function driveDownload(fileId: string): Promise<Response> {
+  return fetch(
+    `${GATEWAY}/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+    { headers: gwHeaders() },
+  );
 }

@@ -4,37 +4,43 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { upsertApplicantClient, normalizeEmail, normalizePhone } from "./crm.functions";
 import { resolveAttribution, DEFAULT_QUICK_APPLY_SOURCE } from "./application-attribution";
 import { toLeadScore5 } from "./lead-score-display";
+import { assertAdminView } from "@/lib/permissions.server";
+import { APPLY_GOALS, APPLY_TIMELINES, OUTCOME_MAX, clip, emailOk, hasContact, instagramHandle, phoneOk } from "./apply-form";
 
 /* ─────────── Quick-Apply Quiz schema (v2) ─────────── */
 
 const HELP_CATEGORIES = ["powerlifting", "fat_loss", "build_muscle", "general_fitness", "other"] as const;
 const START_WINDOWS = ["asap", "this_month", "one_three_months", "exploring"] as const;
 
+/** "@handle", "handle" or a pasted profile link → "@handle" (the same rule the page checks with). */
 export function normalizeInstagramHandle(value: string): string {
-  const handle = value.trim().replace(/^@+/, "");
-  if (!/^[A-Za-z0-9._]{1,30}$/.test(handle)) {
-    throw new Error("Enter a valid Instagram handle, with or without @.");
-  }
-  return `@${handle}`;
+  const handle = instagramHandle(value);
+  if (!handle) throw new Error("Enter a valid Instagram handle, with or without @.");
+  return handle;
 }
 
 export const publicCoachingApplicationSchema = z.object({
   // The public application deliberately collects only lead-stage essentials.
   full_name: z.string().trim().min(2).max(120),
   email: z.string().trim().email().max(200),
-  phone: z.string().trim().min(5).max(40),
+  phone: z.string().trim().max(40).refine(phoneOk, "Add a phone number with the area code."),
   instagram: z.string().trim().min(1, "Instagram is required").max(80).transform(normalizeInstagramHandle),
   main_goal: z.enum(HELP_CATEGORIES),
-  target_outcome: z.string().trim().min(1).max(250),
+  target_outcome: z.string().trim().min(1).max(OUTCOME_MAX),
   timeline: z.enum(START_WINDOWS),
 
   // Bot trap and automatic attribution only; neither is shown as a prospect question.
+  // Attribution is trimmed, never refused: Instagram's tracking links run long.
   honeypot: z.string().max(0).optional().default(""),
-  source_page: z.string().trim().max(80).optional().default(""),
-  page_url: z.string().trim().max(500).optional().default(""),
-  referrer: z.string().trim().max(500).optional().default(""),
-  form_name: z.string().trim().max(120).optional().default(""),
+  source_page: z.string().optional().default("").transform((v) => clip(v, 80)),
+  page_url: z.string().optional().default("").transform((v) => clip(v, 500)),
+  referrer: z.string().optional().default("").transform((v) => clip(v, 500)),
+  form_name: z.string().optional().default("").transform((v) => clip(v, 120)),
   is_test: z.boolean().optional().default(false),
+  // The unfinished copy saved while they answered, marked done once this is in.
+  draft_id: z.string().uuid().optional(),
+  // The coaching package card they tapped (its link name); kept only when it's an active package.
+  package: z.string().trim().toLowerCase().max(60).optional().default(""),
 }).refine((d) => !d.honeypot, { message: "Spam detected", path: ["honeypot"] });
 
 type Submission = z.infer<typeof publicCoachingApplicationSchema>;
@@ -93,10 +99,27 @@ export function scoreApplication(d: Submission) {
 
 /* ─────────── Public submit endpoint ─────────── */
 
+/** Public application limits (public-rate-limit.server.ts). A real applicant sends one. */
+const APPLY_PER_IP_PER_HOUR = 5;
+const APPLY_PER_EMAIL_PER_DAY = 3;
+const DRAFTS_PER_IP_PER_HOUR = 60;
+
 export const submitCoachingApplication = createServerFn({ method: "POST" })
   .inputValidator((i: unknown) => publicCoachingApplicationSchema.parse(i))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    // Each application texts and emails the coach, emails the applicant and
+    // writes an AI reply: a few per connection and per email, never a flood.
+    const { allRatesOk, callerIp } = await import("@/lib/public-rate-limit.server");
+    const ip = callerIp();
+    const emailKey = String(data.email ?? "").trim().toLowerCase();
+    const allowed = await allRatesOk(supabaseAdmin as any, [
+      { key: ip ? `apply:ip:${ip}` : null, max: APPLY_PER_IP_PER_HOUR, window: "1 hour" },
+      { key: emailKey ? `apply:email:${emailKey}` : null, max: APPLY_PER_EMAIL_PER_DAY, window: "1 day" },
+    ]);
+    if (!allowed) {
+      throw new Error("We've already got your application. If you need to change something, message us on Instagram or try again tomorrow.");
+    }
     const scored = scoreApplication(data);
     const attribution = resolveAttribution({
       from: data.source_page || null,
@@ -105,6 +128,19 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
       form_name: data.form_name || "Quick Apply",
       default_source_label: DEFAULT_QUICK_APPLY_SOURCE,
     });
+    // The package they applied for, as it is now (an application is never a sale or a price promise).
+    let pkg: { slug: string; name: string; price_cents: number | null; billing_interval: string | null } | null = null;
+    if (data.package && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(data.package)) {
+      const { data: row } = await (supabaseAdmin as any).rpc("coaching_package_public", { _slug: data.package });
+      if (row && (row as any).kind !== "free") {
+        pkg = {
+          slug: String((row as any).slug),
+          name: String((row as any).name),
+          price_cents: (row as any).price_cents ?? null,
+          billing_interval: (row as any).billing_interval ?? null,
+        };
+      }
+    }
     const full_name = data.full_name.trim();
     const [first_name, ...lastNameParts] = full_name.split(/\s+/);
     const last_name = lastNameParts.join(" ");
@@ -149,7 +185,8 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
         obstacle: null,
         obstacle_other: null,
         training_location: null,
-        coaching_interest: null,
+        coaching_interest: pkg?.name ?? null,
+        ...({ package_slug: pkg?.slug ?? null, package_snapshot: pkg } as unknown as Record<string, never>),
         readiness: null,
         tracking_willingness: null,
         investment_readiness: null,
@@ -188,6 +225,15 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
       .single();
     if (error) throw new Error(error.message);
 
+    // Their unfinished copy is now a real application.
+    if (data.draft_id) {
+      await supabaseAdmin
+        .from("coaching_application_drafts" as any)
+        .update({ submitted_at: new Date().toISOString(), submitted_application_id: inserted.id })
+        .eq("id", data.draft_id)
+        .is("submitted_at", null);
+    }
+
     // CRM activity log (dedup-keyed by application id). The existing database
     // uniqueness guard is a partial index, which PostgreSQL cannot target with
     // ON CONFLICT (...) in an upsert. Insert directly and treat only the
@@ -223,21 +269,15 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
     // application or the CRM records written above.
     try {
       const { notifyNewApplicationFixedRecipients } = await import("./coaching-app-notify.server");
-      const adminLink = `https://jfeffect.com/admin/forms?tab=applications`;
+      // Opens the lead with the AI's read and a text ready to send (coaching-leads.ts).
+      const adminLink = `https://jfeffect.com/admin/leads?id=${inserted.id}`;
       const crmLink = `https://jfeffect.com/admin/clients/${upsert.client_id}`;
       const startLabel = (data.timeline || "no timeline").replace(/_/g, " ");
       const submittedAtStr = new Date().toLocaleString("en-CA", {
         timeZone: "America/Winnipeg", dateStyle: "medium", timeStyle: "short",
       }) + " CT";
       const sourceLabel = attribution.source_label ?? "Unknown";
-      const serviceLabel = (data.main_goal || "—").replace(/_/g, " ");
       const score5 = toLeadScore5(scored.score);
-
-      const smsBody =
-        `New JF Effect application: ${full_name}. ` +
-        `Goal/service: ${serviceLabel}. Source: ${sourceLabel}. ` +
-        `Phone: ${data.phone}. IG: ${data.instagram || "—"}. ` +
-        `Lead Score ${score5 ?? "?"}/5. ${adminLink}`;
 
       const answers: Array<[string, unknown]> = [
         ["Full name", full_name],
@@ -267,13 +307,12 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
         `Lead Score is a prioritization aid, not a judgment of the applicant.`,
         `Recommended offer: ${scored.recommended_offer}`,
         ``,
-        `Review application: ${adminLink}`,
+        `Your read + a text to send: ${adminLink}`,
         `CRM client record: ${crmLink}`,
       ].join("\n");
 
       await notifyNewApplicationFixedRecipients(supabaseAdmin, {
         event_key: inserted.id,
-        smsBody,
         emailSubject: `New Coaching Application — ${full_name} — Lead Score ${score5 ?? "?"}/5`,
         emailBody,
       });
@@ -302,8 +341,6 @@ export const submitCoachingApplication = createServerFn({ method: "POST" })
     return {
       ok: true,
       id: inserted.id,
-      client_id: upsert.client_id,
-      conflict: upsert.conflict,
       lead_score: scored.score,
       lead_temperature: scored.temperature,
       qualification_label: scored.qualification_label,
@@ -325,7 +362,7 @@ async function assertAdmin(ctx: any) {
 export const listCoachingApplications = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data, error } = await supabaseAdmin
       .from("coaching_applications").select("*")
@@ -338,7 +375,7 @@ export const listCoachingApplications = createServerFn({ method: "GET" })
 export const getCoachingApplicationsMetrics = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
     const { data, error } = await supabaseAdmin
@@ -381,7 +418,7 @@ export const updateCoachingApplication = createServerFn({ method: "POST" })
 export const exportCoachingApplicationsCsv = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data, error } = await supabaseAdmin
       .from("coaching_applications").select("*")
@@ -412,7 +449,7 @@ export const exportCoachingApplicationsCsv = createServerFn({ method: "GET" })
 export const getWebsiteFormStats = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data, error } = await supabaseAdmin
       .from("coaching_applications")
@@ -430,4 +467,126 @@ export const getWebsiteFormStats = createServerFn({ method: "GET" })
       if (p && !s.paths.includes(p)) s.paths.push(p);
     }
     return { stats };
+  });
+
+/* ────────────── unfinished applications ────────────── */
+
+const DraftInput = z.object({
+  draft_id: z.string().uuid(),
+  full_name: z.string().optional().default("").transform((v) => clip(v, 120)),
+  main_goal: z.string().optional().default("").transform((v) => clip(v, 40)),
+  target_outcome: z.string().optional().default("").transform((v) => clip(v, OUTCOME_MAX)),
+  timeline: z.string().optional().default("").transform((v) => clip(v, 40)),
+  email: z.string().optional().default("").transform((v) => clip(v, 200)),
+  phone: z.string().optional().default("").transform((v) => clip(v, 40)),
+  instagram: z.string().optional().default("").transform((v) => clip(v, 120)),
+  /** The question they're on (its key), and how many are answered. */
+  step: z.string().optional().default("").transform((v) => clip(v, 40)),
+  answered: z.number().int().min(0).max(20).optional().default(0),
+  source_page: z.string().optional().default("").transform((v) => clip(v, 80)),
+  page_url: z.string().optional().default("").transform((v) => clip(v, 500)),
+  referrer: z.string().optional().default("").transform((v) => clip(v, 500)),
+  honeypot: z.string().optional().default(""),
+  package: z.string().optional().default("").transform((v) => clip(v, 60).toLowerCase()),
+});
+
+/**
+ * Saves what someone has answered so far, once there's a way to reach them
+ * (an email or phone that reads right), so an application that never reaches
+ * Submit (a closed tab, a dropped connection, a phone call mid-form) still
+ * shows the coach who it was. Public; only ever writes its own draft row, and
+ * never touches one that's already been submitted.
+ */
+export const saveApplicationDraft = createServerFn({ method: "POST" })
+  .inputValidator((i: unknown) => DraftInput.parse(i))
+  .handler(async ({ data }) => {
+    if (data.honeypot || !hasContact(data)) return { saved: false };
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = supabaseAdmin as any;
+    // A draft saves on every answer; a few dozen an hour is a person, more is a script.
+    const { rateOk, callerIp } = await import("@/lib/public-rate-limit.server");
+    const ip = callerIp();
+    if (ip && !(await rateOk(db, `apply-draft:ip:${ip}`, DRAFTS_PER_IP_PER_HOUR, "1 hour"))) return { saved: false };
+    const { data: existing } = await db
+      .from("coaching_application_drafts")
+      .select("id, submitted_at")
+      .eq("id", data.draft_id)
+      .maybeSingle();
+    if (existing?.submitted_at) return { saved: false };
+    const row = {
+      id: data.draft_id,
+      full_name: data.full_name || null,
+      main_goal: APPLY_GOALS.some((g) => g.v === data.main_goal) ? data.main_goal : null,
+      target_outcome: data.target_outcome || null,
+      timeline: APPLY_TIMELINES.some((t) => t.v === data.timeline) ? data.timeline : null,
+      email: emailOk(data.email) ? data.email.toLowerCase() : null,
+      phone: phoneOk(data.phone) ? data.phone : null,
+      instagram: instagramHandle(data.instagram) ?? null,
+      step: data.step || null,
+      answered: data.answered,
+      source_page: data.source_page || null,
+      page_url: data.page_url || null,
+      referrer: data.referrer || null,
+      package_slug: /^[a-z0-9]+(-[a-z0-9]+)*$/.test(data.package) ? data.package : null,
+      updated_at: new Date().toISOString(),
+    };
+    const { error } = existing
+      ? await db.from("coaching_application_drafts").update(row).eq("id", data.draft_id).is("submitted_at", null)
+      : await db.from("coaching_application_drafts").insert(row);
+    if (error) throw new Error(error.message);
+    return { saved: true };
+  });
+
+/**
+ * People who started an application, left a way to reach them and never sent
+ * it, newest first; not ones who finished on another try (same email or phone),
+ * nor ones the coach set aside.
+ */
+export const listApplicationDrafts = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertAdminView(context as any);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = supabaseAdmin as any;
+    const { data, error } = await db
+      .from("coaching_application_drafts")
+      .select("id, full_name, main_goal, target_outcome, timeline, email, phone, instagram, step, answered, source_page, referrer, created_at, updated_at")
+      .is("submitted_at", null)
+      .is("dismissed_at", null)
+      .order("updated_at", { ascending: false })
+      .limit(50);
+    if (error) throw new Error(error.message);
+    const drafts = (data ?? []) as any[];
+    if (!drafts.length) return { drafts: [] };
+    // An application up to an hour before the draft counts too: a last save can land just after Submit.
+    const LEEWAY_MS = 60 * 60_000;
+    const oldest = Math.min(...drafts.map((d) => new Date(d.created_at).getTime()));
+    const { data: apps } = await supabaseAdmin
+      .from("coaching_applications")
+      .select("email, phone, created_at")
+      .gte("created_at", new Date(oldest - LEEWAY_MS).toISOString())
+      .limit(1000);
+    const finished = (d: any) =>
+      ((apps ?? []) as any[]).some(
+        (a) =>
+          new Date(a.created_at).getTime() >= new Date(d.created_at).getTime() - LEEWAY_MS &&
+          ((d.email && normalizeEmail(a.email) === normalizeEmail(d.email)) ||
+            (d.phone && normalizePhone(a.phone) && normalizePhone(a.phone) === normalizePhone(d.phone))),
+      );
+    return { drafts: drafts.filter((d) => !finished(d)) };
+  });
+
+/** Sets an unfinished application aside (followed up, or not a lead). */
+export const dismissApplicationDraft = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i: unknown) => z.object({ id: z.string().uuid() }).parse(i))
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { error } = await (supabaseAdmin as any)
+      .from("coaching_application_drafts")
+      .update({ dismissed_at: new Date().toISOString() })
+      .eq("id", data.id);
+    if (error) throw new Error(error.message);
+    return { ok: true };
   });

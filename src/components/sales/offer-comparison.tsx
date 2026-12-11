@@ -10,7 +10,7 @@ export function OfferComparison({ accent = "membership" }: { accent?: "membershi
         <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">
           Two products, one system
         </div>
-        <h2 className="mt-2 text-3xl font-black tracking-tight md:text-4xl">
+        <h2 className="mt-2 text-3xl font-bold tracking-tight md:text-4xl">
           Which option is right for you?
         </h2>
         <p className="mt-3 text-sm text-muted-foreground md:text-base">
@@ -20,16 +20,16 @@ export function OfferComparison({ accent = "membership" }: { accent?: "membershi
 
       <div className="mx-auto grid max-w-5xl gap-4 md:grid-cols-2">
         <OfferCard
-          eyebrow="JF Membership · $29/month USD"
-          title="Choose Membership if:"
+          eyebrow="JF Effect · Free"
+          title="Start free if:"
           bullets={[
             "You want structured workouts without direct coaching",
             "You're comfortable training on your own",
             "You want app access, resources and tracking",
-            "You want in without the bigger investment yet",
+            "You want to start today, no card needed",
           ]}
-          ctaLabel="Start Membership"
-          ctaHref="/membership"
+          ctaLabel="Create a free account"
+          ctaHref="/join"
           highlighted={memberHighlighted}
         />
         <OfferCard
@@ -72,7 +72,7 @@ function OfferCard({
       <div className={`text-[11px] font-bold uppercase tracking-widest ${highlighted ? "text-primary" : "text-muted-foreground"}`}>
         {eyebrow}
       </div>
-      <div className="mt-1 text-xl font-black tracking-tight md:text-2xl">{title}</div>
+      <div className="mt-1 text-xl font-bold tracking-tight md:text-2xl">{title}</div>
       <ul className="mt-4 space-y-2 text-sm">
         {bullets.map((b) => (
           <li key={b} className="flex items-start gap-2">

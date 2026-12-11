@@ -64,6 +64,7 @@ export function useBadgeCatalog() {
 export function useMyAchievements(clientId: string) {
   return useQuery({
     queryKey: ["athlete-achievements", clientId],
+    enabled: !!clientId,
     staleTime: 60_000,
     queryFn: async () => {
       const { data, error } = await db
@@ -112,11 +113,11 @@ export type UnseenAchievement = CatalogBadge & { earned_at: string };
  * Own earned achievements that have not yet been acknowledged. "Seen" state
  * lives server-side (athlete_achievement_views) so it syncs across devices.
  */
-export function useUnseenAchievements(clientId: string | null | undefined, catalog: CatalogBadge[]) {
+export function useUnseenAchievements(clientId: string | null | undefined, catalog: CatalogBadge[], fresh = false) {
   return useQuery({
     queryKey: ["athlete-achievements-unseen", clientId],
     enabled: !!clientId && catalog.length > 0,
-    staleTime: 60_000,
+    staleTime: fresh ? 0 : 60_000,
     queryFn: async () => {
       const [earned, seen] = await Promise.all([
         db.from("athlete_achievements").select("badge_key,earned_at").eq("client_id", clientId),

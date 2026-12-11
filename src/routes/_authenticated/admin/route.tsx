@@ -1,116 +1,78 @@
 import { createFileRoute, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { CLIENT_VIEW_HOME } from "@/lib/launch-home";
 import { useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth";
 import { AppShell } from "@/components/app-shell";
-import { coachingAdminNav, coachNav } from "@/lib/admin-nav";
-import { buildInternalNav, buildInternalNavCollapsed, buildMembershipAdminNav, resolveStaffRoleTag } from "@/lib/internal-nav";
-import { useDashboardMode, setDashboardMode } from "@/lib/dashboard-mode";
+import { FINANCE_BAR, STAFF_BAR, buildFinanceNav, buildInternalNav, buildInternalNavCollapsed, resolveStaffRoleTag } from "@/lib/internal-nav";
 import { AdminTopBar } from "@/components/admin-top-bar";
 import { TaskPopupGate } from "@/components/tasks/task-popup-gate";
-import { ClipboardList, LayoutDashboard, Users, MessagesSquare, BookOpen, Library, Trophy } from "lucide-react";
+import { SummerAssistant } from "@/components/summer/summer-assistant";
+import { useCleoAccess } from "@/hooks/use-cleo-access";
+import { ReturnToDashboardPill } from "@/components/return-to-dashboard";
+import { useIsBusinessOwner, withoutOwnerOnly } from "@/lib/business-owner";
 import { useBarLayout, resolveLayout, withBarActionItems, mergeNavSources } from "@/lib/floating-bar";
 import { FullPageLoader } from "@/components/full-page-loader";
+import { ViewOnlyStrip } from "@/components/view-only-strip";
+import { TeamPreviewBanner } from "@/components/team-preview-banner";
+import { CoachPovChrome } from "@/components/pov/coach-pov-chrome";
+import { TeamRequirementGate } from "@/components/requirements/team-requirements";
+
+/**
+ * Crew draws its own phone top bar (+ · Manage · JF Effect · heart · you), the
+ * clients' bar, so the shell's steps aside there; not for the finance login,
+ * whose Crew is the feed alone under the shell's bar.
+ */
+const CREW_OWN_BAR = ["/admin/community"] as const;
+
+/**
+ * A meeting's shared screen and the coach's script window: their own full
+ * windows. Nothing of the admin's may float over them (Cleo's panel and its
+ * answer toasts, task pop-ups, the return pill), since the slides window is
+ * the one the coach shares.
+ */
+const SHARED_WINDOW_PATH = /^\/admin\/meetings\/[^/]+\/(present|script)\/?$/;
 
 export const Route = createFileRoute("/_authenticated/admin")({
   component: AdminLayout,
 });
 
 function AdminLayout() {
-  const { role, loading } = useAuth();
+  const { role, viewOnly, preview, coachPov, loading } = useAuth();
+  const financeView = viewOnly && (!coachPov || coachPov.targetRole==="finance");
+  const sharedWindow = useRouterState({ select: (st) => SHARED_WINDOW_PATH.test(st.location.pathname) });
+  // Cleo is the admin's, and the finance login's or coaches' only while switched on (Settings → AI & Cleo).
+  const cleoOn = useCleoAccess();
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (r) => r.location.pathname });
-  const search = useRouterState({ select: (r) => r.location.search as { tab?: string } | undefined });
-  const [mode] = useDashboardMode();
-  const isMembershipWorkspacePath =
-    pathname.startsWith("/admin/membership") ||
-    pathname.startsWith("/admin/members") ||
-    pathname.startsWith("/admin/member-plans") ||
-    pathname.startsWith("/admin/member-resources") ||
-    pathname === "/admin/sales/membership" ||
-    pathname === "/admin/legal" ||
-    (pathname === "/admin/communication" && search?.tab === "support-inbox");
-  // Only auto-activate Membership mode when the user lands on a
-  // membership-scoped path. Do NOT auto-exit to Coaching on shared routes —
-  // the top mode switcher (and the sidebar's single "Back to Coaching"
-  // action) are the only ways out. This lets Membership mode persist across
-  // routes like /admin/messages or /admin/programming while an admin is
-  // running the membership workspace.
-  useEffect(() => {
-    if (isMembershipWorkspacePath && mode !== "membership") setDashboardMode("membership");
-  }, [isMembershipWorkspacePath, mode]);
   useEffect(() => {
     if (loading || !role) return;
     if (role === "admin" || role === "coach") return;
-    if (role === "member") {
-      navigate({ to: "/m", replace: true });
-      return;
-    }
-    // Any other role (client / unknown / the retired media_manager) → portal
-    navigate({ to: "/portal", replace: true });
+    // Members, clients and any other role (unknown / the retired media_manager): the client app, on Crew
+    navigate({ to: CLIENT_VIEW_HOME, replace: true });
   }, [role, loading, navigate]);
 
   const isCoach = role === "coach";
-  const isMembership = !isCoach && mode === "membership";
-  // Build the sidebar from the shared role-aware internal-nav registry.
-  // Falls back to the legacy per-role registries if the role isn't yet
-  // mapped (defensive — keeps existing behaviour for unknown future roles).
-  const roleTag = resolveStaffRoleTag(role);
-  const nav = isMembership && roleTag === "admin"
-    ? buildMembershipAdminNav()
-    : roleTag
-      ? buildInternalNavCollapsed(roleTag, { mode: "coaching" })
-      : (isCoach ? coachNav : coachingAdminNav);
-  const title = isCoach ? "Coach" : isMembership ? "Membership Admin" : "Admin";
-  // Use a dedicated "membership" bar scope when in membership mode so the
-  // admin can customize a different floating bar for member-facing ops.
-  const barScope = isCoach ? "coach" : (isMembership ? "admin" : "admin");
-  const customLayout = useBarLayout(barScope);
+  // One menu for every staff role, from the shared role-aware internal-nav
+  // registry (this layout only renders for admins and coaches).
+  // Membership is a section of this one menu; there is no separate mode.
+  const roleTag = resolveStaffRoleTag(role) ?? (isCoach ? "coach" : "admin");
+  const isOwner = useIsBusinessOwner();
+  const fullNav = buildInternalNavCollapsed(roleTag);
+  // Owner-only pages (Taxes & Books) stay out of other admins' menus. The
+  // finance login keeps them, with its money pages first and the whole admin
+  // menu after.
+  const nav = financeView
+    ? [...buildFinanceNav(), ...fullNav]
+    : isOwner === false ? withoutOwnerOnly(fullNav) : fullNav;
+  const title = coachPov ? (coachPov.targetRole==="finance"?"Finance":"Coach") : preview ? `${preview.name.split(" ")[0]} · Finance` : financeView ? "Finance" : isCoach ? "Coach" : "Admin";
+  const barScope = isCoach ? "coach" : "admin";
+  const savedLayout = useBarLayout(barScope);
+  const customLayout = coachPov ? null : savedLayout;
 
-  const defaultBottom = useMemo(() => {
-    // Derive the mobile bottom bar from the SAME role-aware registry that
-    // drives the sidebar — keeps desktop + mobile permission rules in sync.
-    // Falls back to the legacy registries only if a route isn't present
-    // (defensive — should not happen for these five core destinations).
-    const legacy = isCoach ? coachNav : coachingAdminNav;
-    const pick = (to: string) =>
-      nav.find((i) => i.to === to) ?? legacy.find((i) => i.to === to)!;
-    if (isCoach) {
-      return [
-        pick("/admin"),
-        { ...pick("/admin/clients"), label: "Clients" },
-        pick("/admin/messages"),
-        { ...pick("/admin/lift-videos"), label: "Lifts" },
-        { ...pick("/admin/tasks"), label: "Tasks" },
-      ].filter(Boolean);
-    }
-    if (isMembership) {
-      // Membership-optimized quick bar: Home, Members, Support Inbox,
-      // Programs library, Plan library — the routes admins actually need
-      // when running the JF Membership day-to-day.
-      return [
-        { to: "/admin/membership", label: "Home", icon: LayoutDashboard },
-        { to: "/admin/members", label: "Members", icon: Users },
-        { to: "/admin/communication?tab=support-inbox", label: "Support", icon: MessagesSquare },
-        { to: "/admin/programming", label: "Programs", icon: BookOpen },
-        { to: "/admin/member-plans", label: "Plans", icon: Library },
-      ];
-    }
-    return [
-      pick("/admin"),
-      { ...pick("/admin/clients"), label: "Clients" },
-      { to: "/admin/athlete-records", label: "Records", icon: Trophy },
-      pick("/admin/messages"),
-      {
-        to: "/admin/check-in-reviews",
-        label: "Reviews",
-        icon: ClipboardList,
-        children: [
-          { ...pick("/admin/check-in-reviews"), label: "Check-Ins" },
-          { ...pick("/admin/lift-videos"), label: "Lifts" },
-        ],
-      },
-    ];
-  }, [isCoach, isMembership, nav]);
+  // Every staff phone bar is five plain tabs with Crew first, where the app
+  // opens; More opens from the header (AppShell `moreInHeader`), the same as
+  // the client app.
+  // The finance login's bar starts on its home (snap, record, collect, Cleo).
+  const defaultBottom = financeView ? FINANCE_BAR : STAFF_BAR;
 
   const bottomItems = useMemo(() => {
     if (customLayout && customLayout.slots.length > 0) {
@@ -119,13 +81,13 @@ function AdminLayout() {
       // against the collapsed nav alone dropped slots whose route is folded
       // into a workspace group (the real cause of the "5th slot won't save").
       const source = withBarActionItems(
-        mergeNavSources(nav, roleTag ? buildInternalNav(roleTag, { mode: isMembership ? "membership" : "coaching" }) : []),
+        mergeNavSources(nav, buildInternalNav(roleTag)),
       );
       const resolved = resolveLayout(customLayout, source);
       if (resolved.length) return resolved;
     }
     return defaultBottom;
-  }, [customLayout, nav, defaultBottom, roleTag, isMembership]);
+  }, [customLayout, nav, defaultBottom, roleTag]);
 
   if (loading || !role) {
     return <FullPageLoader />;
@@ -138,10 +100,19 @@ function AdminLayout() {
   }
 
   return (
-    <AppShell items={nav} bottomItems={bottomItems} title={title}>
-      <AdminTopBar showDashboardMode={!isCoach} />
-      <Outlet />
-      <TaskPopupGate />
-    </AppShell>
+    // A team agreement marked "Required to continue" (src/lib/requirements): signed before the
+    // admin app opens. It fails open (loading, an error, View as, a team preview, the owner).
+    <TeamRequirementGate>
+      {coachPov && <CoachPovChrome />}
+      <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={financeView ? undefined : CREW_OWN_BAR} cleo={!coachPov && cleoOn}>
+        <AdminTopBar />
+        {!coachPov && <TeamPreviewBanner />}
+        {financeView && !preview && !coachPov && <ViewOnlyStrip />}
+        <Outlet />
+        {!viewOnly && !sharedWindow && <TaskPopupGate />}
+        {!sharedWindow && <ReturnToDashboardPill />}
+        {!sharedWindow && !coachPov && <>{cleoOn && <SummerAssistant />}</>}
+      </AppShell>
+    </TeamRequirementGate>
   );
 }

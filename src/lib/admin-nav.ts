@@ -1,216 +1,85 @@
 import {
-  LayoutDashboard, Users, CreditCard, DollarSign,
-  Package, Dumbbell, FolderOpen, Calendar, Layers,
-  Settings, Briefcase, Apple, ClipboardCheck, UserCog, MessageCircle, Video,
-  UserCheck, FileSignature, Film,
-  ClipboardList, FileEdit,
-  Scale, BookOpen, Activity, Archive,
-  UserPlus, Library, Wrench, HelpCircle,
-  ChefHat, Megaphone, Phone,
-  ListChecks, LayoutGrid,
-  Heart, Flame,
-  Ticket,
-  AlertCircle,
-  Download,
+  LayoutDashboard, CreditCard, Package, Dumbbell, Calendar,
+  Settings, Apple, MessageCircle, BookOpen,
+  Activity, Wrench, Trophy, UsersRound, Target, Camera,
 } from "lucide-react";
-import { Camera } from "lucide-react";
-import { Sparkles } from "lucide-react";
-import { ShoppingBag } from "lucide-react";
 import type { NavItem } from "@/components/app-shell";
 
-export const adminNav: NavItem[] = [
-  // CORE
-  { to: "/admin", label: "Dashboard", icon: LayoutDashboard, group: "Core" },
-  { to: "/admin/clients", label: "Coaching Clients", icon: Users, group: "Core" },
-  { to: "/admin/tasks", label: "Tasks", icon: ListChecks, group: "Core" },
-  { to: "/admin/messages", label: "Messages", icon: MessageCircle, group: "Core" },
-  { to: "/admin/check-in-reviews", label: "Check-In Reviews", icon: ClipboardList, group: "Core" },
-  { to: "/admin/training-intelligence", label: "Training Intel", icon: Activity, group: "Core" },
-  { to: "/admin/client-action-requests", label: "Action Requests", icon: ClipboardCheck, group: "Core" },
-  // COMMUNICATION
-  { to: "/admin/broadcasts", label: "Broadcasts", icon: Megaphone, group: "Communication" },
-  { to: "/admin/popups", label: "Popups", icon: LayoutGrid, group: "Communication", keywords: ["popup", "popups", "pop up", "pop-up", "pop ups", "modal", "broadcast", "task popup", "load screen", "birthday card", "event popup"] },
-  { to: "/admin/call-access", label: "Call Access", icon: Phone, group: "Communication" },
-  { to: "/admin/settings/sms", label: "SMS Access", icon: MessageCircle, group: "Communication" },
-  { to: "/admin/settings/chat", label: "Chat Settings", icon: MessageCircle, group: "Communication" },
-  { to: "/admin/settings/notifications/coaching-applications", label: "Application Alerts", icon: MessageCircle, group: "Communication", keywords: ["application","coaching alerts","notifications","yannick","recipient"] },
-  { to: "/admin/chat-gifs", label: "Chat GIF Library", icon: Sparkles, group: "Communication" },
-  { to: "/admin/chat-sounds", label: "Chat Sound Library", icon: Sparkles, group: "Communication" },
-  // MEMBERSHIP
-  { to: "/admin/members", label: "App Members", icon: UserPlus, group: "Membership" },
-  { to: "/admin/onboarding", label: "Onboarding", icon: ClipboardCheck, group: "Membership", keywords: ["install","setup","not signed in","checklist"] },
-  { to: "/admin/member-plans", label: "Membership Workout Library", icon: Library, group: "Membership", keywords: ["membership library","workout library","plan library","publish program"] },
-  { to: "/admin/member-resources", label: "Resources & Tools", icon: FolderOpen, group: "Membership" },
-  // PROGRAMMING
-  { to: "/admin/program-library", label: "Program Library", icon: BookOpen, group: "Programming" },
-  { to: "/admin/exercises", label: "Exercise Library", icon: Dumbbell, group: "Programming" },
-  { to: "/admin/cardio-targets", label: "Cardio Targets", icon: Heart, group: "Programming", keywords: ["card", "cardio", "targets", "conditioning", "steps", "hiit", "liss", "zone 2", "heart rate"] },
-  { to: "/admin/warmup-protocols", label: "Warm-Up Protocols", icon: Flame, group: "Programming", keywords: ["warmup", "warm-up", "warm up", "sbd", "squat", "bench", "deadlift", "mobility"] },
-  { to: "/admin/recipes", label: "Recipe Library", icon: ChefHat, group: "Programming" },
-  { to: "/admin/native-forms", label: "Check-Ins & Forms", icon: FileEdit, group: "Programming" },
-  { to: "/admin/fillout-submissions", label: "Fillout Submissions", icon: ClipboardList, group: "Programming" },
-  { to: "/admin/faqs", label: "FAQ Manager", icon: HelpCircle, group: "Programming" },
-  // BUSINESS
-  { to: "/admin/sales/coaching-applications", label: "Coaching Applications", icon: ClipboardList, group: "Business" },
-  { to: "/admin/crm", label: "CRM Dashboard", icon: UserCheck, group: "Business" },
-  { to: "/admin/crm/contacts", label: "CRM Contacts", icon: Users, group: "Business" },
-  { to: "/admin/payments", label: "Overview", icon: DollarSign, group: "Payments", keywords: ["dashboard","revenue","mrr"] },
-  { to: "/admin/transactions", label: "Transactions", icon: Activity, group: "Payments", keywords: ["purchases","invoices","refunds","receipts"] },
-  { to: "/admin/payment-links", label: "Products", icon: ShoppingBag, group: "Payments", keywords: ["offers","memberships","coaching","programs"] },
-  { to: "/admin/discount-codes", label: "Discount Codes", icon: Ticket, group: "Payments", keywords: ["promo","coupon","referral"] },
-  { to: "/admin/billing-sources", label: "Settings", icon: CreditCard, group: "Payments", keywords: ["stripe","taxes","webhooks","developer","legacy"] },
-  { to: "/admin/legacy-migration", label: "Legacy Migration Board", icon: CreditCard, group: "Business", keywords: ["legacy","trainerize","migration","board","kanban"] },
-  { to: "/admin/calendar", label: "Calendar", icon: Calendar, group: "Business", keywords: ["calendar", "appointments", "booking", "booking links", "pt calendar", "google calendar", "availability", "schedule"] },
-  { to: "/admin/events", label: "Events", icon: Calendar, group: "Business" },
-  // DOCUMENTS
-  { to: "/admin/agreements", label: "Agreements", icon: FileSignature, group: "Documents" },
-  { to: "/admin/agreements-native", label: "Native Agreements", icon: FileSignature, group: "Documents", keywords: ["native", "agreements", "snapshot", "sign"] },
-  { to: "/admin/forms", label: "Forms", icon: FileEdit, group: "Documents" },
-  { to: "/admin/resources", label: "Resources", icon: FolderOpen, group: "Documents" },
-  // TEAM / OPS
-  { to: "/admin/coaches", label: "Coaches", icon: UserCheck, group: "Team / Ops" },
-  { to: "/admin/staff", label: "Staff & Media Managers", icon: UserPlus, group: "Team / Ops" },
-  { to: "/admin/support-alerts", label: "Support Alerts", icon: AlertCircle, group: "Team / Ops" },
-  { to: "/admin/approvals", label: "Approvals Queue", icon: ClipboardCheck, group: "Team / Ops" },
-  { to: "/admin/media-review", label: "Media Inbox", icon: Film, group: "Team / Ops" },
-  { to: "/admin/media-archives", label: "Media Archives", icon: FolderOpen, group: "Team / Ops" },
-  { to: "/admin/apps", label: "Integrations", icon: Layers, group: "Team / Ops" },
-  { to: "/admin/business-systems", label: "Operations", icon: Briefcase, group: "Team / Ops" },
-  { to: "/admin/archives", label: "Archive Manager", icon: Archive, group: "Team / Ops" },
-  // ACCOUNT
-  { to: "/admin/account", label: "Account", icon: UserCog, group: "Account" },
-  { to: "/admin/settings", label: "Settings", icon: Settings, group: "Account" },
-  { to: "/admin/floating-bar", label: "Floating Bar", icon: LayoutGrid, group: "Account" },
-];
+/**
+ * Pages that belong to Workouts though they live at their own address: a
+ * program, the library and a plan's page are reached from Workouts and lead
+ * back to it, so its tab stays lit there (a page that lights no tab reads as
+ * somewhere else in the app).
+ */
+export const WORKOUTS_AREA = ["/portal/programs", "/portal/plans", "/portal/exercises", "/portal/schedule"];
 
-// Coaching-focused admin nav (the same as adminNav minus membership-only items).
-export const coachingAdminNav: NavItem[] = [
-  // CORE
-  { to: "/admin", label: "Dashboard", icon: LayoutDashboard, group: "Core" },
-  { to: "/admin/clients", label: "Coaching Clients", icon: Users, group: "Core" },
-  { to: "/admin/tasks", label: "Tasks", icon: ListChecks, group: "Core" },
-  { to: "/admin/messages", label: "Messages", icon: MessageCircle, group: "Core" },
-  { to: "/admin/check-in-reviews", label: "Check-In Reviews", icon: ClipboardList, group: "Core" },
-  { to: "/admin/lift-videos", label: "Lift Reviews", icon: Video, group: "Core" },
-  { to: "/admin/training-intelligence", label: "Training Intel", icon: Activity, group: "Core" },
-  { to: "/admin/client-action-requests", label: "Action Requests", icon: ClipboardCheck, group: "Core" },
-  // COMMUNICATION
-  { to: "/admin/broadcasts", label: "Broadcasts", icon: Megaphone, group: "Communication" },
-  { to: "/admin/popups", label: "Popups", icon: LayoutGrid, group: "Communication", keywords: ["popup", "popups", "pop up", "pop-up", "pop ups", "modal", "broadcast", "task popup", "load screen", "birthday card", "event popup"] },
-  { to: "/admin/call-access", label: "Call Access", icon: Phone, group: "Communication" },
-  { to: "/admin/settings/sms", label: "SMS Access", icon: MessageCircle, group: "Communication" },
-  { to: "/admin/settings/chat", label: "Chat Settings", icon: MessageCircle, group: "Communication" },
-  { to: "/admin/chat-gifs", label: "Chat GIF Library", icon: Sparkles, group: "Communication" },
-  { to: "/admin/chat-sounds", label: "Chat Sound Library", icon: Sparkles, group: "Communication" },
-  { to: "/admin/settings/notifications/coaching-applications", label: "Application Alerts", icon: MessageCircle, group: "Communication", keywords: ["application","coaching alerts","notifications","yannick","recipient"] },
-  // PROGRAMMING (coaching)
-  { to: "/admin/program-library", label: "Program Library", icon: BookOpen, group: "Programming" },
-  { to: "/admin/exercises", label: "Exercise Library", icon: Dumbbell, group: "Programming" },
-  { to: "/admin/cardio-targets", label: "Cardio Targets", icon: Heart, group: "Programming", keywords: ["card", "cardio", "targets", "conditioning", "steps", "hiit", "liss", "zone 2", "heart rate"] },
-  { to: "/admin/warmup-protocols", label: "Warm-Up Protocols", icon: Flame, group: "Programming", keywords: ["warmup", "warm-up", "warm up", "sbd", "squat", "bench", "deadlift", "mobility"] },
-  { to: "/admin/recipes", label: "Recipe Library", icon: ChefHat, group: "Programming" },
-  { to: "/admin/native-forms", label: "Check-Ins & Forms", icon: FileEdit, group: "Programming" },
-  { to: "/admin/fillout-submissions", label: "Fillout Submissions", icon: ClipboardList, group: "Programming" },
-  { to: "/admin/faqs", label: "FAQ Manager", icon: HelpCircle, group: "Programming" },
-  // BUSINESS
-  { to: "/admin/sales/coaching-applications", label: "Coaching Applications", icon: ClipboardList, group: "Business" },
-  { to: "/admin/crm", label: "CRM Dashboard", icon: UserCheck, group: "Business" },
-  { to: "/admin/crm/contacts", label: "CRM Contacts", icon: Users, group: "Business" },
-  { to: "/admin/payments", label: "Overview", icon: DollarSign, group: "Payments", keywords: ["dashboard","revenue","mrr"] },
-  { to: "/admin/transactions", label: "Transactions", icon: Activity, group: "Payments", keywords: ["purchases","invoices","refunds","receipts"] },
-  { to: "/admin/payment-links", label: "Products", icon: ShoppingBag, group: "Payments", keywords: ["offers","memberships","coaching","programs"] },
-  { to: "/admin/discount-codes", label: "Discount Codes", icon: Ticket, group: "Payments", keywords: ["promo","coupon","referral"] },
-  { to: "/admin/billing-sources", label: "Settings", icon: CreditCard, group: "Payments", keywords: ["stripe","taxes","webhooks","developer"] },
-  { to: "/admin/calendar", label: "Calendar", icon: Calendar, group: "Business", keywords: ["calendar", "appointments", "booking", "booking links", "pt calendar", "google calendar", "availability", "schedule"] },
-  { to: "/admin/events", label: "Events", icon: Calendar, group: "Business" },
-  // DOCUMENTS
-  { to: "/admin/agreements", label: "Agreements", icon: FileSignature, group: "Documents" },
-  { to: "/admin/forms", label: "Forms", icon: FileEdit, group: "Documents" },
-  { to: "/admin/resources", label: "Resources", icon: FolderOpen, group: "Documents" },
-  // TEAM / OPS
-  { to: "/admin/coaches", label: "Coaches", icon: UserCheck, group: "Team / Ops" },
-  { to: "/admin/staff", label: "Staff & Media Managers", icon: UserPlus, group: "Team / Ops" },
-  { to: "/admin/support-alerts", label: "Support Alerts", icon: AlertCircle, group: "Team / Ops" },
-  { to: "/admin/media-review", label: "Media Inbox", icon: Film, group: "Team / Ops" },
-  { to: "/admin/media-archives", label: "Media Archives", icon: FolderOpen, group: "Team / Ops" },
-  { to: "/admin/apps", label: "Integrations", icon: Layers, group: "Team / Ops" },
-  { to: "/admin/business-systems", label: "Operations", icon: Briefcase, group: "Team / Ops" },
-  { to: "/admin/archives", label: "Archive Manager", icon: Archive, group: "Team / Ops" },
-  // ACCOUNT
-  { to: "/admin/account", label: "Account", icon: UserCog, group: "Account" },
-  { to: "/admin/settings", label: "Settings", icon: Settings, group: "Account" },
-  { to: "/admin/floating-bar", label: "Floating Bar", icon: LayoutGrid, group: "Account" },
-];
-
-// Coach navigation: same client-coaching tools as admin, without business/admin sections.
-export const coachNav: NavItem[] = [
-  { to: "/admin", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/admin/clients", label: "My Clients", icon: Users },
-  { to: "/admin/tasks", label: "Tasks", icon: ListChecks },
-  { to: "/admin/training-intelligence", label: "Training Intelligence", icon: Activity },
-  { to: "/admin/messages", label: "Messages", icon: MessageCircle },
-  { to: "/admin/lift-videos", label: "Lift Reviews", icon: Video },
-  { to: "/admin/check-in-reviews", label: "Check-In Reviews", icon: ClipboardList },
-  { to: "/admin/client-action-requests", label: "Action Requests", icon: ClipboardCheck },
-  { to: "/admin/support-alerts", label: "Support Alerts", icon: AlertCircle },
-  { to: "/admin/media-review", label: "Media Review Inbox", icon: Film },
-  { to: "/admin/broadcasts", label: "Broadcasts", icon: Megaphone },
-  { to: "/admin/recipes", label: "Recipe Library", icon: ChefHat },
-  { to: "/admin/calendar", label: "Calendar", icon: Calendar, keywords: ["calendar", "appointments", "booking", "booking links", "pt calendar", "google calendar", "availability", "schedule"] },
-  { to: "/admin/exercises", label: "Exercise Library", icon: Dumbbell },
-  { to: "/admin/program-library", label: "Program Library", icon: BookOpen },
-  { to: "/admin/resources", label: "Resources", icon: FolderOpen },
-  { to: "/admin/account", label: "My Account", icon: UserCog },
-  { to: "/admin/floating-bar", label: "Floating Bar", icon: LayoutGrid },
-];
+// Staff menus live in `@/lib/internal-nav` (one role-aware registry for the
+// sidebar, More and the phone bar). These are the client portal's.
 
 export const clientNav: NavItem[] = [
   { to: "/portal", label: "Home", icon: LayoutDashboard },
-  { to: "/portal/goals-setup", label: "Goals & Setup", icon: ClipboardCheck },
+  { to: "/portal/goals-setup", label: "Goals & Setup", icon: Target },
   { to: "/portal/messages", label: "Messages", icon: MessageCircle },
   { to: "/portal/workouts", label: "Workouts", icon: Activity },
+  // One Calendar: workouts, sessions, calls, events and key dates (old
+  // Appointments / Events / Schedule pages redirect here). Right after
+  // Workouts, so it's easy to find in the menu.
+  { to: "/portal/calendar", label: "Calendar", icon: Calendar, keywords: ["calendar","schedule","appointments","sessions","events","booking","reschedule","cancel"] },
+  { to: "/portal/programs", label: "Programs", icon: BookOpen, keywords: ["programs","build","builder","share","copy","crew programs","templates","routines"] },
   { to: "/portal/progress", label: "Progress", icon: Camera, keywords: ["progress","photos","videos","bodyweight","measurements","check-in","compare"] },
+  // Their meet: the game plan their coach approved and every preparation update (Nov 24 2026)
+  { to: "/portal/competition", label: "Competition", icon: Trophy, keywords: ["competition","meet","game plan","attempts","openers","warm-ups","powerlifting meet","weigh-in"] },
   { to: "/portal/nutrition-targets", label: "Nutrition", icon: Apple, keywords: ["nutrition","macros","targets","recipes","meals"] },
-  { to: "/portal/check-ins", label: "Check-Ins & Forms", icon: ClipboardCheck },
-  { to: "/portal/announcements", label: "Announcements", icon: Megaphone },
+  { to: "/portal/community", label: "Crew", icon: UsersRound, keywords: ["crew","feed","rankings","league","rank","leaderboard","hall of strength","strength","community","members","shared workouts","posts","photos","reactions","activity"] },
+  { to: "/challenges", label: "Challenges", icon: Trophy, keywords: ["challenge","competition","event","bench 225","leaderboard","compete","prize","winnipeg 225"] },
   { to: "/portal/exercises", label: "Exercises", icon: Dumbbell },
   { to: "/portal/purchases", label: "My Purchases", icon: Package },
-  { to: "/portal/agreements", label: "Agreements", icon: FileSignature },
-  { to: "/portal/resources", label: "Resources", icon: FolderOpen },
-  { to: "/portal/calendar", label: "Calendar", icon: Calendar },
-  { to: "/portal/appointments", label: "Appointments", icon: Calendar },
-  { to: "/portal/events", label: "Events", icon: Calendar },
-  { to: "/portal/account", label: "Account Settings", icon: Settings },
+  // The Coaching Agreement is a section of Account (the old Agreements page lands there).
+  { to: "/portal/account", label: "Account Settings", icon: Settings, keywords: ["account","settings","appearance","dark mode","light mode","theme","agreement","coaching agreement","contract","signed","password","units","notifications","privacy"] },
 ];
 
-// Mobile bottom-tab nav for the client portal. Max 5 single-word labels so
-// nothing wraps and tap targets stay large. Everything else lives in the
-// side drawer (clientNav) via the "More" trigger in AppShell.
+// Mobile bottom-tab nav for the client portal: five equal tabs (Instagram's /
+// TikTok's), Crew first, far left, where the app opens (launch-home.ts), with a
+// count when there are new posts; then Home, Workouts, Messages (the coach a
+// thumb away) and Nutrition on the far right. "More" opens from the top bar
+// (AppShell `moreInHeader`).
 export const clientBottomNav: NavItem[] = [
+  { to: "/portal/community", label: "Crew", icon: UsersRound },
   { to: "/portal", label: "Home", icon: LayoutDashboard },
-  { to: "/portal/workouts", label: "Workouts", icon: Activity },
+  // Programs and a plan's page are part of Workouts: the tab stays lit there
+  { to: "/portal/workouts", label: "Workouts", icon: Activity, activeOn: WORKOUTS_AREA },
   { to: "/portal/messages", label: "Messages", icon: MessageCircle },
   { to: "/portal/nutrition-targets", label: "Nutrition", icon: Apple },
 ];
 
-// App Member portal navigation
-export const memberNav: NavItem[] = [
-  { to: "/m", label: "Home", icon: LayoutDashboard },
-  { to: "/m/workouts", label: "Workouts", icon: Activity, keywords: ["plans","program","training","library"] },
-  { to: "/m/nutrition", label: "Nutrition", icon: ChefHat, keywords: ["recipes","targets","meal"] },
-  { to: "/m/support", label: "Support", icon: MessageCircle, keywords: ["help","messages","contact"] },
-  { to: "/m/more", label: "More", icon: UserCog, keywords: ["account","billing","profile","settings","manage","receipts","agreements","announcements","tools","progress","install"] },
+// JF Membership (self-serve) in the portal: the same app as coaching clients,
+// minus the coach (Messages, Check-Ins, Agreements, Goals & Setup, Purchases),
+// plus what a member manages themselves: plans, their membership. Their
+// Messages is JF Effect Support plus their own 1:1s and crews.
+export const selfServeNav: NavItem[] = [
+  { to: "/portal", label: "Home", icon: LayoutDashboard },
+  { to: "/portal/workouts", label: "Workouts", icon: Activity },
+  { to: "/portal/calendar", label: "Calendar", icon: Calendar, keywords: ["calendar","schedule","workouts","events"] },
+  // one row: JF Effect plans, the crew's and your own are Programs' tabs
+  { to: "/portal/programs", label: "Programs", icon: BookOpen, keywords: ["plans","programs","library","jf effect plans","coach-written","saved","my programs","start","training","build","builder","share","copy","routines","end program","switch program"] },
+  { to: "/portal/progress", label: "Progress", icon: Camera, keywords: ["progress","photos","videos","bodyweight","measurements","compare"] },
+  { to: "/portal/nutrition-targets", label: "Nutrition", icon: Apple, keywords: ["nutrition","macros","targets","recipes","meals"] },
+  { to: "/portal/community", label: "Crew", icon: UsersRound, keywords: ["crew","feed","rankings","league","rank","leaderboard","hall of strength","community","members","posts"] },
+  { to: "/challenges", label: "Challenges", icon: Trophy, keywords: ["challenge","competition","event","bench 225","leaderboard","compete","prize","winnipeg 225"] },
+  // JF Effect Support is a chat in Messages (members have no coach chat; Support is theirs)
+  { to: "/portal/messages", label: "Messages", icon: MessageCircle, keywords: ["messages","chats","help","support","question","bug","contact","jf effect support"] },
+  { to: "/portal/exercises", label: "Exercises", icon: Dumbbell },
+  { to: "/portal/tools", label: "Tools", icon: Wrench, keywords: ["calculator","1rm","macro","plate","water","sleep"] },
+  { to: "/portal/membership", label: "Membership", icon: CreditCard, keywords: ["billing","subscription","payment","cancel","hold","plan","upgrade"] },
+  { to: "/portal/account", label: "Account Settings", icon: Settings },
 ];
 
-// Mobile bottom-tab nav for the App Member portal. Five short labels max.
-// Coaching-style structure: Home / Workouts / Nutrition / Support.
-// "More" is intentionally excluded — the shared AppShell renders a "More"
-// drawer trigger as the trailing slot on mobile, which surfaces every
-// remaining section (Account, Billing, Progress, Tools, etc.) without
-// duplicating a bottom-bar item.
-export const memberBottomNav: NavItem[] = [
-  { to: "/m", label: "Home", icon: LayoutDashboard },
-  { to: "/m/workouts", label: "Workouts", icon: Activity },
-  { to: "/m/nutrition", label: "Nutrition", icon: ChefHat },
-  { to: "/m/support", label: "Support", icon: MessageCircle },
+// Members' bottom tabs: the clients' own. Messages holds JF Effect Support
+// (pinned first: members have no coach chat) and their 1:1s and crews.
+export const selfServeBottomNav: NavItem[] = [
+  { to: "/portal/community", label: "Crew", icon: UsersRound },
+  { to: "/portal", label: "Home", icon: LayoutDashboard },
+  { to: "/portal/workouts", label: "Workouts", icon: Activity, activeOn: WORKOUTS_AREA },
+  { to: "/portal/messages", label: "Messages", icon: MessageCircle, activeOn: ["/portal/support"] },
+  { to: "/portal/nutrition-targets", label: "Nutrition", icon: Apple },
 ];

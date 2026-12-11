@@ -11,10 +11,12 @@ describe("workout critical payload contract", () => {
 
     expect(view).toContain("const [secondaryHydrationReady, setSecondaryHydrationReady] = useState(false)");
     expect(view).toContain("enabled: !!client?.id && (rows as any[]).length > 0");
-    expect(view).toContain("enabled: secondaryHydrationReady && !!historyOwnerId");
+    // previous lifts (Last time) wait for secondary hydration (and for auth)
+    expect(view).toMatch(/enabled: (?:authReady && )?secondaryHydrationReady && !!historyOwnerId/);
     expect(view).toContain("enabled: secondaryHydrationReady && (rows as any[]).length > 0");
     expect(view).toContain("<WorkoutExerciseCardsSkeleton />");
-    expect(view).toContain("<WorkoutExerciseCardsSkeleton focusMode />");
+    // Story view lays out the same list: one skeleton, never a second copy of the cards.
+    expect(view.match(/<WorkoutExerciseCardsSkeleton/g)).toHaveLength(1);
   });
 
   it("does not include video media in the logger’s initial prescription projection", () => {
@@ -33,8 +35,10 @@ describe("workout critical payload contract", () => {
 
     expect(view).toContain("adapter.listRowResultsRaw(dayId, rowIds)");
     expect(adapter).toContain("async listRowResultsRaw(dayId: string, knownRowIds?: string[])");
-    expect(actions).toContain('lazy(() => import("./deferred-exercise-history-sheet"))');
-    expect(actions).toContain('lazy(() => import("./deferred-exercise-how-to-sheet"))');
+    expect(actions).toContain('lazyWithRetry(() => import("./deferred-exercise-history-sheet")');
+    // How To is part of the logger: nothing to fetch on the tap (see exercise-how-to.test.ts)
+    expect(actions).not.toContain("HowTo");
+    expect(view).toContain('import { ExerciseHowToButton } from "@/components/workout-day/exercise-how-to";');
     expect(actions).toContain('import("./QuickSwapButton")');
   });
 });

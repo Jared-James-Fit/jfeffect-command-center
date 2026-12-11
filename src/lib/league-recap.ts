@@ -14,6 +14,8 @@ export type RecapAthlete = {
   avatar_url: string | null;
   rank: number | null;
   total_points: number;
+  /** The coach's own athlete account (older recaps from before this field simply don't have it). */
+  is_coach?: boolean;
 };
 
 export type LeagueRecap = {
@@ -23,6 +25,9 @@ export type LeagueRecap = {
     workout_points: number;
     logging_points: number;
     bodyweight_points: number;
+    water_points?: number;
+    checkin_points?: number;
+    community_points?: number;
     improvement_points: number;
     match_points: number;
     workouts_completed: number;
@@ -72,6 +77,11 @@ export function inRecapWindow(today = leagueToday()): boolean {
 
 export function recapSeenKey(monthStart: string) {
   return `league_recap:${monthStart.slice(0, 7)}`;
+}
+
+/** Separate from dismissing the autoplay story: the member has opened Rankings. */
+export function recapRankingsSeenKey(monthStart: string) {
+  return `league_recap_rankings:${monthStart.slice(0, 7)}`;
 }
 
 export function monthName(monthStart: string, opts: Intl.DateTimeFormatOptions = { month: "long" }) {
@@ -128,27 +138,6 @@ export async function fetchLeagueRecap(month: string, asUser?: string | null): P
   return (data ?? null) as LeagueRecap | null;
 }
 
-export async function hasSeenFeature(userId: string, key: string): Promise<boolean> {
-  const { data, error } = await db
-    .from("feature_announcement_views")
-    .select("feature_key")
-    .eq("user_id", userId)
-    .eq("feature_key", key)
-    .maybeSingle();
-  if (error) return true; // don't nag if the check fails
-  return !!data;
-}
-
-export async function markFeatureSeen(userId: string, key: string, attempts = 4) {
-  for (let i = 0; i < attempts; i++) {
-    const { error } = await db.from("feature_announcement_views").upsert(
-      { user_id: userId, feature_key: key },
-      { onConflict: "user_id,feature_key", ignoreDuplicates: true },
-    );
-    if (!error) return true;
-    await new Promise((r) => setTimeout(r, 800 * 2 ** i));
-  }
-  return false;
-}
+export { hasSeenFeature, markFeatureSeen } from "@/lib/feature-seen";
 
 export { LEAGUE_TZ };

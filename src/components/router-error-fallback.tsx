@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { isChunkLoadError, attemptChunkReload } from "@/lib/chunk-recovery";
 import { reportLovableError } from "@/lib/lovable-error-reporting";
+import { supabase } from "@/integrations/supabase/client";
+import { clearPersistedQueryCache } from "@/lib/query-persister";
+import { noteReloadReason } from "@/lib/demo-crumb";
 
 type Props = {
   error: Error;
@@ -9,6 +12,8 @@ type Props = {
 };
 
 const MAX_AUTO_RETRIES = 2;
+/** Once per app session: a failing page clears the saved data and reloads fresh. */
+const CACHE_RESET_KEY = "jf:route-error-cache-reset";
 
 /**
  * Default error UI for route/loader failures. Most failures on the published
@@ -34,6 +39,8 @@ export function RouterErrorFallback({ error, reset }: Props) {
     catch { return 0; }
   });
   const chunkError = isChunkLoadError(error);
+  /** The "Refresh App" screen is up (the one-time recovery reload was already spent). */
+  const [chunkScreen, setChunkScreen] = useState(false);
 
   useEffect(() => {
     reportLovableError(error, {
@@ -47,7 +54,7 @@ export function RouterErrorFallback({ error, reset }: Props) {
     // Try a one-time recovery reload. If the guard is already set,
     // attemptChunkReload returns false and we fall through to the
     // "Refresh App" UI below — no infinite loop.
-    attemptChunkReload("router-error-boundary");
+    if (!attemptChunkReload("router-error-boundary")) setChunkScreen(true);
   }, [chunkError]);
 
   useEffect(() => {
@@ -67,6 +74,46 @@ export function RouterErrorFallback({ error, reset }: Props) {
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retryCount, chunkError, retryKey]);
+
+  // Retries are spent and the error screen is up: record what broke (support
+  // alert, deduped per user/route/message by the database) so the cause can be
+  // read in Support instead of guessed. Best effort; never blocks the screen.
+  const showing = !chunkError && retryCount >= MAX_AUTO_RETRIES;
+  // The page still fails after the quiet retries. If a fresh browser would load
+  // it, the culprit is what this device saved (an offline snapshot from an
+  // older build the new screen trips over), which survives every reload. Clear
+  // it and reload once per session; the guard means a real outage still lands
+  // on the screen below instead of reload-looping.
+  const [resetting, setResetting] = useState(false);
+  useEffect(() => {
+    if (!showing || typeof window === "undefined") return;
+    let done = false;
+    try { done = window.sessionStorage.getItem(CACHE_RESET_KEY) === "1"; } catch { done = true; }
+    if (done) return;
+    try { window.sessionStorage.setItem(CACHE_RESET_KEY, "1"); } catch { return; }
+    setResetting(true);
+    clearPersistedQueryCache();
+    try { window.sessionStorage.removeItem(retryKey); } catch {}
+    noteReloadReason(`page error: ${(error?.message ?? String(error)).slice(0, 120)}`);
+    window.location.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showing]);
+  // The "Refresh App" screen is reported too: it used to log nothing, so a
+  // device stuck on it left no trace of which file failed.
+  const reportable = (showing && !resetting) || chunkScreen;
+  useEffect(() => {
+    if (!reportable || typeof window === "undefined") return;
+    const nav = window.navigator as Navigator & { standalone?: boolean };
+    void (supabase as any)
+      .rpc("report_page_error", {
+        _route: window.location.pathname,
+        _message: error?.message ?? String(error),
+        _stack: error?.stack ?? null,
+        _device: { ua: nav.userAgent, standalone: !!nav.standalone, w: window.innerWidth, h: window.innerHeight },
+      })
+      .then(() => {}, () => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportable]);
 
   if (chunkError) {
     return (
@@ -97,6 +144,7 @@ export function RouterErrorFallback({ error, reset }: Props) {
     );
   }
 
+
   if (retryCount < MAX_AUTO_RETRIES) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center px-4">
@@ -121,14 +169,17 @@ export function RouterErrorFallback({ error, reset }: Props) {
             ? "The page couldn't load. This is usually a temporary network hiccup."
             : "Please try again in a moment."}
         </p>
+        {/* The message, open, for a screenshot to support; the stack trace only in
+            development (it's already in the error report, `_stack`): code on screen reads
+            as an unfinished app to App Review (guideline 2.1). */}
         {error?.message && (
-          <details className="mt-3 rounded-md border border-border bg-muted/30 p-2 text-left text-[11px] text-muted-foreground">
+          <details open className="mt-3 rounded-md border border-border bg-muted/30 p-2 text-left text-[11px] text-muted-foreground">
             <summary className="cursor-pointer select-none font-medium">
               Error details
             </summary>
             <pre className="mt-2 whitespace-pre-wrap break-words">
               {error.message}
-              {error.stack ? `\n\n${error.stack}` : ""}
+              {import.meta.env.DEV && error.stack ? `\n\n${error.stack}` : ""}
             </pre>
           </details>
         )}

@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertAdminView } from "@/lib/permissions.server";
 
 const MEDIA_TYPE_SUBFOLDERS = [
   "Chat Media",
@@ -46,8 +47,8 @@ async function requireAdmin(supabase: any, userId: string) {
 export const getDriveSettings = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await requireAdmin(context.supabase, context.userId);
-    return (await loadSettings(context.supabase)) ?? null;
+    const { db } = await assertAdminView(context as any);
+    return (await loadSettings(db)) ?? null;
   });
 
 // Lightweight readiness check usable by any authenticated user (incl. clients)
@@ -183,10 +184,46 @@ async function ensureClientFolder(supabase: any, clientId: string) {
   return payload;
 }
 
+/**
+ * The caller may add media for this client: an admin, the client's active
+ * assigned coach, or the client themselves (createSubmission's rule, used by
+ * every Drive upload step so none of them can be pointed at someone else).
+ */
+async function assertCanUploadForClient(context: { supabase: any; userId: string }, clientId: string) {
+  const supabaseAdmin = await getAdminClient();
+  const isAdmin = await context.supabase
+    .from("user_roles" as any)
+    .select("role")
+    .eq("user_id", context.userId)
+    .then(({ data: roles }: any) => roles?.some((r: any) => r.role === "admin"));
+  if (isAdmin) return;
+  const { data: client, error: clientError } = await (supabaseAdmin as any)
+    .from("clients")
+    .select("id,user_id,assigned_coach_id")
+    .eq("id", clientId)
+    .maybeSingle();
+  if (clientError) throw clientError;
+  const isAssignedCoach = client?.assigned_coach_id
+    ? await (supabaseAdmin as any)
+      .from("coaches")
+      .select("id")
+      .eq("id", client.assigned_coach_id)
+      .eq("user_id", context.userId)
+      .eq("archived", false)
+      .eq("status", "Active")
+      .maybeSingle()
+      .then(({ data: coach }: any) => !!coach)
+    : false;
+  if (!isAssignedCoach && (!client || client.user_id !== context.userId)) {
+    throw new Error("You can only add media for your own client profile.");
+  }
+}
+
 export const provisionClientFolder = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { clientId: string }) => z.object({ clientId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    await assertCanUploadForClient(context, data.clientId);
     return ensureClientFolder(context.supabase, data.clientId);
   });
 
@@ -203,6 +240,7 @@ export const initMediaUpload = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    await assertCanUploadForClient(context, data.clientId);
     const { driveInitResumableUpload } = await getDriveHelpers();
     // Hard-block uploads if Drive isn't Ready so clients never hit a broken pipeline.
     const s = await loadSettings(context.supabase);
@@ -234,16 +272,32 @@ export const finalizeMediaUpload = createServerFn({ method: "POST" })
     driveFolderId?: string | null; fileName?: string | null; mimeType?: string | null; sizeBytes?: number | null;
   }) => d)
   .handler(async ({ data, context }) => {
+    await assertCanUploadForClient(context, data.clientId);
     const supabaseAdmin = await getAdminClient();
     const { driveGetFile, driveShareAnyoneReader, driveEmbedUrl, driveViewUrl } = await getDriveHelpers();
+    // The batch it joins must be this client's own.
+    if (data.submissionId) {
+      const { data: sub } = await (supabaseAdmin as any)
+        .from("media_submissions").select("client_id").eq("id", data.submissionId).maybeSingle();
+      if (!sub || sub.client_id !== data.clientId) throw new Error("That upload batch isn't this client's.");
+    }
     let meta: any = null;
     try {
       meta = await driveGetFile(data.driveFileId);
     } catch (err) {
       console.warn(`[drive] uploaded file ${data.driveFileId} could not be read back; saving fallback metadata`, err);
     }
+    // Only a file sitting in this client's own Drive folders is theirs to attach (never any file
+    // the workspace account owns), and only that one is ever shared by link.
+    const { data: folderRow } = await (supabaseAdmin as any)
+      .from("client_drive_folders").select("folder_id, subfolders").eq("client_id", data.clientId).maybeSingle();
+    const ownFolders = new Set<string>(
+      [folderRow?.folder_id, ...Object.values((folderRow?.subfolders ?? {}) as Record<string, string>)].filter(Boolean) as string[],
+    );
+    const inOwnFolder = !!meta?.parents?.some((p: string) => ownFolders.has(p));
+    if (meta && !inOwnFolder) throw new Error("That file isn't in this client's folder.");
     const settings = await loadSettings(context.supabase);
-    if (settings?.share_uploads_with_link) {
+    if (settings?.share_uploads_with_link && inOwnFolder) {
       await driveShareAnyoneReader(data.driveFileId);
     }
     const fileId = meta?.id ?? data.driveFileId;
@@ -279,33 +333,8 @@ export const createSubmission = createServerFn({ method: "POST" })
     urgent?: boolean; painNote?: string | null; clipCount: number; role: "admin" | "client";
   }) => d)
   .handler(async ({ data, context }) => {
+    await assertCanUploadForClient(context, data.clientId);
     const supabaseAdmin = await getAdminClient();
-    const isAdmin = await context.supabase
-      .from("user_roles" as any)
-      .select("role")
-      .eq("user_id", context.userId)
-      .then(({ data: roles }: any) => roles?.some((r: any) => r.role === "admin"));
-    const { data: client, error: clientError } = await (supabaseAdmin as any)
-      .from("clients")
-      .select("id,user_id,assigned_coach_id")
-      .eq("id", data.clientId)
-      .maybeSingle();
-    const isAssignedCoach = client?.assigned_coach_id
-      ? await (supabaseAdmin as any)
-        .from("coaches")
-        .select("id")
-        .eq("id", client.assigned_coach_id)
-        .eq("user_id", context.userId)
-        .eq("archived", false)
-        .eq("status", "Active")
-        .maybeSingle()
-        .then(({ data: coach }: any) => !!coach)
-      : false;
-
-    if (clientError) throw clientError;
-    if (!isAdmin && !isAssignedCoach && (!client || client.user_id !== context.userId)) {
-      throw new Error("You can only create submissions for your own client profile.");
-    }
 
     const { data: row, error } = await ((supabaseAdmin as any).from("media_submissions") as any).insert({
       client_id: data.clientId,

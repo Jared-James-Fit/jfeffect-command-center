@@ -1,10 +1,19 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, Layers, Pencil } from "lucide-react";
-import { listClientBlocks, getBlockTree } from "@/lib/pl-programs";
-import { blockStatusTone, type CanonicalBlockStatus } from "@/lib/block-status";
+import { AlertTriangle, Check, ChevronDown, Layers, Plus } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { listClientBlocks, getBlockTree, listClientPreps } from "@/lib/pl-programs";
+import { type CanonicalBlockStatus } from "@/lib/block-status";
 import { cn } from "@/lib/utils";
+import { NewBlockDialog } from "@/components/new-client-block-dialog";
+import { colorClass, resolveBlockType, type ResolvedBlockType } from "@/lib/block-types";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,7 +43,13 @@ export function BlockSwitcher({
   currentBlockName,
   onDiscardUnsaved,
   statusMap,
+  resolvedTypes,
+  variant = "pills",
+  allowAdd = false,
 }: {
+  /** "menu": one compact "Block 2 of 4 ▾" in the editor's navigator row (Nov 23 2026). */
+  variant?: "pills" | "menu";
+  allowAdd?: boolean;
   clientId: string;
   currentBlockId: string;
   /** Called before navigating away — use to save unsaved changes. */
@@ -49,6 +64,8 @@ export function BlockSwitcher({
   /** Canonical per-block display statuses (deriveBlockStatuses). When
    *  omitted, falls back to the raw DB status. */
   statusMap?: Map<string, CanonicalBlockStatus>;
+  /** The editor’s resolved types, including custom colours and current local edits. */
+  resolvedTypes?: ReadonlyMap<string, ResolvedBlockType>;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -61,20 +78,31 @@ export function BlockSwitcher({
     staleTime: 30_000,
   });
 
-  if (!blocks.length || blocks.length < 2) return null;
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const { data: preps = [] } = useQuery({ queryKey: ["pl-preps", clientId], queryFn: () => listClientPreps(clientId), enabled: allowAdd && addOpen });
+  useLayoutEffect(() => {
+    const el = tabsRef.current, tab = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!el || !tab) return;
+    const a = el.getBoundingClientRect(), b = tab.getBoundingClientRect();
+    if (b.left < a.left) el.scrollLeft += b.left - a.left;
+    else if (b.right > a.right) el.scrollLeft += b.right - a.right;
+  }, [currentBlockId, blocks.length, variant]);
+  if (!blocks.length || (!allowAdd && blocks.length < 2)) return null;
 
   const doNavigate = async (blockId: string) => {
     setSwitching(blockId);
     try {
-      await navigate({ to: "/admin/blocks/$blockId", params: { blockId } });
+      // replaces this editor in history: ← still goes back to where the coach came from
+      await navigate({ to: "/admin/blocks/$blockId", params: { blockId }, replace: true });
     } finally {
       setSwitching(null);
     }
   };
 
-  const handleClick = async (e: React.MouseEvent, blockId: string) => {
+  const handleClick = async (e: { preventDefault: () => void } | null, blockId: string) => {
     if (blockId === currentBlockId || switching) return;
-    e.preventDefault();
+    e?.preventDefault();
     // Unsaved-change protection: prompt before navigating so the coach
     // can save, discard, or cancel. Silent auto-save was hiding the
     // decision — coaches asked to see the choice explicitly.
@@ -94,15 +122,68 @@ export function BlockSwitcher({
     });
   };
 
+  const list = blocks as any[];
+  const at = list.findIndex((b) => b.id === currentBlockId);
+  const statusOf = (b: any): string | null => statusMap?.get(b.id) ?? b.status ?? null;
+  const shortName = (n: string) => n.replace(/^block\s*\d+\s*[—–:-]\s*/i, "").trim() || n;
+  const tintFor = (b: any) => colorClass((resolvedTypes?.get(b.id) ?? resolveBlockType(b)).type);
+  const selectedTint = at >= 0 ? tintFor(list[at]) : colorClass(null);
+  const menu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className={cn("inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium ring-1 ring-inset transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-primary max-md:h-10", selectedTint.chip, selectedTint.ring)}
+          aria-label={`Block ${at + 1} of ${list.length}: switch block`}
+          title="Switch training block"
+          data-block-switcher-menu
+        >
+          <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="tabular-nums">Block {at >= 0 ? at + 1 : "–"}<span className="opacity-70">/{list.length}</span></span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">This client's blocks</DropdownMenuLabel>
+        {list.map((b, i) => {
+          const active = b.id === currentBlockId;
+          const status = statusOf(b);
+          const tint = tintFor(b);
+          const missingDates = !b.start_date && (status === "Upcoming" || status === "Draft");
+          return (
+            <DropdownMenuItem
+              key={b.id}
+              disabled={!!switching}
+              onSelect={() => { void handleClick(null, b.id); }}
+              onMouseEnter={() => handleMouseEnter(b.id)}
+              className={cn("gap-2", active && "bg-muted/60 ring-1 ring-inset", active && tint.ring)}
+              aria-current={active ? "true" : undefined}
+            >
+              <span className={cn("inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-semibold tabular-nums", tint.chip)}>{i + 1}</span>
+              <span className="min-w-0 flex-1">
+                <span className={cn("block truncate", active && "font-semibold")}>{shortName(b.name)}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {status ?? "No status"}{b.start_date ? ` · ${b.start_date}` : " · no dates"}
+                </span>
+              </span>
+              {missingDates ? <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-label="No dates scheduled" /> : null}
+              {active ? <Check className={cn("h-4 w-4 shrink-0", tint.text)} aria-label="Current block" /> : null}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
     <>
-    <div className="flex w-full items-center gap-1.5 overflow-x-auto py-1 -mx-1 px-1">
-      <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-        <Layers className="h-3 w-3" /> Blocks
-      </span>
-      {(blocks as any[]).map((b) => {
+    {variant === "menu" ? menu : <div className="flex min-w-0 items-center gap-1 px-2 py-1">
+      <span className="flex shrink-0 items-center gap-1 px-1 text-xs font-medium text-muted-foreground"><Layers className="h-4 w-4" aria-hidden /> Blocks</span>
+      <div ref={tabsRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label="This client's blocks">
+      {(blocks as any[]).map((b, i) => {
         const active = b.id === currentBlockId;
         const isSwitching = switching === b.id;
+        const tint = tintFor(b);
         const status: string | null = statusMap?.get(b.id) ?? b.status ?? null;
         const missingDates = !b.start_date && (status === "Upcoming" || status === "Draft");
         const dateRange = b.start_date
@@ -114,38 +195,33 @@ export function BlockSwitcher({
             type="button"
             disabled={!!switching}
             title={`${b.name} · ${status ?? "—"} · ${dateRange}`}
+            role="tab"
+            aria-selected={active}
             onClick={(e) => handleClick(e, b.id)}
             onMouseEnter={() => handleMouseEnter(b.id)}
             className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors",
+              "relative inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-colors max-md:h-10",
               active
-                ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                ? "bg-secondary font-semibold text-foreground"
                 : isSwitching
-                  ? "border-primary/50 bg-secondary opacity-70 cursor-wait"
-                  : "border-border bg-secondary/50 text-foreground hover:border-primary/50 hover:bg-secondary cursor-pointer",
+                  ? "cursor-wait text-muted-foreground opacity-70"
+                  : "cursor-pointer text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
+            {active && <span aria-hidden className={cn("absolute inset-x-2 bottom-0 h-0.5 rounded-full", tint.bar)} />}
             {isSwitching ? (
               <>
                 <svg className="h-3 w-3 animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                 </svg>
-                <span className="max-w-[180px] truncate">{b.name}</span>
+                <span className={cn("h-2 w-2 shrink-0 rounded-full", tint.dot)} aria-hidden /><span className="max-w-[220px] truncate">Block {i + 1} · {shortName(b.name)}</span>
               </>
             ) : (
               <>
-                <span className="max-w-[180px] truncate">{b.name}</span>
-                {active ? (
-                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wide opacity-90">
-                    <Pencil className="h-2.5 w-2.5" /> Editing
-                  </span>
-                ) : (
-                  status && (
-                    <span className={cn("rounded-full border px-1 py-px text-[9px] font-semibold", blockStatusTone(status))}>
-                      {status}
-                    </span>
-                  )
+                <span className={cn("h-2 w-2 shrink-0 rounded-full", tint.dot)} aria-hidden /><span className="max-w-[220px] truncate">Block {i + 1} · {shortName(b.name)}</span>
+                {!active && status && (
+                  <span className="text-xs font-normal text-muted-foreground/80">{status}</span>
                 )}
                 {missingDates && (
                   <AlertTriangle
@@ -159,6 +235,9 @@ export function BlockSwitcher({
         );
       })}
     </div>
+      {allowAdd && <button type="button" className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted max-md:h-10" aria-label="Add block" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" aria-hidden /> Add block</button>}
+    </div>}
+    {allowAdd && addOpen && <NewBlockDialog open={addOpen} onOpenChange={setAddOpen} clientId={clientId} preps={preps} onCreated={(id: string) => { void qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] }); void qc.invalidateQueries({ queryKey: ["pl-template-assignments"] }); void qc.invalidateQueries({ queryKey: ["admin-finder-assignments"] }); void handleClick(null, id); }} />}
     <AlertDialog
       open={!!pendingBlockId}
       onOpenChange={(v) => { if (!v) setPendingBlockId(null); }}

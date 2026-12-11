@@ -1,0 +1,26 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
+import { ActivatePage } from "@/components/join/activate-page";
+import { publicPageHead } from "@/lib/share-meta";
+
+// /activate?a=<signed application token>[&k=<email proof>]: an approved
+// applicant sets their password (membership-apply.ts, activate-page.tsx).
+export const Route = createFileRoute("/activate")({
+  validateSearch: (s) =>
+    z
+      .object({ a: z.string().max(120).optional(), k: z.string().max(64).optional() })
+      .catch({})
+      .parse(s),
+  head: () => publicPageHead({
+    label: "Activate Membership",
+    shareTitle: "Activate your JF Effect membership",
+    description: "Set a password to activate your approved JF Effect membership.",
+    extraMeta: [{ name: "robots", content: "noindex" }],
+  }),
+  component: ActivateRoute,
+});
+
+function ActivateRoute() {
+  const { a, k } = Route.useSearch();
+  return <ActivatePage token={a ?? null} proof={k ?? null} />;
+}

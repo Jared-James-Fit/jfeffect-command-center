@@ -6,9 +6,13 @@
  * disagree with the set rows. No PR is fabricated — a lift with no history
  * simply produces no PR.
  */
+import { recordedLoad } from "@/lib/dual-weight";
+import { displayExerciseName } from "@/lib/exercise-display-name";
 import { detectAssistedSetPR, detectSetPR } from "./workout-pr";
-import type { PreviousLiftLog } from "./workout-previous-lift";
-import type { WorkoutSummary } from "./workout-summary";
+import type { PreviousLift, PreviousLiftLog } from "./workout-previous-lift";
+import { countsTowardTonnage, type SummaryResult, type WorkoutSummary } from "./workout-summary";
+import { comparableE1rm } from "@/lib/analytics/strength-read";
+import { loggedRpe } from "@/lib/workouts/plan-vs-actual";
 
 export type SessionPR = {
   exerciseName: string;
@@ -44,7 +48,7 @@ export function collectSessionPRs(
 ): SessionPR[] {
   const nameByRow = new Map<string, string>();
   for (const r of rows) {
-    nameByRow.set(r.id, r.exercise_name_override || r.exercises?.name || "Exercise");
+    nameByRow.set(r.id, displayExerciseName(r));
   }
 
   const bestByExercise = new Map<string, SessionPR>();
@@ -87,6 +91,9 @@ export function formatPR(pr: SessionPR): string {
 export type CardioTakeawayInput = {
   status: "not_started" | "logged" | "skipped";
   minutes?: number | null;
+  distance?: number | null;
+  distanceUnit?: string | null;
+  avgHeartRate?: number | null;
 } | null;
 
 /**
@@ -104,7 +111,7 @@ export function buildWorkoutTakeaways(
   else if (prs.length > 1) out.push(`🏆 ${prs.length} new ATPRs today — led by ${formatPR(prs[0])}.`);
 
   if (summary.completionPct >= 100 && summary.prescribedSets > 0) {
-    out.push(`✅ Every prescribed set completed (${summary.completedSets}/${summary.prescribedSets}).`);
+    out.push(`✅ Every prescribed set completed (${summary.creditedSets ?? summary.completedSets}/${summary.prescribedSets}).`);
   } else if (summary.completionPct >= 80) {
     out.push(`✅ ${summary.completionPct}% of the plan completed — the important work got done.`);
   }
@@ -129,4 +136,58 @@ export function buildWorkoutTakeaways(
 
   if (out.length === 0) out.push("✅ Session logged. Showing up is the habit that compounds.");
   return out.slice(0, 3);
+}
+/** A matched, loaded working set can show progress in effort or estimated strength. */
+export function recapTrainingDiscovery(
+  sets: ReadonlyArray<SummaryResult & {
+    normalized_kg?: number | null;
+    equipment_id?: string | null;
+    mean_concentric_velocity_mps?: number | null;
+    velocity_source?: string | null;
+    velocity_excluded?: boolean;
+  }>,
+  previous: ReadonlyMap<string, PreviousLift>,
+  phase?: string | null,
+) {
+  const discoveries = sets.flatMap((set) => {
+    const last = previous.get(set.row_id);
+    if (!last || last.otherEquipment || last.match !== "exercise_id" || last.reps !== set.actual_reps ||
+        (last.equipmentId ?? null) !== (set.equipment_id ?? null) ||
+        (phase && last.phase && phase.trim().toLowerCase() !== last.phase.trim().toLowerCase()) ||
+        /\b(deload|recovery|taper|rehab)\b/i.test(last.phase ?? "") ||
+        (last.loadType ?? "external") !== "external" || !countsTowardTonnage(set)) return [];
+    const name = last.exerciseName;
+    const reps = Number(set.actual_reps);
+    const load = Number(set.normalized_kg);
+    const prior = Number(last.normalizedKg);
+    const rpe = loggedRpe(set);
+    const beforeRpe = loggedRpe({ actual_rpe: last.rpe, actual_rir: last.rir });
+    if (!name || !(load > 0 && prior > 0) || rpe == null || beforeRpe == null || beforeRpe < 7) return [];
+    const sameLoad = Math.abs(load - prior) <= Math.max(0.15, load * 0.002);
+    const speed = Number(set.mean_concentric_velocity_mps);
+    const priorSpeed = Number(last.velocity);
+    const speedGain = speed - priorSpeed;
+    if (sameLoad && !set.velocity_excluded && set.velocity_source === "device" && last.velocitySource === "device" &&
+        priorSpeed >= 0.1 && speed <= 2.5 && speedGain >= 0.08 && speedGain / priorSpeed >= 0.12 &&
+        Math.abs(rpe - beforeRpe) <= 1) {
+      return [{ score: 17, title: "The same load moved faster", value: `+${speedGain.toFixed(2)} m/s`,
+        detail: `${name} · ${priorSpeed.toFixed(2)} → ${speed.toFixed(2)} m/s on the same ${reps}-rep set, measured by a velocity device.` }];
+    }
+    const lighterEffort = beforeRpe - rpe;
+    if (sameLoad && lighterEffort >= 1.5) {
+      return [{ score: 15 + lighterEffort, title: "Same work, less effort", value: `−${lighterEffort.toFixed(1).replace(/\.0$/, "")} RPE`,
+        detail: `${name} · RPE ${beforeRpe} → ${rpe} at the same load for ${reps} ${reps === 1 ? "rep" : "reps"}.` }];
+    }
+    if (Math.abs(rpe - beforeRpe) > 1) return [];
+    const now = comparableE1rm({ load, reps, rpe });
+    const then = comparableE1rm({ load: prior, reps, rpe: beforeRpe });
+    if (!now || !then || load <= prior) return [];
+    const gain = Math.round((now / then - 1) * 100);
+    if (gain < 3 || gain > 30) return [];
+    const oldLoad = recordedLoad(prior, set.actual_load_unit, "kg").primary;
+    const newLoad = recordedLoad(load, set.actual_load_unit, "kg").primary;
+    return [{ score: gain, title: "Estimated strength rose", value: `+${gain}%`,
+      detail: `${name} · ${oldLoad} → ${newLoad} for ${reps} ${reps === 1 ? "rep" : "reps"} at similar effort.` }];
+  });
+  return discoveries.sort((a, b) => b.score - a.score)[0] ?? null;
 }

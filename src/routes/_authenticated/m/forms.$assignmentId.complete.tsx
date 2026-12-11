@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app-shell";
@@ -95,7 +95,7 @@ function FormCompletePage() {
 
   return (
     <>
-      <PageHeader title="Form Submitted" backTo="/m" backLabel="Home" />
+      <PageHeader title="Form Submitted" backTo="/portal" backLabel="Home" />
       <div className="mx-auto max-w-xl space-y-4 p-4 md:p-8">
         <Card className="p-6">
           <div className="flex items-start gap-3">
@@ -107,7 +107,7 @@ function FormCompletePage() {
               <Loader2 className="mt-0.5 h-6 w-6 animate-spin text-primary" />
             )}
             <div className="flex-1">
-              <div className="text-lg font-black">
+              <div className="text-lg font-bold">
                 {isSubmitted
                   ? "Check-In Submitted"
                   : attempts >= 10
@@ -136,19 +136,14 @@ function FormCompletePage() {
 
         <div className="flex flex-wrap gap-2">
           {!isSubmitted && attempts >= 10 && (
-            <Button onClick={confirmManually} disabled={confirming} className="bg-gradient-primary font-bold">
+            <Button onClick={confirmManually} disabled={confirming} className="bg-primary font-semibold">
               {confirming ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Confirm Submission
             </Button>
           )}
-          <Button variant="outline" onClick={() => navigate({ to: "/m" })}>
+          <Button variant="outline" onClick={() => navigate({ to: "/portal" })}>
             <Home className="mr-1 h-4 w-4" /> Return Home
           </Button>
-          {isSubmitted && (
-            <Button variant="ghost" asChild>
-              <Link to="/portal/check-ins">View Responses</Link>
-            </Button>
-          )}
         </div>
       </div>
     </>

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { HomeCardHeader, HOME_CARD_ACTION } from "@/components/home/home-card-header";
+import { latestLoggedUnit, useBodyweightUnit } from "@/lib/use-bodyweight-unit";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,12 +9,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Scale, TrendingDown, TrendingUp, Target, Plus, History } from "lucide-react";
+import { Scale, TrendingDown, TrendingUp, Plus, History } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import {
-  averageOfLast, convertWeight, filterByRange, formatWeight,
-  weeklyChange,
+  convertWeight, filterByRange, formatWeight,
   type WeightUnit,
 } from "@/lib/progress-metrics";
 import { useBodyweightGoal } from "@/lib/use-bodyweight-goal";
@@ -22,15 +23,20 @@ import { combinedBodyweightQueryKey, getCombinedBodyweightSeries } from "@/lib/b
 import { BodyweightSheetHeader } from "@/components/bodyweight/bodyweight-sheet-header";
 import { BodyweightHistorySheet } from "@/components/bodyweight/bodyweight-history-sheet";
 
+import { HomeNutritionGoal, MemberHomeGoal } from "@/components/home/home-nutrition-goal";
+import { buildTrajectory } from "@/lib/weight-management/trajectory";
+import { daysBetween, fmtDay } from "@/lib/weight-management/units";
+import { ROADMAP_ROOT } from "@/components/nutrition-roadmap/roadmap-queries";
+
 interface Props {
   clientId: string;
   userId: string;
   defaultUnit?: WeightUnit;
+  serviceTier?: "coaching" | "self_serve";
 }
 
-export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: Props) {
+export function BodyweightSummaryCard({ clientId, userId, serviceTier, defaultUnit = "lb" }: Props) {
   const qc = useQueryClient();
-  const [unit, setUnit] = useState<WeightUnit>(defaultUnit);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [weight, setWeight] = useState("");
@@ -43,26 +49,36 @@ export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: 
     enabled: !!userId,
     queryFn: () => getCombinedBodyweightSeries(userId, 200),
   });
-  const { data: goal = null } = useBodyweightGoal(clientId);
+  // kg / lb is remembered on the account every time it's toggled
+  const lastLoggedUnit = useMemo(() => latestLoggedUnit(rows), [rows]);
+  const { unit, setUnit } = useBodyweightUnit(userId, { lastLogged: lastLoggedUnit, fallback: defaultUnit });
+  const { data: goal = null, isPending: goalLoading } = useBodyweightGoal(clientId);
 
+  const today = todayLocalISO();
   const series = useMemo(
-    () => rows.map((row) => ({ date: row.date, value: convertWeight(row.value, row.unit, unit) })),
-    [rows, unit],
+    () => rows.filter((row) => row.date <= today && Number.isFinite(row.value) && row.value > 0).map((row) => ({ date: row.date, value: convertWeight(row.value, row.unit, unit) })),
+    [rows, today, unit],
   );
   const sparkSeries = useMemo(
     () => filterByRange(series, "30").map((p) => ({ d: p.date, v: Number(p.value.toFixed(1)) })),
     [series],
   );
   const latest = series[series.length - 1] ?? null;
-  const avg7 = averageOfLast(series, 7);
-  const change = weeklyChange(series);
-  const goalTarget = goal ? convertWeight(goal.value, goal.unit, unit) : null;
+  const trend = useMemo(() => buildTrajectory({
+    today,
+    weighIns: series.map((p) => ({ date: p.date, kg: convertWeight(p.value, unit, "kg") })),
+  }), [series, today, unit]);
+  const recent = latest && daysBetween(latest.date, today) < 7;
+  const avg7 = recent && trend.average7 ? convertWeight(trend.average7.kg, "kg", unit) : null;
+  const change = recent && trend.weeklyChangeKg != null ? convertWeight(trend.weeklyChangeKg, "kg", unit) : null;
+  const goalProps = { clientId, unit, goal, goalLoading };
 
   const todayEntry = rows.find((row) => row.date === date && row.source === "progress_bodyweight");
 
   const openSheet = () => {
-    setWeight(todayEntry?.value != null
-      ? String(convertWeight(todayEntry.value, todayEntry.unit, unit))
+    const entry = rows.find((row) => row.date === today && row.source === "progress_bodyweight");
+    setWeight(entry?.value != null
+      ? String(convertWeight(entry.value, entry.unit, unit))
       : "");
     setDate(todayLocalISO());
     setSheetOpen(true);
@@ -75,11 +91,12 @@ export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: 
     window.addEventListener("portal:log-bodyweight", onOpen);
     return () => window.removeEventListener("portal:log-bodyweight", onOpen);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todayEntry?.value, unit]);
+  }, [rows, today, unit]);
 
   const save = async () => {
     const v = Number(weight);
-    if (!weight || Number.isNaN(v) || v <= 0) throw new Error("Enter a valid bodyweight.");
+    if (!weight || !Number.isFinite(v) || v <= 0) throw new Error("Enter a valid bodyweight.");
+    if (!date || date > todayLocalISO()) throw new Error("Choose today or an earlier date.");
     setSaving(true);
     try {
       if (!userId) throw new Error("Not signed in.");
@@ -94,37 +111,38 @@ export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: 
       setSheetOpen(false);
       window.setTimeout(() => {
         qc.invalidateQueries({ queryKey: combinedBodyweightQueryKey(userId) });
+        qc.invalidateQueries({ queryKey: ROADMAP_ROOT });
       }, 280);
     } finally {
       setSaving(false);
     }
   };
 
-  const trendIcon = change == null ? null : change <= 0
-    ? <TrendingDown className="h-3.5 w-3.5 text-emerald-500" />
-    : <TrendingUp className="h-3.5 w-3.5 text-amber-500" />;
+  const trendIcon = change == null || Math.abs(change) < 0.05 ? null : change <= 0
+    ? <TrendingDown className="h-3.5 w-3.5 text-muted-foreground" />
+    : <TrendingUp className="h-3.5 w-3.5 text-muted-foreground" />;
 
   const hasData = series.length > 0;
 
   return (
     <Card id="bodyweight-card" className="border-border bg-card p-5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Scale className="h-5 w-5 text-primary" />
-          <h3 className="text-base font-bold">Bodyweight</h3>
-        </div>
-        <Button type="button" variant="ghost" size="sm" className="h-11 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => setHistoryOpen(true)}>
-          <History className="h-3.5 w-3.5" /> History
-        </Button>
-      </div>
+      <HomeCardHeader
+        icon={Scale}
+        title="Bodyweight"
+        action={
+          <Button type="button" variant="ghost" size="sm" className={HOME_CARD_ACTION} onClick={() => setHistoryOpen(true)}>
+            <History className="h-3.5 w-3.5" /> History
+          </Button>
+        }
+      />
 
       {hasData ? (
         <>
           <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-            <Mini label="Latest" value={latest ? formatWeight(latest.value, unit) : "—"} />
+            <Mini label="Latest" value={latest ? formatWeight(latest.value, unit) : "—"} note={latest && latest.date !== today ? fmtDay(latest.date, today) : undefined} />
             <Mini label="7-day avg" value={avg7 != null ? formatWeight(avg7, unit) : "—"} />
             <Mini
-              label="Weekly"
+              label="Weekly change"
               value={change != null ? `${change > 0 ? "+" : ""}${change.toFixed(1)} ${unit}` : "—"}
               icon={trendIcon}
             />
@@ -149,21 +167,20 @@ export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: 
             </div>
           )}
 
-          {goalTarget != null && (
-            <div className="mt-3 flex items-center gap-2 rounded-md border border-border bg-secondary/30 px-3 py-2 text-xs">
-              <Target className="h-3.5 w-3.5 text-primary" />
-              <span className="text-muted-foreground">Goal</span>
-              <span className="font-bold">{formatWeight(goalTarget, unit)}</span>
-            </div>
-          )}
         </>
       ) : (
         <p className="mt-3 text-sm text-muted-foreground">Track your weight over time — log your first weigh-in to get started.</p>
       )}
 
+      {serviceTier === "self_serve"
+        ? <MemberHomeGoal {...goalProps} />
+        : <HomeNutritionGoal {...goalProps} showRoadmap={serviceTier === "coaching"} />}
+
+      {/* secondary like Water's quick adds: Home's one red action is today's workout */}
       <Button
         onClick={openSheet}
-        className="mt-4 h-12 w-full bg-gradient-primary text-sm font-bold uppercase"
+        variant="secondary"
+        className="mt-4 h-11 w-full text-sm font-semibold"
       >
         <Plus className="mr-1.5 h-4 w-4" />
         {hasData ? "Log Weight" : "Log First Weight"}
@@ -212,7 +229,7 @@ export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: 
               </div>
               <div>
                 <Label className="text-xs uppercase tracking-widest text-muted-foreground">Date</Label>
-                <Input type="date" className="h-11" value={date} onChange={(e) => setDate(e.target.value)} />
+                <Input type="date" max={today} className="h-11" value={date} onChange={(e) => setDate(e.target.value)} />
               </div>
             </div>
             {todayEntry && (
@@ -226,7 +243,7 @@ export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: 
               loadingLabel="Saving…"
               successLabel="Saved"
               successToast={false}
-              className="h-12 w-full bg-gradient-primary font-bold uppercase"
+              className="h-12 w-full bg-primary font-semibold"
             >
               Save Bodyweight
             </ActionButton>
@@ -238,11 +255,12 @@ export function BodyweightSummaryCard({ clientId, userId, defaultUnit = "lb" }: 
   );
 }
 
-function Mini({ label, value, icon }: { label: string; value: string; icon?: React.ReactNode }) {
+function Mini({ label, value, icon, note }: { label: string; value: string; icon?: React.ReactNode; note?: string }) {
   return (
     <div>
       <div className="text-[10px] uppercase tracking-widest text-muted-foreground">{label}</div>
       <div className="mt-0.5 flex items-center justify-center gap-1 text-sm font-bold">{icon}{value}</div>
+      {note && <div className="text-xs text-muted-foreground">{note}</div>}
     </div>
   );
 }

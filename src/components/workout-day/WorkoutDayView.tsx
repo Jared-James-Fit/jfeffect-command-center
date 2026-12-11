@@ -1,97 +1,216 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { appSoundsEnabled, wakeAppAudio } from "@/lib/app-sounds";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Component, Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { flushSync } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { usePortalUserId } from "@/lib/client-impersonation";
-import { PageHeader } from "@/components/app-shell";
+import { PageHeader, usePageBack } from "@/components/app-shell";
+import { restoredPortalTab } from "@/lib/portal-tab-scroll";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { EmptyState, ErrorState, OfflineState, SlowNote } from "@/components/loading";
+import { queryView } from "@/lib/loading/load-state";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, ArrowUp, ArrowDown, ChevronsUpDown, Check, CheckCircle2, Circle, StickyNote, NotebookPen, Info, Maximize2, Minimize2, AlertTriangle, RefreshCw, Send, MessageCircle, ChevronDown, ChevronUp, Zap, Trophy, MoreHorizontal, Undo2, HelpCircle, Loader2, Trash2, GripVertical } from "lucide-react";
+import { ArrowLeft, ArrowUp, ArrowDown, ChevronsUpDown, Check, CheckCircle2, Circle, Video, StickyNote, NotebookPen, Info, AlertTriangle, RefreshCw, Send, MessageCircle, ChevronDown, ChevronUp, Zap, Trophy, HelpCircle, Loader2, Trash2, GripVertical, SlidersHorizontal, Repeat, Undo2, Redo2, RotateCcw, ArrowLeftRight, Target, LineChart, Pencil } from "lucide-react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
-import { exerciseAccent } from "@/components/program-builder";
+import { formatDualLoad } from "@/lib/dual-load";
+import { resolveMovementFamily } from "@/lib/exercise-family";
 import {
+  cardRest,
   derivePurposeLabels,
-  effectiveRestSeconds,
+  exerciseMetaOf,
   resolveCategory,
-  purposeLabelBadgeClass,
+  purposeLabelText,
   type ExerciseMeta,
 } from "@/lib/exercise-metadata";
-import { listClientMaxes, buildMaxIndex, computeRowLoad } from "@/lib/pl-maxes";
+import { listClientMaxes, listClientMaxesAsOf, buildMaxIndex, computeRowLoad } from "@/lib/pl-maxes";
+import { percentLoadLine, maxReference } from "@/lib/percent-load-line";
+import { withLivePercent } from "@/lib/workouts/backoff-basis";
+import { plannedLoadView, type PlannedLoadView } from "@/lib/workouts/planned-load";
+import { focusNames } from "@/lib/workouts/focus-names";
+import { noteLead } from "@/lib/workouts/note-lead";
+import { distanceInputValue, formatDistance, isRunningExercise, parseDistanceInput, readDistanceUnit, runPrescription, runSummaryLine, writeDistanceUnit, type DistanceUnit } from "@/lib/running/run-log";
+import { hasRpeCap, isMaxBasis, referenceFamily, rpeCapValue, type LiftFamily } from "@/lib/workouts/load-reference";
+import { referenceLines } from "@/lib/workouts/planning-e1rm";
+import { isStrengthBasis, strengthLoadInputs, type StrengthRefs } from "@/lib/strength-intel/planning";
 import { useAutosave, readLocalDraft, clearLocalDraft } from "@/hooks/use-autosave";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { SaveStatus } from "@/components/save-status";
 import { ActionButton } from "@/components/action-button";
-import { TrainingHelpButton, TrainingHelpSheet } from "@/components/training-help-sheet";
+import { TrainingHelpSheet } from "@/components/training-help-sheet";
 import { WarmupButton } from "@/components/warmup-sheet";
 import { dayScheduledDate, cleanDayTitle } from "@/lib/workout-today";
-import { formatClientDayNotes, formatDayLabel, formatDaySubtitle } from "@/lib/workout-day-label";
 import { format, parseISO, startOfDay } from "date-fns";
 import { useServerFn } from "@tanstack/react-start";
+import { SessionTimeRow } from "@/components/workout-day/SessionTimeRow";
 import { notifyCoachOfWorkoutFailure } from "@/lib/support-alerts.functions";
 import { getRowBlockSummariesFn } from "@/lib/exercise-blocks.functions";
 import {
   startWorkout as startWorkoutFn,
   saveDraft as saveDraftFn,
   completeWorkout as completeWorkoutFn,
+  syncFinishedWorkout as syncFinishedWorkoutFn,
 } from "@/lib/workout-completion.functions";
 import { runJob } from "@/lib/progress-jobs";
 import { cn } from "@/lib/utils";
-import { playUiSound } from "@/lib/ui-sounds";
 import { haptic } from "@/platform/haptics";
+import { useWorkoutView } from "@/lib/use-workout-view";
+import { FocusIntro, FocusTips, useFocusIntro } from "@/components/workout-day/focus-intro";
+import { QuickLogTips } from "@/components/workout-day/quick-log-tips";
+import { FocusUsageTracker } from "@/lib/focus-usage";
+import { FocusClock, StoryChrome, WorkoutViewToggle, exerciseInView, pickStoryStart, runStoryTransition, slideCard, visibleCard, type StoryFinish } from "@/components/workout-day/workout-story";
 import {
   selectExerciseNoteHistory,
   noteContextLabel,
   NOTE_PREVIEW_CHARS,
 } from "@/lib/exercise-note-history";
+import { isNoteEdited, noteDay } from "@/lib/exercise-note-versions";
+import { EditedToggle, NoteVersions } from "@/components/workout/shared/note-edit-history";
 import { WorkoutEmptyCard } from "@/components/workout-empty-state";
+import { isLoggedWorkout } from "@/lib/at-home-backup";
+import { titleExerciseFromRow, workoutDisplayTitle } from "@/lib/workouts/workout-title";
+import { WorkoutDayLoading } from "@/components/workout-day/workout-day-loading";
+import { RenameWorkoutSheet } from "@/components/workouts/rename-workout-sheet";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
+import { useEntitlement, useServiceTier } from "@/lib/service-tier";
+import { pushWorkoutNote } from "@/lib/workout-notes";
 import { writeSetEditAudit } from "@/lib/logged-set-audit";
-import { resolveExerciseUnit, modeUnit, saveExerciseUnitPref, type WUnit } from "@/lib/exercise-unit-prefs";
+import { saveExerciseUnitPref, type WUnit } from "@/lib/exercise-unit-prefs";
+import { clearRelabel, markRelabel, relabelIntent, relabeledLoad, unitSwitchAsk, type UnitSwitchAsk } from "@/lib/workouts/unit-relabel";
+import { UnitSwitchSheet } from "@/components/workout-day/unit-switch-sheet";
+import { athleteHabitUnit, isMainLiftFamily, readUnitHabitHint, resolveWorkoutRowUnits, writeUnitHabitHint } from "@/lib/workout-unit-resolution";
+
+/** As long as the copy the app saves on the phone (QUERY_PERSIST_MAX_AGE, 24h). */
+const UNIT_CACHE_MS = 24 * 60 * 60_000;
+import { backoffCards, firstHeavyCards, rangeLift } from "@/lib/workouts/pick-range";
+import { cardioLast, cardioRowDone, focusPlaceLabel, isPlanCardioRow, liftAndCardioProgress, liftCount, withCardioDone, workoutCardioDate } from "@/lib/workouts/workout-cardio";
 import {
   convertLoad,
   displayLoadInUnit,
   equalDisplayLoads,
+  originalUnit,
+  originalValue,
   persistedLoadForDisplayValue,
 } from "@/lib/workout-unit-persistence";
-import { WorkoutUndoProvider, useWorkoutUndo } from "@/lib/workout-undo";
+import { WorkoutUndoProvider } from "@/lib/workout-undo";
 import { WorkoutSyncBanner } from "@/components/workout-sync-banner";
-import { writePlanCache, cachedInitialData } from "@/lib/workout-plan-cache";
-import { enqueueOfflineWrite, registerQueueHandler } from "@/lib/workout-offline-queue";
-import { saveOfflineCompletion } from "@/lib/offline/workout-completion-store";
-import { ActiveRestTimerProvider, useRestTimer } from "@/components/active-rest-timer";
-import { RestTimerButton } from "@/components/workout-day/RestTimerButton";
+import { writePlanCache, cachedInitialData, cachedUpdatedAt } from "@/lib/workout-plan-cache";
+import { WarmupRows, bestE1rm, useWarmupSets, type WarmupRead } from "@/components/workout-day/final-warmup-input";
+import { planRestore, setPayload, snapshotOf, type CardSet, type CardSnapshot } from "@/lib/card-history";
+import { matchPreviousWeekSlots, type SlotRow } from "@/lib/previous-week-slot";
+import { LastWeekSwapChip, type LastWeekSwap } from "@/components/workout-day/last-week-swap";
+import { useCardHistory, type CardHistoryAction } from "@/components/workout-day/use-card-history";
+import { LoadSuggestionCard, PlannedLoadCell, LoadSuggestionsChip, LoadSuggestionsDone, LoadSuggestionsDoneNote, LoadSuggestionsNudge, REF_BAR, REF_CELL, REF_DIVIDER, REF_LABEL, REF_TAP, REF_VALUE } from "@/components/workout-day/load-suggestion-card";
+import { lastTimeLoad, ymdMs } from "@/lib/workouts/exercise-history";
+import { effortRange, loggedRpe, setGuidance } from "@/lib/workouts/plan-vs-actual";
+import { useFormulaLabObservation } from "@/lib/formula-lab-observation";
+import { dismissSuggestionsNudgeForNow, suggestionsNudgeDismissed, useShowLoadSuggestions, LOAD_SUGGESTIONS_TRIED_KEY } from "@/lib/load-suggestion-visibility";
+import { TypedValueInput } from "@/components/workout-day/typed-value-input";
+import { EffortScaleHeader } from "@/components/workout-day/effort-scale-help";
+import { applyOptimisticSetResult } from "@/lib/optimistic-set-result";
+import { getClientBodyweightKgSeries, smoothedBodyweightKgAt, type BodyweightKgPoint } from "@/lib/bodyweight";
+import { finalWarmupRow, offersLastWarmup, warmupInUnit, warmupStyleOf, warmupsForModel } from "@/lib/final-warmup";
+import { enqueueOfflineWrite, registerQueueHandler, supersedeOfflineWrite } from "@/lib/workout-offline-queue";
+import { getSetVideoJobs, isActiveJob } from "@/lib/set-videos/jobs";
+import { queueFinishedWorkoutFilm } from "@/lib/offline/workout-completion-sync";
+import { FILM_REVIEW_WAIT_MS } from "@/lib/workout-film";
+import { clearOfflineCompletion, saveOfflineCompletion } from "@/lib/offline/workout-completion-store";
+import { DEFAULT_AUDIENCE, readStoredAudience } from "@/lib/rankings-audience";
+import { leagueToday } from "@/lib/league-boost";
+import type { PerformanceLeagueRow } from "@/lib/use-performance-league";
+import type { LeagueBefore } from "@/components/workout-day/workout-finish-story";
+import { useCleoAccess } from "@/hooks/use-cleo-access";
+import { openSummer } from "@/lib/cleo-open";
+import { RestLine, useRestAutoStart } from "@/components/workout-day/RestTimerButton";
+import { clearRestTimer, restHosts, startRestTimer as startWorkoutRest } from "@/lib/rest-timer-store";
 import { SwipeToReveal } from "@/components/workout-day/swipe-to-reveal";
-import { ExerciseActionRow } from "@/components/workout-day/exercise-action-row";
+import { ExerciseQuickActions } from "@/components/workout-day/exercise-action-row";
+import { SetKeyboardBar } from "@/components/workout-day/set-keyboard-bar";
+import { CardMenu, CardMenuItem, CardMenuSeparator } from "@/components/workout-day/card-menu";
+import { SetupLine, SetupSheet, type SetupSheetMode } from "@/components/equipment/setup-sheet";
+import { useAthleteEquipment } from "@/lib/equipment/equipment-queries";
 import {
-  DeferredExerciseHistoryButton,
-  DeferredExerciseHowToButton,
-  DeferredQuickSwapButton,
+  LIVE_WINDOW_MS,
+  cardSetupView,
+  comparesAcrossEquipment,
+  equipmentName,
+  setupPhotos,
+  settingsFromNote,
+} from "@/lib/equipment/equipment";
+import { useViewingAsClient } from "@/lib/client-impersonation";
+import { setGridTemplate } from "@/components/workout-day/set-grid";
+import { SetNumberBadge } from "@/components/workout-day/set-number-badge";
+import { SetPrIndicator } from "@/components/workout-day/set-pr-indicator";
+import { isGenuineSetPr, setPrItems } from "@/lib/set-pr-items";
+import { SetVideoCell, setVideosKey, useLooseWarmupClip, useRowHasSetVideos, useSetVideosForDay } from "@/components/workout-day/set-video-cell";
+import { FilmingReminder } from "@/components/workout-day/filming-reminder";
+import { analysableExercise } from "@/lib/lift-analysis/exercise";
+import type { ReminderRow } from "@/lib/set-videos/filming-reminder";
+import { setVideoLabel } from "@/lib/set-videos/label";
+import {
+  DeferredQuickSwapSheet,
+  DeferredExerciseHistorySheet,
+  useIdleActionPreload,
 } from "@/components/workout-day/deferred-exercise-actions";
-import { WorkoutToolsProvider, WorkoutToolsButton } from "@/components/workout-tools/workout-tools";
+import { ExerciseHowToButton } from "@/components/workout-day/exercise-how-to";
+import { CardToolsRow, WorkoutToolsProvider, useWorkoutToolsActions } from "@/components/workout-tools/workout-tools";
 import { WorkoutAddExercise } from "@/components/workout-day/workout-add-exercise";
-import { addExerciseToWorkout, moveExerciseInFutureWorkouts, reorderWorkoutExercises, removeExerciseFromWorkout } from "@/lib/quick-swap.functions";
+import { addExerciseToWorkout, listRemovedExercises, moveExerciseInFutureWorkouts, reorderWorkoutExercises, removeExerciseFromWorkout, restoreExerciseToWorkout } from "@/lib/quick-swap.functions";
 import { convertWeight } from "@/lib/progress-metrics";
 import {
-  formatPreviousLiftLoad,
   selectPreviousLifts,
+  formatPreviousTimed,
   type PreviousLift,
   type PreviousLiftIdentity,
   type PreviousLiftLog,
 } from "@/lib/workout-previous-lift";
 import { computeRepMaxBests, computeAssistedBests, detectAssistedSetPR, detectSetPR } from "@/lib/workout-pr";
+import {
+  buildLoadModel,
+  equipmentKindOf,
+  liftKindOf,
+  parseRpe,
+  planningTarget,
+  suggestionPicks,
+  suggestSetLoad,
+  NEUTRAL_READINESS,
+  type LoadModel,
+  type LoadSuggestion,
+  type Readiness,
+} from "@/lib/load-suggestion";
+import { type DayRead } from "@/lib/workout-day-read";
+import { fetchClientLiftHistory, fetchLastOtherReview, fetchStrengthReadInputs, rowsReadStrength, strengthDayFor, strengthRefsAsOf } from "@/lib/workouts/card-suggestion-reads";
+import {
+  backoffPlanFor,
+  capHeldFor,
+  carryTodayIn,
+  dayReads,
+  historyByRow,
+  liftIdentityOf,
+  loadEquipmentByRow as loadEquipmentForRows,
+  parseEffortTarget,
+  prescribedWeightFor,
+  progressionPlanFor,
+  readinessFromReview,
+  todaySetsIn,
+  topSetBasisFor,
+  weightIncrement,
+  type TopSetBasis,
+} from "@/lib/workouts/card-suggestion";
+import { hasSeenFeature, markFeatureSeen } from "@/lib/feature-seen";
 import { WeightValueInput } from "@/components/workout-day/weight-value-input";
-import { isSetLogComplete } from "@/lib/set-completion";
+import { isSetLogComplete, timedSetAutoDuration } from "@/lib/set-completion";
+import { isTimedCardio, MAX_SET_CALORIES } from "@/lib/timed-cardio";
 import { planCascade, type CascadeOrigin, type CascadeSetState } from "@/lib/set-cascade";
-import { SET_INPUT_CASCADE_EVENT, canCascadeInputTo, markManualInputBoundary, parseRepTarget, type CascadedInputField } from "@/lib/set-input-cascade";
+import { parseRepTarget, planFieldCascade } from "@/lib/set-input-cascade";
 import {
   formatLoadDisplay,
   loadColumnLabel,
@@ -99,47 +218,44 @@ import {
   resolveLoadType,
   type LoadType,
 } from "@/lib/workout-load-type";
-import {
-  parseRepQuickTarget,
-  parseEffortQuickTarget,
-  repQuickOptions,
-  rpeQuickOptions,
-  rirQuickOptions,
-  moreOptions,
-  RPE_FULL_OPTIONS,
-  RIR_FULL_OPTIONS,
-} from "@/lib/workout-quick-select";
-import { QuickValueSelect } from "@/components/workout-day/quick-value-select";
 import { SetTimerInput } from "@/components/workout-day/set-timer-input";
-import { WorkoutSubmissionSummary } from "@/components/workout-submission-summary";
+import { WorkoutSubmissionSummary, preloadWorkoutFinishStory } from "@/components/workout-submission-summary";
 import { computeWorkoutSummary, type WorkoutSummary } from "@/lib/workout-summary";
-import { collectSessionPRs } from "@/lib/workout-takeaways";
+import type { StrengthRow } from "@/lib/strength-board";
+import { collectSessionPRs, recapTrainingDiscovery } from "@/lib/workout-takeaways";
 import { useWorkoutPoints, useWorkoutRecords } from "@/lib/training-records";
-import { WorkoutRecordsContext, SetRecordBadge, useSetRecord } from "@/components/records/training-records";
+import { WorkoutRecordsContext, useSetRecord } from "@/components/records/training-records";
 import { cardioStatus } from "@/lib/cardio-plan";
-import { toLocalISO, todayLocalISO } from "@/lib/today";
 import { WorkoutTimerSheet, QuickConfirmDuration, type TimerCompletionPayload } from "@/components/workout-timer-sheet";
-import { formatDuration } from "@/lib/duration";
+import { formatClockSeconds, formatDuration } from "@/lib/duration";
 import {
   getTimerTarget, setTimerTarget, getRowInputs, setRowInputs, getVelocityDefault, setVelocityDefault, type RowInputOverrides,
 } from "@/lib/log-as-override";
-import { Timer } from "lucide-react";
+import { Timer, Heart, Activity, ChevronRight, ClipboardList, MessageSquare } from "lucide-react";
+import { LIFT_ANALYSIS_CHANGED } from "@/lib/lift-analysis/store";
+import { useVelocityModel } from "@/lib/lift-analysis/queries";
+import { predictVelocity } from "@/lib/lift-analysis/velocity-model";
+import { DayCoachNotes, ScheduledDayLine, loggerMeta, loggerTitle } from "@/components/workout-day/logger-top";
+import { exerciseNoteForAthlete } from "@/lib/workouts/coach-notes";
 import type { WorkoutContextAdapter } from "@/lib/workout-context";
 import {
+  requiredRowsFromExerciseRows,
   summarizeCompleteness,
   type RequiredRowSpec,
   type LoggedSetSpec,
   type RowMetricKind,
 } from "@/lib/workout-completeness";
+import { lastLoggedSet, reviewPromptDelay, shouldPromptReview, timedSetAwaitingEffort, workoutSetProgress } from "@/lib/workout-set-progress";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useWorkoutHeartbeat, readHeartbeatTimestamps, clearHeartbeatTimestamps } from "@/hooks/use-workout-heartbeat";
 import { computeActiveSeconds } from "@/lib/workout-duration";
 import { WorkoutProgressRing } from "@/components/workout/shared/workout-progress-ring";
 import { CompletedWorkoutActions } from "@/components/workout/shared/completed-workout-actions";
+import { useFinishedWorkoutSync } from "@/hooks/use-finished-workout-sync";
 import {
   WorkoutReviewEditor,
   type ReviewInitial,
 } from "@/components/workout/shared/workout-review-editor";
-import { WorkoutStatusBar } from "@/components/workout-day/WorkoutStatusBar";
 import {
   WorkoutTimer,
   beginWorkoutSession,
@@ -148,8 +264,12 @@ import {
   sessionDurationMin,
   sessionDurationSeconds,
   estimateDurationFromLogs,
-  touchWorkoutSession,
 } from "@/components/workout-day/WorkoutTimer";
+import { listenChannel } from "@/lib/realtime-channel";
+import { feedback, primeFeedback } from "@/lib/feedback";
+import { afterAdd, afterRemove, getSetSession, putBackWrites, rowsWithSkips, setKindAt, setRemoval, setSetSession, shownSetCount, takeOutWrites, withLoggedShown } from "@/lib/workouts/set-session";
+import { useSetSessionsVersion } from "@/lib/workouts/use-set-session";
+import { HapticTap } from "@/components/haptic-tap";
 
 /* -------------------------------------------------------------------------- */
 /* Target-parsing helpers (Suggested → Draft → Confirmed fast-logging)         */
@@ -157,22 +277,8 @@ import {
 
 type RangeTarget = { exact?: number; min?: number; max?: number };
 
-function parseEffortTarget(text?: string | null): RangeTarget {
-  if (!text) return {};
-  // Tolerate values like "RPE 8", "@8", "RIR 2", "rir: 1-2", "~8.5"
-  const s = String(text)
-    .replace(/rpe|rir|[@~:]/gi, " ")
-    .trim();
-  if (!s) return {};
-  const range = s.match(/^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$/);
-  if (range) return { min: Number(range[1]), max: Number(range[2]) };
-  const n = s.match(/^(\d+(?:\.\d+)?)$/);
-  if (n) return { exact: Number(n[1]) };
-  // Last resort: pull first number out of the string
-  const any = s.match(/(\d+(?:\.\d+)?)/);
-  if (any) return { exact: Number(any[1]) };
-  return {};
-}
+/** The rows before they load: one array, so memos keyed on it hold. */
+const NO_ROWS: any[] = [];
 
 function repChips(t: RangeTarget): number[] {
   if (t.exact != null) {
@@ -210,12 +316,24 @@ function rirChips(t: RangeTarget): number[] {
   return [];
 }
 
-function weightIncrement(unit: "kg" | "lb"): number {
-  return unit === "kg" ? 2.5 : 5;
-}
-
 function fmtNum(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+}
+
+/**
+ * An open set's saved row holds something of the person's beyond the plan: a
+ * weight, bodyweight, a time, calories, a distance, a velocity, or reps / RPE
+ * other than prescribed. A row holding only the plan (a weight they cleared) is
+ * an untouched set, never an amber draft.
+ */
+function savedBeyondPlan(r: any, planReps: string, planRpe: string): boolean {
+  if (!r) return false;
+  if (r.actual_load != null && Number(r.actual_load) > 0) return true;
+  if (resolveLoadType(r.load_type, r.is_bodyweight) === "bodyweight") return true;
+  if (r.completed_duration_seconds != null || r.actual_calories != null || r.actual_distance_m != null || r.mean_concentric_velocity_mps != null) return true;
+  const reps = r.actual_reps != null ? String(r.actual_reps) : "";
+  const rpe = r.actual_rpe_num != null ? String(r.actual_rpe_num) : String(r.actual_rpe ?? "");
+  return (reps !== "" && reps !== planReps) || (rpe !== "" && rpe !== planRpe);
 }
 
 /**
@@ -243,7 +361,7 @@ function formatPrescription(p: {
     // Time-based prescription: "3 × 45 sec @ 20 lb | RPE 7"
     const dur = p.durationSeconds && p.durationSeconds > 0 ? formatDuration(p.durationSeconds) : "—";
     let load = "";
-    if (p.suggestedWeight != null) load = `@ ${fmtNum(p.suggestedWeight)} ${p.unit}`;
+    if (p.suggestedWeight != null) load = `@ ${formatDualLoad(Number(fmtNum(p.suggestedWeight)), p.unit)}`;
     let effort = "";
     if (p.rpe != null && String(p.rpe).trim() !== "") effort = `| RPE ${p.rpe}`;
     else if (p.rir != null && String(p.rir).trim() !== "") effort = `| ${p.rir} RIR`;
@@ -254,7 +372,7 @@ function formatPrescription(p: {
   const reps = repsRaw ? repsRaw.replace(/\s*-\s*/g, "–") : "?";
   let load = "";
   if (p.suggestedWeight != null) {
-    load = `@ ${fmtNum(p.suggestedWeight)} ${p.unit}`;
+    load = `@ ${formatDualLoad(Number(fmtNum(p.suggestedWeight)), p.unit)}`;
   } else if (
     p.percentage &&
     !p.manualOverride &&
@@ -291,6 +409,11 @@ export type WorkoutDayViewSearch = {
    * reads/writes by scheduled_workout_id.
    */
   instance?: string;
+  /**
+   * pl_exercise_rows.id to scroll to and briefly highlight on open, e.g. when a
+   * coach taps a client's exercise-note notification.
+   */
+  focus?: string;
 };
 
 /**
@@ -303,7 +426,8 @@ export type WorkoutDayViewNavigation = {
   backTo: string;
   /** Full-list page for "All workouts" links + post-completion navigation. */
   listPath: string;
-  /** Messages page for "Contact Coach" / "Message Coach" CTAs. */
+  hasCoach: boolean;
+  /** Coaching conversation or member support, according to the viewed athlete. */
   messagesPath: string;
 };
 
@@ -354,13 +478,11 @@ export function WorkoutDayView({
     <WorkoutNavigationContext.Provider value={navigation}>
       <WorkoutAdapterContext.Provider value={adapter ?? null}>
         <WorkoutUndoProvider>
-          <ActiveRestTimerProvider>
-            <WorkoutToolsProvider scopeKey={dayId}>
-              <WorkoutDay dayId={dayId} search={search} adapter={adapter} navigation={navigation}>
-                {children}
-              </WorkoutDay>
-            </WorkoutToolsProvider>
-          </ActiveRestTimerProvider>
+          <WorkoutToolsProvider scopeKey={dayId}>
+            <WorkoutDay key={`${dayId}:${search.instance ?? ""}`} dayId={dayId} search={search} adapter={adapter} navigation={navigation}>
+              {children}
+            </WorkoutDay>
+          </WorkoutToolsProvider>
         </WorkoutUndoProvider>
       </WorkoutAdapterContext.Provider>
     </WorkoutNavigationContext.Provider>
@@ -368,6 +490,22 @@ export function WorkoutDayView({
 }
 
 const sb = supabase as any;
+
+// Sets this device just wrote ("rowId:setIndex" -> when). Live sync skips its
+// own echo: the save already refetched the day's results.
+const ownResultWrites = new Map<string, number>();
+function markOwnResultWrite(rowId: unknown, setIndex: unknown) {
+  const now = Date.now();
+  for (const [k, t] of ownResultWrites) if (now - t > 10_000) ownResultWrites.delete(k);
+  ownResultWrites.set(`${rowId}:${setIndex}`, now);
+}
+function isOwnResultEcho(row: any): boolean {
+  // a bar speed the server put on the set from its video is never this device's echo: it can land
+  // in the same moment as the athlete's own save (the set linking its video), and must show at once
+  if (row?.velocity_source === "video") return false;
+  const t = row ? ownResultWrites.get(`${row.row_id}:${row.set_index}`) : undefined;
+  return t !== undefined && Date.now() - t < 10_000;
+}
 
 /**
  * Derive the swap-persistence target for an exercise row. Members
@@ -426,10 +564,10 @@ function WorkoutDay({
   children?: ReactNode;
 }) {
   const portalUserId = usePortalUserId();
+  useFocusExerciseRow(search.focus);
   // Phase B turn 2: day/rows/results reads route through the adapter when
   // provided. Other reads/writes still on sb.* for now (turns 3/4).
   const qc = useQueryClient();
-  const undo = useWorkoutUndo();
   const cacheScope = `portal:${dayId}`;
   // Gate the workout-detail queries on a fully hydrated auth session.
   // Root cause of the Ashley Santos "No exercises assigned" bug: on cold
@@ -439,6 +577,8 @@ function WorkoutDay({
   // error into a false-empty state. `useAuth()` exposes `loading` +
   // `user` so we can wait for the session before hitting Supabase.
   const { user: authUser, loading: authLoading } = useAuth();
+  const adminSurface = useRouterState({ select: (state) => state.location.pathname.startsWith("/admin/") });
+  const cleoAllowed = useCleoAccess();
   const authReady = !authLoading && !!authUser;
 
   // Register a passthrough handler so any autosave that hits its
@@ -495,7 +635,7 @@ function WorkoutDay({
       return (
         await supabase
           .from("clients")
-          .select("id, full_name, preferred_weight_unit")
+          .select("id, full_name, preferred_weight_unit, weight_unit_confirmed_at")
           .eq("user_id", portalUserId!)
           .maybeSingle()
       ).data;
@@ -523,9 +663,10 @@ function WorkoutDay({
     return clientFromQuery as any;
   }, [clientFromQuery, adapter]);
 
-  const { data: day } = useQuery({
+  const dayQ = useQuery({
     queryKey: ["pl-day", dayId, adapter?.kind ?? null, adapter?.ref.ownerId ?? null],
     initialData: cachedInitialData<any>(cacheScope, "day"),
+    initialDataUpdatedAt: () => cachedUpdatedAt(cacheScope, "day"),
     // Days don't mutate while a workout is open. Treat as fresh for the
     // whole session so remounts (tab toggles, back nav) are instant.
     staleTime: 5 * 60_000,
@@ -544,24 +685,34 @@ function WorkoutDay({
       return d;
     },
   });
+  const day = dayQ.data;
 
   // Resolve week + block in a single round-trip via the FK join.
   // Previously this was three sequential queries (day → week.block_id →
   // week → block), causing visible pop-in as each settled. Weeks/blocks
   // are immutable for an open workout, so cache for the session.
-  const { data: weekWithBlock = null } = useQuery({
+  const weekQ = useQuery({
     queryKey: ["pl-week-with-block", day?.week_id],
     enabled: !!day?.week_id,
     staleTime: 5 * 60_000,
+    // Kept on the phone with the day: the header (its name, "Logged workout")
+    // paints right the first time instead of changing once this lands.
+    initialData: () => {
+      const cached = cachedInitialData<any>(cacheScope, "weekBlock");
+      return cached && cached.id === day?.week_id ? cached : undefined;
+    },
+    initialDataUpdatedAt: () => cachedUpdatedAt(cacheScope, "weekBlock"),
     queryFn: async () => {
       const { data } = await sb
         .from("pl_weeks")
         .select("*, pl_blocks(*)")
         .eq("id", day.week_id)
         .maybeSingle();
+      if (data) writePlanCache(cacheScope, "weekBlock", data);
       return data;
     },
   });
+  const weekWithBlock = weekQ.data ?? null;
   const week = weekWithBlock
     ? (() => {
         const { pl_blocks: _pl_blocks, ...rest } = weekWithBlock as any;
@@ -570,11 +721,39 @@ function WorkoutDay({
     : null;
   const block = (weekWithBlock as any)?.pl_blocks ?? null;
   const blockId = (block as any)?.id ?? (weekWithBlock as any)?.block_id ?? null;
+  // A workout logged off-program: no program around it, so it starts empty and
+  // its header says what it is instead of a block and week.
+  const loggedWorkout = isLoggedWorkout(block, day);
+  const [renameOpen, setRenameOpen] = useState(false);
+
+  // The same workout's notes last week, so notes that haven't changed fold to
+  // one line and a new sentence leads (DayCoachNotes, coach-notes.ts). Only
+  // asked when this day has notes for the athlete and there is a last week.
+  const lastWeekIndex = (week as any)?.week_index != null ? Number((week as any).week_index) - 1 : 0;
+  const { data: lastWeekDayNotes = null } = useQuery({
+    queryKey: ["pl-day-notes-last-week", blockId, lastWeekIndex, day?.day_index ?? null],
+    enabled: !!blockId && lastWeekIndex >= 1 && day?.day_index != null && day?.notes_client_visible === true && !!String(day?.notes ?? "").trim(),
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const { data } = await sb
+        .from("pl_days")
+        .select("notes, notes_client_visible, pl_weeks!inner(block_id, week_index)")
+        .eq("pl_weeks.block_id", blockId)
+        .eq("pl_weeks.week_index", lastWeekIndex)
+        .eq("day_index", day.day_index)
+        .limit(1)
+        .maybeSingle();
+      return (data as any)?.notes_client_visible === true ? ((data as any).notes ?? null) : null;
+    },
+  });
 
   const { isImpersonating } = useClientImpersonation();
   const scheduledWorkoutId = adapter?.kind === "client"
     ? adapter.ref.scheduledWorkoutId ?? (search as any)?.instance ?? null
     : null;
+  const instanceCacheKey = scheduledWorkoutId ?? "legacy";
+  const resultsCacheKey = (clientId: string) => `results:${clientId}:${instanceCacheKey}`;
+  const completionCacheKey = (clientId: string) => `completion:${clientId}:${instanceCacheKey}`;
 
   // Canonical schedule instance (pl_scheduled_workouts) owns WHEN this
   // workout happens. When the logger was opened from a calendar instance,
@@ -613,7 +792,7 @@ function WorkoutDay({
   const readonly = false;
 
   const {
-    data: rows = [],
+    data: rawRows,
     isSuccess: rowsLoaded,
     isFetching: rowsFetching,
     isError: rowsIsError,
@@ -622,6 +801,7 @@ function WorkoutDay({
   } = useQuery({
     queryKey: ["pl-day-rows", dayId, adapter?.kind ?? null, adapter?.ref.ownerId ?? null],
     initialData: cachedInitialData<any[]>(cacheScope, "rows"),
+    initialDataUpdatedAt: () => cachedUpdatedAt(cacheScope, "rows"),
     staleTime: 5 * 60_000,
     gcTime: 10 * 60_000,
     // Never run the exercise-rows read before Supabase has a session —
@@ -637,7 +817,7 @@ function WorkoutDay({
       } else {
         const { data, error } = await sb
           .from("pl_exercise_rows")
-          .select("*, exercises(id,name,cues,muscle_group,category,equipment,difficulty,pl_lift_group,default_load_unit,default_load_type,exercise_category,is_competition_lift,competition_lift_type,default_measurement_type)")
+          .select("*, exercises(id,name,cues,muscle_group,category,equipment,difficulty,pl_lift_group,default_load_unit,default_load_type,exercise_category,is_competition_lift,competition_lift_type,movement_family,default_measurement_type)")
           .eq("day_id", dayId)
           .order("sort_order");
         // Surface RLS / network errors to react-query so the failure
@@ -651,6 +831,11 @@ function WorkoutDay({
       return r;
     },
   });
+  // The day's cardio (the client's cardio plan's row) is its own part of the
+  // workout, after the lifting: always last, under its own heading, never one
+  // of the exercises it's counted with (workout-cardio.ts).
+  const rows = useMemo(() => (rawRows ? cardioLast(rawRows as any[]) : NO_ROWS), [rawRows]);
+  const liftRows = useMemo(() => liftCount(rows as any[]), [rows]);
 
   useEffect(() => {
     // Empty state is now rendered inline (see WorkoutEmptyCard below) so we
@@ -662,15 +847,23 @@ function WorkoutDay({
   const reorderExercisesSrv = useServerFn(reorderWorkoutExercises);
   const removeExerciseSrv = useServerFn(removeExerciseFromWorkout);
   const moveInFutureSrv = useServerFn(moveExerciseInFutureWorkouts);
+  const restoreExerciseSrv = useServerFn(restoreExerciseToWorkout);
+  const listRemovedSrv = useServerFn(listRemovedExercises);
+  const clockScope = scheduledWorkoutId ?? search.instance ?? dayId;
   const canEditWorkoutStructure = adapter?.kind !== "member" && /^[0-9a-f-]{36}$/i.test(dayId);
 
+  const addingExerciseRef = useRef(false);
   const addExerciseNow = async (
     exercise: { id: string; name: string },
-    insertAt = (rows as any[]).length,
+    // the end of the lifting: the day's cardio stays after it
+    insertAt = liftRows,
   ) => {
-    if (!canEditWorkoutStructure) return;
+    if (!canEditWorkoutStructure || addingExerciseRef.current) return;
+    addingExerciseRef.current = true;
+    let inserted = false;
     try {
       const created = await addExerciseSrv({ data: { dayId, exerciseId: exercise.id } });
+      inserted = true;
       const ordered = (rows as any[]).map((row) => row.id as string);
       const target = Math.max(0, Math.min(ordered.length, insertAt));
       ordered.splice(target, 0, created.rowId);
@@ -686,8 +879,33 @@ function WorkoutDay({
       toast.success(`${exercise.name} added`);
     } catch (error: any) {
       await qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] });
+      if (inserted) {
+        toast.error(`${exercise.name} was added. Check its position in the workout.`);
+        return;
+      }
       toast.error(error?.message ?? "Could not add exercise");
       throw error;
+    } finally {
+      addingExerciseRef.current = false;
+    }
+  };
+
+  // Removed exercises can be put back (pl_exercise_row_trash): the Undo on the
+  // toast, or Restore under the list for anything removed earlier.
+  const removedKey = ["pl-day-removed-exercises", dayId] as const;
+  const restoreExerciseNow = async (trashId: string, exerciseName: string) => {
+    try {
+      const { rowId } = await restoreExerciseSrv({ data: { dayId, trashId } });
+      // In Focus, land on the exercise that just came back.
+      storyLandRowRef.current = rowId;
+      await Promise.all([
+        qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] }),
+        qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] }),
+        qc.invalidateQueries({ queryKey: removedKey }),
+      ]);
+      toast.success(`${exerciseName} is back`);
+    } catch (error: any) {
+      toast.error(error?.message ?? "Could not put it back");
     }
   };
 
@@ -699,10 +917,16 @@ function WorkoutDay({
       previous.filter((row) => row.id !== rowId),
     );
     try {
-      await removeExerciseSrv({ data: { dayId, rowId } });
-      toast.success(`${exerciseName} removed from this workout`);
+      const { trashId } = await removeExerciseSrv({ data: { dayId, rowId } });
+      haptic("light");
+      toast.success(`${exerciseName} removed`, {
+        description: "Only this workout. Your program is unchanged.",
+        duration: 8000,
+        action: { label: "Undo", onClick: () => void restoreExerciseNow(trashId, exerciseName) },
+      });
       await qc.invalidateQueries({ queryKey: ["pl-day-rows", dayId] });
       await qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
+      await qc.invalidateQueries({ queryKey: removedKey });
     } catch (error: any) {
       qc.setQueryData(
         ["pl-day-rows", dayId, adapter?.kind ?? null, adapter?.ref.ownerId ?? null],
@@ -755,7 +979,8 @@ function WorkoutDay({
     const ordered = (rows as any[]).map((row) => row.id as string);
     const from = ordered.indexOf(rowId);
     const to = from + direction;
-    if (from < 0 || to < 0 || to >= ordered.length) return;
+    // the lifts move among themselves; the day's cardio stays last
+    if (from < 0 || to < 0 || to >= liftRows || from >= liftRows) return;
     [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
     qc.setQueryData(
       ["pl-day-rows", dayId, adapter?.kind ?? null, adapter?.ref.ownerId ?? null],
@@ -775,8 +1000,8 @@ function WorkoutDay({
     if (!canEditWorkoutStructure) return;
     const current = (rows as any[]).map((row) => row.id as string);
     const from = current.indexOf(rowId);
-    const to = Math.max(0, Math.min(current.length - 1, position - 1));
-    if (from < 0 || from === to) return;
+    const to = Math.max(0, Math.min(liftRows - 1, position - 1));
+    if (from < 0 || from >= liftRows || from === to) return;
     const ordered = [...current];
     const [moved] = ordered.splice(from, 1);
     ordered.splice(to, 0, moved);
@@ -808,10 +1033,22 @@ function WorkoutDay({
     return () => cancelAnimationFrame(frame);
   }, [rowsLoaded, rows.length]);
 
-  const { data: results = [] } = useQuery({
-    queryKey: ["pl-day-results", dayId, client?.id, adapter?.kind ?? null, adapter?.ref.ownerId ?? null, scheduledWorkoutId],
+  // Exercises removed from this workout that can still be put back.
+  const { data: removedExercises = [] } = useQuery({
+    queryKey: removedKey,
+    enabled: canEditWorkoutStructure && secondaryHydrationReady,
+    staleTime: 5 * 60_000,
+    queryFn: () => listRemovedSrv({ data: { dayId } }),
+  });
+
+  const resultsQueryKey = ["pl-day-results", dayId, client?.id, adapter?.kind ?? null, adapter?.ref.ownerId ?? null, scheduledWorkoutId];
+  const { data: results = [], isSuccess: resultsLoaded, isFetching: resultsFetching } = useQuery({
+    queryKey: resultsQueryKey,
     enabled: !!client?.id && (rows as any[]).length > 0,
-    initialData: client?.id ? cachedInitialData<any[]>(cacheScope, `results:${client.id}`) : undefined,
+    // Logged sets belong to one scheduled instance: never show another
+    // instance's (or an older visit's) sets as this one's.
+    initialData: client?.id ? cachedInitialData<any[]>(cacheScope, resultsCacheKey(client.id)) : undefined,
+    initialDataUpdatedAt: () => (client?.id ? cachedUpdatedAt(cacheScope, resultsCacheKey(client.id)) : undefined),
     staleTime: 2 * 60_000,
     gcTime: 10 * 60_000,
     // Override global refetchOnWindowFocus:false — when the user switches from
@@ -822,8 +1059,13 @@ function WorkoutDay({
       if (!rowIds.length) return [];
       const r = adapter
         ? await adapter.listRowResultsRaw(dayId, rowIds)
-        : (await sb.from("pl_row_results").select("*").in("row_id", rowIds).eq("client_id", client!.id)).data ?? [];
-      writePlanCache(cacheScope, `results:${client!.id}`, r);
+        : await (async () => {
+            const { data, error } = await sb.from("pl_row_results").select("*").in("row_id", rowIds).eq("client_id", client!.id);
+            // A failed read must never become "no sets logged", or be saved over the good offline copy.
+            if (error) throw error;
+            return data ?? [];
+          })();
+      writePlanCache(cacheScope, resultsCacheKey(client!.id), r);
       return r;
     },
   });
@@ -834,18 +1076,16 @@ function WorkoutDay({
     : scheduledWorkoutId
       ? `instance:${scheduledWorkoutId}`
       : `day:${dayId}`;
+  // The machine each card is on (when it changes what a weight means): "Last
+  // time" and the suggestions read history on it, never another machine's.
+  const { data: dayEquipment } = useAthleteEquipment(adapter?.kind === "member" ? null : client?.id ?? null);
+  const loadEquipmentByRow = useMemo(
+    () => loadEquipmentForRows(rows as any[], results as any[], dayEquipment),
+    [rows, results, dayEquipment],
+  );
   const previousLiftIdentities = useMemo<PreviousLiftIdentity[]>(
-    () => (rows as any[]).map((row) => {
-      const name = row.exercises?.name ?? row.exercise_name_override ?? "Exercise";
-      const tracking = row.tracking_type ?? row.measurement_type ?? row.exercises?.default_measurement_type;
-      return {
-        rowId: row.id,
-        exerciseId: row.exercises?.id ?? row.exercise_id ?? null,
-        exerciseName: name,
-        repsOnly: tracking === "reps",
-      };
-    }),
-    [rows],
+    () => (rows as any[]).map((row) => liftIdentityOf(row, loadEquipmentByRow.get(row.id) ?? null)),
+    [rows, loadEquipmentByRow],
   );
   const previousLiftIdentityKey = useMemo(
     () => previousLiftIdentities
@@ -859,11 +1099,12 @@ function WorkoutDay({
       "workout-previous-lifts",
       adapter?.kind ?? "client",
       historyOwnerId,
-      dayId,
-      scheduledWorkoutId,
+      // A client's history depends only on who and which lifts, so days that
+      // share lifts share one download (a member's is read per enrollment day).
+      adapter?.kind === "member" ? dayId : null,
       previousLiftIdentityKey,
     ],
-    enabled: secondaryHydrationReady && !!historyOwnerId && previousLiftIdentities.length > 0,
+    enabled: authReady && secondaryHydrationReady && !!historyOwnerId && previousLiftIdentities.length > 0,
     staleTime: 2 * 60_000,
     gcTime: 10 * 60_000,
     retry: 1,
@@ -906,83 +1147,173 @@ function WorkoutDay({
         }));
       }
 
-      const exerciseIds = Array.from(
-        new Set(previousLiftIdentities.map((identity) => identity.exerciseId).filter(Boolean) as string[]),
-      );
-      const fallbackNames = Array.from(
-        new Set(
-          previousLiftIdentities
-            .filter((identity) => !identity.exerciseId && identity.exerciseName)
-            .map((identity) => identity.exerciseName),
-        ),
-      );
-      if (!exerciseIds.length && !fallbackNames.length) return [];
-
-      const columns = `id, row_id, scheduled_workout_id, completed_at, updated_at, created_at,
-          actual_reps, actual_rpe, actual_rir, entered_value, entered_unit,
-          normalized_kg, normalized_lb, actual_load, actual_load_unit, is_working_set,
-          is_bodyweight, load_type,
-          pl_exercise_rows!inner(exercise_id, exercise_name_override, day_id, exercises(name))`;
-      const requests: Promise<any>[] = [];
-      if (exerciseIds.length) {
-        requests.push(
-          (supabase as any)
-            .from("pl_row_results")
-            .select(columns)
-            .eq("client_id", historyOwnerId)
-            .in("pl_exercise_rows.exercise_id", exerciseIds)
-            .order("updated_at", { ascending: false })
-            .limit(2000),
-        );
-      }
-      if (fallbackNames.length) {
-        requests.push(
-          (supabase as any)
-            .from("pl_row_results")
-            .select(columns)
-            .eq("client_id", historyOwnerId)
-            .in("pl_exercise_rows.exercise_name_override", fallbackNames)
-            .order("updated_at", { ascending: false })
-            .limit(2000),
-        );
-      }
-      const batches = await Promise.all(requests);
-      for (const batch of batches) if (batch.error) throw batch.error;
-      const uniqueLogs = Array.from(
-        new Map(batches.flatMap((batch) => batch.data ?? []).map((log: any) => [log.id, log])).values(),
-      );
-      return uniqueLogs.map((log: any) => {
-        const historyRow = log.pl_exercise_rows;
-        const enteredUnit = log.entered_unit === "kg" || log.entered_unit === "lb"
-          ? log.entered_unit
-          : log.actual_load_unit === "kg" || log.actual_load_unit === "lb"
-            ? log.actual_load_unit
-            : null;
-        return {
-          id: log.id,
-          exerciseId: historyRow?.exercise_id ?? null,
-          exerciseName: historyRow?.exercises?.name ?? historyRow?.exercise_name_override ?? null,
-          sessionKey: log.scheduled_workout_id
-            ? `instance:${log.scheduled_workout_id}`
-            : `day:${historyRow?.day_id ?? "unknown"}`,
-          occurredAt: log.completed_at ?? log.updated_at ?? log.created_at ?? null,
-          reps: log.actual_reps ?? null,
-          rpe: log.actual_rpe ?? null,
-          rir: log.actual_rir ?? null,
-          enteredValue: log.entered_value ?? log.actual_load ?? null,
-          enteredUnit,
-          normalizedKg: log.normalized_kg ?? null,
-          normalizedLb: log.normalized_lb ?? null,
-          isWorkingSet: log.is_working_set ?? null,
-          loadType: resolveLoadType(log.load_type, log.is_bodyweight),
-        };
-      });
+      return fetchClientLiftHistory(historyOwnerId!, previousLiftIdentities);
     },
   });
   const previousLiftByRow = useMemo(
     () => selectPreviousLifts(previousLiftIdentities, previousLiftLogs, currentHistorySessionKey),
     [previousLiftIdentities, previousLiftLogs, currentHistorySessionKey],
   );
+  // Cards after the first one of a lift (back-offs, a variation after the
+  // top set): the athlete is already warm, so no "last warm-up" ask there.
+  const warmedUpRowIds = useMemo(() => {
+    const seen = new Set<string>();
+    const later = new Set<string>();
+    for (const r of rows as any[]) {
+      const family = r.exercises?.movement_family;
+      const key = isMainLiftFamily(family) ? `family:${family}` : `exercise:${r.exercises?.id ?? r.exercise_id ?? r.id}`;
+      if (seen.has(key)) later.add(r.id);
+      seen.add(key);
+    }
+    return later;
+  }, [rows]);
+
+  // The cards that hold the day's first heavy set of a barbell squat, bench or
+  // deadlift: only there is a suggestion a few weights to choose from by how the
+  // warm-ups move (pick-range.ts). Later cards of the lift, and every card once
+  // the lift has a set logged elsewhere, read one number.
+  const firstHeavyRowIds = useMemo(() => {
+    const logged = new Set<string>();
+    for (const x of results as any[]) {
+      if (x.completed_at && resolveLoadType(x.load_type, x.is_bodyweight) === "external") logged.add(x.row_id);
+    }
+    return firstHeavyCards(rows as any[], logged);
+  }, [rows, results]);
+  // A later card of the same exercise today: its back-offs (pick-range.ts).
+  const backoffRowIds = useMemo(() => backoffCards(rows as any[]), [rows]);
+
+  // Bodyweight (smoothed) — strength scales with it, so past sets are adjusted
+  // for any change since they were lifted. See load-suggestion.ts.
+  // The finish sting's code (a few KB, no audio files) is fetched quietly once
+  // the workout has settled, so the recap plays it instantly even when the gym
+  // has no signal by the end of the session.
+  useEffect(() => {
+    if (!secondaryHydrationReady) return;
+    const idle = (fn: () => void) => ((window as any).requestIdleCallback ? (window as any).requestIdleCallback(fn, { timeout: 3000 }) : window.setTimeout(fn, 0));
+    const t = window.setTimeout(() => {
+      void import("@/lib/achievement-music").then((m) => idle(() => m.warmUpStings())).catch(() => {});
+      idle(() => void preloadWorkoutFinishStory().catch(() => {}));
+    }, 4000);
+    return () => window.clearTimeout(t);
+  }, [secondaryHydrationReady]);
+  // The logging cues (confirm, set, exercise, PR, rest, upload, the finish) are
+  // rendered into buffers in idle time as the workout opens, so the first set's
+  // pop is as quick as the tenth. Never makes a sound; nothing is downloaded.
+  useEffect(() => {
+    const t = window.setTimeout(() => primeFeedback(), 1200);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const { data: bodyweightSeries = [] } = useQuery<BodyweightKgPoint[]>({
+    queryKey: ["load-bodyweight", historyOwnerId],
+    enabled: secondaryHydrationReady && adapter?.kind !== "member" && !!historyOwnerId,
+    staleTime: 10 * 60_000,
+    retry: 1,
+    queryFn: () => getClientBodyweightKgSeries(historyOwnerId!, 120),
+  });
+  const bodyweightNowKg = useMemo(
+    () => smoothedBodyweightKgAt(bodyweightSeries, Date.now()),
+    [bodyweightSeries],
+  );
+
+  // "Last week this slot was …": the same day of last week in this block, so a
+  // card whose exercise changed (swapped either week, or reprogrammed) can show
+  // what was done there. See previous-week-slot.ts. Coaching programs only.
+  const weekId = (day as any)?.week_id ?? null;
+  const dayIndexForSlots = (day as any)?.day_index ?? null;
+  const { data: lastWeekDay = null } = useQuery({
+    queryKey: ["last-week-slots", dayId, weekId, dayIndexForSlots, historyOwnerId],
+    enabled: secondaryHydrationReady && adapter?.kind !== "member" && !!historyOwnerId && !!weekId && dayIndexForSlots != null,
+    staleTime: 10 * 60_000,
+    retry: 1,
+    queryFn: async () => {
+      const { data: week } = await sb.from("pl_weeks").select("block_id, week_index").eq("id", weekId).maybeSingle();
+      if (!week || week.week_index == null || week.week_index < 1) return null;
+      const { data: prevWeek } = await sb.from("pl_weeks").select("id")
+        .eq("block_id", week.block_id).eq("week_index", week.week_index - 1).limit(1).maybeSingle();
+      if (!prevWeek) return null;
+      const { data: prevDay } = await sb.from("pl_days").select("id")
+        .eq("week_id", prevWeek.id).eq("day_index", dayIndexForSlots).limit(1).maybeSingle();
+      if (!prevDay) return null;
+      const { data: prevRows } = await sb.from("pl_exercise_rows")
+        .select("id, exercise_id, exercise_name_override, sort_order, purpose_label, exercises(name, muscle_group, category, movement_family)")
+        .eq("day_id", prevDay.id);
+      const ids = ((prevRows ?? []) as any[]).map((r) => r.id);
+      if (!ids.length) return null;
+      const { data: sets } = await sb.from("pl_row_results")
+        .select("id, row_id, set_index, entered_value, entered_unit, actual_load, actual_load_unit, normalized_kg, normalized_lb, actual_load_kg, actual_load_lb, actual_reps, actual_rpe, actual_rpe_num, load_type, is_bodyweight, completed_at")
+        .in("row_id", ids).eq("client_id", historyOwnerId).not("completed_at", "is", null);
+      return { rows: (prevRows ?? []) as any[], sets: (sets ?? []) as any[] };
+    },
+  });
+  const lastWeekSwapByRow = useMemo(() => {
+    const out = new Map<string, LastWeekSwap>();
+    if (!lastWeekDay) return out;
+    const toSlot = (r: any): SlotRow => ({
+      id: r.id,
+      exerciseId: r.exercise_id ?? r.exercises?.id ?? null,
+      name: r.exercises?.name ?? r.exercise_name_override ?? "",
+      sortOrder: r.sort_order ?? null,
+      purposeLabel: r.purpose_label ?? null,
+      muscleGroup: r.exercises?.muscle_group ?? null,
+      category: r.exercises?.category ?? null,
+      family: r.exercises?.movement_family ?? null,
+    });
+    const matched = matchPreviousWeekSlots((rows as any[]).map(toSlot), lastWeekDay.rows.map(toSlot));
+    for (const [rowId, slot] of matched) {
+      const sets = lastWeekDay.sets.filter((x: any) => x.row_id === slot.id);
+      if (sets.length && slot.name) out.set(rowId, { name: slot.name, sets });
+    }
+    return out;
+  }, [lastWeekDay, rows]);
+
+  // A "% of …" that reads the strength read (a % of Est. 1RM, a competition PR,
+  // a variation's own e1RM: strength-intel) fetches it once, only when this
+  // workout has such a row; the references are read on the workout's own day
+  // (strengthRefs, below), so a finished workout keeps what it was planned from.
+  // Cached exercise rows may render before the session has been restored.
+  const readsStrength = useMemo(
+    () => adapter?.kind !== "member" && !!historyOwnerId && rowsReadStrength(rows as any[]),
+    [adapter?.kind, historyOwnerId, rows],
+  );
+  const { data: strengthInputs = null, isLoading: e1rmLoading } = useQuery({
+    queryKey: ["logged-e1rm", "v3", historyOwnerId],
+    enabled: authReady && readsStrength,
+    staleTime: 5 * 60_000,
+    queryFn: () => fetchStrengthReadInputs(historyOwnerId!),
+  });
+  const e1rmPending = e1rmLoading || (readsStrength && !authReady && !strengthInputs);
+
+  // Per-row history for RPE-based load suggestions — same batch, same matching
+  // rules as Last Time, current session excluded.
+  const loadHistoryByRow = useMemo(
+    () => historyByRow(previousLiftIdentities, previousLiftLogs, currentHistorySessionKey, bodyweightSeries),
+    [previousLiftIdentities, previousLiftLogs, currentHistorySessionKey, bodyweightSeries],
+  );
+
+  // Live across cards: how today's logged sets of each lift compare with its
+  // history, so a back-off or variation adapts to the top set before its own
+  // first set (load-suggestion.ts, note 9). Recomputes on every set save (the
+  // results cache is patched optimistically).
+  const dayReadByRow = useMemo(
+    () => dayReads(rows as any[], results as any[], loadHistoryByRow, bodyweightNowKg),
+    [rows, results, loadHistoryByRow, bodyweightNowKg],
+  );
+
+  // Predicted readiness from the most recent OTHER workout review. Only v2
+  // reviews carry a real session RPE (legacy ones mapped status → fake RPE).
+  const { data: lastReview = null } = useQuery({
+    queryKey: ["load-readiness", historyOwnerId, dayId],
+    enabled: secondaryHydrationReady && adapter?.kind !== "member" && !!historyOwnerId,
+    staleTime: 5 * 60_000,
+    retry: 1,
+    queryFn: () => fetchLastOtherReview(historyOwnerId!, dayId),
+  });
+  const readiness = useMemo<Readiness>(
+    () => readinessFromReview(lastReview),
+    [lastReview],
+  );
+
   // Exact rep-max PR baselines: best historical set per rep count (1–12) for
   // every row, computed locally from the SAME batched history query as
   // Last Time (no extra DB round-trips). The current session is excluded so
@@ -1013,8 +1344,7 @@ function WorkoutDay({
   useEffect(() => {
     if (!secondaryHydrationReady || !client?.id || rowIds.length === 0) return;
     const channelName = `workout-results:${dayId}:${client.id}`;
-    const channel = supabase
-      .channel(channelName)
+    const channel = listenChannel(channelName)
       .on(
         // @ts-ignore — "postgres_changes" is a valid Realtime event type
         "postgres_changes",
@@ -1028,6 +1358,7 @@ function WorkoutDay({
           // Only invalidate when the changed row belongs to this workout day.
           const changedRowId: string | undefined =
             payload?.new?.row_id ?? payload?.old?.row_id;
+          if (isOwnResultEcho(payload?.new)) return;
           if (!changedRowId || rowIds.includes(changedRowId)) {
             qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
           }
@@ -1040,6 +1371,14 @@ function WorkoutDay({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secondaryHydrationReady, client?.id, dayId, rowIds.join(","), qc]);
   // ────────────────────────────────────────────────────────────────────────
+
+  // A set video's bar speed read on this device: the server puts it on the
+  // set (set_video_analysis_save), so read the sets again to show it.
+  useEffect(() => {
+    const on = () => void qc.invalidateQueries({ queryKey: ["pl-day-results"] });
+    window.addEventListener(LIFT_ANALYSIS_CHANGED, on);
+    return () => window.removeEventListener(LIFT_ANALYSIS_CHANGED, on);
+  }, [qc]);
 
   // ── Member real-time multi-device sync ──────────────────────────────────
   // Mirror the client realtime channel for member workouts: when a member
@@ -1057,8 +1396,7 @@ function WorkoutDay({
   useEffect(() => {
     if (!secondaryHydrationReady || !memberRealtimeCtx) return;
     const { enrollmentId, weekIndex, dayIndex } = memberRealtimeCtx;
-    const channel = supabase
-      .channel(`member-workout:${enrollmentId}:${weekIndex}:${dayIndex}`)
+    const channel = listenChannel(`member-workout:${enrollmentId}:${weekIndex}:${dayIndex}`)
       .on(
         // @ts-ignore — "postgres_changes" is a valid Realtime event type
         "postgres_changes",
@@ -1114,6 +1452,7 @@ function WorkoutDay({
   const startWorkoutSrv = useServerFn(startWorkoutFn);
   const saveDraftSrv = useServerFn(saveDraftFn);
   const completeWorkoutSrv = useServerFn(completeWorkoutFn);
+  const syncFinishedSrv = useServerFn(syncFinishedWorkoutFn);
   const { data: unsupportedRows = {} } = useQuery<Record<string, boolean>>({
     queryKey: ["pl-day-row-block-summaries", dayId, (rows as any[]).map((r) => r.id).sort().join(",")],
     enabled: secondaryHydrationReady && (rows as any[]).length > 0,
@@ -1137,21 +1476,31 @@ function WorkoutDay({
     },
   });
 
-  const { data: completion } = useQuery({
+  const { data: completion, isPending: completionPending } = useQuery({
     queryKey: ["pl-day-completion", dayId, client?.id, adapter?.kind ?? null, scheduledWorkoutId],
     enabled: !!client?.id,
     // Completion state is critical — always fetch fresh to prevent stuck UI states
     // where the workout appears both completed and incomplete simultaneously.
     staleTime: 0,
-    initialData: client?.id ? cachedInitialData<any>(cacheScope, `completion:${client.id}`) : undefined,
+    initialData: client?.id ? cachedInitialData<any>(cacheScope, completionCacheKey(client.id)) : undefined,
+    initialDataUpdatedAt: () => (client?.id ? cachedUpdatedAt(cacheScope, completionCacheKey(client.id)) : undefined),
     queryFn: async () => {
       const c = adapter
         ? await adapter.getDayCompletionRaw(dayId)
-        : (await sb.from("pl_day_completions").select("*").eq("day_id", dayId).eq("client_id", client!.id).maybeSingle()).data;
-      writePlanCache(cacheScope, `completion:${client!.id}`, c);
+        : await (async () => {
+            const { data, error } = await sb.from("pl_day_completions").select("*").eq("day_id", dayId).eq("client_id", client!.id).maybeSingle();
+            // A failed read must never read as "not finished", or be saved over the good offline copy.
+            if (error) throw error;
+            return data;
+          })();
+      writePlanCache(cacheScope, completionCacheKey(client!.id), c);
       return c;
     },
   });
+  const strengthRefs = useMemo(
+    () => strengthRefsAsOf(strengthInputs, strengthDayFor((completion as any)?.completed_at ?? null)),
+    [strengthInputs, (completion as any)?.completed_at],
+  );
 
   // Exercise notes for this day
   const { data: exerciseNotes = [], isLoading: notesLoading } = useQuery({
@@ -1161,7 +1510,11 @@ function WorkoutDay({
     queryFn: async () =>
       adapter
         ? await adapter.listExerciseNotesRaw(dayId)
-        : (await sb.from("pl_exercise_notes").select("*").eq("client_id", client!.id).eq("day_id", dayId)).data ?? [],
+        : await (async () => {
+            const { data, error } = await sb.from("pl_exercise_notes").select("*").eq("client_id", client!.id).eq("day_id", dayId);
+            if (error) throw error;
+            return data ?? [];
+          })(),
   });
 
   // Existing review (pl_workout_feedback) for the post-completion actions card.
@@ -1238,31 +1591,9 @@ function WorkoutDay({
   const beginSessionOnAction = useCallback(() => {
     if (readonly || isImpersonating) return;
     if (completion?.completed_at) return;
-    beginWorkoutSession(dayId);
-  }, [dayId, readonly, isImpersonating, completion?.completed_at]);
+    beginWorkoutSession(clockScope);
+  }, [clockScope, readonly, isImpersonating, completion?.completed_at]);
 
-  // Keep the local workout-session runtime alive independently of the route
-  // repaint interval. Navigation inside the PWA and switching to another app
-  // must never pause the clock. visibility/pagehide only record the last known
-  // alive instant so a later full PWA relaunch can exclude time spent closed.
-  useEffect(() => {
-    if (readonly || isImpersonating || completion?.completed_at) return;
-    const touch = () => { touchWorkoutSession(dayId); };
-    const onVisibility = () => touch();
-    touch();
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") touch();
-    }, 5_000);
-    window.addEventListener("focus", touch);
-    window.addEventListener("pagehide", touch);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.clearInterval(id);
-      window.removeEventListener("focus", touch);
-      window.removeEventListener("pagehide", touch);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [dayId, readonly, isImpersonating, completion?.completed_at]);
   // Ping shape depends on the mounted adapter: members address workouts by
   // (enrollmentId, weekIndex, dayIndex) tuples (the member adapter encodes
   // these into the `"week:day"` dayId), so the heartbeat must report the
@@ -1318,10 +1649,14 @@ function WorkoutDay({
     [rows],
   );
 
+  // Every read that decides a card's unit is kept for a day (UNIT_CACHE_MS, the
+  // copy the app saves on the phone), so the next open paints in the right unit
+  // instead of flipping once the logs arrive.
   const { data: prefRows = [] } = useQuery({
     queryKey: ["client-exercise-unit-prefs", adapter?.kind ?? "client", client?.id, exerciseIds.join(",")],
     enabled: secondaryHydrationReady && !!client?.id && exerciseIds.length > 0,
     staleTime: 60_000,
+    gcTime: UNIT_CACHE_MS,
     queryFn: async () => {
       // Route through the adapter so the member adapter can read its own
       // member_exercise_unit_prefs table (parity with client side).
@@ -1335,66 +1670,69 @@ function WorkoutDay({
     },
   });
 
+  // The newest loaded sets of each exercise in this workout (a set with no
+  // weight took whatever unit the card showed, so it says nothing). Enough rows
+  // that a lift trained a few weeks back isn't crowded out by today's others.
   const { data: historyRows = [] } = useQuery({
     queryKey: ["client-exercise-unit-history", client?.id, exerciseIds.join(",")],
     enabled: secondaryHydrationReady && !!client?.id && exerciseIds.length > 0,
     staleTime: 5 * 60_000,
+    gcTime: UNIT_CACHE_MS,
     queryFn: async () => (await sb
       .from("pl_row_results")
-      .select("actual_load_unit, pl_exercise_rows!inner(exercise_id)")
+      .select("actual_load_unit, actual_load, pl_exercise_rows!inner(exercise_id)")
       .eq("client_id", client!.id)
       .in("pl_exercise_rows.exercise_id", exerciseIds)
       .not("actual_load_unit", "is", null)
+      .gt("actual_load", 0)
       .order("created_at", { ascending: false })
-      // 50 is enough — we only need the most recent unit per exercise (not full history).
-      .limit(50)).data ?? [],
+      .limit(400)).data ?? [],
   });
+
+  // The athlete's latest loaded logs of anything: the unit they use for squat /
+  // bench / deadlift across every variation, and the unit nearly everything
+  // they log is in (their habit), so a lift they've never logged opens in it.
+  // Read on every workout, accessory days included (see resolveWorkoutRowUnits).
+  const { data: familyHistoryRows, isSuccess: familyHistoryLoaded } = useQuery({
+    queryKey: ["client-lift-family-unit-history", client?.id],
+    enabled: secondaryHydrationReady && !!client?.id,
+    staleTime: 5 * 60_000,
+    gcTime: UNIT_CACHE_MS,
+    queryFn: async () => (await sb
+      .from("pl_row_results")
+      .select("actual_load_unit, actual_load, pl_exercise_rows(exercises(movement_family))")
+      .eq("client_id", client!.id)
+      .not("actual_load_unit", "is", null)
+      .gt("actual_load", 0)
+      .order("created_at", { ascending: false })
+      .limit(150)).data ?? [],
+  });
+  // The habit as last read on this phone, so the first paint of a workout
+  // already shows it while the logs load.
+  const habitHint = useMemo(() => readUnitHabitHint(client?.id), [client?.id]);
+  useEffect(() => {
+    if (!familyHistoryLoaded || !client?.id) return;
+    writeUnitHabitHint(client.id, athleteHabitUnit(familyHistoryRows as any[]));
+  }, [familyHistoryLoaded, familyHistoryRows, client?.id]);
 
   // Map exercise_id -> resolved unit, recomputed when inputs change.
   const [unitOverrides, setUnitOverrides] = useState<Record<string, WUnit>>({});
-  const resolvedUnitMap = useMemo(() => {
-    const prefByEx: Record<string, WUnit> = {};
-    for (const p of prefRows as any[]) {
-      if (p.exercise_id && (p.unit === "kg" || p.unit === "lb")) prefByEx[p.exercise_id] = p.unit;
-    }
-    const historyByEx: Record<string, string[]> = {};
-    for (const h of historyRows as any[]) {
-      const exId = h.pl_exercise_rows?.exercise_id;
-      if (!exId) continue;
-      (historyByEx[exId] ||= []).push(h.actual_load_unit);
-    }
-    const map: Record<string, WUnit> = {};
-    for (const r of rows as any[]) {
-      const exId = r.exercises?.id ?? r.exercise_id ?? null;
-      const rowKey = `row:${r.id}`;
-      // Unit choice belongs to the canonical exercise, not the program row.
-      // Repeated cards for the same exercise switch together immediately.
-      const preferenceKey = exId ? `exercise:${exId}` : rowKey;
-      const local = unitOverrides[preferenceKey];
-      // Sensible defaults when there's no explicit preference/history:
-      //   Competition squat, bench, deadlift → kg
-      //   Everything else → lb
-      const isCompLift =
-        r.exercises?.is_competition_lift === true ||
-        r.exercises?.competition_lift_type === "squat" ||
-        r.exercises?.competition_lift_type === "bench" ||
-        r.exercises?.competition_lift_type === "deadlift";
-      const libraryDefault: WUnit | null =
-        r.exercises?.default_load_unit === "kg" || r.exercises?.default_load_unit === "lb"
-          ? r.exercises.default_load_unit
-          : (isCompLift ? "kg" : "lb");
-      map[rowKey] = local ?? resolveExerciseUnit({
-        prefUnit: exId ? prefByEx[exId] ?? null : null,
-        historyUnit: exId ? modeUnit(historyByEx[exId] ?? []) : null,
-        rowLoadUnit: (r.load_unit === "kg" || r.load_unit === "lb") ? r.load_unit : null,
-        exerciseDefault: libraryDefault,
-        workoutUnit: isCompLift ? "kg" : "lb",
-      });
-    }
-    return map;
-  }, [rows, prefRows, historyRows, unitOverrides, unit]);
+  // One unit per exercise per workout — see resolveWorkoutRowUnits.
+  const resolvedUnitMap = useMemo(
+    () => resolveWorkoutRowUnits({
+      rows: rows as any[],
+      prefRows: prefRows as any[],
+      historyRows: historyRows as any[],
+      familyHistoryRows: familyHistoryLoaded ? (familyHistoryRows as any[]) : undefined,
+      habitHint,
+      // The account's unit, only once confirmed: used when the logs show no habit (see resolveWorkoutRowUnits).
+      athleteChosenUnit: (client as any)?.weight_unit_confirmed_at ? (client as any)?.preferred_weight_unit ?? null : null,
+      overrides: unitOverrides,
+    }),
+    [rows, prefRows, historyRows, familyHistoryRows, familyHistoryLoaded, habitHint, unitOverrides, (client as any)?.preferred_weight_unit, (client as any)?.weight_unit_confirmed_at],
+  );
 
-  const setExerciseUnit = async (exerciseId: string | null, rowId: string, next: WUnit) => {
+  const setExerciseUnit = async (exerciseId: string | null, rowId: string, next: WUnit, opts?: { relabel?: boolean }) => {
     const rowKey = `row:${rowId}`;
     const key = exerciseId ? `exercise:${exerciseId}` : rowKey;
     const previousOverride = unitOverrides[key];
@@ -1420,57 +1758,117 @@ function WorkoutDay({
       await qc.invalidateQueries({ queryKey: ["client-exercise-unit-prefs"] });
     }
 
-    undo.push({
-      label: `Set exercise unit to ${next.toUpperCase()}`,
-      coalesceKey: `ex-unit:${key}`,
-      undo: async () => {
-        setUnitOverrides((m) => ({ ...m, [key]: prevUnit }));
-        if (client?.id && exerciseId) {
-          try {
-            if (adapter) await adapter.saveExerciseUnitPref({ exerciseId, unit: prevUnit });
-            else await saveExerciseUnitPref(client.id, exerciseId, prevUnit);
-            await qc.invalidateQueries({ queryKey: ["client-exercise-unit-prefs"] });
-          } catch {
-            toast.error("Could not restore the previous exercise unit");
-          }
+    const restorePreviousUnit = async () => {
+      setUnitOverrides((m) => ({ ...m, [key]: prevUnit }));
+      if (client?.id && exerciseId) {
+        try {
+          if (adapter) await adapter.saveExerciseUnitPref({ exerciseId, unit: prevUnit });
+          else await saveExerciseUnitPref(client.id, exerciseId, prevUnit);
+          await qc.invalidateQueries({ queryKey: ["client-exercise-unit-prefs"] });
+        } catch {
+          toast.error("Could not restore the previous exercise unit");
         }
+      }
+    };
+    // Undo lives on the confirmation itself — right where the change happened.
+    // Weights kept as typed ("They were lb") go back the same way: the numbers
+    // stay and only their unit returns (unit-relabel.ts).
+    toast.success(opts?.relabel ? `Kept your numbers, now in ${next}` : `Now in ${next} for this exercise`, {
+      duration: 5000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          if (opts?.relabel) markRelabel(prevUnit);
+          else clearRelabel();
+          void restorePreviousUnit();
+        },
       },
     });
   };
+
+  // "Try live suggestions" — shown on the first card that can suggest, once
+  // per app load, until the athlete turns suggestions on once (tried state is
+  // server-side, so it never nags on another device). Never in coach preview.
+  const [showSuggestions] = useShowLoadSuggestions();
+  const suggestUserId = !isImpersonating ? authUser?.id ?? null : null;
+  const { data: suggestionsTried = true } = useQuery({
+    queryKey: ["feature-seen", LOAD_SUGGESTIONS_TRIED_KEY, suggestUserId],
+    enabled: !!suggestUserId,
+    staleTime: Infinity,
+    retry: 1,
+    queryFn: () => hasSeenFeature(suggestUserId!, LOAD_SUGGESTIONS_TRIED_KEY),
+  });
+  useEffect(() => {
+    if (!showSuggestions || !suggestUserId || suggestionsTried !== false) return;
+    qc.setQueryData(["feature-seen", LOAD_SUGGESTIONS_TRIED_KEY, suggestUserId], true);
+    void markFeatureSeen(suggestUserId, LOAD_SUGGESTIONS_TRIED_KEY);
+  }, [showSuggestions, suggestUserId, suggestionsTried, qc]);
+  const [suggestNudgeHidden, setSuggestNudgeHidden] = useState(suggestionsNudgeDismissed);
+  const [suggestEligible, setSuggestEligible] = useState<string[]>([]);
+  const reportSuggestEligible = useCallback((rowId: string, eligible: boolean) => {
+    setSuggestEligible((prev) => {
+      const has = prev.includes(rowId);
+      if (eligible === has) return prev;
+      return eligible ? [...prev, rowId] : prev.filter((id) => id !== rowId);
+    });
+  }, []);
+  const suggestNudgeRowId =
+    suggestUserId && suggestionsTried === false && !showSuggestions && !suggestNudgeHidden && !completion?.completed_at
+      ? ((rows as any[]).find((r) => suggestEligible.includes(r.id))?.id ?? null)
+      : null;
+  const hideSuggestNudge = useCallback(() => {
+    dismissSuggestionsNudgeForNow();
+    setSuggestNudgeHidden(true);
+  }, []);
 
   const unitForRow = (r: any): WUnit => {
     return resolvedUnitMap[`row:${r.id}`] ?? unit;
   };
 
-  // Percentage backoffs based on a top set become useful only after the athlete
-  // actually enters that top-set load. Resolve the nearest matching exercise
-  // above this row and feed its logged load into the backoff card.
-  const topSetBasisForRow = (r: any, rowIndex: number): { value: number; unit: WUnit } | null => {
-    if (r.percentage_basis !== "top_set" || !r.percentage) return null;
-    const allRows = rows as any[];
-    let source: any = null;
-    if (r.basis_row_id) source = allRows.find((x) => x.id === r.basis_row_id) ?? null;
-    if (!source) {
-      for (let i = rowIndex - 1; i >= 0; i--) {
-        const candidate = allRows[i];
-        const sameExercise =
-          (r.exercise_id && candidate.exercise_id === r.exercise_id) ||
-          (!r.exercise_id && candidate.exercise_name_override === r.exercise_name_override);
-        if (sameExercise) { source = candidate; break; }
-      }
-    }
-    if (!source) return null;
-    const sourceResults = (results as any[]).filter((x) => x.row_id === source.id);
-    const numeric = sourceResults
-      .filter((x) => x.actual_load != null && Number.isFinite(Number(x.actual_load)) && Number(x.actual_load) > 0)
-      .sort((a, b) => Number(b.actual_load) - Number(a.actual_load))[0];
-    if (!numeric) return null;
-    const sourceUnit: WUnit = numeric.actual_load_unit === "lb" ? "lb" : "kg";
-    return { value: Number(numeric.actual_load), unit: sourceUnit };
-  };
+  // A back-off's % only follows a top set of the same exercise: after a swap
+  // of either one it reads as plain RPE (backoff-basis.ts).
+  const viewRows = useMemo(
+    () => new Map((rows as any[]).map((r) => [r.id as string, withLivePercent(r, rows as any[])])),
+    [rows],
+  );
 
-  // Focus / full-screen logging mode.
-  const [focusMode, setFocusMode] = useState(false);
+  // A back-off at a % of today's top set follows the top set they LOGGED (its
+  // number tapped, or its numbers typed in): never a weight only filled in from
+  // Suggested and not lifted yet, which would plan the back-offs off a guess.
+  // Resolve the nearest matching exercise above this row and feed its heaviest
+  // logged load into the back-off card.
+  const topSetBasisForRow = (r: any, rowIndex: number): TopSetBasis | null =>
+    topSetBasisFor(r, rowIndex, rows as any[], results as any[]);
+
+  // Story view: one exercise at a time, full screen (workout-story.tsx). The
+  // account's saved choice opens it; it's the list's own cards laid out side by
+  // side, so switching view never remounts a card or drops what's typed in it.
+  const { view: savedView, setView: saveWorkoutView, tried: focusTried, known: focusKnown, noteIntro, tipsSeen: focusTipsSeen, markTipsSeen, loggingTipsSeen, markLoggingTipsSeen } = useWorkoutView();
+  // How Focus works: by itself once per account (the first time in Focus), and from its ? any time.
+  const [focusTipsOpen, setFocusTipsOpen] = useState(false);
+  // "Fastest way to log" (quick-log-tips.tsx): by itself once per account, the
+  // first time they log their own workout, and from "Log faster" any time.
+  const [quickLogOpen, setQuickLogOpen] = useState(false);
+  // it showed on this visit: the Focus invite waits for another visit (one intro at a time)
+  const [quickLogShownHere, setQuickLogShownHere] = useState(false);
+  const quickLogVideo = useEntitlement("lift_review") && adapter?.kind !== "member";
+  const [storyOpen, setStoryOpen] = useState(false);
+  // Without view transitions: "in" story view's cards rising in, "back" the list fading in after it
+  const [storyAnim, setStoryAnim] = useState<"in" | "back" | null>(null);
+  // Which exercise Focus is on. A ref, not state: the bars (StoryChrome) track
+  // the swipe themselves, so swiping never re-renders the whole logger.
+  const storyRowRef = useRef<string | null>(null);
+  const storyListRef = useRef<HTMLDivElement | null>(null);
+  // the slide to land on when it opens / the exercise to land on in the list when it closes
+  const storyReturnRef = useRef<string | null>(null);
+  const listInteractionRef = useRef<string | null>(null);
+  // Focus lands here when this exercise appears (one just put back with Undo / Restore)
+  const storyLandRowRef = useRef<string | null>(null);
+  // the workout the saved choice was already applied to (it opens story view once per workout)
+  const storyAutoDayRef = useRef<string | null>(null);
+  const storyTimerRef = useRef<number | undefined>(undefined);
+  // every set logged, per exercise (written each render from statusSummary)
+  const storyDoneRef = useRef<ReadonlySet<string>>(new Set());
   // The exercise logger is isolated by WorkoutLoadBoundary while Finish Workout
   // renders outside that boundary. Track a caught body error at this level so a
   // fatal logger failure can never leave completion actionable by mistake.
@@ -1479,26 +1877,12 @@ function WorkoutDay({
     setWorkoutBodyError(false);
   }, [dayId]);
   
-  useEffect(() => {
-    if (!focusMode) return;
+  useLayoutEffect(() => {
+    if (!storyOpen) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    // Hide the mobile bottom nav while in full-screen logging so it can't
-    // overlap controls and so opened Sheets (z-50) are not trapped behind it.
-    document.body.setAttribute("data-workout-focus", "1");
-    const navEls = document.querySelectorAll<HTMLElement>("[data-mobile-bottom-nav]");
-    const restores: Array<() => void> = [];
-    navEls.forEach((el) => {
-      const prevDisplay = el.style.display;
-      el.style.display = "none";
-      restores.push(() => { el.style.display = prevDisplay; });
-    });
-    return () => {
-      document.body.style.overflow = prev;
-      document.body.removeAttribute("data-workout-focus");
-      restores.forEach((fn) => fn());
-    };
-  }, [focusMode]);
+    return () => { document.body.style.overflow = prev; };
+  }, [storyOpen]);
 
   // Restore any unsynced draft for this workout's notes/duration before render.
   const draftKey = client?.id ? `workout:${dayId}:${client.id}:meta` : null;
@@ -1528,6 +1912,14 @@ function WorkoutDay({
     }
     setCompletionHydrated(true);
   }, [draftHydrated, completionHydrated, completion]);
+
+  // The Session time sheet edits a finished workout's length server-side.
+  // Mirror it here, or the next notes autosave writes the old length back.
+  const serverDurationMin = completion?.completed_at ? completion?.actual_duration_min ?? null : null;
+  useEffect(() => {
+    if (!completionHydrated || serverDurationMin == null) return;
+    setActualMin(String(serverDurationMin));
+  }, [completionHydrated, serverDurationMin]);
 
   // Autosave workout-level notes + actual minutes into pl_day_completions (draft state — does NOT set completed_at).
   const metaSave = useAutosave({
@@ -1578,6 +1970,7 @@ function WorkoutDay({
           actAsClientId: isImpersonating && client?.id ? client.id : null,
         } as any,
       });
+      supersedeOfflineWrite(`portal_meta:${dayId}:${client.id}`);
       if (!completion) qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] });
     },
   });
@@ -1590,20 +1983,71 @@ function WorkoutDay({
     { warnOnUnload: false },
   );
 
+  // A set saved from this screen on this visit (keyed to the workout): a coach
+  // viewing as a client only gets the finish review after logging here.
+  const promptKey = `${dayId}:${scheduledWorkoutId ?? "legacy"}`;
+  const [loggedHereFor, setLoggedHereFor] = useState<string | null>(null);
+  const loggedHere = loggedHereFor === promptKey;
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
-    qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] });
-    // Keep LAST TIME + the History sheet in step with what was just logged.
-    qc.invalidateQueries({ queryKey: ["workout-previous-lifts"] });
+    setLoggedHereFor(promptKey);
+    // A set save refetches the day's results itself just before calling this;
+    // don't fetch them a second time.
+    const resultsAge = Math.min(
+      ...qc.getQueryCache().findAll({ queryKey: ["pl-day-results", dayId] }).map((q) => Date.now() - q.state.dataUpdatedAt),
+    );
+    if (!(resultsAge < 1500)) qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
+    // Starting the session is the only change a set makes to the completion row.
+    if (!completion?.in_progress_at) qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] });
+    // LAST TIME and the PR checks leave out this session, so a new set can't
+    // change them: mark them stale (fresh on the next open) instead of
+    // re-downloading the whole lift history after every set.
+    qc.invalidateQueries({ queryKey: ["workout-previous-lifts"], refetchType: "none" });
+    // The History sheet only refetches while it's open.
     qc.invalidateQueries({ queryKey: ["exercise-history"] });
     beginSessionOnAction();
     markInProgress();
   };
+  // The day's cardio, logged before, during or after the lifting (or later
+  // that day): its sets save like any other, but never start the workout, its
+  // clock or "in progress" (workout-cardio.ts). The Workouts card shows it done.
+  // Every screen that says whether the day's cardio is done hears it now: the
+  // Workouts card and Home (the cached list, set in place, then read again on
+  // their next open), the card's own day read, and Nutrition's status line and
+  // the cardio card (the plan's completion, which the database writes as the
+  // set saves).
+  const refreshCardio = async () => {
+    await qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
+    const cardio = (rows as any[]).find((r) => isPlanCardioRow(r));
+    const latest = qc.getQueryData<any[]>(resultsQueryKey);
+    if (cardio && Array.isArray(latest)) {
+      const done = cardioRowDone(cardio.id, latest);
+      qc.setQueriesData({ queryKey: ["my-workouts"] }, (old: unknown) => withCardioDone(old, dayId, done));
+      qc.setQueriesData({ queryKey: ["workout-progress", dayId] }, (old: unknown) =>
+        old && typeof old === "object" ? { ...(old as object), cardioDone: done } : old,
+      );
+    }
+    void qc.invalidateQueries({ queryKey: ["my-workouts"], refetchType: "none" });
+    void qc.invalidateQueries({ queryKey: ["workout-progress", dayId], refetchType: "none" });
+    void qc.invalidateQueries({ queryKey: ["exercise-history"] });
+    void qc.invalidateQueries({
+      predicate: (q) => {
+        const k = String(q.queryKey[0] ?? "");
+        return k === "workout-cardio-status" || k.startsWith("cardio-completion") || k.startsWith("cardio-analytics") || k.startsWith("cardio-compliance") || k === "client-cardio-resolved" || k === "cal-client-cardio";
+      },
+    });
+  };
 
 
-  // Quick "Workout Complete" sheet state. The long review flow has been removed.
+  // The completed workout’s recap and its optional details sheet.
   const navigate = useNavigate();
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [finishStoryOpen, setFinishStoryOpen] = useState(false);
+  const [finishOffline, setFinishOffline] = useState(false);
+  const [savedCompletionId, setSavedCompletionId] = useState<string | null>(null);
+  const finishingRef = useRef(false);
+  const finishSavedRef = useRef(false);
+  const leagueBefore = useRef<LeagueBefore | null>(null);
+  const strengthBefore = useRef<{ audience: LeagueBefore["audience"]; rows: StrengthRow[] } | null>(null);
   const [lastSummary, setLastSummary] = useState<WorkoutSummary | null>(null);
   const [lastSessionRating, setLastSessionRating] = useState<number | null>(null);
   // Snapshot the authoritative local session clock at finish. The completion
@@ -1615,6 +2059,15 @@ function WorkoutDay({
   // ── Celebration screen inputs: session PRs + prescribed-cardio status ────
   const summaryDisplayUnit: "kg" | "lb" =
     ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb");
+  // the unit each logged set was typed in: a record on the recap reads in it, never relabelled
+  const setUnitOf = useCallback(
+    (setId: string): "kg" | "lb" | null => {
+      const r = (results as any[]).find((x) => x?.id === setId);
+      const u = r?.entered_unit ?? r?.actual_load_unit;
+      return u === "kg" || u === "lb" ? u : null;
+    },
+    [results],
+  );
   const sessionPRs = useMemo(
     () =>
       collectSessionPRs(
@@ -1633,6 +2086,43 @@ function WorkoutDay({
     return `${done.length}:${done.reduce((m, r) => (String(r.updated_at ?? r.completed_at) > m ? String(r.updated_at ?? r.completed_at) : m), "")}:${done.reduce((sum, r) => sum + (Number(r.normalized_kg) || 0) * (Number(r.actual_reps) || 0), 0).toFixed(1)}`;
   }, [results]);
   const isClientWorkout = adapter?.kind !== "member" && !!client?.id;
+  const recapRecovery = /\b(deload|recovery|taper|rehab)\b/i.test([day?.title, day?.focus, week?.label, week?.phase, block?.name, block?.training_focus].filter(Boolean).join(" "));
+  const recapDiscovery = useMemo(() => {
+    if (!summaryOpen || recapRecovery) return null;
+    const finishedAt = Date.parse(completion?.completed_at ?? "");
+    const prior = Number.isFinite(finishedAt)
+      ? selectPreviousLifts(previousLiftIdentities, previousLiftLogs.filter((log) =>
+        !!log.occurredAt && Date.parse(log.occurredAt) < finishedAt), currentHistorySessionKey)
+      : previousLiftByRow;
+    return recapTrainingDiscovery(results as Parameters<typeof recapTrainingDiscovery>[0], prior, week?.phase);
+  }, [summaryOpen, recapRecovery, completion?.completed_at, previousLiftIdentities, previousLiftLogs,
+    currentHistorySessionKey, previousLiftByRow, results, week?.phase]);
+  // Edit workout (the Workouts card's ⋯, the recap's pencil): the finished
+  // card says it's being edited, with Done, until they leave.
+  const [editingFinished, setEditingFinished] = useState(search.edit === 1);
+  // A finished workout's review editor and its Workout details sheet: the page's ⋯ opens both.
+  const [finishedReviewOpen, setFinishedReviewOpen] = useState(false);
+  const [finishedDetailsOpen, setFinishedDetailsOpen] = useState(false);
+  // A finished workout edited here (Edit workout, a set fixed after Finish):
+  // once the edits settle, its stored numbers, set-video captions and every
+  // screen that reads logged sets catch up (use-finished-workout-sync.ts).
+  const finishedSync = useFinishedWorkoutSync({
+    enabled: isClientWorkout && !!completion?.completed_at && rowsLoaded && resultsLoaded && !rowsFetching && !resultsFetching,
+    dayId,
+    scheduledWorkoutId: scheduledWorkoutId ?? null,
+    clientId: client?.id ?? null,
+    rows: rows as any[],
+    results: results as any[],
+    sessionWeight: () => {
+      const unit: "kg" | "lb" = (client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb";
+      const s = computeWorkoutSummary(rows as any[], results as any[], { displayUnit: unit, hasNote: false });
+      return s.totalLifted > 0 ? { total: s.totalLifted, unit } : { total: null, unit: null };
+    },
+    syncOnLeave: editingFinished && !!completion?.completed_at,
+  });
+  useEffect(() => {
+    if (search.edit === 1) setEditingFinished(true);
+  }, [search.edit, dayId]);
   const { data: workoutRecords } = useWorkoutRecords(client?.id, scheduledWorkoutId, dayId, resultsVersion, isClientWorkout);
   // Points this workout earned — fetched fresh whenever the recap opens.
   const { data: workoutPoints } = useWorkoutPoints(client?.id, scheduledWorkoutId, dayId, isClientWorkout && summaryOpen);
@@ -1645,34 +2135,42 @@ function WorkoutDay({
       : null),
     [isClientWorkout, workoutRecords],
   );
-  const cardioDateStr = scheduledDate ? toLocalISO(scheduledDate) : todayLocalISO();
+  const cardioDateStr = workoutCardioDate(scheduledDate, completion?.completed_at);
+  const cardioTargetId = (rows as any[]).find(isPlanCardioRow)?.cardio_target_id;
   const { data: cardioDayLog } = useQuery({
-    queryKey: ["workout-cardio-status", client?.id, cardioDateStr],
-    enabled: !!client?.id,
+    queryKey: ["workout-cardio-status", client?.id, cardioDateStr, cardioTargetId ?? null],
+    enabled: !!client?.id && !!cardioDateStr,
     staleTime: 30_000,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const query = (supabase as any)
         .from("cardio_completions")
-        .select("completed, skipped, duration_minutes")
+        .select("completed, skipped, duration_minutes, distance, distance_unit, avg_heart_rate")
         .eq("client_id", client!.id)
-        .eq("completed_date", cardioDateStr)
-        .limit(1);
+        .eq("completed_date", cardioDateStr);
+      if (cardioTargetId) query.eq("cardio_target_id", cardioTargetId);
+      const { data } = await query.order("completed", { ascending: false }).order("updated_at", { ascending: false }).limit(1);
       return ((data ?? []) as any[])[0] ?? null;
     },
   });
   const cardioTakeaway = cardioDayLog
     ? {
         status: cardioStatus(cardioDayLog as any),
-        minutes: cardioDayLog?.duration_minutes ?? null,
+        minutes: cardioDayLog.duration_minutes,
+        distance: cardioDayLog.distance,
+        distanceUnit: cardioDayLog.distance_unit,
+        avgHeartRate: cardioDayLog.avg_heart_rate,
       }
     : null;
-  // After a successful completion via the Finish Workout flow, hand the
-  // athlete directly into the shared WorkoutReviewEditor (rendered inside
-  // <CompletedWorkoutActions/>) so the first review and Edit Review use the
-  // exact same form. Consumed once by CompletedWorkoutActions via its
-  // autoOpenReview prop.
+  // Review links can still open the shared editor on completed workouts.
   const [autoOpenReviewAfterFinish, setAutoOpenReviewAfterFinish] = useState(false);
   const [quickFinishReviewOpen, setQuickFinishReviewOpen] = useState(false);
+  // Keeps the finish-by-review sheet mounted through its close animation:
+  // saving finishes the workout, and unmounting an open sheet mid-save while
+  // the recap opened froze the page.
+  const [quickFinishMounted, setQuickFinishMounted] = useState(false);
+  useEffect(() => {
+    if (quickFinishReviewOpen) setQuickFinishMounted(true);
+  }, [quickFinishReviewOpen]);
   // Notifications can deep-link with ?review=1 to nudge the member to open
   // the shared review sheet on a completed workout.
   const reviewParam = search.review === 1;
@@ -1691,7 +2189,15 @@ function WorkoutDay({
   const recapParam = search.recap === 1;
   const autoOpenedRecapRef = useRef(false);
   const recapFromSubmitRef = useRef(false);
-  const pendingCompletionRecapRef = useRef(false);
+  const submittedRecapOpened = useRef(false);
+  const recapViewer = !isImpersonating || (adminSurface && cleoAllowed) ? authUser?.id ?? null : null;
+  const openSubmittedRecap = () => {
+    if (submittedRecapOpened.current) return;
+    submittedRecapOpened.current = true;
+    recapFromSubmitRef.current = true;
+    setFinishStoryOpen(!!recapViewer && !isImpersonating && !readonly);
+    setSummaryOpen(true);
+  };
 
   // Build a summary from the current rows/results snapshot. Shared by the
   // ?recap=1 deep-link, the post-submit celebration, and the "View Score"
@@ -1709,16 +2215,18 @@ function WorkoutDay({
     );
     setLastSummary(computed);
     recapFromSubmitRef.current = false;
+    setFinishStoryOpen(false);
     setSummaryOpen(true);
   };
 
   useEffect(() => {
     if (!recapParam) { autoOpenedRecapRef.current = false; return; }
-    if (autoOpenedRecapRef.current) return;
+    if (autoOpenedRecapRef.current || finishingRef.current || finishSavedRef.current) return;
     if (!completion?.completed_at) return;
     if ((rows as any[]).length === 0) return;
     autoOpenedRecapRef.current = true;
     recapFromSubmitRef.current = false;
+    setFinishStoryOpen(false);
     const displayUnit: "kg" | "lb" =
       ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb");
     const computed = computeWorkoutSummary(
@@ -1751,69 +2259,32 @@ function WorkoutDay({
   };
 
 
-  /**
-   * Shared Finish Workout handler. Persists the completion, then hands the
-   * athlete into the shared WorkoutReviewEditor (via CompletedWorkoutActions
-   * with autoOpenReview) so the first review and Edit Review use the exact
-   * same form. sessionRating/notes are intentionally submitted as null here —
-   * the shared review sheet writes the rating, sleep, recovery, and coach
-   * notes to pl_workout_feedback / member_workout_reviews as a single UPSERT.
-   */
-  async function handleFinishWorkout(
-    completionMethod: "manual" | "automatic" = "manual",
-    openReviewAfterFinish = true,
-  ): Promise<boolean> {
-    if (!client?.id) return false;
-    if (completion?.completed_at) {
-      qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] });
-      if (openReviewAfterFinish) {
-        pendingCompletionRecapRef.current = true;
-        setAutoOpenReviewAfterFinish(true);
-      }
-      return true;
-    }
-    // flush() now rejects on failure — Finish Workout must still proceed;
-    // the save status indicator surfaces the failed meta save for retry.
-    await metaSave.flush().catch(() => {});
-    try {
-      const isMemberStart = adapter?.kind === "member";
-      const memberRefStart = isMemberStart ? (adapter?.ref as any) : null;
-      const startData = isMemberStart && memberRefStart?.enrollmentId
-        ? {
-            kind: "member" as const,
-            enrollmentId: memberRefStart.enrollmentId,
-            weekIndex: Number(String(dayId).split(":")[0]),
-            dayIndex: Number(String(dayId).split(":")[1]),
-          }
-        : {
-            kind: "client" as const,
-            dayId,
-            scheduledWorkoutId,
-            actAsClientId: isImpersonating && client?.id ? client.id : null,
-          };
-      await startWorkoutSrv({ data: startData as any });
-    } catch (err) {
-      console.warn("pre-complete startWorkout failed", err);
-    }
+  const reviewedFinish = useRef<ReturnType<typeof prepareFinishWorkout>>(null);
+
+  // Capture the same finish intent before the review request can be interrupted.
+  function prepareFinishWorkout(completionMethod: "manual" | "automatic", requireSavedReview = false) {
+    if (!client?.id || completion?.completed_at) return null;
+    const audience = readStoredAudience(portalUserId) ?? (client?.service_tier === "self_serve" ? "community" : DEFAULT_AUDIENCE);
+    const standings = qc.getQueryState<PerformanceLeagueRow[]>(["athlete-rankings-monthly-view", "current", portalUserId ?? null, audience]);
+    const myStanding = standings?.data?.find((row) => row.is_me);
+    const month = leagueToday();
+    leagueBefore.current = myStanding && standings && leagueToday(new Date(standings.dataUpdatedAt)).slice(0, 7) === month.slice(0, 7)
+      ? { audience, month: month.slice(0, 7), rank: myStanding.rank, fetchedAt: standings.dataUpdatedAt, rows: standings.data }
+      : null;
+    const hall = qc.getQueryState<StrengthRow[]>(["strength-board", "all", portalUserId ?? null, audience]);
+    strengthBefore.current = hall?.data && Date.now() - hall.dataUpdatedAt <= 30 * 60_000 ? { audience, rows: hall.data }
+      : null;
 
     const displayUnit: "kg" | "lb" =
       ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb");
+    const isMember = adapter?.kind === "member";
+    const finishNotes = isMember ? null : completionHydrated ? notes || null : completion?.client_notes ?? null;
     const computed = computeWorkoutSummary(rows as any[], results as any[], {
       displayUnit,
-      hasNote: false,
+      hasNote: !!finishNotes,
     });
-    const requiredRows: RequiredRowSpec[] = (rows as any[]).map((r: any) => ({
-      rowId: String(r.id),
-      prescribedSets: Math.max(1, Number(r.sets) || 1),
-      skipped: !!r.skipped,
-      metricKind: ((
-        r?.tracking_type === "time" ||
-        r?.measurement_type === "time" ||
-        (r as any)?.exercises?.default_measurement_type === "time" ||
-        (r?.duration_seconds != null && Number(r.duration_seconds) > 0) ||
-        /\b(sec(onds?)?|min(utes?)?)\b/i.test(String(r?.reps_text ?? ""))
-      ) ? "timed" : "load_reps") as RowMetricKind,
-    }));
+    // The lifting: the day's cardio may come later that day and never counts as a missed log.
+    const requiredRows: RequiredRowSpec[] = requiredRowsFromExerciseRows(rows as any[]);
     const heartbeats = readHeartbeatTimestamps(completion?.id ?? null);
     const typedMin = Number.parseInt(actualMin, 10);
     // Real session time first; if the timer never ran, estimate from the
@@ -1822,8 +2293,8 @@ function WorkoutDay({
       .map((x: any) => x?.completed_at)
       .filter(Boolean)
       .sort()[0] ?? null;
-    const sessionSeconds = sessionDurationSeconds(dayId);
-    const sessionMin = sessionDurationMin(dayId);
+    const sessionSeconds = sessionDurationSeconds(clockScope);
+    const sessionMin = sessionDurationMin(clockScope);
     const fallbackMin = estimateDurationFromLogs(firstLogAt);
     // The workout-session clock is the source of truth. A hydrated/stale
     // actualMin draft must never override a valid running timer. Only fall
@@ -1834,233 +2305,450 @@ function WorkoutDay({
       ?? fallbackMin
       ?? completion?.actual_duration_min
       ?? null;
-    setLastFinishedDurationMin(resolvedDurationMin);
 
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      saveOfflineCompletion({
-        id: `${dayId}:${client.id}`,
-        dayId,
-        clientId: client.id,
-        payload: {
-          kind: "client",
-          dayId,
-          scheduledWorkoutId,
-          requiredRows,
-          activityTimestamps: heartbeats,
-          completionMethod,
-          completionSource: "workout_view",
-          sessionRating: null,
-          notes: completion?.client_notes ?? null,
-          actualDurationMin: resolvedDurationMin,
-          sessionElapsedSeconds: sessionSeconds,
-          sessionWeightTotal: computed.totalLifted > 0 ? computed.totalLifted : null,
-          sessionWeightUnit: computed.totalLifted > 0 ? displayUnit : null,
-          confirmedMissingLogs: true,
-        },
-      });
+    const memberEnrollmentId = isMember ? (adapter?.ref as any)?.enrollmentId : null;
+    const [memberWeekIndex, memberDayIndex] = String(dayId).split(":").map(Number);
+    const completionData = {
+      requiredRows,
+      activityTimestamps: heartbeats,
+      completionMethod,
+      completionSource: "workout_view",
+      sessionRating: null,
+      notes: finishNotes,
+      actualDurationMin: resolvedDurationMin,
+      sessionElapsedSeconds: sessionSeconds,
+      sessionWeightTotal: computed.totalLifted > 0 ? computed.totalLifted : null,
+      sessionWeightUnit: computed.totalLifted > 0 ? displayUnit : null,
+      confirmedMissingLogs: true,
+      preserveCompleted: true,
+    };
+    const payload = isMember && memberEnrollmentId && Number.isFinite(memberWeekIndex) && Number.isFinite(memberDayIndex)
+      ? { ...completionData, kind: "member" as const, enrollmentId: String(memberEnrollmentId), weekIndex: memberWeekIndex!, dayIndex: memberDayIndex! }
+      : { ...completionData, kind: "client" as const, dayId, scheduledWorkoutId, actAsClientId: isImpersonating ? client.id : null };
+    const offlineKey = scheduledWorkoutId ?? dayId;
+    const clips = qc.getQueryData<Array<{ result_id?: string | null; origin?: string; uploaded_by?: string | null }>>(setVideosKey(dayId));
+    const filmAfterFinish = !isMember && !isImpersonating && (
+      clips === undefined || clips.some((clip) => clip.result_id && clip.origin !== "chat" && clip.uploaded_by === authUser?.id) ||
+      getSetVideoJobs().some((clip) => clip.dayId === dayId && clip.setIndex > 0 && isActiveJob(clip))
+    );
+    const staged = !isImpersonating && !!authUser?.id && saveOfflineCompletion({
+      id: `${offlineKey}:${client.id}`,
+      dayId: offlineKey,
+      clientId: client.id,
+      userId: authUser.id,
+      payload: { ...payload, filmAfterFinish, requireSavedReview },
+    });
+    return { payload, computed, staged, offlineKey, filmAfterFinish, isMember, resolvedDurationMin };
+  }
+
+  // Persistence and its follow-up work run before the recap can open.
+  async function handleFinishWorkout(
+    completionMethod: "manual" | "automatic" = "manual",
+    showRecap = true,
+  ): Promise<boolean> {
+    if (!client?.id || finishingRef.current) return false;
+    if (finishSavedRef.current || completion?.completed_at) return true;
+    finishingRef.current = true;
+    try {
+      return await persistFinishedWorkout(completionMethod, showRecap);
+    } finally {
+      finishingRef.current = false;
+    }
+  }
+
+  async function persistFinishedWorkout(
+    completionMethod: "manual" | "automatic",
+    showRecap: boolean,
+  ): Promise<boolean> {
+    if (!client?.id) return false;
+    if (appSoundsEnabled()) wakeAppAudio();
+    const prepared = completionMethod === "automatic" ? reviewedFinish.current : null;
+    reviewedFinish.current = null;
+    const finish = prepared ?? prepareFinishWorkout(completionMethod);
+    if (!finish) return false;
+    const { payload, computed, staged, offlineKey, filmAfterFinish, isMember, resolvedDurationMin } = finish;
+    setLastFinishedDurationMin(resolvedDurationMin);
+    const showSavedRecap = () => {
+      finishSavedRef.current = true;
       setLastSummary(computed);
-      recapFromSubmitRef.current = true;
-      setTimeout(() => {
-        try {
-          document.body.style.overflow = "";
-          document.body.style.pointerEvents = "";
-          document.body.style.position = "";
-          document.body.style.top = "";
-        } catch {}
-        setSummaryOpen(true);
-      }, 200);
-      toast.message("Workout saved offline", {
-        description: "We'll sync it when you're back online.",
-      });
+      if (showRecap) openSubmittedRecap();
+    };
+    const showSavedOffline = () => {
+      setFinishOffline(true);
+      showSavedRecap();
+      toast.message("Workout saved offline", { description: "We'll sync it when you're back online." });
+    };
+    if (navigator.onLine === false && staged) {
+      showSavedOffline();
       return true;
     }
 
-    const isMember = adapter?.kind === "member";
-    const memberEnrollmentId = isMember ? (adapter?.ref as any)?.enrollmentId : null;
-    const [memberWeekRaw, memberDayRaw] = isMember ? String(dayId).split(":") : [];
-    const memberWeekIndex = isMember ? Number(memberWeekRaw) : null;
-    const memberDayIndex = isMember ? Number(memberDayRaw) : null;
+    // A draft failure stays visible in the save indicator and can't block Finish.
+    await metaSave.flush().catch(() => {});
     try {
-      await completeWorkoutSrv({
-        data: isMember && memberEnrollmentId && Number.isFinite(memberWeekIndex) && Number.isFinite(memberDayIndex)
-          ? {
-              kind: "member" as const,
-              enrollmentId: memberEnrollmentId,
-              weekIndex: memberWeekIndex!,
-              dayIndex: memberDayIndex!,
-              requiredRows,
-              activityTimestamps: heartbeats,
-              completionMethod,
-              completionSource: "workout_view",
-              sessionRating: null,
-              notes: null,
-              actualDurationMin: resolvedDurationMin,
-              sessionElapsedSeconds: sessionSeconds,
-              sessionWeightTotal: computed.totalLifted > 0 ? computed.totalLifted : null,
-              sessionWeightUnit: computed.totalLifted > 0 ? displayUnit : null,
-              confirmedMissingLogs: true,
-            }
-          : {
-              kind: "client" as const,
-              dayId,
-              scheduledWorkoutId,
-              requiredRows,
-              activityTimestamps: heartbeats,
-              completionMethod,
-              completionSource: "workout_view",
-              sessionRating: null,
-              notes: completion?.client_notes ?? null,
-              actualDurationMin: resolvedDurationMin,
-              sessionElapsedSeconds: sessionSeconds,
-              sessionWeightTotal: computed.totalLifted > 0 ? computed.totalLifted : null,
-              sessionWeightUnit: computed.totalLifted > 0 ? displayUnit : null,
-              confirmedMissingLogs: true,
-              actAsClientId: isImpersonating && client?.id ? client.id : null,
-            },
-      });
+      const saved = await completeWorkoutSrv({ data: payload });
+      if (!saved.id) throw new Error("The workout was not finalized. Please try finishing again.");
+      setSavedCompletionId(saved.id);
+      if (filmAfterFinish && authUser?.id) {
+        queueFinishedWorkoutFilm(saved.id, dayId, authUser.id,
+          Date.now() + (completionMethod === "manual" ? FILM_REVIEW_WAIT_MS : 0));
+      }
+      if (staged) clearOfflineCompletion(offlineKey, client.id);
+      setFinishOffline(false);
     } catch (err: any) {
+      if (staged && (navigator.onLine === false || err instanceof TypeError)) {
+        showSavedOffline();
+        return true;
+      }
+      if (staged) clearOfflineCompletion(offlineKey, client.id);
       toast.error("Could not submit workout", { description: err?.message });
       return false;
+    }
+    // A set fixed after it was filmed: its video's card and film caption say
+    // the set as finished (the stored numbers were just written, so only those).
+    if (!isMember && client?.id) {
+      void syncFinishedSrv({ data: { workouts: [{ dayId, scheduledWorkoutId: scheduledWorkoutId ?? null }], clientId: client.id } })
+        .catch((err) => console.warn("[finish] set video captions", err));
     }
 
     if (draftKey) clearLocalDraft(draftKey);
     clearHeartbeatTimestamps(completion?.id ?? null);
     // Session is finished — drop the local clock so reopening the completed
     // workout to edit logs can never overwrite the stored duration.
-    clearWorkoutSession(dayId);
-    setNotes("");
-    setActualMin("");
-    await qc.refetchQueries({ queryKey: ["pl-day-completion", dayId] });
-    if (client?.id) {
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["my-workouts", client.id] }),
-        qc.invalidateQueries({ queryKey: ["workouts-experience-client", client.id] }),
-        qc.invalidateQueries({ queryKey: ["workouts-priority-rows", client.id] }),
-        qc.invalidateQueries({ queryKey: ["portal-workouts-client"] }),
-        qc.invalidateQueries({ queryKey: ["schedule"] }),
-        qc.invalidateQueries({ queryKey: ["resolved-client-days"] }),
-        qc.invalidateQueries({ queryKey: ["pl-workout-feedback", dayId, client.id] }),
-        // Finishing a workout makes today's sets history: LAST TIME and the
-        // History sheet must refresh without a reload or re-login.
-        qc.invalidateQueries({ queryKey: ["workout-previous-lifts"] }),
-        qc.invalidateQueries({ queryKey: ["exercise-history"] }),
-
-      ]);
-    }
-    setLastSummary(computed);
-    pendingCompletionRecapRef.current = openReviewAfterFinish;
-    recapFromSubmitRef.current = openReviewAfterFinish;
-    if (openReviewAfterFinish) setAutoOpenReviewAfterFinish(true);
+    clearWorkoutSession(clockScope);
+    clearRestTimer(clockScope);
+    void qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"], refetchType: "none" });
+    showSavedRecap();
+    void Promise.all([
+      qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] }),
+      qc.invalidateQueries({ queryKey: ["my-workouts", client.id] }),
+      qc.invalidateQueries({ queryKey: ["workouts-experience-client", client.id] }),
+      qc.invalidateQueries({ queryKey: ["workouts-priority-rows", client.id] }),
+      qc.invalidateQueries({ queryKey: ["portal-workouts-client"] }),
+      qc.invalidateQueries({ queryKey: ["schedule"] }),
+      qc.invalidateQueries({ queryKey: ["resolved-client-days"] }),
+      qc.invalidateQueries({ queryKey: ["pl-workout-feedback", dayId, client.id] }),
+      // Finishing a workout makes today's sets history: the next workout's
+      // LAST TIME must show them (stale now, fetched on open; this one
+      // leaves its own session out, so the recap needn't wait on it).
+      qc.invalidateQueries({ queryKey: ["workout-previous-lifts"], refetchType: "none" }),
+      qc.invalidateQueries({ queryKey: ["exercise-history"] }),
+    ]);
     return true;
   }
 
-  // When every prescribed set has been fully confirmed, remove the extra
-  // "Finish Workout" tap. Persist the workout automatically, then the existing
-  // review sheet opens as the final athlete action. Until that review is
-  // submitted the UI stays amber ("Review pending"), not green-complete.
-  const autoFinishReady = useMemo(() => {
-    try {
-      const required: RequiredRowSpec[] = (rows as any[])
-        .filter((r: any) => !r?.skipped)
-        .map((r: any) => ({
-          rowId: String(r.id),
-          prescribedSets: Math.max(1, Number(r.sets) || 1),
-          skipped: false,
-          metricKind: ((
-            r?.tracking_type === "time" ||
-            r?.measurement_type === "time" ||
-            (r as any)?.exercises?.default_measurement_type === "time" ||
-            (r?.duration_seconds != null && Number(r.duration_seconds) > 0) ||
-            /\b(sec(onds?)?|min(utes?)?)\b/i.test(String(r?.reps_text ?? ""))
-          ) ? "timed" : "load_reps") as RowMetricKind,
-        }));
-      if (required.length === 0) return false;
+  // Where the workout is, set by set: the Focus bars, the progress ring and
+  // the finish review all read this one (workout-set-progress.ts), so the
+  // review can't pop early (an extra set on one exercise standing in for a
+  // missing one on another) or never (bodyweight, reps-only, weight-only sets).
+  // A program set skipped today (set-session.ts) is nothing left to do here,
+  // though the prescription (and every summary of it) still counts it.
+  const setSessionsVersion = useSetSessionsVersion();
+  const setScope = client?.id ? `${client.id}:${scheduledWorkoutId ?? dayId}` : null;
+  const progressRows = useMemo(
+    () => rowsWithSkips(rows as any[], (id) => getSetSession(setScope, id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, setScope, setSessionsVersion],
+  );
+  const loggedProgress = useMemo(() => workoutSetProgress(progressRows, results as any[]), [progressRows, results]);
+  // Only remind about prescribed, outstanding cardio; a log from Nutrition
+  // or an explicit skip for the day also counts as resolved.
+  const pendingCardioRow = cardioTakeaway?.status === "logged" || cardioTakeaway?.status === "skipped"
+    ? undefined
+    : progressRows.find((r: any) => isPlanCardioRow(r) && !r.skipped && !cardioRowDone(r.id, results as any[]));
+  // The lifting alone: the day's cardio is done before, during or after it (or
+  // later that day), so the ring and the Finish button never wait on it (workout-cardio.ts).
+  const liftLogged = useMemo(
+    () => (liftRows > 0 && liftRows < progressRows.length ? workoutSetProgress(progressRows.slice(0, liftRows), results as any[]) : loggedProgress),
+    [progressRows, results, liftRows, loggedProgress],
+  );
+  // Review the prescribed workout independently of the day's plan cardio.
+  // Cardio may be logged before or after the review; cardio-only workouts
+  // retain the existing all-rows fallback.
+  // The workout's lifting in order and which still has sets to log: a rest
+  // that finishes an exercise shows on the next one up too (restHosts).
+  const restOrder = useMemo(
+    () => (rows as any[]).slice(0, liftRows).map((r) => ({ id: String(r.id), open: !loggedProgress.doneRowIds.has(String(r.id)) })),
+    [rows, liftRows, loggedProgress],
+  );
+  const autoFinishReady = liftLogged.allDone;
+  const reviewReady = liftLogged.allDone;
 
-      const confirmed: LoggedSetSpec[] = (results as any[])
-        .filter((x: any) => !!x?.completed_at)
-        .map((x: any) => ({
-          rowId: String(x.row_id),
-          setIndex: x.set_index ?? 0,
-          reps: x.actual_reps,
-          loadLb: x.actual_load_unit === "kg" ? null : x.actual_load,
-          loadKg: x.actual_load_unit === "kg" ? x.actual_load : null,
-          rpe: x.actual_rpe_num ?? x.actual_rpe,
-          completedDurationSeconds: x.completed_duration_seconds ?? null,
-        }));
-      const summary = summarizeCompleteness(required, confirmed);
-      return summary.requiredSets > 0 && summary.loggedSets >= summary.requiredSets;
-    } catch {
-      return false;
-    }
-  }, [rows, results]);
-
-  const autoFinishAttemptRef = useRef<string | null>(null);
+  const online = useOnlineStatus();
+  const reviewPromptedRef = useRef<string | null>(null);
+  // Re-armed whenever the workout isn't fully logged (a set cleared or added).
+  if (!autoFinishReady && reviewPromptedRef.current === promptKey) reviewPromptedRef.current = null;
+  const promptReview = shouldPromptReview({
+    allDone: autoFinishReady,
+    settled: !readonly && !workoutBodyError && !rowsIsError && authReady && rowsLoaded && !rowsFetching && resultsLoaded && !!client?.id,
+    finished: !!completion?.completed_at,
+    online,
+    previewing: isImpersonating,
+    loggedHere,
+    alreadyPrompted: reviewPromptedRef.current === promptKey,
+  });
+  // A timed set that finished the workout with no RPE yet (its timer just
+  // stopped, or only calories went in) gets room for RPE before the review.
+  const reviewRowIds = new Set(progressRows.slice(0, liftRows || progressRows.length).map((row: any) => String(row.id)));
+  const awaitingEffort = timedSetAwaitingEffort(lastLoggedSet((results as any[]).filter((r) => reviewRowIds.has(String(r.row_id)))));
   useEffect(() => {
-    const key = `${dayId}:${scheduledWorkoutId ?? "legacy"}`;
-
-    if (
-      readonly ||
-      isImpersonating ||
-      workoutBodyError ||
-      rowsIsError ||
-      !authReady ||
-      !rowsLoaded ||
-      rowsFetching ||
-      completion?.completed_at ||
-      !autoFinishReady ||
-      (typeof navigator !== "undefined" && navigator.onLine === false)
-    ) {
-      if (!autoFinishReady && autoFinishAttemptRef.current === key) {
-        autoFinishAttemptRef.current = null;
-      }
-      return;
-    }
-
-    if (autoFinishAttemptRef.current === key) return;
-    autoFinishAttemptRef.current = key;
-
-    // Let the final set autosave/refetch settle, then go straight to the
-    // 5-second review. The workout remains amber/in-progress until that review
-    // is actually submitted.
-    const id = window.setTimeout(() => {
-      setFocusMode(false);
-      void (async () => {
-        await markInProgress();
+    if (!promptReview) return;
+    // Never while a box is focused: the last set counts as done as soon as it
+    // can (a walk's calories, a lift's reps), but the person may still be
+    // typing the rest of it (RPE). Held until they leave the box, then a beat
+    // (reviewPromptDelay, workout-set-progress.ts). Marked as shown only when
+    // it actually opens: a refetch landing inside the wait just runs it again.
+    const editing = () => {
+      const el = document.activeElement as HTMLElement | null;
+      return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+    };
+    let id = 0;
+    let live = true;
+    const schedule = (leftABox: boolean) => {
+      window.clearTimeout(id);
+      if (!live) return;
+      const wait = reviewPromptDelay({ editing: editing(), leftABox, awaitingEffort });
+      if (wait == null) return;
+      id = window.setTimeout(() => {
+        if (!live || editing()) return;
+        reviewPromptedRef.current = promptKey;
         setQuickFinishReviewOpen(true);
-      })();
-    }, 250);
+        // nothing left to rest for: no countdown or beep over the review
+        clearRestTimer(clockScope);
+        // never waits on the network: the session's start is stamped behind it
+        void markInProgress();
+      }, wait);
+    };
+    const onFocusIn = () => window.clearTimeout(id);
+    // focus moves out of one box and into the next in two events: look once it has landed
+    const onFocusOut = () => window.setTimeout(() => schedule(true), 0);
+    schedule(false);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      live = false;
+      window.clearTimeout(id);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promptReview, promptKey, awaitingEffort]);
 
-    return () => window.clearTimeout(id);
-  }, [
-    autoFinishReady,
-    authReady,
-    completion?.completed_at,
+  // ── Story view ─────────────────────────────────────────────────────────
+  const storyRowKey = (rows as any[]).map((r) => String(r.id)).join("|");
+  const storyRowIds = useMemo(() => (storyRowKey ? storyRowKey.split("|") : []), [storyRowKey]);
+  const storyReduced = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  useEffect(() => () => {
+    window.clearTimeout(storyTimerRef.current);
+  }, []);
+
+  const openStory = useCallback((animate: boolean) => {
+    window.clearTimeout(storyTimerRef.current);
+    const list = storyListRef.current;
+    const from = animate ? exerciseInView(list, listInteractionRef.current) : null;
+    const start = pickStoryStart(storyRowIds, storyDoneRef.current, from);
+    const update = () => {
+      storyRowRef.current = storyRowIds[start] ?? null;
+      setStoryAnim(null);
+      setStoryOpen(true);
+    };
+    // The card glides from its spot in the list to the top of the stage.
+    if (animate && runStoryTransition(update, visibleCard(list, storyRowIds[start]))) return;
+    update();
+    if (animate) setStoryAnim("in");
+  }, [storyRowIds]);
+
+  const closeStory = useCallback(() => {
+    window.clearTimeout(storyTimerRef.current);
+    const id = storyRowRef.current;
+    listInteractionRef.current = id;
+    storyReturnRef.current = id;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const update = () => {
+      setStoryOpen(false);
+      setStoryAnim(null);
+    };
+    // ...and back down into its place in the list.
+    if (runStoryTransition(update, slideCard(storyListRef.current, id))) return;
+    update();
+    setStoryAnim("back");
+    storyTimerRef.current = window.setTimeout(() => setStoryAnim(null), 260);
+  }, []);
+
+  // The List / Story switch: saved to the account, and the view follows.
+  const chooseWorkoutView = useCallback((next: "list" | "story") => {
+    storyAutoDayRef.current = dayId;
+    saveWorkoutView(next);
+    feedback("tap");
+    if (next === "story") openStory(true);
+    else closeStory();
+  }, [dayId, saveWorkoutView, openStory, closeStory]);
+
+  // Focus's ← Workouts: leaves the workout like the list page's back button,
+  // and Focus stays the saved view. A number still being typed commits first
+  // (its set saves on the commit), then the page goes.
+  const resumedTab = useRouterState({ select: (state) => !!restoredPortalTab(state.location) });
+  const pageBack = usePageBack(navigation.backTo, resumedTab);
+  const leaveFromStory = () => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    requestAnimationFrame(() => requestAnimationFrame(pageBack));
+  };
+
+  const jumpStory = useCallback((i: number, opts?: { instant?: boolean }) => {
+    const el = storyListRef.current;
+    if (!el) return;
+    const n = Math.max(0, Math.min(storyRowIds.length - 1, i));
+    // a set being typed saves on blur, and the keyboard doesn't ride along
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    // a swipe up / down brings its own (vertical) entrance, so no sideways glide
+    el.scrollTo({ left: n * el.clientWidth, behavior: opts?.instant || storyReduced() ? "auto" : "smooth" });
+  }, [storyRowIds.length]);
+
+  // Closing: the list picks up at the exercise story view was on.
+  useLayoutEffect(() => {
+    const id = storyReturnRef.current;
+    if (storyOpen || !id) return;
+    storyReturnRef.current = null;
+    const card = storyListRef.current?.querySelector<HTMLElement>(`[data-story-slide="${CSS.escape(id)}"]`);
+    if (card) window.scrollTo({ top: Math.max(0, card.getBoundingClientRect().top + window.scrollY - 88), behavior: "auto" });
+  }, [storyOpen]);
+
+  // Use the row ID when cards move, and restore Focus before paint when
+  // React shows the parked workout again (its scroll container was hidden).
+  const storyPrevIdsRef = useRef(storyRowIds);
+  useLayoutEffect(() => {
+    const prev = storyPrevIdsRef.current;
+    storyPrevIdsRef.current = storyRowIds;
+    const el = storyListRef.current;
+    if (!storyOpen || !el || storyRowIds.length === 0) return;
+    const landAt = storyLandRowRef.current ? storyRowIds.indexOf(storyLandRowRef.current) : -1;
+    if (landAt >= 0) storyLandRowRef.current = null;
+    const current = storyRowRef.current;
+    const at = current ? storyRowIds.indexOf(current) : -1;
+    const oldIndex = current ? prev.indexOf(current) : 0;
+    const target = landAt >= 0 ? landAt : at >= 0 ? at : Math.max(0, Math.min(oldIndex, storyRowIds.length - 1));
+    storyRowRef.current = storyRowIds[target];
+    el.scrollLeft = target * el.clientWidth;
+  }, [storyRowIds, storyOpen]);
+
+  // The saved choice opens story view once per workout, for logging: not on a
+  // finished workout, and not when a link asks for something on the list (a
+  // note to look at, the review, the recap).
+  // Nothing left to show one at a time (load error, last exercise removed):
+  // back to the list for now, never stuck on an empty stage.
+  useEffect(() => {
+    if (storyOpen && (workoutBodyError || rowsIsError || (rowsLoaded && storyRowIds.length === 0))) {
+      setStoryOpen(false);
+      setStoryAnim(null);
+    }
+  }, [storyOpen, workoutBodyError, rowsIsError, rowsLoaded, storyRowIds.length]);
+
+  // Before the first paint, so the list never flashes up first.
+  useLayoutEffect(() => {
+    if (storyAutoDayRef.current === dayId || storyOpen || savedView !== "story") return;
+    // A logged workout is built as it goes (Add exercise is the list's): it stays the list.
+    if (loggedWorkout) { storyAutoDayRef.current = dayId; return; }
+    if (!rowsLoaded || storyRowIds.length === 0 || (client?.id && completionPending)) return;
+    storyAutoDayRef.current = dayId;
+    if (completion?.completed_at || search.focus || search.review === 1 || search.recap === 1 || search.edit === 1) return;
+    openStory(false);
+  }, [dayId, savedView, rowsLoaded, storyRowIds.length, client?.id, completionPending, completion?.completed_at, search.focus, search.review, search.recap, search.edit, storyOpen, openStory, loggedWorkout]);
+
+  // Their own unfinished workout, the first time since "Fastest way to log"
+  // shipped: it opens by itself once (never over another sheet, never for a
+  // coach viewing as them), before Focus's own tips.
+  const quickLogDue =
+    focusKnown && !loggingTipsSeen && !isImpersonating && !readonly && !!client?.id &&
+    rowsLoaded && (rows as any[]).length > 0 && !completionPending && !completion?.completed_at;
+  useEffect(() => {
+    if (!quickLogDue || quickLogOpen) return;
+    let tries = 0;
+    let t = 0;
+    const tryOpen = () => {
+      const busy =
+        !!document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]') ||
+        (document.activeElement instanceof HTMLElement && document.activeElement.matches("input, textarea, select"));
+      if (busy && ++tries < 30) { t = window.setTimeout(tryOpen, 1000); return; }
+      if (busy) return;
+      setQuickLogShownHere(true);
+      setQuickLogOpen(true);
+    };
+    t = window.setTimeout(tryOpen, 700);
+    return () => window.clearTimeout(t);
+  }, [quickLogDue, quickLogOpen]);
+  // The smart filming reminder (filming-reminder.tsx): the client's own logger only, a coaching
+  // client with set videos, while the workout is open and no other intro holds the screen.
+  const filmingOn =
+    quickLogVideo && !readonly && !isImpersonating && !!client?.id && rowsLoaded && resultsLoaded &&
+    !completionPending && !completion?.completed_at && !quickLogDue && !quickLogOpen && !focusTipsOpen;
+  const { data: dayClips } = useSetVideosForDay(dayId, filmingOn);
+  const filmingRows = useMemo<ReminderRow[]>(() => {
+    if (!filmingOn) return [];
+    return (rows as any[]).map((r) => {
+      const ex = r.exercises ?? {};
+      const name = (r.exercise_name_override as string | null) || (ex.name as string | null) || "Exercise";
+      const mine = (results as any[]).filter((x) => x.row_id === r.id);
+      return {
+        rowId: r.id as string,
+        name,
+        main: !!ex.is_competition_lift || !!ex.competition_lift_type || /\b(top|main|comp|competition|primary)\b/i.test(String(r.purpose_label ?? "")),
+        sets: Math.max(1, Number(r.sets) || 1),
+        logged: mine.filter((x) => x.actual_reps != null || x.actual_load != null).map((x) => Number(x.set_index)),
+        filmed: (dayClips ?? []).filter((v) => v.row_id === r.id && (v.set_index ?? 0) > 0).map((v) => Number(v.set_index)),
+        barbell: analysableExercise(name, ex.equipment ?? null),
+      };
+    });
+  }, [filmingOn, rows, results, dayClips]);
+  const closeQuickLog = useCallback(() => {
+    setQuickLogOpen(false);
+    if (!loggingTipsSeen && !isImpersonating) markLoggingTipsSeen();
+  }, [loggingTipsSeen, isImpersonating, markLoggingTipsSeen]);
+
+  useEffect(() => {
+    if (storyOpen && focusKnown && !focusTipsSeen && !isImpersonating && !quickLogDue && !quickLogOpen) setFocusTipsOpen(true);
+  }, [storyOpen, focusKnown, focusTipsSeen, isImpersonating, quickLogDue, quickLogOpen]);
+  useEffect(() => {
+    if (!storyOpen) setFocusTipsOpen(false);
+  }, [storyOpen]);
+
+  // Invites people who haven't used the List / Focus switch yet: once per app launch.
+  const focusIntro = useFocusIntro({
     dayId,
-    isImpersonating,
-    readonly,
-    rowsFetching,
-    rowsIsError,
-    rowsLoaded,
-    scheduledWorkoutId,
-    workoutBodyError,
-  ]);
+    eligible:
+      !storyOpen && !readonly && !isImpersonating && rowsLoaded && (rows as any[]).length >= 2 &&
+      !completionPending && !completion?.completed_at && !quickLogDue && !quickLogOpen && !quickLogShownHere,
+    tried: focusTried,
+    known: focusKnown,
+    noteIntro,
+  });
 
-  if (!day) {
-    return (
-      <div className="mx-auto w-full max-w-3xl space-y-3 p-6" aria-busy="true" aria-label="Loading workout">
-        <div className="h-7 w-2/3 animate-pulse rounded bg-muted" />
-        <div className="h-4 w-1/3 animate-pulse rounded bg-muted" />
-        <div className="mt-2 flex gap-2">
-          <div className="h-6 w-20 animate-pulse rounded-full bg-muted" />
-          <div className="h-6 w-24 animate-pulse rounded-full bg-muted" />
+  // The header reads the block (a logged workout's name and line): wait for it
+  // too, so it paints once. Offline (paused) or failed, open with what's here.
+  const awaitingBlock = !!day?.week_id && weekQ.data === undefined && weekQ.fetchStatus === "fetching";
+  if (!day || awaitingBlock) {
+    if (day) return <WorkoutDayLoading onRetry={() => weekQ.refetch()} />;
+    // Never a skeleton forever: a workout that isn't there (deleted, moved off the plan) or
+    // that couldn't load says so with a way back; offline with nothing saved says it'll load.
+    const dayState = queryView(dayQ as any).kind;
+    if (dayState === "empty" || dayState === "error" || dayState === "offline") {
+      return (
+        <div className="mx-auto w-full max-w-3xl space-y-3 p-6">
+          {dayState === "empty" ? (
+            <EmptyState title="This workout isn't on your plan anymore" detail="Open Workouts to see your current schedule." />
+          ) : dayState === "offline" ? (
+            <OfflineState what="this workout" />
+          ) : (
+            <ErrorState error={dayQ.error} what="this workout" onRetry={() => dayQ.refetch()} retrying={dayQ.isFetching} />
+          )}
+          <div className="flex justify-center">
+            <Button variant="outline" className="h-10" asChild>
+              <Link to={navigation.listPath as any}>Back to workouts</Link>
+            </Button>
+          </div>
         </div>
-        <div className="space-y-2 pt-3">
-          <div className="h-24 w-full animate-pulse rounded-lg bg-muted" />
-          <div className="h-24 w-full animate-pulse rounded-lg bg-muted" />
-          <div className="h-24 w-full animate-pulse rounded-lg bg-muted" />
-        </div>
-      </div>
-    );
+      );
+    }
+    return <WorkoutDayLoading onRetry={() => dayQ.refetch()} />;
   }
 
   // Shared workout summary for the pinned status bar AND the inline quality badge.
@@ -2073,7 +2761,7 @@ function WorkoutDay({
         return /\b(sec(onds?)?|min(utes?)?)\b/i.test(String(r?.reps_text ?? ""));
       };
       const required: RequiredRowSpec[] = (rows as any[])
-        .filter((r: any) => !r?.skipped)
+        .filter((r: any) => !r?.skipped && !isPlanCardioRow(r))
         .map((r: any) => ({
           rowId: String(r.id),
           prescribedSets: Math.max(1, Number(r.sets) || 1),
@@ -2090,49 +2778,38 @@ function WorkoutDay({
         completedDurationSeconds: x.completed_duration_seconds ?? null,
       }));
       const sum = required.length > 0 ? summarizeCompleteness(required, logged) : null;
-      // Per-row sets logged → derive exercises done.
-      const loggedByRow = new Map<string, number>();
-      for (const s of logged) {
-        // Only count confirmed (completed_at) sets toward exercise-done.
-        const raw = (results as any[]).find(
-          (x: any) => String(x.row_id) === s.rowId && (x.set_index ?? 0) === s.setIndex,
-        );
-        if (!raw?.completed_at) continue;
-        // A set is only "done" if it actually has the values its kind requires.
-        // A green completed_at flag without a weight / duration / reps does not
-        // count — otherwise blank sets show up as completed in the status bar.
-        const kind = required.find((r) => r.rowId === s.rowId)?.metricKind ?? "load_reps";
-        const num = (v: any) => v != null && Number.isFinite(Number(v)) && Number(v) > 0;
-        // Load of 0 is a valid log (bodyweight / unloaded). Reps still required.
-        const numOrZero = (v: any) => v != null && Number.isFinite(Number(v)) && Number(v) >= 0;
-        const meaningful =
-          kind === "timed"
-            ? num(s.completedDurationSeconds)
-            : kind === "bodyweight"
-              ? num(s.reps)
-              : num(s.reps) && (numOrZero(s.loadLb) || numOrZero(s.loadKg));
-        if (!meaningful) continue;
-        loggedByRow.set(s.rowId, (loggedByRow.get(s.rowId) ?? 0) + 1);
-      }
-      let exercisesDone = 0;
-      for (const r of required) {
-        const need = Math.max(1, Number(r.prescribedSets) || 1);
-        if ((loggedByRow.get(r.rowId) ?? 0) >= need) exercisesDone++;
-      }
-      // Confirmed sets count (for the status bar).
-      let confirmedSets = 0;
-      for (const n of loggedByRow.values()) confirmedSets += n;
+      // Done per exercise, every set on screen (skipped exercises count as done):
+      // story view's bars and the ring, the same reading as the finish review.
       return {
         summary: sum,
-        exercisesDone,
-        exercisesTotal: required.length,
-        setsDone: confirmedSets,
-        setsTotal: sum?.requiredSets ?? 0,
+        // the ring and the % are the lifting; every card's done (the Focus bars, cardio included) is per row
+        exercisesDone: liftLogged.exercisesDone,
+        exercisesTotal: liftLogged.exercisesTotal,
+        setsDone: liftLogged.setsDone,
+        setsTotal: liftLogged.setsTotal,
+        doneRowIds: loggedProgress.doneRowIds,
       };
     } catch {
-      return { summary: null, exercisesDone: 0, exercisesTotal: 0, setsDone: 0, setsTotal: 0 };
+      return { summary: null, exercisesDone: 0, exercisesTotal: 0, setsDone: 0, setsTotal: 0, doneRowIds: new Set<string>() };
     }
   })();
+
+  storyDoneRef.current = statusSummary.doneRowIds;
+  // Story view's last button: the same finish as the list's card, under the same gate.
+  const storyFinish: StoryFinish =
+    !readonly && !workoutBodyError && !completion?.completed_at && !rowsIsError && authReady && rowsLoaded && (rows as any[]).length > 0
+      ? {
+          kind: "finish",
+          review: reviewReady,
+          onFinish: async () => {
+            if (reviewReady) {
+              setQuickFinishReviewOpen(true);
+              return;
+            }
+            await handleFinishWorkout();
+          },
+        }
+      : { kind: "done" };
 
   const reviewSubmitted = !!(
     existingReview?.review_submitted_at ??
@@ -2156,7 +2833,9 @@ function WorkoutDay({
     statusSummary.exercisesTotal > 0 &&
     (!!completion?.started_at || !!completion?.in_progress_at || !!completion?.completed_at);
 
-  // Tiny header progress indicator (ring beside the Day title).
+  // Tiny header progress indicator (ring beside the Day title). It counts the
+  // lifts; the day's cardio is its own heart beside them (workout-cardio.ts).
+  const liftProgress = liftAndCardioProgress(rows as any[], statusSummary.doneRowIds);
   const progressPct = statusSummary.setsTotal > 0
     ? Math.min(100, Math.round((statusSummary.setsDone / statusSummary.setsTotal) * 100))
     : 0;
@@ -2167,243 +2846,146 @@ function WorkoutDay({
         ? "in_progress"
         : "not_started";
 
+  const loggedExercises = loggedWorkout
+    ? [...(rows as any[])].sort((x: any, y: any) => (x.sort_order ?? 0) - (y.sort_order ?? 0)).map(titleExerciseFromRow)
+    : [];
+  const loggedTitle = loggedWorkout ? workoutDisplayTitle({ title: day.title, logged: true, exercises: loggedExercises }) : "";
+  const canRenameLogged = loggedWorkout && canEditWorkoutStructure && !readonly && !!client?.id;
+
   return (
     <WorkoutRecordsContext.Provider value={recordsContextValue}>
-      {focusMode && (
-        <div
-          className="fixed inset-0 z-40 overflow-y-auto overflow-x-hidden bg-background workout-scroll-container"
-          data-workout-focus
-        >
-          <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-background/95 px-4 py-3 backdrop-blur">
-            <div className="font-bold">{cleanDayTitle(day.title, day.day_index)} · Full Screen</div>
-            {/* Global KG/LB toggle removed — each exercise carries its own
-                authoritative unit control. */}
-            <Button size="sm" variant="outline" onClick={() => setFocusMode(false)}>
-              <Minimize2 className="mr-1 h-4 w-4" /> Exit Full Screen
-            </Button>
-          </div>
-          {statusBarVisible && (
-            <WorkoutStatusBar
-              sessionTimer={
-                <WorkoutTimer
-                  dayId={dayId}
-                  completedAt={completion?.completed_at ?? null}
-                  savedDurationMin={completion?.actual_duration_min ?? null}
-                  readonly
-                />
-              }
-              exercisesDone={statusSummary.exercisesDone}
-              exercisesTotal={statusSummary.exercisesTotal}
-              setsDone={statusSummary.setsDone}
-              setsTotal={statusSummary.setsTotal}
-              className="top-[52px]"
-            />
-          )}
-          <div className="mx-auto max-w-3xl p-4 md:p-6">
-            <WorkoutLoadBoundary
-              clientId={client?.id ?? null}
-              clientName={(client as any)?.full_name ?? null}
-              dayId={dayId}
-              route={`/portal/workouts/${dayId}`}
-              onCaught={() => setWorkoutBodyError(true)}
-              onRetry={() => setWorkoutBodyError(false)}
-            >
-              <div className="workout-stack-surface space-y-4 p-3 sm:p-4 workout-snap-list">
-              {!rowsLoaded ? (
-                <WorkoutExerciseCardsSkeleton focusMode />
-              ) : rowsIsError ? (
-                <WorkoutLoadFailureCard
-                  clientId={client?.id ?? null}
-                  clientName={(client as any)?.full_name ?? null}
-                  dayId={dayId}
-                  route={`/portal/workouts/${dayId}`}
-                  error={(rowsError as Error) ?? null}
-                  onRetry={() => { void (refetchRows as any)(); }}
-                />
-              ) : authReady && rowsLoaded && !rowsFetching && (rows as any[]).length === 0 ? (
-                <WorkoutEmptyCard
-                  clientId={client?.id ?? null}
-                  clientName={(client as any)?.full_name ?? null}
-                  workoutId={dayId}
-                  route={`/portal/workouts/${dayId}`}
-                  onRetry={() => Promise.all([
-                    qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] }),
-                    qc.refetchQueries({ queryKey: ["pl-day", dayId] }),
-                    qc.refetchQueries({ queryKey: ["pl-day-results", dayId] }),
-                    qc.refetchQueries({ queryKey: ["pl-day-completion", dayId] }),
-                  ])}
-                />
-              ) : null}
-              {canEditWorkoutStructure && rowsLoaded && (rows as any[]).length === 0 && (
-                <WorkoutAddExercise onAdd={(exercise) => addExerciseNow(exercise, 0)} disabled={rowsFetching} />
-              )}
-              {(rows as any[]).map((r, rowIndex) => (
-                <div key={r.id} className="space-y-1.5">
-                  {unsupportedRows[r.id] ? (
-                    <UnsupportedExerciseCard row={r} />
-                  ) : (
-                    <ExerciseBlock
-                      row={r}
-                      dayId={dayId}
-                      dayTitle={cleanDayTitle(day.title, day.day_index)}
-                      dayIndex={day?.day_index ?? null}
-                      clientId={client?.id}
-                      previousLift={previousLiftByRow.get(r.id) ?? null}
-                      repMaxBests={repMaxBestsByRow.get(r.id) ?? null}
-                      assistedBests={assistedBestsByRow.get(r.id) ?? null}
-                      blockId={blockId}
-                      topSetBasis={topSetBasisForRow(r, rowIndex)}
-                      existingResults={(results as any[]).filter((x) => x.row_id === r.id)}
-                      existingNote={notesByRowId.get(r.id)}
-                      notesLoading={notesLoading}
-                      readonly={readonly}
-                      unit={unitForRow(r)}
-                      onUnitChange={(u) => setExerciseUnit(r.exercises?.id ?? r.exercise_id ?? null, r.id, u)}
-                      focusMode
-                      onChange={refresh}
-                      onNoteChange={refreshNotes}
-                      purposeLabel={purposeLabelById.get(r.id) ?? null}
-                      swapContext={swapContextForRow(adapter, dayId, r.id)}
-                      canMoveUp={canEditWorkoutStructure && rowIndex > 0}
-                      canMoveDown={canEditWorkoutStructure && rowIndex < (rows as any[]).length - 1}
-                      movePosition={canEditWorkoutStructure ? rowIndex + 1 : undefined}
-                      moveCount={canEditWorkoutStructure ? (rows as any[]).length : undefined}
-                      onMoveUp={() => void moveExerciseNow(r.id, -1)}
-                      onMoveDown={() => void moveExerciseNow(r.id, 1)}
-                      onMoveTo={(position) => void moveExerciseTo(r.id, position)}
-                    />
-                  )}
-                  {canEditWorkoutStructure && (
-                    <WorkoutAddExercise
-                      subtle
-                      onAdd={(exercise) => addExerciseNow(exercise, rowIndex + 1)}
-                      disabled={rowsFetching}
-                    />
-                  )}
-                </div>
-              ))}
-              </div>
-            </WorkoutLoadBoundary>
-
-            {/* Finish Workout + Completed Actions inside fullscreen mode.
-                 Mirror the primary Finish gate: only render once rows have
-                 successfully loaded and there is at least one exercise, so a
-                 transient load-failure or empty-rows state cannot complete a
-                 workout. */}
-            {!readonly && !workoutBodyError && !completion?.completed_at && !rowsIsError && authReady && rowsLoaded && (rows as any[]).length > 0 && (
-              <div className="mx-auto max-w-3xl px-4 pb-4">
-                <Card className="p-4">
-                  {autoFinishReady ? (
-                    <Button
-                      className="w-full bg-amber-500 text-black hover:bg-amber-400"
-                      onClick={() => {
-                        setFocusMode(false);
-                        setQuickFinishReviewOpen(true);
-                      }}
-                    >
-                      <MessageCircle className="mr-2 h-4 w-4" />
-                      Review to Finish
-                    </Button>
-                  ) : (
-                    <ActionButton
-                      className="w-full"
-                      loadingLabel="Saving…"
-                      successLabel="Finish Workout"
-                      successToast="Tap to finish"
-                      icon={<CheckCircle2 className="h-4 w-4" />}
-                      onAction={async () => {
-                        setFocusMode(false);
-                        await handleFinishWorkout();
-                        refresh();
-                      }}
-                    >
-                      Finish Workout
-                    </ActionButton>
-                  )}
-                </Card>
-              </div>
-            )}
-            {completion?.completed_at && client?.id && (
-              <div className="mx-auto max-w-3xl px-4 pb-4">
-                <CompletedWorkoutActions
-                  ctx={{ kind: "client", dayId, scheduledWorkoutId }}
-                  hasCoach
-                  actAsClientId={isImpersonating ? client.id : null}
-                  initialReview={
-                    existingReview
-                      ? {
-                          overallRating: existingReview.overall_rating ?? null,
-                          sessionRpe: existingReview.session_rpe ?? null,
-                          pain: existingReview.pain ?? false,
-                          painLevel: existingReview.pain_level ?? null,
-                          painArea: existingReview.pain_area ?? null,
-                          painNote: existingReview.pain_note ?? null,
-                          clientNote: existingReview.client_note ?? null,
-                          strengthFeel: existingReview.strength_feel ?? null,
-                          fatigueFeel: existingReview.fatigue_feel ?? null,
-                          hitTarget: existingReview.hit_target ?? null,
-                          recoveryToday: existingReview.recovery_today ?? null,
-                          sleepBucket: existingReview.sleep_bucket ?? null,
-                          sleepNotes: existingReview.sleep_notes ?? null,
-                          editCount: existingReview.review_edit_count ?? 0,
-                          submittedAt: existingReview.review_submitted_at ?? existingReview.created_at ?? null,
-                        }
-                      : null
-                  }
-                  onReviewSaved={() => {
-                    qc.invalidateQueries({ queryKey: ["pl-workout-feedback", dayId, client.id] });
-                    qc.invalidateQueries({ queryKey: ["my-workouts", client.id] });
-                  }}
-                  onViewScore={(rating) => {
-                    setLastSessionRating(rating);
-                    requestAnimationFrame(() => requestAnimationFrame(openRecapSummary));
-                  }}
-                  autoOpenReview={autoOpenReviewAfterFinish}
-                  onAutoOpenReviewConsumed={() => setAutoOpenReviewAfterFinish(false)}
-                />
-              </div>
-            )}
-          </div>
-        </div>
+      <div className="jf-workout-enter" data-workout-page>
+      {canRenameLogged && (
+        <RenameWorkoutSheet
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+          clientId={client!.id}
+          dayId={dayId}
+          storedTitle={day.title}
+          autoName={workoutDisplayTitle({ logged: true, exercises: loggedExercises })}
+        />
       )}
       <PageHeader
         backTo={navigation.backTo}
+        onBack={pageBack}
         backLabel="Workouts"
+        /* The workout's name is the title (the name they tapped on Workouts);
+           how far through it they are rides on the back button's row. */
         title={
-          <>
-            {formatDayLabel(day)}
-            {statusSummary.setsTotal > 0 && (
+          loggedWorkout ? (
+            // their own name, else what's in it ("Push"), else "Custom workout": the same as its card
+            canRenameLogged ? (
               <button
                 type="button"
-                onClick={scrollToFirstIncompleteExercise}
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-secondary/60 px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground transition-colors hover:bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                aria-label={`Workout progress ${progressPct}%, ${statusSummary.exercisesDone} of ${statusSummary.exercisesTotal} exercises. Scroll to first incomplete exercise.`}
+                onClick={() => setRenameOpen(true)}
+                className="-mx-1 inline-flex max-w-full items-center gap-1.5 rounded-md px-1 text-left active:opacity-70 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                aria-label={`${loggedTitle}. Rename workout`}
+                data-testid="rename-logged-workout"
               >
-                <WorkoutProgressRing pct={progressPct} status={progressStatus} size={16} strokeWidth={3} />
-                {progressPct}% · {statusSummary.exercisesDone}/{statusSummary.exercisesTotal}
+                <span className="min-w-0 truncate">{loggedTitle}</span>
+                <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
               </button>
+            ) : (
+              loggedTitle
+            )
+          ) : (
+            loggerTitle(day)
+          )
+        }
+        actions={
+          <>
+          {statusSummary.setsTotal > 0 ? (
+            <button
+              type="button"
+              onClick={scrollToFirstIncompleteExercise}
+              data-testid="workout-progress"
+              className="inline-flex shrink-0 items-center h-10 gap-1.5 whitespace-nowrap rounded-full bg-secondary/60 px-3 text-[13px] font-semibold tabular-nums text-muted-foreground transition-colors hover:bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              aria-label={`Workout progress ${progressPct}%, ${liftProgress.liftsDone} of ${liftProgress.liftsTotal} exercises${liftProgress.cardioTotal > 0 ? `, cardio ${liftProgress.cardioDone ? "done" : "not done yet"}` : ""}. Scroll to first incomplete exercise.`}
+            >
+              {/* The ring is the sets logged; the count is the exercises. */}
+              <WorkoutProgressRing pct={progressPct} status={progressStatus} size={16} strokeWidth={3} />
+              <span className="text-foreground">{liftProgress.liftsDone}/{liftProgress.liftsTotal}</span>
+              {liftProgress.cardioTotal > 0 && (
+                /* The day's cardio, apart from the lifts: a pulse line (never a
+                   heart, which read as a favourite), green once it's done. */
+                <span
+                  className={`inline-flex items-center ${liftProgress.cardioDone ? "text-success" : ""}`}
+                  data-progress-cardio={liftProgress.cardioDone ? "done" : "open"}
+                  aria-hidden
+                >
+                  <span className="mr-1.5">·</span>
+                  <Activity className="h-3.5 w-3.5" strokeWidth={2.5} />
+                </span>
+              )}
+              {/* Workout time: the live clock rides in the same pill once the
+                  workout has started (nothing until then), not a card of its own. */}
+              {statusBarVisible && !completion?.completed_at && (
+                <span className="inline-flex items-center gap-1.5" aria-label="Workout time">
+                  <span aria-hidden>·</span>
+                  <WorkoutTimer
+                    dayId={clockScope}
+                    completedAt={null}
+                    savedDurationMin={null}
+                    readonly
+                    variant="inline"
+                  />
+                </span>
+              )}
+            </button>
+          ) : null}
+          {/* A finished workout's own actions, once each, in one ⋯ (never buttons on the log) */}
+          {completion?.completed_at && client?.id && (
+            <CardMenu
+              name={loggerTitle(day)}
+              ariaLabel="Finished workout actions"
+              description="The recap, the review and the details of this workout"
+              vertical
+              align="end"
+              iconClassName="h-5 w-5"
+              buttonClassName="h-10 w-10 shrink-0 text-muted-foreground"
+            >
+              <CardMenuItem onSelect={() => void finishedSync.flush().finally(openRecapSummary)} data-testid="logger-menu-recap">
+                <Trophy className="mr-2 h-4 w-4" /> Workout recap
+              </CardMenuItem>
+              <CardMenuItem onSelect={() => setFinishedReviewOpen(true)} data-testid="logger-menu-review">
+                {reviewSubmitted ? <Pencil className="mr-2 h-4 w-4" /> : <MessageSquare className="mr-2 h-4 w-4" />}
+                {reviewSubmitted ? "Edit review" : "Finish review"}
+              </CardMenuItem>
+              <CardMenuItem onSelect={() => setFinishedDetailsOpen(true)} data-testid="logger-menu-details">
+                <ClipboardList className="mr-2 h-4 w-4" /> Workout details
+              </CardMenuItem>
+              {isClientWorkout && !readonly && !editingFinished && (
+                <>
+                  <CardMenuSeparator />
+                  <CardMenuItem
+                    onSelect={() => {
+                      setEditingFinished(true);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    data-testid="logger-menu-edit"
+                  >
+                    <Pencil className="mr-2 h-4 w-4" /> Edit workout
+                  </CardMenuItem>
+                </>
+              )}
+            </CardMenu>
+          )}
+          </>
+        }
+        subtitle={
+          // Where it sits (never the date: that's on the outside card), and,
+          // opened on another day, one quiet line saying when it was planned.
+          <>
+            <span className="block">{loggedWorkout ? "Logged workout · not on your program" : loggerMeta(day, block, week)}</span>
+            {!readonly && isOutsideScheduledDay && !completion?.completed_at && scheduledDate && (
+              <ScheduledDayLine scheduled={scheduledDate} today={today} />
             )}
           </>
         }
-        subtitle={(() => {
-          // Inside the logger the athlete only needs to know WHICH workout
-          // this is: the coach subtitle plus short block/week context. The
-          // full date lives on the outside card and (when it matters) in the
-          // schedule notice below, so it is not repeated here.
-          const sub = formatDaySubtitle(day);
-          const context = [
-            block?.name,
-            week?.week_index != null ? `Week ${week.week_index}` : null,
-          ].filter(Boolean).join(" · ");
-          return [sub, context].filter(Boolean).join(" · ");
-        })()}
-        actions={
-          !readonly ? (
-            <WorkoutTopMenu />
-          ) : undefined
-        }
+        /* No header "?": Training help is in every exercise card's ⋯ (Focus
+           has it too), the same sheet. */
       />
-      <div className="px-3 pt-1.5 space-y-2 md:p-8 md:space-y-4 pb-[calc(var(--bottom-nav-clearance,96px)+env(safe-area-inset-bottom)+32px)] md:pb-8">
+      <div className="px-3 pt-2 space-y-2.5 md:p-8 md:space-y-4 pb-[calc(var(--bottom-nav-clearance,96px)+env(safe-area-inset-bottom)+32px)] md:pb-8">
 
         <WorkoutSyncBanner
           clientId={client?.id ?? null}
@@ -2411,213 +2993,15 @@ function WorkoutDay({
           pageRoute={`/portal/workouts/${dayId}`}
         />
 
-        {statusBarVisible && !completion?.completed_at && (
-          <div className="flex items-center justify-between rounded-xl border border-border bg-card px-3 py-2">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              Workout time
-            </div>
-            <WorkoutTimer
-              dayId={dayId}
-              completedAt={null}
-              savedDurationMin={null}
-              readonly
-            />
-          </div>
-        )}
-
-        {/* Completed state: slim badge + recap. The live wall-clock tracker
-            appears above after the first meaningful logging action and keeps
-            counting across PWA navigation and app switching. */}
-        {completion?.completed_at && statusSummary.setsDone > 0 && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge
-              variant="outline"
-              className={
-                reviewSubmitted
-                  ? "border-green-500/30 bg-green-500/10 text-green-500"
-                  : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-              }
-            >
-              <CheckCircle2 className="mr-1 h-3 w-3" />
-              {reviewSubmitted ? "Completed" : "Completed · Review pending"}
-              {completion.actual_duration_min != null && completion.actual_duration_min > 0
-                ? ` · ${formatDurationMin(completion.actual_duration_min)}`
-                : ""}
-            </Badge>
-            {reviewSubmitted && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 gap-1.5 border-primary/40 bg-primary/10 px-2.5 text-xs font-bold text-primary hover:bg-primary/20"
-                onClick={openRecapSummary}
-              >
-                <Trophy className="h-3.5 w-3.5" /> View Score
-              </Button>
-            )}
-          </div>
-        )}
-        {/* Compact Warm-Up launcher. Rescheduling lives on the outside
-            workout card / Schedule Manager, not inside the logger. */}
-        {(!readonly || !!client?.id) && client?.id && (
-          <div className="flex flex-wrap items-center gap-2">
-            <WarmupButton
-              dayId={dayId}
-              blockId={blockId}
-              clientId={client.id}
-              warmupMode={(day as any).warmup_mode}
-              dayProtocolId={(day as any).warmup_protocol_id}
-              exerciseRows={rows as any[]}
-              className="h-7 min-h-0 px-2.5 text-xs"
-            />
-          </div>
-        )}
-
-        <DayCoachNotes day={day} />
-
-
-        {!readonly && isOutsideScheduledDay && !completion?.completed_at && scheduledDate && (
-          <Card className="flex items-start gap-2 border-amber-500/30 bg-amber-500/5 p-3 text-xs">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-            <div>
-              This workout is scheduled for <strong>{format(scheduledDate, "EEE MMM d")}</strong>,
-              but you can still complete it today. Your scheduled day is saved.
-            </div>
-          </Card>
-        )}
-
-        {/* Workouts are always editable — no date/block/program lock banners. */}
-
-        {!focusMode && (
-        <WorkoutLoadBoundary
-          clientId={client?.id ?? null}
-          clientName={(client as any)?.full_name ?? null}
-          dayId={dayId}
-          route={`/portal/workouts/${dayId}`}
-          onCaught={() => setWorkoutBodyError(true)}
-          onRetry={() => setWorkoutBodyError(false)}
-        >
-          <div className="workout-stack-surface grid grid-cols-1 gap-3.5 p-2 sm:p-4 lg:grid-cols-2 lg:items-start">
-            {!rowsLoaded ? (
-              <WorkoutExerciseCardsSkeleton />
-            ) : rowsIsError ? (
-              <WorkoutLoadFailureCard
-                clientId={client?.id ?? null}
-                clientName={(client as any)?.full_name ?? null}
-                dayId={dayId}
-                route={`/portal/workouts/${dayId}`}
-                error={(rowsError as Error) ?? null}
-                onRetry={() => { void (refetchRows as any)(); }}
-              />
-            ) : authReady && rowsLoaded && !rowsFetching && (rows as any[]).length === 0 ? (
-              <WorkoutEmptyCard
-                clientId={client?.id ?? null}
-                clientName={(client as any)?.full_name ?? null}
-                workoutId={dayId}
-                route={`/portal/workouts/${dayId}`}
-                onRetry={() => Promise.all([
-                  qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] }),
-                  qc.refetchQueries({ queryKey: ["pl-day", dayId] }),
-                  qc.refetchQueries({ queryKey: ["pl-day-results", dayId] }),
-                  qc.refetchQueries({ queryKey: ["pl-day-completion", dayId] }),
-                ])}
-              />
-            ) : null}
-            {canEditWorkoutStructure && rowsLoaded && (rows as any[]).length === 0 && (
-              <div className="lg:col-span-2">
-                <WorkoutAddExercise onAdd={(exercise) => addExerciseNow(exercise, 0)} disabled={rowsFetching} />
-              </div>
-            )}
-            {(rows as any[]).map((r, rowIndex) => (
-              <SwipeToReveal
-                key={r.id}
-                enabled={canEditWorkoutStructure && !readonly}
-                actionLabel={`Delete ${r.exercises?.name ?? r.exercise_name_override ?? "Exercise"} from this workout`}
-                onAction={() => removeExerciseNow(r.id, r.exercises?.name ?? r.exercise_name_override ?? "Exercise")}
-              >
-              <div className="space-y-1.5">
-                {unsupportedRows[r.id] ? (
-                  <UnsupportedExerciseCard row={r} />
-                ) : (
-                  <ExerciseBlock
-                    row={r}
-                    dayId={dayId}
-                    dayTitle={cleanDayTitle(day.title, day.day_index)}
-                    dayIndex={day?.day_index ?? null}
-                    clientId={client?.id}
-                    previousLift={previousLiftByRow.get(r.id) ?? null}
-                    repMaxBests={repMaxBestsByRow.get(r.id) ?? null}
-                    assistedBests={assistedBestsByRow.get(r.id) ?? null}
-                    blockId={blockId}
-                      topSetBasis={topSetBasisForRow(r, rowIndex)}
-                    existingResults={(results as any[]).filter((x) => x.row_id === r.id)}
-                    existingNote={notesByRowId.get(r.id)}
-                    notesLoading={notesLoading}
-                    readonly={readonly}
-                    unit={unitForRow(r)}
-                    onUnitChange={(u) => setExerciseUnit(r.exercises?.id ?? r.exercise_id ?? null, r.id, u)}
-                    onChange={refresh}
-                    onNoteChange={refreshNotes}
-                    purposeLabel={purposeLabelById.get(r.id) ?? null}
-                    swapContext={swapContextForRow(adapter, dayId, r.id)}
-                    canMoveUp={canEditWorkoutStructure && rowIndex > 0}
-                    canMoveDown={canEditWorkoutStructure && rowIndex < (rows as any[]).length - 1}
-                    movePosition={canEditWorkoutStructure ? rowIndex + 1 : undefined}
-                    moveCount={canEditWorkoutStructure ? (rows as any[]).length : undefined}
-                    onMoveUp={() => void moveExerciseNow(r.id, -1)}
-                    onMoveDown={() => void moveExerciseNow(r.id, 1)}
-                    onMoveTo={(position) => void moveExerciseTo(r.id, position)}
-                  />
-                )}
-                {canEditWorkoutStructure && (
-                  <WorkoutAddExercise
-                    subtle
-                    onAdd={(exercise) => addExerciseNow(exercise, rowIndex + 1)}
-                    disabled={rowsFetching}
-                  />
-                )}
-              </div>
-              </SwipeToReveal>
-            ))}
-          </div>
-        </WorkoutLoadBoundary>
-        )}
-
-        {/* Finish Workout card — only show when workout is NOT yet completed.
-             Guard: !completion?.completed_at prevents the glitchy state where
-             both the completion card and the finish button are visible at once.
-             This was the root cause of the Nicolas Galli stuck-state bug. */}
-        {!readonly && !workoutBodyError && !completion?.completed_at && !rowsIsError && authReady && rowsLoaded && (rows as any[]).length > 0 && (
-          <Card className="p-4">
-            {autoFinishReady ? (
-              <Button
-                className="w-full bg-amber-500 text-black hover:bg-amber-400"
-                onClick={() => setQuickFinishReviewOpen(true)}
-              >
-                <MessageCircle className="mr-2 h-4 w-4" />
-                Review to Finish
-              </Button>
-            ) : (
-              <ActionButton
-                className="w-full"
-                loadingLabel="Saving…"
-                successLabel="Finish Workout"
-                successToast="Tap to finish"
-                icon={<CheckCircle2 className="h-4 w-4" />}
-                onAction={async () => {
-                  await handleFinishWorkout();
-                  refresh();
-                }}
-              >
-                Finish Workout
-              </ActionButton>
-            )}
-          </Card>
-        )}
-
+        {/* A finished workout: one card at the top with its status and when
+            it ran on one line (and its film); the recap and the review are in
+            the header's ⋯ and Workout details. Editing, it's only "Editing
+            this workout · Done" (never a badge here and a second "completed"
+            bar under the log). */}
         {completion?.completed_at && client?.id && (
           <CompletedWorkoutActions
             ctx={{ kind: "client", dayId, scheduledWorkoutId }}
-            hasCoach
+            hasCoach={navigation.hasCoach}
             actAsClientId={isImpersonating ? client.id : null}
             initialReview={
               existingReview
@@ -2635,6 +3019,7 @@ function WorkoutDay({
                     recoveryToday: existingReview.recovery_today ?? null,
                     sleepBucket: existingReview.sleep_bucket ?? null,
                     sleepNotes: existingReview.sleep_notes ?? null,
+                    reviewVersion: existingReview.review_version ?? null,
                     editCount: existingReview.review_edit_count ?? 0,
                     submittedAt:
                       existingReview.review_submitted_at ??
@@ -2649,16 +3034,373 @@ function WorkoutDay({
             }}
             onViewScore={(rating) => {
               setLastSessionRating(rating);
-              requestAnimationFrame(() => requestAnimationFrame(openRecapSummary));
+              void finishedSync.flush().finally(openRecapSummary);
             }}
             autoOpenReview={autoOpenReviewAfterFinish}
             onAutoOpenReviewConsumed={() => setAutoOpenReviewAfterFinish(false)}
+            // the recap reads the stored numbers too: anything waiting is sent first
+            onOpenRecap={() => void finishedSync.flush().finally(openRecapSummary)}
+            reviewOpen={finishedReviewOpen}
+            onReviewOpenChange={setFinishedReviewOpen}
+            detailsOpen={finishedDetailsOpen}
+            onDetailsOpenChange={setFinishedDetailsOpen}
+            editing={editingFinished}
+            syncState={finishedSync.state}
+            onDoneEditing={() => {
+              // a number still being typed saves as its box lets go, then the page goes
+              (document.activeElement as HTMLElement | null)?.blur?.();
+              window.setTimeout(() => {
+                void finishedSync.flush().finally(() => {
+                  setEditingFinished(false);
+                  pageBack();
+                });
+              }, 250);
+            }}
+            filmCompletionId={isClientWorkout && !isImpersonating ? completion.id ?? null : null}
+            completedAt={completion.completed_at ?? null}
+            meta={
+              /* Client workouts show their length on the session time line. */
+              !isClientWorkout && completion.actual_duration_min != null && completion.actual_duration_min > 0
+                ? formatDurationMin(completion.actual_duration_min)
+                : null
+            }
+            status={
+              completion?.id && isClientWorkout
+                ? (label) => (
+                    <SessionTimeRow completion={completion as any} clientId={client.id} workoutTitle={day?.title ?? null} inCard lead={label} />
+                  )
+                : undefined
+            }
           />
         )}
+        {/* One row: the warm-up (only when there's one to open), then the
+            quickest-way-to-log tips as a help button and List / Focus.
+            Rescheduling lives on the outside workout card / Schedule Manager. */}
+        {(!readonly || !!client?.id) && client?.id && rowsLoaded && (rows as any[]).length > 0 && (
+          <div className="flex items-center gap-2" data-logger-controls>
+            {!completion?.completed_at && (
+              <WarmupButton
+                dayId={dayId}
+                blockId={blockId}
+                clientId={client.id}
+                warmupMode={(day as any).warmup_mode}
+                dayProtocolId={(day as any).warmup_protocol_id}
+                exerciseRows={rows as any[]}
+                hideWhenEmpty
+                className="h-10 rounded-full px-3.5 text-[13px]"
+              />
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              {/* "Log faster": the fastest way to log, any time (it also opens by itself once). */}
+              {!completion?.completed_at && (
+                <button
+                  type="button"
+                  onClick={() => setQuickLogOpen(true)}
+                  data-testid="quick-log-tips-open"
+                  aria-label="Log faster: the quickest way to log your sets"
+                  title="Log faster"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <HelpCircle className="h-5 w-5" aria-hidden />
+                </button>
+              )}
+              {/* List or Focus (one exercise at a time, full screen), saved on the account. */}
+              <WorkoutViewToggle view={storyOpen ? "story" : "list"} onChange={chooseWorkoutView} hint={focusIntro.show} />
+            </div>
+          </div>
+        )}
+        {focusIntro.show && <FocusIntro onTry={() => chooseWorkoutView("story")} onDismiss={focusIntro.dismiss} />}
+
+        <DayCoachNotes day={day} previous={lastWeekDayNotes} />
+
+        {/* Workouts are always editable — no date/block/program lock banners. */}
+
+        <WorkoutLoadBoundary
+          clientId={client?.id ?? null}
+          clientName={(client as any)?.full_name ?? null}
+          dayId={dayId}
+          route={`/portal/workouts/${dayId}`}
+          onCaught={() => setWorkoutBodyError(true)}
+          onRetry={() => setWorkoutBodyError(false)}
+        >
+          {/* The same list in both views: story view only swaps its classes (one
+              exercise per screen, side by side), so no card ever remounts. */}
+          <div
+            ref={storyListRef}
+            data-testid="workout-exercise-list"
+            data-scroll-restoration-id={`workout-exercise-list:${clockScope}`}
+            onPointerDownCapture={(e) => {
+              if (!storyOpen) listInteractionRef.current = e.target instanceof Element
+                ? e.target.closest<HTMLElement>("[data-story-slide]")?.dataset.storySlide ?? null
+                : null;
+            }}
+            onFocusCapture={(e) => {
+              if (!storyOpen) listInteractionRef.current = e.target.closest<HTMLElement>("[data-story-slide]")?.dataset.storySlide ?? null;
+            }}
+            data-view={storyOpen ? "story" : "list"}
+            data-anim={storyOpen && storyAnim === "in" ? "in" : undefined}
+            data-no-pull-refresh={storyOpen ? "" : undefined}
+            aria-roledescription={storyOpen ? "carousel" : undefined}
+            className={
+              storyOpen
+                ? "workout-story"
+                : cn("workout-stack-surface grid grid-cols-1 gap-3.5 p-2 sm:p-4 lg:grid-cols-2 lg:items-start", storyAnim === "back" && "workout-story-list-in")
+            }
+          >
+            {!rowsLoaded ? (
+              <WorkoutExerciseCardsSkeleton />
+            ) : rowsIsError ? (
+              <WorkoutLoadFailureCard
+                clientId={client?.id ?? null}
+                clientName={(client as any)?.full_name ?? null}
+                dayId={dayId}
+                route={`/portal/workouts/${dayId}`}
+                error={(rowsError as Error) ?? null}
+                onRetry={() => { void (refetchRows as any)(); }}
+              />
+            ) : authReady && rowsLoaded && !rowsFetching && (rows as any[]).length === 0 && !(loggedWorkout && canEditWorkoutStructure && !readonly) ? (
+              <WorkoutEmptyCard
+                clientId={client?.id ?? null}
+                clientName={(client as any)?.full_name ?? null}
+                workoutId={dayId}
+                route={`/portal/workouts/${dayId}`}
+                onRetry={() => Promise.all([
+                  qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] }),
+                  qc.refetchQueries({ queryKey: ["pl-day", dayId] }),
+                  qc.refetchQueries({ queryKey: ["pl-day-results", dayId] }),
+                  qc.refetchQueries({ queryKey: ["pl-day-completion", dayId] }),
+                ])}
+              />
+            ) : null}
+            {canEditWorkoutStructure && !readonly && !storyOpen && rowsLoaded && liftRows === 0 && (
+              <div className="lg:col-span-2">
+                <WorkoutAddExercise onAdd={(exercise) => addExerciseNow(exercise, 0)} disabled={rowsFetching} clientId={client?.id ?? null} />
+              </div>
+            )}
+            {(rows as any[]).map((r, rowIndex) => {
+              const cardioRow = isPlanCardioRow(r);
+              return (
+              <Fragment key={r.id}>
+              {/* The day's cardio is its own part of the workout, after the
+                  lifting (workout-cardio.ts). Focus is one card a screen, so
+                  there it's the card's own "Cardio" in the top bar instead. */}
+              {cardioRow && rowIndex === liftRows && !storyOpen && (
+                <div className="flex items-center gap-2 px-1 pt-3 lg:col-span-2" data-cardio-section>
+                  <Heart className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <h2 className="text-base font-semibold">Cardio</h2>
+                  <span className="text-xs text-muted-foreground">Before, after or later in the day</span>
+                </div>
+              )}
+              <div
+                data-story-slide={r.id}
+                data-scroll-restoration-id={`workout-slide:${clockScope}:${r.id}`}
+                className="min-w-0"
+                aria-label={storyOpen ? focusPlaceLabel(rowIndex, (rows as any[]).length, liftRows) : undefined}
+                aria-roledescription={storyOpen ? "slide" : undefined}
+              >
+              <SwipeToReveal
+                enabled={canEditWorkoutStructure && !readonly}
+                actionLabel={`Delete ${r.exercises?.name ?? r.exercise_name_override ?? "Exercise"} from this workout`}
+                onAction={() => removeExerciseNow(r.id, r.exercises?.name ?? r.exercise_name_override ?? "Exercise")}
+              >
+              <div className="space-y-1.5">
+                {unsupportedRows[r.id] ? (
+                  <UnsupportedExerciseCard row={r} />
+                ) : (
+                  <ExerciseBlock
+                    row={viewRows.get(r.id) ?? r}
+                    dayId={dayId}
+                    dayTitle={cleanDayTitle(day.title, day.day_index)}
+                    dayIndex={day?.day_index ?? null}
+                    clientId={client?.id}
+                    setScope={setScope}
+                    clockScope={clockScope}
+                    previousLift={previousLiftByRow.get(r.id) ?? null}
+                      warmedUp={warmedUpRowIds.has(r.id)}
+                      firstHeavySet={firstHeavyRowIds.has(r.id)}
+                      followsSameExercise={backoffRowIds.has(r.id)}
+                      lastWeekSwap={lastWeekSwapByRow.get(r.id) ?? null}
+                      dayRead={dayReadByRow.get(r.id) ?? null}
+                      backoffsFollow={(rows as any[]).slice(rowIndex + 1).some((o) => {
+                        const id = o.exercise_id ?? o.exercises?.id;
+                        return !!id && id === (r.exercise_id ?? r.exercises?.id);
+                      })}
+                      suggestNudge={suggestNudgeRowId === r.id ? hideSuggestNudge : null}
+                      onSuggestEligible={reportSuggestEligible}
+                    repMaxBests={repMaxBestsByRow.get(r.id) ?? null}
+                      loadHistory={loadHistoryByRow.get(r.id) ?? null}
+                      strengthRefs={strengthRefs}
+                      maxesAt={(completion as any)?.completed_at ?? null}
+                      e1rmPending={e1rmPending}
+                      bodyweightKg={bodyweightNowKg}
+                      readiness={readiness}
+                    assistedBests={assistedBestsByRow.get(r.id) ?? null}
+                    blockId={blockId}
+                      topSetBasis={topSetBasisForRow(viewRows.get(r.id) ?? r, rowIndex)}
+                    existingResults={(results as any[]).filter((x) => x.row_id === r.id)}
+                      restOrder={cardioRow ? null : restOrder}
+                      resultsReady={resultsLoaded && !resultsFetching}
+                    existingNote={notesByRowId.get(r.id)}
+                    notesLoading={notesLoading}
+                    readonly={readonly}
+                    unit={unitForRow(r)}
+                    onUnitChange={(u, opts) => setExerciseUnit(r.exercises?.id ?? r.exercise_id ?? null, r.id, u, opts)}
+                    focusMode={storyOpen}
+                    weekIndex={(week as any)?.week_index ?? null}
+                    onChange={cardioRow ? refreshCardio : refresh}
+                    startsWorkout={!cardioRow}
+                    onNoteChange={refreshNotes}
+                    purposeLabel={purposeLabelById.get(r.id) ?? null}
+                    swapContext={swapContextForRow(adapter, dayId, r.id)}
+                    canMoveUp={canEditWorkoutStructure && !cardioRow && rowIndex > 0}
+                    canMoveDown={canEditWorkoutStructure && !cardioRow && rowIndex < liftRows - 1}
+                    position={rowIndex + 1}
+                      movePosition={canEditWorkoutStructure && !cardioRow ? rowIndex + 1 : undefined}
+                    moveCount={canEditWorkoutStructure && !cardioRow ? liftRows : undefined}
+                    onMoveUp={() => void moveExerciseNow(r.id, -1)}
+                    onMoveDown={() => void moveExerciseNow(r.id, 1)}
+                    onMoveTo={(position) => void moveExerciseTo(r.id, position)}
+                    onRemove={canEditWorkoutStructure && !readonly ? () => void removeExerciseNow(r.id, r.exercises?.name ?? r.exercise_name_override ?? "Exercise") : undefined}
+                    onAddAfter={canEditWorkoutStructure && !readonly ? (exercise) => addExerciseNow(exercise, Math.min(rowIndex + 1, liftRows)) : undefined}
+                    restoreActions={storyOpen && !readonly ? removedExercises.slice(0, 3).map((item) => (
+                      <CardMenuItem key={item.trashId} onSelect={() => void restoreExerciseNow(item.trashId, item.name)} className="rounded-lg">
+                        <RotateCcw className="mr-2 h-4 w-4 shrink-0" />
+                        <span className="truncate">Restore {item.name}</span>
+                      </CardMenuItem>
+                    )) : undefined}
+                  />
+                )}
+                {/* The same insertion control in either view; on a cardio card,
+                    insert at the end of the lifting. */}
+                {canEditWorkoutStructure && !readonly && (!cardioRow || storyOpen) && (
+                  <WorkoutAddExercise
+                    subtle
+                    clientId={client?.id ?? null}
+                    onAdd={(exercise) => addExerciseNow(exercise, Math.min(rowIndex + 1, liftRows))}
+                    disabled={rowsFetching}
+                  />
+                )}
+              </div>
+              </SwipeToReveal>
+              </div>
+              </Fragment>
+              );
+            })}
+          </div>
+        </WorkoutLoadBoundary>
+        {/* typing a set's number on a phone: ‹ › Done over the keyboard, the row kept in view */}
+        {!readonly && <SetKeyboardBar />}
+
+        {removedExercises.length > 0 && !storyOpen && (
+          <div data-testid="removed-exercises" className="rounded-xl border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+            <div className="py-0.5 font-semibold">Removed from this workout</div>
+            {removedExercises.slice(0, 3).map((x) => (
+              <div key={x.trashId} className="flex items-center justify-between gap-2 py-1">
+                <span className="min-w-0 truncate">
+                  <span className="font-semibold text-foreground">{x.name}</span>
+                  {x.setsLogged > 0 ? ` · ${x.setsLogged} set${x.setsLogged === 1 ? "" : "s"} logged` : ""}
+                </span>
+                <button
+                  type="button"
+                  data-testid="restore-exercise"
+                  onClick={() => void restoreExerciseNow(x.trashId, x.name)}
+                  className="shrink-0 rounded-full bg-secondary px-3 py-1 text-xs font-bold text-foreground active:scale-95"
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Finish Workout card — only show when workout is NOT yet completed.
+             Guard: !completion?.completed_at prevents the glitchy state where
+             both the completion card and the finish button are visible at once.
+             This was the root cause of the Nicolas Galli stuck-state bug. */}
+        {!readonly && !workoutBodyError && !completion?.completed_at && !rowsIsError && authReady && rowsLoaded && (rows as any[]).length > 0 && (
+          <Card className="p-4">
+            {reviewReady ? (
+              <Button
+                className="h-11 w-full"
+                onClick={() => setQuickFinishReviewOpen(true)}
+              >
+                <MessageCircle className="mr-2 h-4 w-4" />
+                Review to Finish
+              </Button>
+            ) : (
+              <ActionButton
+                className="w-full"
+                loadingLabel="Saving…"
+                successLabel="Finish Workout"
+                successToast="Tap to finish"
+                icon={<CheckCircle2 className="h-4 w-4" />}
+                onAction={async () => {
+                  await handleFinishWorkout();
+                }}
+              >
+                Finish Workout
+              </ActionButton>
+            )}
+          </Card>
+        )}
+
         {children}
       </div>
 
-      {!completion?.completed_at && client?.id && autoFinishReady && (
+      <FocusUsageTracker
+        key={dayId}
+        enabled={!!authUser && !isImpersonating && !readonly}
+        dayId={dayId}
+        clientId={client?.id ?? null}
+        view={storyOpen ? "story" : "list"}
+        ready={rowsLoaded && resultsLoaded && (rows as any[]).length > 0}
+        setsDone={statusSummary.setsDone}
+        finished={!!completion?.completed_at}
+      />
+
+      {storyOpen && storyRowIds.length > 0 && (
+        <StoryChrome
+          rowIds={storyRowIds}
+          names={focusNames((rows as any[]).map((r) => ({
+            name: r.exercises?.name ?? r.exercise_name_override ?? "Exercise",
+            purposeLabel: r.purpose_label ?? null,
+            notes: r.notes ?? null,
+            sets: r.sets ?? null,
+            reps: r.reps_text ?? null,
+          })))}
+          cardioFrom={liftRows}
+          done={(rows as any[]).map((r) => statusSummary.doneRowIds.has(String(r.id)))}
+          listRef={storyListRef}
+          initialIndex={Math.max(0, storyRowIds.indexOf(storyRowRef.current ?? ""))}
+          onIndex={(i) => { storyRowRef.current = storyRowIds[i] ?? null; }}
+          title={cleanDayTitle(day.title, day.day_index)}
+          timer={!completion?.completed_at ? <FocusClock dayId={clockScope} /> : undefined}
+          finish={storyFinish}
+          onJump={jumpStory}
+          onExit={() => chooseWorkoutView("list")}
+          onHelp={() => setFocusTipsOpen(true)}
+          back={{ label: "Workouts", onBack: leaveFromStory }}
+        />
+      )}
+      {storyOpen && focusTipsOpen && (
+        <FocusTips
+          onClose={() => {
+            setFocusTipsOpen(false);
+            if (!focusTipsSeen && !isImpersonating) markTipsSeen();
+          }}
+          onLoggingTips={() => {
+            setFocusTipsOpen(false);
+            if (!focusTipsSeen && !isImpersonating) markTipsSeen();
+            setQuickLogOpen(true);
+          }}
+        />
+      )}
+      {quickLogOpen && <QuickLogTips onClose={closeQuickLog} videoOn={quickLogVideo} unit={(rows as any[])[0] ? unitForRow((rows as any[])[0]) : unit} />}
+      {client?.id && filmingOn && !storyOpen && (
+        <FilmingReminder clientId={client.id} dayId={dayId} rows={filmingRows} enabled={filmingOn && !storyOpen} />
+      )}
+
+      {client?.id && (quickFinishReviewOpen || quickFinishMounted || (!completion?.completed_at && reviewReady)) && (
         <WorkoutReviewEditor
           open={quickFinishReviewOpen}
           onOpenChange={setQuickFinishReviewOpen}
@@ -2672,7 +3414,7 @@ function WorkoutDay({
                 }
               : { kind: "client", dayId, scheduledWorkoutId }
           }
-          hasCoach
+          hasCoach={navigation.hasCoach}
           initial={
             existingReview
               ? ({
@@ -2689,6 +3431,7 @@ function WorkoutDay({
                   recoveryToday: existingReview.recovery_today ?? null,
                   sleepBucket: existingReview.sleep_bucket ?? null,
                   sleepNotes: existingReview.sleep_notes ?? null,
+                    reviewVersion: existingReview.review_version ?? null,
                   editCount: existingReview.review_edit_count ?? 0,
                   submittedAt:
                     existingReview.review_submitted_at ??
@@ -2698,31 +3441,23 @@ function WorkoutDay({
               : null
           }
           actAsClientId={isImpersonating ? client.id : null}
+          onBeforeSubmit={() => {
+            if (appSoundsEnabled()) wakeAppAudio();
+            reviewedFinish.current = prepareFinishWorkout("automatic", true);
+          }}
           onSaved={async () => {
-            await qc.invalidateQueries({
-              queryKey: ["pl-workout-feedback", dayId, client.id],
-            });
             const finalized = await handleFinishWorkout("automatic", false);
             if (!finalized) {
               throw new Error("Your review saved, but the workout still needs to be finished.");
             }
-            await Promise.all([
-              qc.invalidateQueries({ queryKey: ["my-workouts", client.id] }),
-              qc.invalidateQueries({ queryKey: ["workouts-experience-client", client.id] }),
-              qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] }),
-            ]);
-            // The review is the final completion action. Build the recap from
-            // the already-present row/result snapshot and open it immediately;
-            // do not wait for the completion query to re-render the page.
-            const displayUnit: "kg" | "lb" =
-              ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb");
-            setLastSummary(computeWorkoutSummary(rows as any[], results as any[], {
-              displayUnit,
-              hasNote: !!completion?.client_notes,
-            }));
-            recapFromSubmitRef.current = true;
-            requestAnimationFrame(() => requestAnimationFrame(() => setSummaryOpen(true)));
           }}
+          // The editor calls this only after its sheet has fully closed.
+          onViewScore={(rating) => {
+            setLastSessionRating(rating);
+            setQuickFinishMounted(false);
+            openSubmittedRecap();
+          }}
+          scoreAfterEdit
         />
       )}
 
@@ -2730,6 +3465,22 @@ function WorkoutDay({
         <WorkoutSubmissionSummary
           open={summaryOpen}
           onOpenChange={setSummaryOpen}
+          storyOpen={finishStoryOpen}
+          onStoryChange={setFinishStoryOpen}
+          storyViewer={recapViewer}
+          leagueBefore={leagueBefore.current}
+          strengthBefore={strengthBefore.current}
+          recapClientId={isClientWorkout ? client?.id : null}
+          freshRecap={recapFromSubmitRef.current}
+          recovery={recapRecovery}
+          discovery={recapDiscovery}
+          offline={finishOffline && !completion?.completed_at}
+          onAskCleo={adminSurface && cleoAllowed ? () => {
+            const detail = lastSummary.plan?.lines.map((line) => `${line.name}: ${line.text}`).join("\n");
+            setFinishStoryOpen(false);
+            setSummaryOpen(false);
+            openSummer({ clientId: client?.id, prompt: `Review the logged sets for ${day?.title ?? "this workout"}. Explain how the session compared with the prescription and what is supported by the data.\n${detail ?? ""}` });
+          } : undefined}
           summary={lastSummary}
           workoutTitle={day?.title ?? null}
           durationMin={
@@ -2740,7 +3491,7 @@ function WorkoutDay({
             // on Finish.
             recapFromSubmitRef.current
               ? (lastFinishedDurationMin ?? completion?.actual_duration_min ?? null)
-              : (completion?.actual_duration_min ?? sessionDurationMin(dayId) ?? null)
+              : (completion?.actual_duration_min ?? sessionDurationMin(clockScope) ?? null)
           }
           workoutDate={completion?.completed_at ?? scheduledDate ?? null}
           prs={sessionPRs}
@@ -2748,7 +3499,30 @@ function WorkoutDay({
           points={isClientWorkout ? workoutPoints ?? null : undefined}
           athleteName={(client as any)?.full_name ?? null}
           displayUnit={summaryDisplayUnit}
+          setUnit={setUnitOf}
           cardio={cardioTakeaway}
+          onLogCardio={recapFromSubmitRef.current && pendingCardioRow && rowsLoaded && resultsLoaded && !resultsFetching && cardioDayLog !== undefined && !isImpersonating && !readonly ? () => {
+            recapFromSubmitRef.current = false;
+            setFinishStoryOpen(false);
+            setSummaryOpen(false);
+            const rowId = String(pendingCardioRow.id);
+            window.setTimeout(() => {
+              if (storyOpen) {
+                const index = storyRowIds.indexOf(rowId);
+                if (index >= 0) jumpStory(index, { instant: true });
+              } else {
+                document.querySelector<HTMLElement>(`[data-story-slide="${CSS.escape(rowId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            }, 150);
+          } : undefined}
+          // Sharing is the athlete's own choice: not offered on membership
+          // workouts, and never from a coach's "View as client" session.
+          completionId={isClientWorkout && !isImpersonating
+            ? (recapFromSubmitRef.current ? savedCompletionId : null) ?? (completion?.completed_at ? completion.id : null)
+            : null}
+          dayId={dayId}
+          // the celebration right after the review plays the sting; "View score" later is the silent reveal
+          celebrate={false}
           sessionRating={
             lastSessionRating ??
             (completion as any)?.session_rating ??
@@ -2761,30 +3535,44 @@ function WorkoutDay({
             // recap" deep link (?recap=1), keep the user on the workout page.
             if (recapFromSubmitRef.current) {
               recapFromSubmitRef.current = false;
-              navigate({ to: navigation.listPath });
+              void navigate({ to: navigation.listPath, replace: true });
             }
           }}
+          // a number to fix: the recap closes onto this workout, its sets ready to change
+          onEdit={isClientWorkout && completion?.completed_at ? () => {
+            recapFromSubmitRef.current = false;
+            setFinishStoryOpen(false);
+            setSummaryOpen(false);
+            setEditingFinished(true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          } : undefined}
         />
       )}
+      </div>
     </WorkoutRecordsContext.Provider>
   );
 }
 
+/**
+ * Exercise-level RPE suggestion: the range for today's working sets, what it's
+ * planned for, and why (history / today's sets / readiness / layoff).
+ */
+/** Extreme absolute loads flag a likely unit / data error (very few lifters program above these for any single exercise). */
+function looksSuspicious(load: number, unit: "kg" | "lb"): boolean {
+  return (unit === "kg" && load >= 350) || (unit === "lb" && load >= 770);
+}
+
 function SuggestedLoadBadge({ load, unit, exerciseName }: { load: number; unit: "kg" | "lb"; exerciseName: string }) {
   const nav = useWorkoutNavigation();
-  // Cheap suspicious-load heuristic: extreme absolute values flag a likely unit / data error.
-  // We deliberately keep this client-side and non-blocking — clients must always stop and
-  // contact their coach if anything looks wrong.
-  const SUSP_KG = 350;   // very few lifters program above this for any single exercise
-  const SUSP_LB = 770;
-  const suspicious = (unit === "kg" && load >= SUSP_KG) || (unit === "lb" && load >= SUSP_LB);
+  // Extreme absolute values flag a possible unit or data error for the athlete to check.
+  const suspicious = looksSuspicious(load, unit);
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1.5">
       <div className={cn(
         "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold",
         suspicious ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" : "bg-primary/10 text-primary",
       )}>
-        Suggested Load: {load} {unit}
+        Suggested Load: {formatDualLoad(load, unit)}
         <Popover>
           <PopoverTrigger asChild>
             <button type="button" aria-label="What does Suggested Load mean?" className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-foreground/10">
@@ -2794,13 +3582,15 @@ function SuggestedLoadBadge({ load, unit, exerciseName }: { load: number; unit: 
           <PopoverContent side="top" className="w-72 text-xs leading-relaxed">
             <p className="font-semibold mb-1">What is Suggested Load?</p>
             <p className="text-muted-foreground">
-              Suggested Load is the starting weight programmed by your coach for <span className="font-medium text-foreground">{exerciseName}</span>. Adjust only when your plan or coach allows it. If the weight looks incorrect, unusually high, or you feel uncomfortable lifting it, stop and contact your coach before continuing.
+              The program’s starting weight for <span className="font-medium text-foreground">{exerciseName}</span>. {nav.hasCoach
+                ? "Follow your coach’s instructions. If the weight looks incorrect or feels unsafe, stop and check with your coach."
+                : "Check the weight and unit before starting. Skip the set if the load feels unsafe."}
             </p>
-            <div className="mt-2 flex gap-2">
-              <Link to={nav.messagesPath} className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
+            {nav.hasCoach && (
+              <Link to={nav.messagesPath} className="mt-2 inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
                 <MessageCircle className="h-3 w-3" /> Contact Coach
               </Link>
-            </div>
+            )}
           </PopoverContent>
         </Popover>
       </div>
@@ -2814,13 +3604,13 @@ function SuggestedLoadBadge({ load, unit, exerciseName }: { load: number; unit: 
           <PopoverContent side="top" className="w-72 text-xs leading-relaxed">
             <p className="font-semibold mb-1">Check this weight before lifting</p>
             <p className="text-muted-foreground">
-              {load} {unit} is much higher than expected for most lifters on this exercise. Confirm the unit (kg vs lb) and contact your coach before lifting if it looks incorrect. Never lift a weight you believe is unsafe.
+              {load} {unit} is much higher than expected for most lifters on this exercise. Confirm whether the weight is in kg or lb. {nav.hasCoach && "If it looks incorrect, check with your coach. "}Skip the set if the load feels unsafe.
             </p>
-            <div className="mt-2 flex gap-2">
-              <Link to={nav.messagesPath} className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
+            {nav.hasCoach && (
+              <Link to={nav.messagesPath} className="mt-2 inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
                 <MessageCircle className="h-3 w-3" /> Contact Coach
               </Link>
-            </div>
+            )}
           </PopoverContent>
         </Popover>
       )}
@@ -2848,13 +3638,13 @@ function UnsupportedExerciseCard({ row }: { row: any }) {
         <div className="space-y-1">
           <div className="text-sm font-bold">{name}</div>
           <p className="text-sm text-foreground/90">
-            This exercise prescription needs an updated logging format. Contact your coach before completing this exercise.
+            This exercise needs an updated logging format. {nav.hasCoach ? "Contact your coach before completing it." : "You can keep logging the other exercises."}
           </p>
           <Link
             to={nav.messagesPath}
             className="mt-2 inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground"
           >
-            <MessageCircle className="h-3 w-3" /> Message Coach
+            <MessageCircle className="h-3 w-3" /> {nav.hasCoach ? "Message Coach" : "Contact support"}
           </Link>
         </div>
       </div>
@@ -2863,105 +3653,142 @@ function UnsupportedExerciseCard({ row }: { row: any }) {
 }
 
 /**
- * Long coach descriptions on an exercise (multi-sentence programming notes)
- * used to render as a wall of italic text above every set input. Now short
- * notes still render inline, but anything longer collapses behind a
- * "Read notes" toggle so it doesn't push the logging UI off-screen.
+ * The coach's notes on an exercise, one quiet line: the first thing they say
+ * (usually the cue that matters, "Top set: log weight, reps, RPE…"), and a tap
+ * on the line opens the rest in place (rest periods, technique, the plan). A
+ * note that fits shows whole and isn't a button; one that doesn't shows its
+ * first sentence without the stop (`noteLead`), never the line cut with "…"
+ * right after a period. Used to be a wall of italic text, then a bordered
+ * button that hid even a one-line cue.
  */
 function ExerciseNotesBlock({ notes }: { notes: string }) {
   const [open, setOpen] = useState(false);
-  const isLong = notes.length > 140 || notes.split(/\r?\n/).length > 2;
-  if (!isLong) {
-    return <p className="mt-1 text-xs text-muted-foreground italic whitespace-pre-wrap">{notes}</p>;
-  }
+  const [clipped, setClipped] = useState(false);
+  // Whether the whole note fits is measured on a hidden copy of it, so the
+  // line can show the first sentence without changing the answer.
+  const measureRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = measureRef.current;
+    if (!el) return;
+    const check = () => setClipped(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [notes]);
+  const lead = clipped && !open ? noteLead(notes) : null;
+  const canToggle = clipped || open;
   return (
-    <div className="mt-1">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 rounded-md border bg-secondary/40 px-2 py-1 text-xs font-medium text-foreground/80 hover:bg-secondary"
-        aria-expanded={open}
-      >
-        {open ? "Hide notes" : "Read notes"}
-      </button>
-      {open && (
-        <p className="mt-2 text-xs text-muted-foreground italic whitespace-pre-wrap">{notes}</p>
+    <button
+      type="button"
+      onClick={canToggle ? () => setOpen((v) => !v) : undefined}
+      aria-expanded={canToggle ? open : undefined}
+      tabIndex={canToggle ? 0 : -1}
+      data-exercise-notes={open ? "open" : "line"}
+      className={cn(
+        "mt-1 flex w-full min-w-0 items-start gap-1.5 text-left text-xs leading-snug text-muted-foreground",
+        canToggle ? "min-h-6" : "cursor-default",
       )}
-    </div>
+    >
+      <span className="relative min-w-0 flex-1">
+        <span ref={measureRef} aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 line-clamp-1 break-words">{notes}</span>
+        <span className={open ? "whitespace-pre-wrap break-words" : "line-clamp-1 break-words"} data-exercise-notes-text>{lead ?? notes}</span>
+      </span>
+      {canToggle && <span className="shrink-0 font-medium text-foreground/80">{open ? "Less" : "More"}</span>}
+    </button>
   );
 }
 
 /**
- * Coach notes for the whole session (e.g. station order in a home gym and how
- * to progress). Rendered only when the coach marked the day's notes
- * client-visible; the lead paragraph is always shown, the rest on demand.
+ * When "Last time" was, short enough to sit beside its label on a phone:
+ * "today", "yesterday", "3d", else "Sep 20". The day it was trained
+ * (trainedOn: the History sheet's own date), never when the sets were typed.
  */
-function DayCoachNotes({ day }: { day: { notes?: string | null; notes_client_visible?: boolean | null } | null }) {
-  const [open, setOpen] = useState(false);
-  const notes = formatClientDayNotes(day);
-  if (!notes) return null;
-  return (
-    <Card className="p-3 text-xs">
-      <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Coach notes</div>
-      <p className="mt-1 whitespace-pre-wrap text-foreground/90">{notes.lead}</p>
-      {notes.detail && (
-        <>
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary"
-            aria-expanded={open}
-          >
-            {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-            {open ? "Show less" : "Read more"}
-          </button>
-          {open && <p className="mt-2 whitespace-pre-wrap text-muted-foreground">{notes.detail}</p>}
-        </>
-      )}
-    </Card>
-  );
+function lastTimeWhen(data: { trainedOn?: string | null; occurredAt: string | null }): string {
+  const ms = data.trainedOn ? ymdMs(data.trainedOn) : data.occurredAt ? new Date(data.occurredAt).getTime() : 0;
+  if (!ms) return "";
+  const d = new Date(ms);
+  const now = new Date();
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : days < 7 ? `${days}d` : d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
 
-/**
- * Compact "Last time" chip — shows the top set (heaviest × reps) the client
- * logged the last time they trained this exercise on a *different* day.
- * Intentionally small so it doesn't outshine the coach's prescribed load,
- * but explicit ("Last time" label + date) so the client can't mistake it
- * for today's target.
- */
-function PreviousLiftChip({ data, displayUnit, className }: { data: PreviousLift | null; displayUnit: "kg" | "lb"; className?: string }) {
-  if (!data) return null;
-  // A 0-load logged set is a bodyweight set — surface it as "BW × reps".
-  // Assisted sets keep their load type so "50 lb" can never be mistaken for
-  // weight the athlete actually lifted.
-  const rawLoad = formatPreviousLiftLoad(data, displayUnit);
+/** " @ 7" from a logged RPE, " · 2 RIR" from a logged RIR, else nothing. */
+function lastTimeEffort(data: { rpe?: string | number | null; rir?: string | number | null }): string {
+  const n = (v: unknown) => (v == null || v === "" ? null : Number(v));
+  const rpe = n(data.rpe);
+  if (rpe != null && Number.isFinite(rpe) && rpe > 0) return ` @ ${Math.round(rpe * 10) / 10}`;
+  const rir = n(data.rir);
+  if (rir != null && Number.isFinite(rir) && rir >= 0) return ` · ${Math.round(rir * 10) / 10} RIR`;
+  return "";
+}
+
+/** What "Last time" says: "55 lb × 12 @ 8" (with its unit), "Bodyweight × 12", "40 lb assist × 8", a timed session's time. */
+function lastTimeText(data: PreviousLift, displayUnit: "kg" | "lb"): string | null {
+  if (data.timed) return formatPreviousTimed(data.timed, formatClockSeconds, (m) => formatDistance(m, readDistanceUnit())) || null;
+  const load = lastTimeLoad(data, displayUnit);
   const loadStr =
     data.loadType === "bodyweight"
       ? "Bodyweight"
       : data.loadType === "assisted"
-        ? (rawLoad ? `${rawLoad} assistance` : "")
-        : (rawLoad ?? (data.enteredValue === 0 || data.normalizedLb === 0 ? "BW" : ""));
+        ? (load ? `${load} assist` : "Assisted")
+        : (load ?? (data.enteredValue === 0 || data.normalizedLb === 0 ? "Bodyweight" : ""));
   const repsStr = data.reps != null ? ` × ${data.reps}` : "";
   if (!loadStr && !repsStr) return null;
-  let when = "";
-  if (data.occurredAt) {
-    const d = new Date(data.occurredAt);
-    const days = Math.round((Date.now() - d.getTime()) / 86400000);
-    when = days <= 0 ? "today" : days === 1 ? "yesterday" : days < 14 ? `${days}d ago` : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  }
+  // A narrow half breaks only between the weight, "× 4" and "@ 6.5", never
+  // inside one ("182.5 kg × 4 @" / "6.5" read as a typo).
+  return `${loadStr}${repsStr}${lastTimeEffort(data)}`.replace(/ (?=(?:kg|lb|assist)\b)/g, "\u00a0").replace(/ ([×@·]) /g, " $1\u00a0");
+}
+
+/**
+ * The left half of the card's reference row: "Last time", the top set of the
+ * last session of this exercise with its unit ("55 lb × 12 @ 8"), and the
+ * button into its history: a history icon, a chevron, a press state. With
+ * nothing logged yet it still opens the history ("None yet").
+ */
+function PreviousLiftChip({ data, displayUnit, onOpen, otherOn = null }: {
+  data: PreviousLift | null;
+  displayUnit: "kg" | "lb";
+  /** Tapping it opens this exercise's History (it is the History button). */
+  onOpen?: () => void;
+  /** Nothing logged on this card's machine yet: the machine last time was on. */
+  otherOn?: string | null;
+}) {
+  const text = data ? lastTimeText(data, displayUnit) : null;
+  const when = data && text ? lastTimeWhen(data) : "";
+  const inner = (
+    <>
+      {/* "Last time · Sep 20 ›": the date is never the part that's cut (a phone's
+          half is ~136pt; with a history icon too it read "Last time · Sep …"). */}
+      <span className={REF_LABEL}>
+        <span className="truncate">Last time</span>
+        {when && <span className="shrink-0 whitespace-nowrap" data-last-time-when>· {when}</span>}
+        {onOpen && <ChevronRight className="-mr-1 ml-auto h-4 w-4 shrink-0" aria-hidden="true" />}
+      </span>
+      {text
+        ? <span className={REF_VALUE} data-last-time-timed={data?.timed?.kind}>{text}</span>
+        : <span className="text-[13px] leading-snug text-muted-foreground">None yet</span>}
+      {text && otherOn && <span className="truncate text-[11px] leading-tight text-muted-foreground" data-last-time-other-equipment>on {otherOn}</span>}
+    </>
+  );
+  if (!onOpen) return <div className={REF_CELL}>{inner}</div>;
   return (
-    <div
-      className={cn("inline-flex max-w-full items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-900 dark:text-sky-100", className)}
-      title="Your top set the last time you trained this exercise"
+    <button
+      type="button"
+      onClick={onOpen}
+      data-testid="last-time-history"
+      aria-label={text ? `Last time: ${text}${when ? `, ${when}` : ""}. Open history and progress` : "Last time: none yet. Open history and progress"}
+      className={cn(REF_CELL, REF_TAP)}
     >
-      <span className="text-[9px] font-bold uppercase tracking-wider text-sky-700/80 dark:text-sky-300/80">Last time</span>
-      <span className="font-semibold tabular-nums text-foreground">{loadStr}{repsStr}</span>
-      {when && <span className="text-[10px] text-sky-700/70 dark:text-sky-300/70">· {when}</span>}
-    </div>
+      {inner}
+    </button>
   );
 }
 
-function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, existingResults, topSetBasis = null, previousLift = null, repMaxBests = null, assistedBests = null, existingNote, notesLoading = false, readonly = false, unit = "kg", onUnitChange, focusMode = false, onChange, onNoteChange, purposeLabel = null, swapContext = undefined, canMoveUp = false, canMoveDown = false, movePosition, moveCount, onMoveUp, onMoveDown, onMoveTo }: { row: any; dayId: string; dayTitle: string; dayIndex?: number | null; clientId: string | undefined; blockId?: string | null; existingResults: any[]; topSetBasis?: { value: number; unit: "kg" | "lb" } | null; previousLift?: PreviousLift | null; repMaxBests?: Map<number, PreviousLiftLog> | null; assistedBests?: Map<number, PreviousLiftLog> | null; existingNote?: any; notesLoading?: boolean; readonly?: boolean; unit?: "kg" | "lb"; onUnitChange?: (u: "kg" | "lb") => void; focusMode?: boolean; onChange: () => void; onNoteChange: () => void; purposeLabel?: string | null; swapContext?: { kind: "client" } | { kind: "member"; enrollmentId: string; weekIndex: number; dayIndex: number; exerciseIndex: number } | undefined; canMoveUp?: boolean; canMoveDown?: boolean; movePosition?: number; moveCount?: number; onMoveUp?: () => void; onMoveDown?: () => void; onMoveTo?: (position: number) => void }) {
+function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setScope = null, clockScope, startsWorkout = true, existingResults, restOrder = null, resultsReady = false, topSetBasis = null, previousLift = null, lastWeekSwap = null, warmedUp = false, firstHeavySet = true, followsSameExercise = false, dayRead = null, backoffsFollow = false, suggestNudge = null, onSuggestEligible, repMaxBests = null, assistedBests = null, loadHistory = null, strengthRefs = null, maxesAt = null, e1rmPending = false, bodyweightKg = null, readiness = NEUTRAL_READINESS, existingNote, notesLoading = false, readonly = false, unit = "kg", onUnitChange, focusMode = false, weekIndex = null, onChange, onNoteChange, purposeLabel = null, swapContext = undefined, canMoveUp = false, canMoveDown = false, position, movePosition, moveCount, onMoveUp, onMoveDown, onMoveTo, onRemove, onAddAfter, restoreActions }: { row: any; dayId: string; dayTitle: string; dayIndex?: number | null; clientId: string | undefined; blockId?: string | null; /** This client and workout instance: where the card's added / skipped sets are kept (set-session.ts). */ setScope?: string | null; clockScope: string; /** Logging here starts the workout's clock (false: the day's cardio, done any time). */ startsWorkout?: boolean; existingResults: any[]; /** The workout's lifting in order, open while a card has sets to log (where a rest shows, restHosts); null on the cardio. */ restOrder?: ReadonlyArray<{ id: string; open: boolean }> | null; /** Logged sets loaded and settled (no fetch in flight). */ resultsReady?: boolean; topSetBasis?: TopSetBasis | null; previousLift?: PreviousLift | null; /** Last week's slot held a different exercise (see previous-week-slot.ts). */ lastWeekSwap?: LastWeekSwap | null; warmedUp?: boolean; /** The day's first heavy set of a barbell main lift: its card may offer a few weights to choose from (firstHeavyCards). */ firstHeavySet?: boolean; /** An earlier card today holds the same exercise: this card is its back-offs. */ followsSameExercise?: boolean; dayRead?: DayRead | null; /** A later card today holds the same exercise (its back-offs). */ backoffsFollow?: boolean; suggestNudge?: (() => void) | null; onSuggestEligible?: (rowId: string, eligible: boolean) => void; repMaxBests?: Map<number, PreviousLiftLog> | null; assistedBests?: Map<number, PreviousLiftLog> | null; loadHistory?: PreviousLiftLog[] | null; /** what a "% of …" reads from the strength read (strength-intel/planning.ts), on this workout's day */ strengthRefs?: StrengthRefs | null; /** a finished workout's moment: its % of a max reads the maxes as they stood then (listClientMaxesAsOf) */ maxesAt?: string | null; /** those estimates are still loading */ e1rmPending?: boolean; bodyweightKg?: number | null; readiness?: Readiness; existingNote?: any; notesLoading?: boolean; readonly?: boolean; unit?: "kg" | "lb"; onUnitChange?: (u: "kg" | "lb", opts?: { relabel?: boolean }) => void; focusMode?: boolean; /** The program week this workout is in (a generated note's "Week 1: …" line shows only in week 1). */ weekIndex?: number | null; onChange: () => void; onNoteChange: () => void; purposeLabel?: string | null; swapContext?: { kind: "client" } | { kind: "member"; enrollmentId: string; weekIndex: number; dayIndex: number; exerciseIndex: number } | undefined; canMoveUp?: boolean; canMoveDown?: boolean; position?: number; movePosition?: number; moveCount?: number; onMoveUp?: () => void; onMoveDown?: () => void; onMoveTo?: (position: number) => void; /** Remove from this workout only (reversible: Undo / Restore). */ onRemove?: () => void; /** Add an exercise right after this one (a swap of an exercise already logged today). */ onAddAfter?: (exercise: { id: string; name: string; muscle_group: string | null; equipment: string | null; category: string | null }) => Promise<void>; restoreActions?: ReactNode }) {
+  // What the card says of the coach's note (coach-notes.ts): a coach's words as written, a generated note without its boilerplate.
+  const athleteNote = exerciseNoteForAthlete(row?.notes, weekIndex);
   const adapter = useOptionalAdapter();
   const name = row.exercises?.name ?? row.exercise_name_override ?? "Exercise";
   const exercise = row.exercises ?? null;
@@ -2969,15 +3796,63 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
   // temporarily absent (RLS/cache/network). History identity must not depend
   // on the optional display-details join resolving successfully.
   const exerciseId = exercise?.id ?? row.exercise_id ?? null;
+  // Equipment & setup: the rack or machine this card is on and how it's set up
+  // (equipment.ts). Its own sets say what a finished workout was done on; a
+  // workout being logged shows the exercise's current pick. One quiet line when
+  // something's saved, the sheet from it or the ⋯ menu.
+  const equipmentOn = !!clientId && !!exerciseId && adapter?.kind !== "member";
+  const { data: equipmentData } = useAthleteEquipment(equipmentOn ? clientId : null);
+  const viewingAsClient = useViewingAsClient();
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [noteForSetup, setNoteForSetup] = useState<string | null>(null);
+  const cardSetup = useMemo(() => {
+    if (!equipmentOn) return null;
+    // cardSetupView (equipment.ts): the same line the coach's workout quick view shows
+    const { equipmentId: shownId, equipment: eq, setup, summary } = cardSetupView(equipmentData, exerciseId, existingResults as any[]);
+    const past = (existingResults as any[]).some((r) => r?.completed_at && Date.now() - Date.parse(r.completed_at) > LIVE_WINDOW_MS);
+    const photos = setupPhotos(setup);
+    return {
+      equipmentId: shownId,
+      equipment: eq,
+      summary,
+      photo: photos[0] ?? null,
+      photoCount: photos.length,
+      mode: (readonly ? "view" : past ? "past" : "live") as SetupSheetMode,
+      // a PR on a machine says which (its weight means nothing on another one)
+      prOn: eq && !comparesAcrossEquipment(eq.kind) ? equipmentName(eq) : null,
+      instance: ((existingResults as any[]).find((r) => r?.completed_at)?.scheduled_workout_id as string | undefined) ?? null,
+    };
+  }, [equipmentOn, equipmentData, exerciseId, existingResults, readonly]);
   // Local mirror of the active unit so the per-exercise KG/LB toggle is always
   // instantly responsive — even if the parent's resolved-unit state takes a
   // tick to recompute or the persistence call is slow. Stays in sync with the
   // incoming prop so external changes (history hydration, undo) still apply.
   const [activeUnit, setActiveUnit] = useState<"kg" | "lb">(unit);
   useEffect(() => { setActiveUnit(unit); }, [unit]);
-  const handleUnitToggle = (u: "kg" | "lb") => {
+  const warmupSetsRef = useRef<Array<{ load: number; unit: string }>>([]);
+  // A switch the logger makes itself (a "495 lb" pick on a kg card): never asks.
+  const switchUnitNow = (u: "kg" | "lb", opts?: { relabel?: boolean }) => {
+    if (opts?.relabel) markRelabel(u);
+    else clearRelabel();
     setActiveUnit(u);
-    onUnitChange?.(u);
+    onUnitChange?.(u, opts);
+  };
+  // The card's kg | lb: with weights on it in the unit it's leaving, ask
+  // whether they were typed in the other unit (keep the numbers) or should be
+  // converted (unit-relabel.ts); with none, just switch.
+  const [unitAsk, setUnitAsk] = useState<UnitSwitchAsk | null>(null);
+  const handleUnitToggle = (u: "kg" | "lb") => {
+    if (u === activeUnit) return;
+    const weighed = [
+      ...existingResults
+        .filter((r: any) => resolveLoadType(r.load_type, r.is_bodyweight) === "external")
+        .sort((a: any, b: any) => (a.set_index ?? 0) - (b.set_index ?? 0))
+        .map((r: any) => ({ value: Number(r.entered_value ?? r.actual_load), unit: (r.entered_unit ?? r.actual_load_unit) as "kg" | "lb" })),
+      ...warmupSetsRef.current.map((w) => ({ value: Number(w.load), unit: w.unit as "kg" | "lb" })),
+    ];
+    const ask = unitSwitchAsk(weighed, u);
+    if (ask) setUnitAsk(ask);
+    else switchUnitNow(u);
   };
   // Load type default: exercise library metadata (default_load_type) decides
   // whether this exercise opens in Assisted mode. Never hardcode names here.
@@ -2997,66 +3872,171 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
   const cues = exercise?.cues ?? null;
   const [sessionSetCount, setSessionSetCount] = useState(() => Math.max(1, Number(row.sets) || 1));
   useEffect(() => { setSessionSetCount(Math.max(1, Number(row.sets) || 1)); }, [row.id, row.sets]);
-  const setCount = sessionSetCount;
+  // The row's own count (pl_exercise_rows.sets) and what the card shows: the
+  // same, less the program's sets skipped today (set-session.ts, this phone).
+  useSetSessionsVersion();
+  const dbSetCount = sessionSetCount;
+  // A skip never hides a set with numbers on it (withLoggedShown: an undo from
+  // the ⋯, another phone logging it), read only from settled sets and never
+  // while this card is moving its own sets (they're mid-write).
+  const setsMovingRef = useRef(false);
+  const highestLogged = existingResults.reduce(
+    (m: number, x: any) => (x.completed_at || x.actual_load != null || x.completed_duration_seconds != null ? Math.max(m, Number(x.set_index) || 0) : m),
+    0,
+  );
+  const storedSetSession = getSetSession(setScope, row.id);
+  const setSession = resultsReady && !setsMovingRef.current ? withLoggedShown(dbSetCount, storedSetSession, highestLogged) : storedSetSession;
+  useEffect(() => {
+    if (setSession !== storedSetSession) setSetSession(setScope, row.id, setSession);
+  }, [setSession, storedSetSession, setScope, row.id]);
+  const setCount = shownSetCount(dbSetCount, setSession);
+  const skippedToday = dbSetCount - setCount;
+  const canEditSets = !readonly && adapter?.kind !== "member" && !!clientId;
+  const canAddSet = canEditSets && (skippedToday > 0 || dbSetCount < 20);
 
+  // + Add set: a set skipped today comes back first (it's the program's:
+  // nothing to write); else one more set, remembered as added (it can be
+  // deleted later; the program's sets only ever skip).
   const addSet = async () => {
-    if (readonly || adapter?.kind === "member" || !clientId || setCount >= 20) return;
-    const previous = setCount;
+    if (!canAddSet) return;
+    const { session: nextSession, write } = afterAdd(dbSetCount, setSession);
+    if (!write) {
+      setSetSession(setScope, row.id, nextSession);
+      toast.success(`Set ${setCount + 1} is back`);
+      return;
+    }
+    const previous = dbSetCount;
     const next = previous + 1;
     setSessionSetCount(next);
+    setSetSession(setScope, row.id, nextSession);
     try {
       const { error } = await sb.from("pl_exercise_rows").update({ sets: next }).eq("id", row.id);
       if (error) throw error;
       await qc.invalidateQueries({ queryKey: ["pl-day-rows", dayId] });
       onChange();
-      toast.success(`Set ${next} added`);
+      toast.success(`Set ${setCount + 1} added`);
     } catch (error: any) {
       setSessionSetCount(previous);
+      setSetSession(setScope, row.id, setSession);
       toast.error(error?.message ?? "Could not add set");
     }
   };
 
-  const removeSet = async (setIndex: number) => {
-    if (readonly || adapter?.kind === "member" || !clientId || setCount <= 1) return;
-    const removing = existingResults.find((x: any) => x.set_index === setIndex);
-    const detail = removing?.completed_at || removing
-      ? " This set has logged data and it will be deleted."
-      : "";
-    if (!window.confirm(`Remove set ${setIndex} from ${name}?${detail} This can't be undone.`)) return;
+  /** This card's sets as they're stored now (after a write, before the refetch lands). */
+  const readCardResults = async (): Promise<any[]> => {
+    const { data, error } = await sb.from("pl_row_results").select("*").eq("row_id", row.id).eq("client_id", clientId);
+    if (error) throw error;
+    return (data ?? []) as any[];
+  };
+  /** Show the stored sets straight away (a row's recent-save guard would keep old numbers on screen). */
+  const showCardResults = (results: any[], count: number, from: number) => {
+    shownFieldRef.current.reps.clear();
+    shownFieldRef.current.rpe.clear();
+    cascadeOriginRef.current.clear();
+    setRestore((r) => ({ token: (r?.token ?? 0) + 1, sets: snapshotOf(results, count).sets }));
+    for (let i = from; i <= Math.max(count, dbSetCount) + 1; i++) clearLocalDraft(`workout-set:${row.id}:${clientId}:${i}`);
+  };
 
-    const previous = setCount;
-    const next = previous - 1;
-    setSessionSetCount(next);
+  /**
+   * Take one set out (a swipe left on it, or the card's ⋯): a set the athlete
+   * added is deleted (the row's count goes down), one of the program's is
+   * skipped for today (the prescription stays: the coach still sees it was
+   * planned). Either way its logged numbers go, the sets after it move up a
+   * number, and Undo on the toast puts it all back exactly (by row, so a set's
+   * video stays with it). Never asks first: Undo is the safety net.
+   */
+  const takeOutSet = async (setIndex: number) => {
+    if (!canEditSets) return;
+    const kind = setRemoval(setIndex, dbSetCount, setSession);
+    if (!kind) return;
+    const before = existingResults as any[];
+    const removed = before.find((x: any) => Number(x.set_index) === setIndex) ?? null;
+    const { shifts: shifted } = takeOutWrites(before, setIndex);
+    const previous = dbSetCount;
+    const next = kind === "delete" ? previous - 1 : previous;
+    const sessionBefore = setSession;
+    const logged = !!removed?.completed_at;
+    setsMovingRef.current = true;
+    // shown at once: the set goes and the ones after it move up
+    if (kind === "delete") setSessionSetCount(next);
+    setSetSession(setScope, row.id, afterRemove(kind, previous, sessionBefore));
     try {
-      // Delete the selected set, then shift every later result up one position
-      // so visible set numbering stays contiguous.
-      const { error: deleteError } = await sb.from("pl_row_results")
-        .delete()
-        .eq("row_id", row.id)
-        .eq("client_id", clientId)
-        .eq("set_index", setIndex);
-      if (deleteError) throw deleteError;
-
-      const later = existingResults
-        .filter((x: any) => Number(x.set_index) > setIndex)
-        .sort((a: any, b: any) => Number(a.set_index) - Number(b.set_index));
-      for (const result of later) {
-        const { error: shiftError } = await sb.from("pl_row_results")
-          .update({ set_index: Number(result.set_index) - 1 })
-          .eq("id", result.id);
-        if (shiftError) throw shiftError;
+      if (removed) {
+        const { error } = await sb.from("pl_row_results").delete().eq("id", removed.id).eq("client_id", clientId);
+        if (error) throw error;
       }
-
-      const { error: rowError } = await sb.from("pl_exercise_rows").update({ sets: next }).eq("id", row.id);
-      if (rowError) throw rowError;
-      await qc.invalidateQueries({ queryKey: ["pl-day-rows", dayId] });
-      await qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
+      for (const r of shifted) {
+        const { error } = await sb.from("pl_row_results").update({ set_index: r.to }).eq("id", r.id).eq("client_id", clientId);
+        if (error) throw error;
+      }
+      if (kind === "delete") {
+        const { error } = await sb.from("pl_exercise_rows").update({ sets: next }).eq("id", row.id);
+        if (error) throw error;
+      }
+      showCardResults(
+        before
+          .filter((x: any) => Number(x.set_index) !== setIndex)
+          .map((x: any) => (Number(x.set_index) > setIndex ? { ...x, set_index: Number(x.set_index) - 1 } : x)),
+        next,
+        setIndex,
+      );
+      await Promise.all([
+        kind === "delete" ? qc.invalidateQueries({ queryKey: ["pl-day-rows", dayId] }) : null,
+        qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] }),
+      ]);
       onChange();
-      toast.success(`Set ${setIndex} removed`);
+      feedback("tap");
+      toast(kind === "delete" ? `Set ${setIndex} deleted` : `Set ${setIndex} skipped`, {
+        description: kind === "skip"
+          ? `Still in your program${logged ? ", its numbers cleared" : ""}. Only today changes.`
+          : logged ? "Its logged numbers went with it." : undefined,
+        duration: 6000,
+        action: { label: "Undo", onClick: () => void putSetBack({ kind, setIndex, removed, shifted, previous }) },
+      });
     } catch (error: any) {
       setSessionSetCount(previous);
+      setSetSession(setScope, row.id, sessionBefore);
       await qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
       toast.error(error?.message ?? "Could not remove set");
+    } finally {
+      setsMovingRef.current = false;
+    }
+  };
+  /** Undo for takeOutSet: the sets move back down by row, the removed one comes back as it was. */
+  const putSetBack = async (r: { kind: "delete" | "skip"; setIndex: number; removed: any | null; shifted: Array<{ id: string; from: number; to: number }>; previous: number }) => {
+    if (!clientId) return;
+    setsMovingRef.current = true;
+    try {
+      if (r.kind === "delete") {
+        const { error } = await sb.from("pl_exercise_rows").update({ sets: r.previous }).eq("id", row.id);
+        if (error) throw error;
+        setSessionSetCount(r.previous);
+      } else {
+        const now = getSetSession(setScope, row.id);
+        setSetSession(setScope, row.id, { ...now, skipped: Math.max(0, now.skipped - 1) });
+      }
+      // highest first, so no two sets ever share a number on the way
+      for (const s of putBackWrites(r.shifted)) {
+        const { error } = await sb.from("pl_row_results").update({ set_index: s.to }).eq("id", s.id).eq("client_id", clientId);
+        if (error) throw error;
+      }
+      if (r.removed) {
+        const set = snapshotOf([r.removed], r.previous).sets[0];
+        const body: Record<string, any> = withMemberWorkoutIndexes({ row_id: row.id, client_id: clientId, ...setPayload(set) }, adapter, dayId);
+        const { error } = await sb.from("pl_row_results").upsert(body, { onConflict: "client_id,row_id,set_index" });
+        if (error) throw error;
+      }
+      showCardResults(await readCardResults(), r.previous, r.setIndex);
+      await Promise.all([
+        r.kind === "delete" ? qc.invalidateQueries({ queryKey: ["pl-day-rows", dayId] }) : null,
+        qc.refetchQueries({ queryKey: ["pl-day-results", dayId] }),
+      ]);
+      onChange();
+    } catch (error: any) {
+      await qc.invalidateQueries({ queryKey: ["pl-day-results", dayId] });
+      toast.error(error?.message ?? "Couldn't bring the set back. Try again.");
+    } finally {
+      setsMovingRef.current = false;
     }
   };
   // Tracking type resolution priority:
@@ -3127,11 +4107,29 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
       throw error;
     }
   };
-  const showVelocity = inputOverrides.velocity ?? velocityDefault;
+  // a set whose bar speed was read from its video shows the column, unless they turned it off here
+  const velocityFromVideo = (existingResults as any[]).some((x) => x?.velocity_source === "video");
+  const showVelocity = inputOverrides.velocity ?? (velocityDefault || velocityFromVideo);
+  // Cardio done for time (a treadmill walk, a bike) gets an optional Calories
+  // box by default; any row can turn it on or off in the columns menu. It's
+  // never needed for the set to count as done.
+  const cardioRow = trackingType === "time" && isTimedCardio(name);
+  // A run logs its distance instead (km by default, miles one tap away), and
+  // its pace is worked out under the sets; either box can be switched on or
+  // off on any timed row in the columns menu.
+  const runRow = trackingType === "time" && isRunningExercise(name);
+  const showCalories = inputOverrides.calories ?? (cardioRow && !runRow);
+  const showDistance = inputOverrides.distance ?? runRow;
+  const [distanceUnit, setDistanceUnitState] = useState<DistanceUnit>(readDistanceUnit);
+  const flipDistanceUnit = () => {
+    const next: DistanceUnit = distanceUnit === "km" ? "mi" : "km";
+    setDistanceUnitState(next);
+    writeDistanceUnit(next);
+  };
   const toggleInput = (field: keyof RowInputOverrides) => {
-    const current = { reps: showReps, weight: showWeight, timer: showTimer, velocity: showVelocity }[field];
+    const current = { reps: showReps, weight: showWeight, timer: showTimer, velocity: showVelocity, calories: showCalories, distance: showDistance }[field];
     const next: RowInputOverrides = { ...inputOverrides, [field]: !current };
-    // Never allow a row with no logging input at all.
+    // Never allow a row with no logging input at all (calories alone can't log a set).
     const resolved = { reps: showReps, weight: showWeight, timer: showTimer, velocity: showVelocity, [field]: !current } as Record<string, boolean>;
     if (!resolved.reps && !resolved.weight && !resolved.timer && !resolved.velocity) return;
     setInputOverridesState(next);
@@ -3162,58 +4160,103 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
   const hideWeight = !showWeight;
   // Single shared column template so the header and every set row line up
   // no matter which inputs are active.
-  const gridTemplate = [
-    focusMode ? "36px" : "28px",
-    showReps ? "1fr" : null,
-    showTimer ? "1fr" : null,
-    showVelocity ? "1fr" : null,
-    "1fr",
-    !hideWeight ? "1.3fr" : null,
-    focusMode ? "52px" : "44px",
-  ].filter(Boolean).join(" ");
-  const exMeta: ExerciseMeta | null = exercise
-    ? {
-        exercise_category: exercise.exercise_category ?? null,
-        is_competition_lift: exercise.is_competition_lift ?? null,
-        competition_lift_type: exercise.competition_lift_type ?? null,
-        name: exercise.name ?? null,
-      }
-    : null;
-  const accent = exerciseAccent(exMeta, row.card_color);
+  // Phone-first: 44px-tall cells. The set number is the done button (no
+  // status column), so reps / effort / weight get the width; a coaching
+  // client's sets end in a slim video column (set-video-cell.tsx).
+  const setVideosOn = useEntitlement("lift_review") && adapter?.kind !== "member" && !!clientId;
+  const rowHasVideos = useRowHasSetVideos(dayId, row.id, setVideosOn);
+  const looseWarmupClip = useLooseWarmupClip(dayId, row.id, setVideosOn);
+  const videoColumn = setVideosOn && (!readonly || rowHasVideos);
+  const gridTemplate = setGridTemplate({ focusMode, showReps, showTimer, cardioTime: cardioRow || runRow, showDistance, showCalories, showVelocity, hideWeight, videoColumn });
+  // The logging frontier: helper chips (suggested load, repeat previous set)
+  // appear only on the next set to log — never on every row.
+  const frontier = Array.from({ length: setCount }, (_, k) => k + 1)
+    .find((n) => !existingResults.find((x) => x.set_index === n && x.completed_at)) ?? null;
+  // "Repeat set N" — offered on the next set when the last logged set's numbers
+  // differ from what's waiting below it (blank or another value).
+  const repeatPrevious = (() => {
+    if (readonly || frontier == null || frontier < 2) return null;
+    const from = existingResults.find((x) => x.set_index === frontier - 1);
+    if (!from?.completed_at || from.actual_load == null) return null;
+    const loadType = resolveLoadType(from.load_type, from.is_bodyweight);
+    const values = {
+      load: String(from.actual_load),
+      reps: from.actual_reps != null ? String(from.actual_reps) : "",
+      rpe: from.actual_rpe_num != null ? String(from.actual_rpe_num) : from.actual_rpe != null ? String(from.actual_rpe) : "",
+      unit: ((from.actual_load_unit as "kg" | "lb" | undefined) ?? activeUnit),
+      loadType,
+    };
+    let differs = false;
+    let overwrites = false;
+    for (let n = frontier; n <= setCount; n++) {
+      const r = existingResults.find((x) => x.set_index === n);
+      if (r?.completed_at) continue;
+      const blank = r?.actual_load == null;
+      const same = !blank && Number(r.actual_load) === Number(from.actual_load)
+        && (r.actual_load_unit ?? activeUnit) === values.unit
+        && (r.actual_reps == null || String(r.actual_reps) === values.reps);
+      if (!same) differs = true;
+      if (!blank && !same) overwrites = true;
+    }
+    if (!differs) return null;
+    const label = `${formatLoadDisplay(Number(Number(from.actual_load).toFixed(2)), loadType, values.unit)}${values.reps ? ` × ${values.reps}` : ""}`;
+    return { fromSet: frontier - 1, values, label, overwrites };
+  })();
+  const exMeta: ExerciseMeta | null = exerciseMetaOf(exercise);
+  const family = resolveMovementFamily(exMeta, row.movement_family);
   const category = resolveCategory(exMeta);
-  const effectiveRest = effectiveRestSeconds(
-    { rest_seconds_override: row.rest_seconds_override, rest_seconds: row.rest_seconds },
-    exMeta,
-  );
+  // The rest above the sets: the program's, else the usual for this kind of exercise
+  // (cardRest, exercise-metadata.ts, which the coach's workout quick view reads too).
+  const { seconds: effectiveRest, usual: restIsUsual } = cardRest(row);
   // Always show the resolved rest value (programmed or category default), never
   // a vague range. "Auto · 4 min" makes it obvious when the value comes from
   // the category default rather than an explicit programmed rest.
   const fmtRest = (s: number) => (s >= 60 ? `${Math.round(s / 60)} min` : `${s} sec`);
-  const restIsExplicit = row.rest_seconds_override != null || row.rest_seconds != null;
+  const restIsExplicit = !restIsUsual;
   const [notesOpen, setNotesOpen] = useState(false);
   const [cuesOpen, setCuesOpen] = useState(false);
   const hasNote = Boolean(existingNote?.id);
 
-  // Rest timer trigger: SetRow calls bumpRestTimer() when a set is marked complete,
-  // which auto-starts the single page-level active rest timer.
-  const { startRestTimer } = useRestTimer();
-  const bumpRestTimer = (setIndex: number) => {
-    startRestTimer({
-      exerciseName: name,
-      setIndex,
-      seconds: effectiveRest,
-      category,
-      // signalKey must change for each genuinely-newly-completed set so the
-      // provider can dedupe idempotent re-saves of the same set.
-      signalKey: `${row.id}:${setIndex}:${Date.now()}`,
-    });
+  // The rest starts by itself when a working set is logged (the completion
+  // watcher below hears every way one is), unless turned off in the ⋯.
+  const [restAuto, setRestAuto] = useRestAutoStart();
+  const restRowId = String(row.id ?? exerciseId ?? name);
+  const restShows = (owner: string) => {
+    if (!restOrder) return false;
+    // If the exercise was removed while resting, keep the countdown reachable.
+    if (!restOrder.some((row) => row.id === owner)) {
+      return (restOrder.find((row) => row.open) ?? restOrder[0])?.id === restRowId;
+    }
+    return restHosts(restOrder, owner).includes(restRowId);
   };
 
-  const { data: maxes = [] } = useQuery({
-    queryKey: ["pl-client-maxes", clientId, blockId ?? null],
-    enabled: !!clientId && !!row.percentage && row.percentage_basis !== "manual",
-    queryFn: () => listClientMaxes(clientId as string, blockId ?? null),
+  // A finished workout reads its maxes as they stood when it was done, so a max
+  // changed since never re-prices what was prescribed (maxesAsOf).
+  const { user: authUser, loading: authLoading, role: formulaRole } = useAuth();
+  const { data: maxes = [], isPending: maxesLoading } = useQuery({
+    // the open workout's key is the coach's quick view's too (load-guides.ts), so it reads from cache
+    queryKey: maxesAt ? ["pl-client-maxes", clientId, blockId ?? null, maxesAt] : ["pl-client-maxes", clientId, blockId ?? null],
+    enabled: !authLoading && !!authUser && !!clientId && !!row.percentage && row.percentage_basis !== "manual",
+    queryFn: () =>
+      maxesAt
+        ? listClientMaxesAsOf(clientId as string, blockId ?? null, maxesAt)
+        : listClientMaxes(clientId as string, blockId ?? null),
   });
+  // A % of a max reads this exercise's own max, else its lift family's competition max
+  // (load-reference.ts): a High Bar Squat at 65% TM is 65% of the Competition Squat TM.
+  const refFamily = referenceFamily({
+    rowFamily: row.movement_family,
+    competitionLiftType: row.exercises?.competition_lift_type,
+    movementFamily: row.exercises?.movement_family,
+  });
+  const ownCompetition = !!refFamily && String(row.exercises?.competition_lift_type ?? "").toLowerCase() === refFamily;
+  const strengthIn = useMemo(
+    () => strengthLoadInputs(strengthRefs, row.percentage_basis, refFamily, exerciseId),
+    [strengthRefs, row.percentage_basis, refFamily, exerciseId],
+  );
+  const { loggedE1rmKg, compPrKg, variationE1rmKg } = strengthIn;
+  // what a % of a max waits on: the maxes, and for a % the strength read answers, that read
+  const maxesPending = maxesLoading || (isStrengthBasis(row.percentage_basis) && e1rmPending);
   const computed = useMemo(() => {
     if (!row.percentage || !row.percentage_basis || row.percentage_basis === "manual") return null;
     return computeRowLoad({
@@ -3222,59 +4265,400 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
       percentage: Number(row.percentage),
       manualLoadKg: row.load_kg ? Number(row.load_kg) : null,
       manualLoadLb: row.load_lb ? Number(row.load_lb) : null,
-      unit: "kg",
+      // worked out and rounded once, in the unit on the card: computed in kg and
+      // then rounded again in lb, a % of an lb max could land a plate step off
+      unit: activeUnit,
       maxesIndex: buildMaxIndex(maxes),
+      family: refFamily,
+      ownCompetition,
+      loggedE1rmKg,
+      compPrKg,
+      variationE1rmKg,
     });
-  }, [row.percentage, row.percentage_basis, row.load_kg, row.load_lb, name, maxes]);
+  }, [row.percentage, row.percentage_basis, row.load_kg, row.load_lb, name, maxes, refFamily, ownCompetition, loggedE1rmKg, compPrKg, variationE1rmKg, activeUnit]);
+  // The coach planned this load as a % (of a max, or of today's top set): it's the
+  // weight in the cell, and the RPE beside it is a cap, not a target.
+  const plannedFromMax = !row.manual_override && isMaxBasis(row.percentage_basis) && computed?.status === "ok" && computed.load != null;
 
   // Resolved suggested weight in the *active display unit*. Priority:
   // 1) coach manual_override exact load   2) computed % weight (rounded)
   // 3) raw load_kg/load_lb prescription   4) null (no safe suggestion).
   // This is "Suggested" only — it never auto-confirms a set.
-  const percentageBackoffWeight: number | null = useMemo(() => {
-    if (row.percentage_basis !== "top_set" || !topSetBasis || !row.percentage) return null;
-    const baseInUnit = topSetBasis.unit === activeUnit
-      ? topSetBasis.value
-      : convertLoad(topSetBasis.value, topSetBasis.unit, activeUnit);
-    const exact = baseInUnit * Number(row.percentage) / 100;
-    const step = weightIncrement(activeUnit);
-    return Math.round(exact / step) * step;
-  }, [row.percentage_basis, row.percentage, topSetBasis?.value, topSetBasis?.unit, activeUnit]);
+  // The coach's % of the logged top set, moved by how that top set went against
+  // its prescribed RPE (topSetAdjustment: harder brings the back-offs down before
+  // the first one, a clear point easier nudges them up half an RPE's worth).
+  const backoffPlan = useMemo(
+    () => backoffPlanFor(row, topSetBasis, activeUnit),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [row.percentage_basis, row.percentage, row.load_round, topSetBasis?.value, topSetBasis?.unit, topSetBasis?.reps, topSetBasis?.rpe, topSetBasis?.target, activeUnit],
+  );
+  const percentageBackoffWeight: number | null = backoffPlan?.load ?? null;
 
-  const suggestedWeight: number | null = useMemo(() => {
-    // A prescription is one physical load. If the program only stores that
-    // load in one unit (common for fixed KG backoffs), convert it when the
-    // athlete toggles units instead of hiding the prescription.
-    const prescribedLoadInActiveUnit = (): number | null => {
-      const kg = Number(row.load_kg);
-      const lb = Number(row.load_lb);
-      const hasKg = row.load_kg != null && row.load_kg !== "" && Number.isFinite(kg);
-      const hasLb = row.load_lb != null && row.load_lb !== "" && Number.isFinite(lb);
-      if (activeUnit === "kg") {
-        if (hasKg) return kg;
-        if (hasLb) return convertLoad(lb, "lb", "kg");
-      } else {
-        if (hasLb) return lb;
-        if (hasKg) return convertLoad(kg, "kg", "lb");
-      }
-      return null;
-    };
-    if (row.manual_override) return prescribedLoadInActiveUnit();
-    if (percentageBackoffWeight != null) return percentageBackoffWeight;
-    if (computed && computed.status === "ok" && computed.load != null) {
-      const inUnit = activeUnit === "kg" ? computed.load : computed.load * 2.2046226218;
-      const step = weightIncrement(activeUnit);
-      return Math.round(inUnit / step) * step;
-    }
-    return prescribedLoadInActiveUnit();
-  }, [row.manual_override, row.load_kg, row.load_lb, percentageBackoffWeight, computed, activeUnit]);
+  const suggestedWeight: number | null = useMemo(
+    () => prescribedWeightFor(row, activeUnit, percentageBackoffWeight, computed as any),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [row.manual_override, row.load_kg, row.load_lb, percentageBackoffWeight, computed, activeUnit],
+  );
 
+  const [showSuggestionCard, setShowSuggestionCard] = useShowLoadSuggestions();
   const repTarget = useMemo(() => parseRepTarget(row.reps_text), [row.reps_text]);
   const rpeTarget = useMemo(() => parseEffortTarget(row.rpe), [row.rpe]);
   const rirTarget = useMemo(() => parseEffortTarget(row.rir), [row.rir]);
   // When the program prescribes RIR and not RPE, the input column behaves as RIR.
   const showRir = !!row.rir && !row.rpe;
 
+  // RPE cap on a planned % load: a set logged over it brings the rest of the
+  // exercise down to what would have sat at the cap (capAdjustedLoad), and it
+  // stays down. Nothing here ever raises the load above the plan.
+  const capOn = hasRpeCap(row) && suggestedWeight != null;
+  const capValue = capOn ? rpeCapValue(row.rpe) : null;
+  const capHeld = useMemo(
+    () => (capOn && capValue != null ? capHeldFor(row, suggestedWeight, existingResults, activeUnit, repTarget) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [capOn, capValue, suggestedWeight, existingResults, activeUnit, repTarget?.exact, repTarget?.max, repTarget?.min],
+  );
+  // A run's distance, time and pace so far, under its sets.
+  const runLine = useMemo(
+    () => showDistance
+      ? runSummaryLine(
+          existingResults
+            .filter((r: any) => r.completed_at)
+            .map((r: any) => ({ durationSeconds: r.completed_duration_seconds, distanceM: r.actual_distance_m != null ? Number(r.actual_distance_m) : null })),
+          distanceUnit,
+        )
+      : null,
+    [showDistance, existingResults, distanceUnit],
+  );
+  // What an open set's weight cell starts at: the plan, or what the cap brought it down to.
+  const openSetWeight = capHeld?.load ?? suggestedWeight;
+  // Where a planned weight came from, in a few characters: "70% TM", "65% Comp Squat TM", "92.5% of top set".
+  // RPE-based load suggestion (history + today's sets + predicted readiness).
+  // A coach's fixed load, top-set back-off or % of a max stays the only
+  // suggestion: on a % row the RPE is its cap, never a reason to add weight
+  // (and the engine waits while the max loads, so it never flashes in first).
+  const maxBasedPct =
+    !!row.percentage &&
+    isMaxBasis(row.percentage_basis);
+  const pctLoadIsCoachs = maxBasedPct && (maxesPending || (computed?.status === "ok" && computed.load != null));
+  const coachOwnsLoad = !!row.manual_override || row.percentage_basis === "top_set" || pctLoadIsCoachs;
+  // What the % is of and that the RPE is its cap, under the prescription line
+  // (which shows only the weight once there's one to show).
+  const pctLine = useMemo(() => {
+    if (hideWeight || row.manual_override || (maxBasedPct && maxesPending)) return null;
+    return percentLoadLine({
+      percentage: row.percentage,
+      basis: row.percentage_basis,
+      rpe: row.rpe,
+      linkedLoad: topSetBasis,
+      // a logged e1RM has no max row: it's named by the competition lift it was read from
+      reference: computed?.status === "ok"
+        ? maxReference(computed.max ?? (computed.refLift ? { lift: computed.refLift, unit: computed.unit } : null), computed.base, computed.unit)
+        : null,
+    });
+  }, [hideWeight, row.manual_override, row.percentage, row.percentage_basis, row.rpe, maxBasedPct, maxesPending, topSetBasis?.value, topSetBasis?.unit, computed]);
+  // The coach's % as today's weight, in the strip where an RPE card has
+  // Suggested (planned-load.ts): what it's of and the weight, or what it waits
+  // on. While it's there, the % line above says nothing twice.
+  const plannedView = useMemo<PlannedLoadView | null>(() => {
+    if (hideWeight || row.manual_override || rowLoadType !== "external") return null;
+    const topSet = row.percentage_basis === "top_set";
+    if (!topSet && !maxBasedPct) return null;
+    const ok = !topSet && computed?.status === "ok";
+    return plannedLoadView({
+      percentage: row.percentage,
+      basis: row.percentage_basis,
+      rpe: row.rpe,
+      unit: activeUnit,
+      planned: topSet ? percentageBackoffWeight : plannedFromMax ? suggestedWeight : null,
+      plain: topSet ? backoffPlan?.plain ?? null : null,
+      adjust: topSet ? backoffPlan?.adjust ?? null : null,
+      open: openSetWeight,
+      linked: topSetBasis,
+      reference: ok
+        ? maxReference(computed!.max ?? (computed!.refLift ? { lift: computed!.refLift, unit: computed!.unit } : null), computed!.base, computed!.unit)
+        : null,
+      label: ok ? computed!.label ?? null : null,
+      // what the reference is, where it came from, how sure, when it last moved (a stored max says none of this)
+      referenceNote:
+        ok && (computed!.fromTraining || row.percentage_basis === "comp_pr")
+          ? referenceLines(strengthIn.ref, refFamily, activeUnit)
+          : null,
+      capOver: capHeld?.over ?? null,
+      pending: !topSet && maxesPending,
+    });
+  }, [hideWeight, row.manual_override, rowLoadType, row.percentage_basis, row.percentage, row.rpe, maxBasedPct, computed, activeUnit, percentageBackoffWeight, backoffPlan?.plain, backoffPlan?.adjust, plannedFromMax, suggestedWeight, openSetWeight, topSetBasis?.value, topSetBasis?.unit, capHeld?.over?.set, capHeld?.over?.rpe, maxesPending, strengthIn.ref, refFamily]);
+  const loadPlan = useMemo(
+    () => planningTarget({ repTarget, rpeTarget, rirTarget }),
+    [repTarget, rpeTarget, rirTarget],
+  );
+  // The prescription right above Suggested already reads "× 5 | RPE 6": the
+  // suggestion says its reps and RPE only when the plan picked them from a range
+  // (or turned RIR into RPE).
+  const rxSaysPlan = !!loadPlan && repTarget.exact === loadPlan.reps && rpeTarget?.exact === loadPlan.rpe;
+  // Optional final warm-up (squat / bench / deadlift and other loaded compound
+  // lifts). It sharpens the FIRST working-set suggestion, so it is offered only
+  // while no working set is logged yet today and only where the engine can
+  // suggest at all.
+  const workedToday = existingResults.some(
+    (r: any) => r.completed_at && resolveLoadType(r.load_type, r.is_bodyweight) === "external",
+  );
+  // Warm-up sets can be logged on any external-load exercise, any time: before
+  // the first working set the heaviest one feeds the suggestion engine; after
+  // it, a warm-up is still a rough 1RM read (weight × reps @ RPE).
+  const warmupAllowed =
+    !hideWeight && rowLoadType === "external" && !readonly && adapter?.kind !== "member" && !!clientId;
+  const warmupEligible = warmupAllowed && !coachOwnsLoad && !!loadPlan;
+  const { sets: warmupSets, save: saveWarmup, remove: removeWarmup, replaceAll: replaceWarmups, relabel: relabelWarmups, ready: warmupsReady, atLimit: warmupAtLimit } = useWarmupSets(row.id, clientId, adapter?.kind === "client" ? adapter.ref.scheduledWorkoutId ?? null : null);
+  warmupSetsRef.current = warmupSets;
+  // "They were lb" on any card of this exercise: its warm-ups keep their numbers too.
+  const warmupUnitRef = useRef(activeUnit);
+  useEffect(() => {
+    if (warmupUnitRef.current === activeUnit) return;
+    warmupUnitRef.current = activeUnit;
+    if (relabelIntent(activeUnit) && !readonly) void relabelWarmups(activeUnit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeUnit]);
+  // + Warm-up: a new row to type into (its weight box opens inside the tap).
+  const [warmupAddToken, setWarmupAddToken] = useState(0);
+  const warmupDraftEditRef = useRef<(() => void) | null>(null);
+  const warmupStyle = useMemo(() => warmupStyleOf(family, name, exercise?.equipment), [family, name, exercise?.equipment]);
+  // How this lift's history is read: the competition lifts and everything else differ (HISTORY_PROFILES).
+  const liftKind = liftKindOf(row.exercises);
+  // Double progression (load-suggestion.ts note 12): an accessory or variation on a
+  // rep range starts from last session's weight and whether it earned the next
+  // step. Never a barbell squat / bench / deadlift (RPE-led) or a back-off card.
+  const progressionPlan = useMemo(
+    () => progressionPlanFor({ liftKind, family, name, equipment: exercise?.equipment, followsSameExercise, repTarget, loadPlan }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liftKind, family, name, exercise?.equipment, followsSameExercise, repTarget.min, repTarget.max, loadPlan],
+  );
+  // Only the first card of a lift asks for the last warm-up (see warmedUpRowIds).
+  const rampsUp = useMemo(() => !warmedUp && offersLastWarmup(family, name), [warmedUp, family, name]);
+  // Every warm-up logged on this card, read as one by the engine (readWarmups):
+  // the same list, and the same suggestion, whatever order they were typed in.
+  // Only a heavy barbell lift's warm-ups set today's weight, and only where the
+  // weight is RPE-led: on an accessory (a curl, a leg press, a row) or a rep range
+  // coached by double progression a warm-up is logged, never read.
+  const warmupsRead = warmupEligible && warmupStyle === "last" && !progressionPlan;
+  const warmupPromptable = warmupsRead && rampsUp;
+  const warmupsForModelKey = warmupsRead
+    ? warmupsForModel(warmupSets, activeUnit).map((w) => `${w.load}x${w.reps}@${w.rpe ?? ""}`).join(",")
+    : "";
+  const warmupsList = useMemo(
+    () => (warmupsRead ? warmupsForModel(warmupSets, activeUnit) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [warmupsForModelKey],
+  );
+  const equipmentKind = useMemo(() => equipmentKindOf(name, exercise?.equipment), [name, exercise?.equipment]);
+  const loadModel = useMemo<LoadModel | null>(() => {
+    if (!loadHistory || hideWeight || coachOwnsLoad || rowLoadType !== "external" || !loadPlan) return null;
+    const today = todaySetsIn(existingResults, activeUnit);
+    // Live across cards: today's sets of this lift on other cards (dayRead).
+    const carryToday = carryTodayIn(dayRead, activeUnit);
+    return buildLoadModel({
+      history: loadHistory, today, unit: activeUnit, readiness, warmups: warmupsList, bodyweightKg,
+      dayFactor: dayRead?.factor ?? null, carryToday, lift: liftKind,
+      // A back-off card reads its own past back-offs as logged, never as the
+      // top set they imply (that's for a fresh first set): until today's top
+      // set carries (it's rated), its number is a back-off's (note 11).
+      backoffs: followsSameExercise ? "as_logged" : undefined,
+      progression: progressionPlan,
+      equipment: equipmentKind,
+    });
+  }, [loadHistory, hideWeight, coachOwnsLoad, rowLoadType, loadPlan, existingResults, activeUnit, readiness, warmupsList, bodyweightKg, dayRead, liftKind, followsSameExercise, progressionPlan, equipmentKind]);
+  // Every card that can suggest gets the on/off chip (one switch for the whole
+  // workout). Doesn't wait for history so the chip never pops in late.
+  const canSuggest = !hideWeight && !coachOwnsLoad && rowLoadType === "external" && !!loadPlan;
+  useEffect(() => {
+    onSuggestEligible?.(row.id, canSuggest);
+    return () => onSuggestEligible?.(row.id, false);
+  }, [onSuggestEligible, row.id, canSuggest]);
+  const loadHint = useMemo<LoadSuggestion | null>(
+    () => (loadModel && loadPlan ? suggestSetLoad(loadModel, loadPlan) : null),
+    [loadModel, loadPlan],
+  );
+  // Once the card is done: where next time starts. On a rep range it's the same
+  // double-progression read of today's sets (add a step once every set hit the top).
+  const nextTimeHint = useMemo<LoadSuggestion | null>(() => {
+    const p = loadModel?.progressionNext;
+    return p ? { low: p.load, high: p.load, target: p.load, unit: loadModel!.unit, progression: p } : loadHint;
+  }, [loadModel, loadHint]);
+  // The first heavy set of a main lift, by feel: a few weights to choose from by
+  // how the warm-ups move (suggestionPicks); everything else stays one number.
+  const loadPicks = useMemo(
+    () => (loadHint && loadModel
+      ? suggestionPicks({
+          hint: loadHint, model: loadModel,
+          mainLift: rangeLift(family, name, exercise?.equipment), effortPrescribed: rpeTarget != null || rirTarget != null,
+          firstOfLift: firstHeavySet, loggedHere: workedToday,
+        })
+      : null),
+    [loadHint, loadModel, family, name, exercise?.equipment, rpeTarget, rirTarget, firstHeavySet, workedToday],
+  );
+  // The weight an open set logs at with one tap on its number while its box is
+  // empty: the one the strip shows (the coach's planned weight, else Suggested
+  // while it's on), never put in the box itself. A range logs at its middle,
+  // the engine's own estimate (hint.target); a weight picked by feel inside it
+  // is typed in set 1, which fills the sets below the same way.
+  const quickLoadFromStrip: number | null =
+    readonly || hideWeight || rowLoadType !== "external" ? null
+    : plannedView ? (plannedView.load != null && plannedView.value ? plannedView.load : null)
+    : showSuggestionCard && canSuggest && loadHint && loadModel && loadModel.status !== "calibrating" ? loadHint.target
+    : null;
+  // The warm-up today's number is read from (the heaviest; ties by rating, then reps: finalWarmupRow).
+  const heaviestWarmupId = useMemo(() => finalWarmupRow(warmupSets)?.id ?? null, [warmupSets]);
+  // Tuning only happens before the first working set. Nothing prompts a warm-up
+  // or suggests its weight: one logged with + Warm-up is simply read.
+  const warmupTunes = !!(warmupPromptable && loadModel && !workedToday);
+  // Today's best set for Workout Tools → e1RM: logged working sets and
+  // warm-ups (external load only), one tap to fill it in.
+  const e1rmSets = useMemo(() => {
+    // Compound lifts only: a rough 1RM on a curl or a raise is noise.
+    if (hideWeight || rowLoadType !== "external" || !offersLastWarmup(family, name)) return null;
+    const worked = existingResults
+      .filter((r: any) => r.completed_at && resolveLoadType(r.load_type, r.is_bodyweight) === "external")
+      .map((r: any) => ({ load: Number(displayLoadInUnit(r, activeUnit)), reps: Number(r.actual_reps), rpe: parseRpe(r.actual_rpe_num ?? r.actual_rpe) }))
+      .filter((x) => x.load > 0 && x.reps > 0);
+    const warm = warmupSets.map((w) => ({ ...warmupInUnit(w, activeUnit) }));
+    return [...worked, ...warm];
+  }, [hideWeight, rowLoadType, family, name, existingResults, warmupSets, activeUnit]);
+  const toolsActions = useWorkoutToolsActions();
+  const e1rmBest = useMemo(() => (e1rmSets ? bestE1rm(e1rmSets, activeUnit) : null), [e1rmSets, activeUnit]);
+  useEffect(() => {
+    toolsActions?.reportE1rm(row.id, e1rmBest
+      ? { rowId: row.id, name, order: movePosition ?? position ?? 0, unit: activeUnit, e1rm: e1rmBest.e1rm, from: e1rmBest.from }
+      : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toolsActions, row.id, name, movePosition, position, activeUnit, e1rmBest?.e1rm, e1rmBest?.from.load, e1rmBest?.from.reps, e1rmBest?.from.rpe]);
+  useEffect(() => () => toolsActions?.reportE1rm(row.id, null), [toolsActions, row.id]);
+  // What the warm-ups did to today's weight, said in the warm-up header: tuned it,
+  // too easy to read (RPE 5 or easier: history's number stands, or set 1 sets it),
+  // or too far under the working weight to say anything.
+  const warmupTooEasyFrom: "history" | "cold" | null = !warmupTunes
+    ? null
+    : loadHint?.warmup === "too_easy" ? "history" : loadModel?.warmupTooEasy ? "cold" : null;
+  const warmupTooEasy = warmupTooEasyFrom != null;
+  const tunedWarmupId =
+    warmupTunes && !warmupTooEasy && loadHint?.warmup !== "light" && (loadModel?.source === "warmup" || loadModel?.source === "history_warmup") ? heaviestWarmupId : null;
+  const warmupRead: WarmupRead = !warmupTunes ? null
+    : loadHint?.warmup === "light" ? "light"
+    : warmupTooEasyFrom === "history" ? "too_easy"
+    : warmupTooEasyFrom === "cold" ? "too_easy_cold"
+    : tunedWarmupId ? "tuned"
+    : null;
+  // With Suggest off, a last warm-up logged before set 1 still sets today's
+  // weight: it's what set 1's tap logs, said under the warm-up (never in a box).
+  // (A warm-up too easy to read leaves it at history's number: that's still today's.)
+  const warmupTodayLoad: number | null =
+    !readonly && !showSuggestionCard && (!!tunedWarmupId || warmupTooEasy) && canSuggest && loadHint && loadModel &&
+    loadModel.status !== "calibrating" && !loadPicks ? loadHint.target : null;
+  const quickLoad: number | null = quickLoadFromStrip ?? warmupTodayLoad;
+
+  // Logging feedback: one round pop and a medium tap each time this card gains
+  // a completed set — however it was completed (typed, tapped, filled down,
+  // timed), in the same render its number turns green — and its pop with a
+  // short ascending chime when it was the last one. A fill-down that logs three
+  // sets at once is one. Not on load, not for a coach view, and each set once
+  // (keyed by when it was logged): a refetch that drops and brings back a set,
+  // an offline write syncing or a remount never sounds it again, and a set
+  // logged long ago (another device, an old workout) is history.
+  const completedSets = existingResults.filter((x: any) => x.completed_at && Number(x.set_index) <= setCount);
+  const completedSetCount = completedSets.length;
+  const newestCompleted = completedSets.reduce<any>(
+    (a: any, x: any) => (!a || String(x.completed_at) > String(a.completed_at) ? x : a),
+    null,
+  );
+  const soundedCountRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (readonly || !resultsReady) return;
+    const before = soundedCountRef.current;
+    soundedCountRef.current = completedSetCount;
+    if (before == null || completedSetCount <= before || !newestCompleted) return;
+    const moment = feedback(completedSetCount >= setCount ? "exercise" : "set", {
+      key: `${row.id}:${newestCompleted.set_index}:${newestCompleted.completed_at}`,
+      at: newestCompleted.completed_at,
+    });
+    // a working set in: its rest starts (warm-ups never count; the cardio has none)
+    if (moment && restAuto && restOrder && effectiveRest && effectiveRest > 0) startWorkoutRest(clockScope, restRowId, effectiveRest);
+  }, [completedSetCount, resultsReady, readonly, setCount]);
+
+  // For the finished card's "why": the last working weight and how the sets felt.
+  const todayRead = useMemo(() => {
+    const done = existingResults
+      .filter((r: any) => r.completed_at && resolveLoadType(r.load_type, r.is_bodyweight) === "external")
+      .sort((a: any, b: any) => a.set_index - b.set_index);
+    const last = done[done.length - 1];
+    const load = last ? Number(displayLoadInUnit(last, activeUnit)) : NaN;
+    if (!(load > 0)) return null;
+    const rated = done.map((r: any) => parseRpe(r.actual_rpe_num ?? r.actual_rpe)).filter((x: number | null): x is number => x != null);
+    return { load, rpe: rated.length ? rated.reduce((a: number, b: number) => a + b, 0) / rated.length : null };
+  }, [existingResults, activeUnit]);
+  const openSetCount = Array.from({ length: setCount }, (_, i) => i + 1)
+    .filter((i) => !existingResults.find((x: any) => x.set_index === i && x.completed_at)).length;
+  // Observe actual visible opportunities, without changing the calculation or logging flow.
+  const formulaNextIndex = Array.from({length:setCount},(_,i)=>i+1).find(i=>!existingResults.some((r:any)=>r.set_index===i&&r.completed_at)) ?? null;
+  const formulaObservation = useFormulaLabObservation({
+    enabled: !!authUser && (formulaRole==="client"||formulaRole==="member") && !viewingAsClient && !readonly && resultsReady && canSuggest && !plannedView,
+    scope: setScope ?? clockScope,
+    rowId:String(row.id),exerciseKey:String(exerciseId??name),name,equipment:exercise?.equipment??null,
+    show:showSuggestionCard,hint:loadModel?.status==="calibrating"?null:loadHint,plan:loadPlan,
+    effortPrescribed:rpeTarget!=null||rirTarget!=null,nextIndex:formulaNextIndex,picks:loadPicks,
+    outcomes:existingResults.filter((r:any)=>r.completed_at&&resolveLoadType(r.load_type,r.is_bodyweight)==="external").map((r:any)=>({
+      index:Number(r.set_index),kg:Number(displayLoadInUnit(r,"kg")),reps:Number(r.actual_reps),rpe:loggedRpe(r)
+    })).filter(x=>Number.isFinite(x.kg)&&x.kg>0&&Number.isInteger(x.reps)&&x.reps>0),
+  });
+  // The latest set against its prescription, said only when it changes the
+  // next set or the back-offs (plan-vs-actual.ts); normal sets say nothing.
+  const timedRow = row.tracking_type === "time" || row.measurement_type === "time";
+  const setNote = useMemo(() => {
+    if (readonly || timedRow) return null;
+    const sets = existingResults
+      .filter((r: any) => r.completed_at && r.is_working_set !== false)
+      .map((r: any) => {
+        const load = resolveLoadType(r.load_type, r.is_bodyweight) === "external" && !hideWeight ? Number(displayLoadInUnit(r, activeUnit)) : NaN;
+        return { set: Number(r.set_index), load: load > 0 ? load : null, reps: r.actual_reps == null ? null : Number(r.actual_reps), rpe: loggedRpe(r) };
+      });
+    const note = setGuidance({
+      reps: repTarget,
+      effort: effortRange(row.rpe, row.rir),
+      sets,
+      openSets: openSetCount,
+      backoffsFollow,
+      unit: activeUnit,
+      step: weightIncrement(activeUnit),
+      coachLoad: coachOwnsLoad,
+      suggested: loadHint?.target ?? null,
+      suggestionShown: showSuggestionCard && !!loadModel && !!loadPlan,
+    });
+    // An overshoot on a % row is the RPE-cap line's to say.
+    if (note?.kind === "harder" && capHeld && openSetCount > 0) return null;
+    return note;
+  }, [readonly, timedRow, existingResults, hideWeight, activeUnit, repTarget, row.rpe, row.rir, openSetCount, backoffsFollow, coachOwnsLoad, loadHint?.target, capHeld, showSuggestionCard, loadModel, loadPlan]);
+  // Put one weight into every open set as a draft (never a confirmed set);
+  // each set keeps its own reps / RPE.
+  // Each set row's own handle: the strip's chip logs through the exact path a
+  // tap on a set's number takes.
+  const setRowHandlesRef = useRef(new Map<number, SetRowHandle>());
+  const registerSetRow = useCallback((i: number, h: SetRowHandle | null) => {
+    if (h) setRowHandlesRef.current.set(i, h);
+    else setRowHandlesRef.current.delete(i);
+  }, []);
+  /**
+   * The chip (Suggested, or the coach's planned weight): logs the first open
+   * set at it and the untouched sets below with it, like a tap on that set's
+   * number. A range logs at its middle (the chip is handed hint.target), and
+   * the toast says the weight with Undo.
+   */
+  const logOpenSetsAt = async (load: number): Promise<number> => {
+    let first: number | null = null;
+    for (let i = 1; i <= setCount; i++) {
+      const ex = existingResults.find((x: any) => x.set_index === i) as any;
+      if (!ex?.completed_at) { first = i; break; }
+    }
+    const h = first != null ? setRowHandlesRef.current.get(first) : null;
+    if (!h) return 0;
+    return h.logAt(load);
+  };
   // "Apply to remaining" — runs from a completed SetRow, pushes Draft values
   // into all later un-completed sets of this same exercise. Never overwrites
   // a confirmed (completed_at != null) set.
@@ -3298,6 +4682,8 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
     rpe: string;
     unit: "kg" | "lb";
     loadType: LoadType;
+    /** Also show the fill on set 1 (warm-up "use for all sets"); Fill All copies FROM set 1. */
+    includeFirst?: boolean;
   } | null>(null);
 
   // ── Smart downward cascade ────────────────────────────────────────────
@@ -3316,6 +4702,90 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
     reps: string;
     rpe: string;
   } | null>(null);
+
+  // ── Undo / redo / reset (the ⋯ menu) ──────────────────────────────────
+  // The card's logged sets, set count and warm-ups are its state; each
+  // settled change is a step (see use-card-history). A restore writes a
+  // snapshot back through the same paths as logging, and the rows show it
+  // straight away (`restore`) instead of waiting on the refetch.
+  const [restore, setRestore] = useState<{ token: number; sets: CardSet[] } | null>(null);
+  // The row's own count (never the shown one): a restore writes it back to pl_exercise_rows.
+  const cardSnapshot = useMemo(
+    () => snapshotOf(existingResults, dbSetCount, warmupSets),
+    [existingResults, dbSetCount, warmupSets],
+  );
+  const applyCardSnapshot = async (target: CardSnapshot, current: CardSnapshot) => {
+    if (!clientId) return;
+    const plan = planRestore(existingResults as Array<{ id: string; set_index: number }>, current, target);
+    if (plan.setCount != null && adapter?.kind !== "member") {
+      const { error } = await sb.from("pl_exercise_rows").update({ sets: plan.setCount }).eq("id", row.id);
+      if (error) throw error;
+      setSessionSetCount(plan.setCount);
+    }
+    for (const id of plan.deletes) {
+      if (adapter) await adapter.deleteRowResult(id);
+      else {
+        const { error } = await sb.from("pl_row_results").delete().eq("id", id);
+        if (error) throw error;
+      }
+    }
+    for (const { id, set } of plan.upserts) {
+      const body: Record<string, any> = withMemberWorkoutIndexes({ row_id: row.id, client_id: clientId, ...setPayload(set) }, adapter, dayId);
+      if (adapter) await adapter.upsertPlRowResultRaw(body, id);
+      else {
+        const { error } = id
+          ? await sb.from("pl_row_results").update(body).eq("id", id)
+          : await sb.from("pl_row_results").upsert(body, { onConflict: "client_id,row_id,set_index" });
+        if (error) throw error;
+      }
+    }
+    if (plan.warmups) await replaceWarmups(plan.warmups);
+    // Nothing typed-but-unsaved may come back over the restored sets, and
+    // restored values count as typed, not filled from above.
+    for (let i = 1; i <= Math.max(current.setCount, target.setCount); i++) clearLocalDraft(`workout-set:${row.id}:${clientId}:${i}`);
+    cascadeOriginRef.current.clear();
+    durationOriginRef.current.clear();
+    shownFieldRef.current.reps.clear();
+    shownFieldRef.current.rpe.clear();
+    setRestore((r) => ({ token: (r?.token ?? 0) + 1, sets: target.sets }));
+    await Promise.all([
+      qc.refetchQueries({ queryKey: ["pl-day-results", dayId] }),
+      plan.setCount != null ? qc.invalidateQueries({ queryKey: ["pl-day-rows", dayId] }) : null,
+    ]);
+    onChange();
+  };
+  const cardHistory = useCardHistory({
+    storeKey: `${row.id}:${clientId ?? ""}:${adapter?.kind === "client" ? adapter.ref.scheduledWorkoutId ?? dayId : dayId}`,
+    snapshot: cardSnapshot,
+    ready: resultsReady && warmupsReady && !readonly && !!clientId,
+    apply: applyCardSnapshot,
+  });
+  const runCardHistory = async (action: CardHistoryAction) => {
+    try {
+      if (!(await cardHistory.run(action))) return;
+      if (action === "reset") {
+        // back to how it started: the program's sets skipped today come back too
+        if (setSession.skipped) setSetSession(setScope, row.id, { ...setSession, skipped: 0 });
+        toast.success(`${name} reset`, {
+          description: "Cleared back to how it started.",
+          action: { label: "Undo", onClick: () => void runCardHistory("undo") },
+        });
+      } else {
+        toast(action === "undo" ? "Undone" : "Redone", {
+          description: name,
+          duration: 2500,
+          action: { label: action === "undo" ? "Redo" : "Undo", onClick: () => void runCardHistory(action === "undo" ? "redo" : "undo") },
+        });
+      }
+    } catch (error: any) {
+      toast.error(error?.message ?? "Couldn't change this exercise. Try again.");
+    }
+  };
+  const [swapOpen, setSwapOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // The History sheet's code comes down while the logger is idle ("Last time" opens it).
+  useIdleActionPreload();
 
   // Timer results follow the same controlled downward cascade as weight:
   // blank / auto-derived sets below adopt the value, manual ones are protected.
@@ -3362,13 +4832,14 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
   const cascadeFromSet = async (
     fromSetIndex: number,
     payload: { load: string; loadType: LoadType; unit: "kg" | "lb"; reps: string; rpe: string },
-  ) => {
-    if (!clientId || readonly) return;
+    opts?: { announce?: boolean },
+  ): Promise<number> => {
+    if (!clientId || readonly) return 0;
     // The edited set is always a manual source from now on.
     cascadeOriginRef.current.set(fromSetIndex, "manual");
     const bodyweight = payload.loadType === "bodyweight";
     // Clearing a set clears only that set — never the rest of the workout.
-    if (!bodyweight && payload.load === "") return;
+    if (!bodyweight && payload.load === "") return 0;
     const states: CascadeSetState[] = Array.from({ length: setCount }, (_, i) => {
       const idx = i + 1;
       const ex = existingResults.find((x: any) => x.set_index === idx) as any;
@@ -3378,24 +4849,41 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
       return { index: idx, origin, hasValue, locked: !!ex?.completed_at && origin !== "auto" };
     });
     const targets = planCascade(fromSetIndex, states);
-    if (!targets.length) return;
+    if (!targets.length) return 0;
     for (const t of targets) cascadeOriginRef.current.set(t, "auto");
+    // While these sets are being written, a reps / RPE typed onto them waits for
+    // the write and patches the rows it made (cascadeFieldFromSet).
+    let settle!: () => void;
+    const settled = new Promise<void>((r) => (settle = r));
+    weightCascadeRef.current = { targets: new Set(targets), done: settled };
+    const release = () => {
+      settle();
+      if (weightCascadeRef.current?.done === settled) weightCascadeRef.current = null;
+    };
     // 1) Optimistic local state — every affected row updates in one pass.
     const token = ++cascadeTokenRef.current;
     setCascade({ token, targets, ...payload });
     // 2) Batch persistence through the canonical row-results path.
-    beginWorkoutSession(dayId);
+    if (startsWorkout) beginWorkoutSession(clockScope);
     const loadNum = bodyweight ? 0 : Number(payload.load);
     const srcReps = payload.reps ? parseInt(payload.reps, 10) : null;
     const srcRpe = payload.rpe || null;
     const tasks: Array<Promise<any>> = [];
     for (const idx of targets) {
       const ex = existingResults.find((x: any) => x.set_index === idx) as any;
-      const repsNum = ex?.actual_reps != null ? Number(ex.actual_reps) : srcReps;
+      // What the set shows is what it saves, whatever order things were typed in:
+      // reps / RPE typed on it (or filled down onto it from a set above) before
+      // its weight arrived, else what it already has, else the source set's.
+      const shownReps = shownFieldRef.current.reps.get(idx);
+      const shownRpe = shownFieldRef.current.rpe.get(idx);
+      const repsNum = shownReps !== undefined
+        ? (shownReps !== "" ? parseInt(shownReps, 10) : null)
+        : ex?.actual_reps != null ? Number(ex.actual_reps) : srcReps;
       // Keep any RPE/RIR the set already has; otherwise carry the source set's,
       // the same way reps are carried.
-      const rpeStr =
-        ex?.actual_rpe_num != null ? String(ex.actual_rpe_num) : (ex?.actual_rpe ?? srcRpe);
+      const rpeStr = shownRpe !== undefined
+        ? (shownRpe !== "" ? shownRpe : null)
+        : ex?.actual_rpe_num != null ? String(ex.actual_rpe_num) : (ex?.actual_rpe ?? srcRpe);
       const rpeNum = rpeStr ? Number(rpeStr) : null;
       const complete = isSetLogComplete({
         requireReps: showReps,
@@ -3435,12 +4923,116 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
       await qc.refetchQueries({ queryKey: ["pl-day-results", dayId] });
     } catch {
       toast.error("Some sets didn’t save — check your connection");
+      return 0;
+    } finally {
+      release();
     }
+    // One tap logged several sets (a set's number, or the chip): say so, with
+    // Undo for a tap that wasn't meant. A typed weight is deliberate: no toast.
+    if (opts?.announce) {
+      toast.success(`${targets.length + 1} sets logged at ${payload.load} ${payload.unit}`, {
+        description: "Change any set that went differently.",
+        duration: 4000,
+        action: { label: "Undo", onClick: () => void runCardHistory("undo") },
+      });
+    }
+    return targets.length;
+  };
+
+  // ── Reps / RPE fill-down ──────────────────────────────────────────────
+  // Same mental model as weight: typing reps or RPE on set N fills the sets
+  // below that weren't set by hand (see planFieldCascade). Only that field is
+  // written; load and completion are untouched. The screen updates first
+  // (broadcast + cache patch), the server catches up behind it.
+  const fieldManualRef = useRef<Record<"reps" | "rpe", Set<number>>>({ reps: new Set(), rpe: new Set() });
+  // The reps / RPE each set shows from typing or a fill-down (not yet saved, or
+  // saved since): the weight's fill-down saves these, so a set never saves one
+  // number while showing another (an RPE typed on set 2 before set 1's weight).
+  const shownFieldRef = useRef<Record<"reps" | "rpe", Map<number, string>>>({ reps: new Map(), rpe: new Map() });
+  // A weight fill-down's writes in flight: the sets it's logging, and when it's done.
+  const weightCascadeRef = useRef<{ targets: Set<number>; done: Promise<void> } | null>(null);
+  /** This card's saved row for a set as the cache has it now (after a refetch), never an optimistic one. */
+  const savedRowNow = (idx: number): any | null => {
+    for (const [, data] of qc.getQueriesData({ queryKey: ["pl-day-results", dayId] })) {
+      if (!Array.isArray(data)) continue;
+      const r = (data as any[]).find((x) => x?.row_id === row.id && Number(x.set_index) === idx && x.id && !String(x.id).startsWith("optimistic:"));
+      if (r) return r;
+    }
+    return null;
+  };
+  const fieldCascadeTokenRef = useRef(0);
+  const [fieldCascade, setFieldCascade] = useState<{ token: number; targets: number[]; field: "reps" | "rpe"; value: string } | null>(null);
+  const cascadeFieldFromSet = async (fromSetIndex: number, field: "reps" | "rpe", value: string, previousValue: string) => {
+    if (!clientId || readonly) return;
+    fieldManualRef.current[field].add(fromSetIndex);
+    shownFieldRef.current[field].set(fromSetIndex, value);
+    if (value === "") return; // clearing a set clears only that set
+    // An RPE over the cap isn't carried down: the sets below are being made
+    // lighter (capHeld) precisely so they land at the cap, so the 7.5 that set 1
+    // was must never sit on set 2 as if it were what set 2 will be.
+    if (field === "rpe" && capValue != null && Number(value) > capValue) return;
+    const states = Array.from({ length: setCount }, (_, i) => {
+      const idx = i + 1;
+      const ex = existingResults.find((x: any) => x.set_index === idx) as any;
+      const stored = field === "reps"
+        ? (ex?.actual_reps != null ? String(ex.actual_reps) : "")
+        : (ex?.actual_rpe_num != null ? String(ex.actual_rpe_num) : (ex?.actual_rpe ?? ""));
+      return { index: idx, value: stored, completed: !!ex?.completed_at, manual: fieldManualRef.current[field].has(idx) };
+    });
+    const targets = planFieldCascade(fromSetIndex, previousValue, states);
+    if (!targets.length) return;
+    for (const t of targets) shownFieldRef.current[field].set(t, value);
+    setFieldCascade({ token: ++fieldCascadeTokenRef.current, targets, field, value });
+    const patchFor = (idx: number): Record<string, any> => field === "reps"
+      ? { actual_reps: parseInt(value, 10) }
+      : { actual_rpe: value, actual_rpe_num: Number(value) };
+    // Sets with no saved row yet only change on screen (like the prescription
+    // pre-fill) and save with the rest of the set when it's logged — creating
+    // rows here would mark untouched sets as drafts.
+    const saved = targets
+      .map((idx) => existingResults.find((x: any) => x.set_index === idx) as any)
+      .filter((ex) => ex?.id && !String(ex.id).startsWith("optimistic:"));
+    // Sets a weight fill-down is logging right now have no row id yet: once it's
+    // written, they're patched too, so a set never saves one value while showing
+    // another (300 on set 1, then RPE 9 on set 2 before set 3's row came back).
+    const inflight = weightCascadeRef.current;
+    const waiting = inflight
+      ? targets.filter((idx) => inflight.targets.has(idx) && !saved.some((ex: any) => Number(ex.set_index) === idx))
+      : [];
+    if (!saved.length && !waiting.length) return;
+    qc.setQueriesData({ queryKey: ["pl-day-results", dayId] }, (old: any) => {
+      let next = old;
+      for (const ex of saved) next = applyOptimisticSetResult(next, { row_id: row.id, set_index: ex.set_index, ...patchFor(ex.set_index) }, ex.id);
+      return next;
+    });
+    const writeOne = (ex: any) => {
+      const body: Record<string, any> = withMemberWorkoutIndexes({
+        row_id: row.id, client_id: clientId, set_index: ex.set_index, ...patchFor(ex.set_index),
+      }, adapter, dayId);
+      if (adapter) return adapter.upsertPlRowResultRaw(body, ex.id);
+      return sb.from("pl_row_results").update(body).eq("id", ex.id).then(({ error }: any) => { if (error) throw error; });
+    };
+    const tasks: Array<Promise<unknown>> = saved.map(writeOne);
+    if (waiting.length && inflight) {
+      tasks.push(inflight.done.then(async () => {
+        for (const idx of waiting) {
+          const ex = savedRowNow(idx);
+          if (ex) await writeOne(ex);
+        }
+      }));
+    }
+    try {
+      await Promise.all(tasks);
+      onChange();
+    } catch {
+      toast.error("Some sets didn’t save — check your connection");
+    }
+    await qc.refetchQueries({ queryKey: ["pl-day-results", dayId] });
   };
 
   const applyToRemaining = async (fromSetIndex: number, payload: { load: string; reps: string; rpe: string; unit: "kg" | "lb"; loadType?: LoadType }) => {
     if (!clientId) return;
-    beginWorkoutSession(dayId);
+    if (startsWorkout) beginWorkoutSession(clockScope);
     const fillLoadType: LoadType = payload.loadType ?? "external";
     const loadNum = payload.load ? Number(payload.load) : null;
     const repsNum = payload.reps ? parseInt(payload.reps, 10) : null;
@@ -3457,9 +5049,11 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
         actual_load_unit: payload.unit,
         entered_value: loadNum,
         entered_unit: payload.unit,
-        actual_reps: repsNum,
-        actual_rpe: payload.rpe || null,
-        actual_rpe_num: rpeNum,
+        // a field the source set doesn't have keeps the set's own (the screen
+        // keeps showing it, so blanking it here would hide a wiped value)
+        actual_reps: repsNum ?? ex?.actual_reps ?? null,
+        actual_rpe: payload.rpe || ex?.actual_rpe || null,
+        actual_rpe_num: rpeNum ?? ex?.actual_rpe_num ?? null,
         load_type: fillLoadType,
         is_bodyweight: fillLoadType === "bodyweight",
         completed_at: null, // Draft only — must be confirmed per set
@@ -3486,36 +5080,261 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
     toast.success(`Applied to ${tasks.length} remaining set${tasks.length === 1 ? "" : "s"} as draft`);
   };
 
-  return (
-    <Card className="workout-card-surface relative overflow-hidden p-3.5 pl-4 transition-colors hover:border-builder-card-border-strong sm:p-5 sm:pl-6">
-      {/* Left stripe: inset top/bottom so it doesn't visually connect between cards */}
-      <div className={`absolute left-0 top-1.5 bottom-1.5 w-1.5 rounded-full opacity-90 ${accent}`} aria-hidden />
-      {/* Row 1 — name + unit toggle */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 font-bold leading-snug break-words text-sm sm:text-base">{name}</div>
-        {!readonly && onUnitChange && (
-          <div className="shrink-0">
-            <UnitToggle unit={activeUnit} onChange={handleUnitToggle} compact />
+  // The card's ⋯ (top right, beside the name): everything that isn't logging a set.
+  const cardMenu = (
+    <>
+      {/* Workout Tools, one tap each, over the workout (list or Focus) */}
+      {toolsActions && (
+        <>
+          <CardToolsRow unit={activeUnit} />
+          <CardMenuSeparator />
+        </>
+      )}
+      {!readonly && clientId && (
+        <>
+          {/* Undo / Redo stay open so a few taps walk back several steps. */}
+          <div className="grid grid-cols-2 gap-1">
+            <CardMenuItem
+              data-testid="card-undo"
+              disabled={!cardHistory.canUndo || cardHistory.busy}
+              onSelect={(e) => { e.preventDefault(); void runCardHistory("undo"); }}
+              aria-label={`Undo last change to ${name}`}
+              className="h-10 justify-center rounded-lg font-semibold"
+            >
+              <Undo2 className="mr-1.5 h-4 w-4" /> Undo
+            </CardMenuItem>
+            <CardMenuItem
+              data-testid="card-redo"
+              disabled={!cardHistory.canRedo || cardHistory.busy}
+              onSelect={(e) => { e.preventDefault(); void runCardHistory("redo"); }}
+              aria-label={`Redo change to ${name}`}
+              className="h-10 justify-center rounded-lg font-semibold"
+            >
+              <Redo2 className="mr-1.5 h-4 w-4" /> Redo
+            </CardMenuItem>
           </div>
+          <CardMenuItem
+            data-testid="card-reset"
+            disabled={!cardHistory.canReset || cardHistory.busy}
+            onSelect={() => void runCardHistory("reset")}
+            className="items-start rounded-lg py-2"
+          >
+            <RotateCcw className="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+            <span className="flex flex-col leading-tight">
+              <span>Reset exercise</span>
+              <span className="text-[11px] text-muted-foreground">Clear everything logged here</span>
+            </span>
+          </CardMenuItem>
+          <CardMenuSeparator />
+        </>
+      )}
+      <CardMenuItem onSelect={() => setSwapOpen(true)} className="rounded-lg">
+        <ArrowLeftRight className="mr-2 h-4 w-4" /> Swap exercise
+      </CardMenuItem>
+      {clientId && (
+        <CardMenuItem onSelect={() => setHistoryOpen(true)} className="rounded-lg" data-testid="card-history">
+          <LineChart className="mr-2 h-4 w-4" /> History & progress
+        </CardMenuItem>
+      )}
+      {equipmentOn && (
+        <CardMenuItem onSelect={() => setSetupOpen(true)} className="rounded-lg" data-testid="card-setup">
+          <SlidersHorizontal className="mr-2 h-4 w-4" /> {cardSetup?.summary || cardSetup?.photo ? "Setup & equipment" : "Add your setup"}
+        </CardMenuItem>
+      )}
+      {canSuggest && !readonly && (
+        // One switch for every card (the line's ⓘ has it too).
+        <CardMenuItem onSelect={() => setShowSuggestionCard(!showSuggestionCard)} className="rounded-lg" data-testid="card-suggestions">
+          <Target className="mr-2 h-4 w-4" /> {showSuggestionCard ? "Turn off weight suggestions" : "Suggest weights"}
+        </CardMenuItem>
+      )}
+      {!readonly && restOrder && effectiveRest != null && effectiveRest > 0 && (
+        // every card's rest (this phone): the line above the sets starts it either way
+        <CardMenuItem onSelect={() => setRestAuto(!restAuto)} className="rounded-lg" data-testid="card-rest-auto">
+          <Timer className="mr-2 h-4 w-4" /> Start rest after each set
+          <span className="ml-auto pl-3 text-sm text-muted-foreground" data-rest-auto-state>{restAuto ? "On" : "Off"}</span>
+        </CardMenuItem>
+      )}
+      {cues && (
+        <CardMenuItem onSelect={() => setCuesOpen((v) => !v)} className="rounded-lg">
+          {cuesOpen ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}
+          {cuesOpen ? "Hide cues" : "Show cues"}
+        </CardMenuItem>
+      )}
+      <CardMenuItem onSelect={() => setHelpOpen(true)} className="rounded-lg">
+        <HelpCircle className="mr-2 h-4 w-4" /> Training help
+      </CardMenuItem>
+      {(canMoveUp || canMoveDown || (moveCount ?? 0) > 1) && (
+        <>
+          <CardMenuSeparator />
+          <div className="px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            Exercise {movePosition} of {moveCount}
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            <CardMenuItem disabled={!canMoveUp} onSelect={onMoveUp} aria-label="Move exercise up" className="h-10 justify-center rounded-lg">
+              <ArrowUp className="mr-1.5 h-4 w-4" /> Up
+            </CardMenuItem>
+            <CardMenuItem disabled={!canMoveDown} onSelect={onMoveDown} aria-label="Move exercise down" className="h-10 justify-center rounded-lg">
+              <ArrowDown className="mr-1.5 h-4 w-4" /> Down
+            </CardMenuItem>
+          </div>
+          {(moveCount ?? 0) > 2 && (
+            <>
+              <div className="px-2 pb-0.5 pt-1.5 text-xs text-muted-foreground">Move to position</div>
+              <div className="grid grid-cols-4 gap-1 p-1">
+                {Array.from({ length: moveCount ?? 0 }, (_, i) => i + 1).map((position) => (
+                  <CardMenuItem
+                    key={position}
+                    disabled={position === movePosition}
+                    onSelect={() => onMoveTo?.(position)}
+                    className="h-10 justify-center rounded-lg p-0 font-semibold"
+                  >
+                    {position}
+                  </CardMenuItem>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {canEditSets && setCount > 1 && (() => {
+        // The swipe's twin for anyone who doesn't swipe (or uses a
+        // keyboard / screen reader): the program's sets skip for
+        // today, sets they added delete. Later sets move up; Undo on
+        // the toast puts it back.
+        const all = Array.from({ length: setCount }, (_, i) => i + 1);
+        const planned = all.filter((n) => setKindAt(n, dbSetCount, setSession) === "planned");
+        const added = all.filter((n) => setKindAt(n, dbSetCount, setSession) === "added");
+        const chip = "h-10 justify-center rounded-lg border border-border p-0 font-semibold tabular-nums";
+        return (
+          <>
+            <CardMenuSeparator />
+            {planned.length > 0 && (
+              <>
+                <div className="px-2 pb-0.5 pt-1.5 text-xs text-muted-foreground">Skip a set today (stays in your program)</div>
+                <div className="grid grid-cols-5 gap-1 p-1" data-testid="card-skip-set">
+                  {planned.map((n) => (
+                    <CardMenuItem key={n} onSelect={() => void takeOutSet(n)} aria-label={`Skip set ${n} of ${name} today`} className={chip}>
+                      {n}
+                    </CardMenuItem>
+                  ))}
+                </div>
+              </>
+            )}
+            {added.length > 0 && (
+              <>
+                <div className="px-2 pb-0.5 pt-1.5 text-xs text-muted-foreground">Delete a set you added</div>
+                <div className="grid grid-cols-5 gap-1 p-1" data-testid="card-delete-set">
+                  {added.map((n) => (
+                    <CardMenuItem key={n} onSelect={() => void takeOutSet(n)} aria-label={`Delete set ${n} of ${name}`} className={cn(chip, "text-destructive focus:text-destructive")}>
+                      {n}
+                    </CardMenuItem>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        );
+      })()}
+      {onRemove && (
+        <>
+          <CardMenuSeparator />
+          <CardMenuItem
+            data-testid="card-remove"
+            onSelect={onRemove}
+            className="items-start rounded-lg py-2 text-destructive focus:bg-destructive/10 focus:text-destructive"
+          >
+            <Trash2 className="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+            <span className="flex flex-col leading-tight">
+              <span className="font-semibold">Remove from this workout</span>
+              <span className="text-[11px] text-muted-foreground">Only this workout. You can undo it.</span>
+            </span>
+          </CardMenuItem>
+          {restoreActions}
+        </>
+      )}
+    </>
+  );
+  const quickActions = (
+    <ExerciseQuickActions
+      name={name}
+      howTo={hasGuide ? (
+        <ExerciseHowToButton
+          exerciseId={exerciseId}
+          fallbackName={name}
+          iconOnly
+          className="h-10 w-10 shrink-0 rounded-full border-0 bg-transparent p-0 text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted [&_svg]:size-[22px]"
+        />
+      ) : null}
+      hasNote={hasNote}
+      onOpenNote={() => setNotesOpen(true)}
+    />
+  );
+
+  return (
+    <Card
+      ref={formulaObservation.ref}
+      data-workout-exercise
+      data-workout-row={row?.id}
+      className={cn(
+        "workout-card-surface relative scroll-mt-24 overflow-hidden p-3.5 transition-[colors,box-shadow] hover:border-builder-card-border-strong sm:p-5",
+      )}
+    >
+      {/* The name, with the card's unit (a small kg | lb switch) and its ⋯ top
+          right; its role in the day under it in plain words, then its setup.
+          The order lives in Focus's "Exercise N of M" and the list's own order. */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 pt-1 text-xl font-bold leading-tight tracking-tight break-words" data-exercise-name>{name}</div>
+        {/* No weight to log (a walk, a plank): no kg / lb switch either. */}
+        {!readonly && onUnitChange && !hideWeight && <div className="pt-1"><UnitSwitch unit={activeUnit} onChange={handleUnitToggle} /></div>}
+        {(exerciseId || name) && (
+          <CardMenu
+            name={name}
+            buttonClassName="-mr-2 -mt-0.5 h-10 w-10 shrink-0 rounded-full p-0 text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-[22px]"
+          >
+            {cardMenu}
+          </CardMenu>
+        )}
+        {unitAsk && (
+          <UnitSwitchSheet
+            ask={unitAsk}
+            onKeep={() => { setUnitAsk(null); switchUnitNow(unitAsk.to, { relabel: true }); }}
+            onConvert={() => { setUnitAsk(null); switchUnitNow(unitAsk.to); }}
+            onClose={() => setUnitAsk(null)}
+          />
         )}
       </div>
-      {/* Row 2 — badges */}
-      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-        <Badge variant="outline" className={cn("h-4 px-1 text-[10px] font-bold uppercase tracking-wider", purposeLabelBadgeClass(purposeLabel))}>
-          {purposeLabel || category}
-        </Badge>
-        {hasNote && (
-          <span title="You saved a note for this exercise" className="inline-flex h-4 items-center gap-1 rounded-full bg-primary/15 px-1.5 text-[10px] font-bold text-primary">
-            <StickyNote className="h-2.5 w-2.5" /> Note
-          </span>
-        )}
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] text-muted-foreground">
+        <span data-exercise-role>{purposeLabelText(purposeLabel || category)}</span>
+        {lastWeekSwap && <LastWeekSwapChip swap={lastWeekSwap} unit={activeUnit} />}
       </div>
-      {/* Standardized prescription line: Sets × Reps @ Weight | RPE */}
-      <div className="mt-1 text-sm font-semibold text-foreground leading-snug break-words">
-        {formatPrescription({
+      {/* The athlete's own setup, on every card (any exercise, list or Focus, live or finished):
+          what's saved on one slim line with its photo, else a quiet "Add your setup". Never required. */}
+      {cardSetup && (cardSetup.summary || cardSetup.photo || cardSetup.mode !== "view") && (
+        <SetupLine
+          text={cardSetup.summary}
+          retired={!!cardSetup.equipment?.archived_at}
+          photo={cardSetup.photo}
+          photoCount={cardSetup.photoCount}
+          onOpen={() => setSetupOpen(true)}
+        />
+      )}
+      {/* Standardized prescription line: Sets × Reps @ Weight | RPE (a run reads as a run:
+          "3 × 8 min · 2 min easy jog between | RPE 6–7") */}
+      <div className={cn("flex items-center justify-between gap-3", cardSetup ? "mt-1.5" : "mt-2.5")}>
+      <div className={cn("min-w-0 flex-1 font-bold leading-tight tracking-tight text-foreground break-words", runRow || cardioRow ? "text-lg" : "text-2xl")} data-run-rx={runRow || undefined} data-rx>
+        {runRow || cardioRow ? runPrescription({
+          run: runRow,
+          sets: row.sets,
+          durationSeconds: effectivePrescribedDurationSec ?? (row as any).duration_seconds,
+          restSeconds: row.rest_seconds,
+          repsText: row.reps_text,
+          role: row.purpose_label,
+          rpe: row.rpe,
+        }) : formatPrescription({
           sets: row.sets,
           repsText: row.reps_text,
-          suggestedWeight,
+          // a % stays the coach's "@ 92.5%" here: the weight it means today is the strip's
+          suggestedWeight: percentageBackoffWeight != null || plannedFromMax ? null : suggestedWeight,
           unit: activeUnit,
           percentage: row.percentage,
           percentageBasis: row.percentage_basis,
@@ -3525,29 +5344,76 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
           measurementType: showTimer && !showReps ? "time" : "reps",
           durationSeconds: effectivePrescribedDurationSec,
         })}
-        {row.tempo && <span className="ml-2 text-xs font-normal text-muted-foreground">tempo {row.tempo}</span>}
+        {row.tempo && <span className="ml-2 text-sm font-normal tracking-normal text-muted-foreground">tempo {row.tempo}</span>}
       </div>
-      {/* Reference row: Last Time and History stay directly connected — History
-          simply expands on the previous-performance information. */}
-      {(exerciseId || name) && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1">
-          <PreviousLiftChip
-            data={previousLift}
-            displayUnit={activeUnit}
-            className="mt-0"
-          />
-          {clientId && (
-            <DeferredExerciseHistoryButton
-              clientId={clientId}
-              exerciseId={exerciseId}
-              exerciseName={name}
-              displayUnit={activeUnit}
-              currentDayIndex={dayIndex}
-              className="w-auto h-7 rounded-full px-2.5 text-xs"
-            />
-          )}
-        </div>
+      </div>
+      {pctLine && !plannedView && (
+        <p className="mt-0.5 text-xs text-muted-foreground" data-pct-line>{pctLine}</p>
       )}
+      {/* Under the prescription, what it's read against, in one quiet strip:
+          Last time on the left (it IS the History button: icon, chevron, press
+          state) and today's Suggested on the right (one tap fills every open
+          set's weight as a draft; its ⓘ explains it). With suggestions off, the Suggest
+          switch takes Suggested's place; a finished card says "Next time" there. */}
+      {(exerciseId || name) && (() => {
+        const done = openSetCount === 0 && workedToday;
+        const right = plannedView
+          ? (done || readonly ? null : <PlannedLoadCell view={plannedView} onApply={clientId && openSetCount > 0 ? logOpenSetsAt : null} />)
+          : canSuggest && !readonly && !showSuggestionCard
+          ? <div className={cn(REF_CELL, "items-start")}><LoadSuggestionsChip highlight={!!suggestNudge} /></div>
+          : showSuggestionCard && loadModel && loadPlan
+            ? done
+              ? <LoadSuggestionsDone next={nextTimeHint} plan={nextTimeHint?.progression ? null : loadPlan} />
+              : <LoadSuggestionCard hint={loadHint} model={loadModel} plan={loadPlan} warmupReads={warmupTunes} fromName={dayRead?.fromName ?? null} picks={loadPicks} showPlan={!rxSaysPlan} onApply={!readonly && clientId && openSetCount > 0 ? async (load) => { const count=await logOpenSetsAt(load); if(count>0) formulaObservation.markApplied(formulaNextIndex); return count; } : null} />
+            : null;
+        return (
+          <>
+            <div className={REF_BAR} data-rx-refs>
+              <PreviousLiftChip
+                data={previousLift}
+                displayUnit={activeUnit}
+                onOpen={clientId ? () => setHistoryOpen(true) : undefined}
+                otherOn={previousLift?.otherEquipment && previousLift.equipmentId
+                  ? equipmentName(equipmentData.equipment.find((e) => e.id === previousLift.equipmentId)) || "another machine"
+                  : null}
+              />
+              {right && <span aria-hidden="true" className={REF_DIVIDER} />}
+              {right}
+            </div>
+            {showSuggestionCard && loadModel && loadPlan && done && (
+              <LoadSuggestionsDoneNote own={dayRead?.own ?? null} next={nextTimeHint} plan={loadPlan} today={todayRead} />
+            )}
+          </>
+        );
+      })()}
+      {historyOpen && clientId && (
+        <DeferredExerciseHistorySheet
+          clientId={clientId}
+          exerciseId={exerciseId}
+          exerciseName={name}
+          displayUnit={activeUnit}
+          currentDayIndex={dayIndex}
+          currentDayId={dayId}
+          // Fix a past day's sets right here, without leaving the workout.
+          editable={!readonly}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+      {setupOpen && equipmentOn && cardSetup && (
+        <SetupSheet
+          open={setupOpen}
+          onOpenChange={setSetupOpen}
+          clientId={clientId!}
+          exercise={{ id: exerciseId!, name, equipment: (exercise as any)?.equipment ?? null }}
+          mode={cardSetup.mode}
+          dayId={dayId}
+          instance={cardSetup.instance}
+          shownEquipmentId={cardSetup.equipmentId}
+          noteText={noteForSetup ?? existingNote?.content ?? null}
+          coachView={viewingAsClient}
+        />
+      )}
+      {canSuggest && !readonly && suggestNudge && !showSuggestionCard && <LoadSuggestionsNudge onDismiss={suggestNudge} />}
       {row.manual_override && (row.load_kg || row.load_lb) && (
         <SuggestedLoadBadge
           load={Number(
@@ -3561,113 +5427,61 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
           exerciseName={name}
         />
       )}
-      {!row.manual_override && computed && computed.status === "ok" && computed.load != null && (
+      {!row.manual_override && computed && computed.status === "ok" && computed.load != null && looksSuspicious(Number(convertWeight(computed.load, computed.unit, activeUnit)), activeUnit) && (
         <SuggestedLoadBadge
           load={Number(convertWeight(computed.load, computed.unit, activeUnit).toFixed(1))}
           unit={activeUnit}
           exerciseName={name}
         />
       )}
-      {row.percentage_basis === "none" && (
+      {row.percentage_basis === "none" && !hideWeight && (
         <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
           Log the load used
         </div>
       )}
-      {row.notes && <ExerciseNotesBlock notes={row.notes} />}
-      {/* Logging actions: keep the common actions visible and quiet.
-          Structural editing is isolated behind one compact reorder control. */}
-      <ExerciseActionRow
-        name={name}
-        howTo={hasGuide ? (
-          <DeferredExerciseHowToButton
-            exerciseId={exerciseId}
-            fallbackName={name}
-            className="h-10 shrink-0 gap-0 rounded-full px-3 text-xs @max-[20rem]:h-9 @max-[20rem]:px-2.5"
-          />
-        ) : null}
-        hasNote={hasNote}
-        onOpenNote={() => setNotesOpen(true)}
-        moreMenu={(
-          <DropdownMenuContent align="start" className="w-52 rounded-xl p-1.5">
-            {cues && (
-              <DropdownMenuItem onSelect={() => setCuesOpen((v) => !v)} className="rounded-lg">
-                {cuesOpen ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}
-                {cuesOpen ? "Hide cues" : "Show cues"}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem asChild>
-              <TrainingHelpButton size="sm" variant="ghost" className="h-9 w-full justify-start rounded-lg px-2 text-sm font-normal" />
-            </DropdownMenuItem>
-            {!readonly && (
-              <DropdownMenuItem asChild>
-                <WorkoutToolsButton context={name} />
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <DeferredQuickSwapButton
-                rowId={row.id}
-                exerciseId={exerciseId}
-                exerciseName={name}
-                muscleGroup={exercise?.muscle_group ?? null}
-                category={exercise?.category ?? null}
-                equipment={(exercise as any)?.equipment ?? null}
-                difficulty={(exercise as any)?.difficulty ?? null}
-                swapContext={swapContext}
-              />
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        )}
-        reorderMenu={(canMoveUp || canMoveDown || (moveCount ?? 0) > 1) ? (
-          <DropdownMenuContent align="start" className="w-56 rounded-xl p-1.5">
-              <div className="px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Exercise {movePosition} of {moveCount}
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                <DropdownMenuItem disabled={!canMoveUp} onSelect={onMoveUp} className="rounded-lg justify-center">
-                  <ArrowUp className="mr-1.5 h-4 w-4" /> Up
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!canMoveDown} onSelect={onMoveDown} className="rounded-lg justify-center">
-                  <ArrowDown className="mr-1.5 h-4 w-4" /> Down
-                </DropdownMenuItem>
-              </div>
-              {(moveCount ?? 0) > 2 && (
-                <>
-                  <DropdownMenuSeparator />
-                  <div className="px-2 py-1 text-xs text-muted-foreground">Move directly to</div>
-                  <div className="grid grid-cols-4 gap-1 p-1">
-                    {Array.from({ length: moveCount ?? 0 }, (_, i) => i + 1).map((position) => (
-                      <DropdownMenuItem
-                        key={position}
-                        disabled={position === movePosition}
-                        onSelect={() => onMoveTo?.(position)}
-                        className="h-9 justify-center rounded-lg p-0 font-semibold"
-                      >
-                        {position}
-                      </DropdownMenuItem>
-                    ))}
-                  </div>
-                </>
-              )}
-            </DropdownMenuContent>
-        ) : null}
-        rest={(exerciseId || name) ? (
-          <RestTimerButton
-            seconds={effectiveRest ?? null}
-            auto={!restIsExplicit}
-            scopeKey={dayId}
-            timerId={String(row.id ?? exerciseId ?? name)}
-            onStart={() => beginWorkoutSession(dayId)}
-          />
-        ) : null}
+      {(row as any).cardio_target_id && focusMode && (
+        // the client's cardio plan, added after the lifting (program_cardio_sync): logging it here is the day's cardio.
+        // The list says it once under its Cardio heading; Focus has no heading, so the card says it.
+        <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground" data-cardio-plan-row>
+          <Heart className="h-3.5 w-3.5 shrink-0" aria-hidden /> Your cardio plan · now or later today
+        </p>
+      )}
+      {/* The note as the athlete should read it: a coach's words as written, a generated one without its boilerplate (coach-notes.ts). */}
+      {athleteNote && <ExerciseNotesBlock notes={athleteNote} />}
+      <DeferredQuickSwapSheet
+        open={swapOpen}
+        onOpenChange={setSwapOpen}
+        rowId={row.id}
+        exerciseId={exerciseId}
+        exerciseName={name}
+        muscleGroup={exercise?.muscle_group ?? null}
+        category={exercise?.category ?? null}
+        equipment={(exercise as any)?.equipment ?? null}
+        difficulty={(exercise as any)?.difficulty ?? null}
+        swapContext={swapContext}
+        loggedSets={existingResults.length}
+        onAddInstead={onAddAfter}
       />
+      <TrainingHelpSheet open={helpOpen} onOpenChange={setHelpOpen} />
       {!readonly && !trackingType.includes("time") && clientId && (() => {
         const firstSet = existingResults.find((x: any) => x.set_index === 1);
         const firstLoad = firstSet?.actual_load;
         const hasFirstWeight = firstLoad != null && isFinite(Number(firstLoad));
         const uncompletedAfterFirst = Array.from({ length: setCount }, (_, i) => i + 1)
           .filter((i) => i > 1 && !existingResults.find((x: any) => x.set_index === i && x.completed_at)).length;
-        if (uncompletedAfterFirst === 0) return null;
+        if (uncompletedAfterFirst === 0 || firstSet?.completed_at) return null;
+        // Once set 1 is logged, "Repeat set N" on the next set takes over.
+        // Only offer it when it would change something: Set 1 has a weight and
+        // an open set below still differs (blank or another load). Otherwise
+        // it's a dead row — the weight cascade already fills blanks below.
+        const needsFill = hasFirstWeight && Array.from({ length: setCount }, (_, i) => i + 1).some((i) => {
+          if (i === 1) return false;
+          const r = existingResults.find((x) => x.set_index === i);
+          if (r?.completed_at) return false;
+          return r?.actual_load == null || Number(r.actual_load) !== Number(firstLoad)
+            || (r.actual_load_unit ?? activeUnit) !== (firstSet?.actual_load_unit ?? activeUnit);
+        });
+        if (!needsFill) return null;
         const firstUnit = (firstSet?.actual_load_unit as "kg" | "lb" | undefined) ?? activeUnit;
         const displayLoad = Number(Number(firstLoad ?? 0).toFixed(2));
         const firstLoadType = resolveLoadType(firstSet?.load_type, firstSet?.is_bodyweight);
@@ -3710,15 +5524,13 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
               variant="outline"
               onClick={() => void onFill()}
               disabled={!hasFirstWeight || quickFillLoading}
-              className="w-full h-9 text-xs font-bold border-primary/30 text-primary hover:bg-primary/10 disabled:opacity-50 gap-1.5"
+              className="w-full h-9 text-xs font-semibold disabled:opacity-50 gap-1.5"
               title={hasFirstWeight
                 ? `Copy ${fillLabel} from Set 1 into the remaining ${uncompletedAfterFirst} set${uncompletedAfterFirst !== 1 ? "s" : ""}`
                 : "Enter a weight in Set 1 first"}
             >
               <Zap className="h-3.5 w-3.5" />
-              {hasFirstWeight
-                ? `Fill All Sets with ${fillLabel}`
-                : "Fill All Sets (enter Set 1 weight first)"}
+              {`Fill All Sets with ${fillLabel}`}
             </Button>
           </div>
         );
@@ -3730,91 +5542,189 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
         </p>
       )}
 
-      {/* Input type — optional athlete logging columns. Velocity uses mean concentric
-          velocity (m/s). Per-row choices are instant; the velocity default is account-wide. */}
-      {!readonly && (
-        <div className="mt-2 flex items-center gap-1.5">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-bold text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
-              >
-                Inputs
-                <ChevronDown className="h-3 w-3" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-40">
-              {([
-                ["reps", "Reps", showReps],
-                ["weight", "Weight", showWeight],
-                ["timer", "Timer", showTimer],
-                ["velocity", "Avg velocity (m/s)", showVelocity],
-              ] as const).map(([field, label, on]) => (
-                <DropdownMenuItem
-                  key={field}
-                  onSelect={(e) => { e.preventDefault(); toggleInput(field); }}
-                  className="text-xs font-semibold"
-                >
-                  <span className={cn("mr-2 inline-flex h-3.5 w-3.5 items-center justify-center", !on && "opacity-0")}>
-                    <Check className="h-3.5 w-3.5" />
-                  </span>
-                  {label}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={(e) => {
-                  e.preventDefault();
-                  const next = !velocityDefault;
-                  void persistVelocityDefault(next)
-                    .then(() => {
-                      if (next && !showVelocity) {
-                        const updated = { ...inputOverrides, velocity: true };
-                        setInputOverridesState(updated);
-                        setRowInputs(row.id, updated);
-                      }
-                      toast.success(next ? "Velocity will open by default on your workouts" : "Velocity default turned off");
-                    })
-                    .catch(() => toast.error("Could not save velocity default"));
-                }}
-                className="text-xs font-semibold"
-              >
-                Velocity default: {velocityDefault ? "On" : "Off"}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-
-      <div className={cn("mt-3 overflow-hidden rounded-md border border-builder-card-border bg-builder-inset", focusMode && "text-base")}>
+      {/* Right above the sets: the rest ("Rest 3 min", the countdown while it
+          runs, on the next exercise too once this one's done) and How To ·
+          Note. One rest for the workout (RestLine). */}
+      <RestLine
+        seconds={restOrder && !readonly ? effectiveRest ?? null : null}
+        auto={!restIsExplicit}
+        scopeKey={clockScope}
+        timerId={restRowId}
+        shows={restShows}
+        // before the sets are all in; a finished card shows a rest only while it runs
+        idle={!readonly && openSetCount > 0}
+        onStart={() => { if (startsWorkout) beginWorkoutSession(clockScope); }}
+      >
+        {quickActions}
+      </RestLine>
+      <div className={cn("mt-1 overflow-hidden rounded-md border border-builder-card-border bg-builder-inset", focusMode && "text-base")}>
         <div
           className={cn(
-            "grid items-center gap-1.5 border-b border-builder-card-border bg-builder-card/60 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground",
-            focusMode && "text-xs",
+            "grid items-center justify-items-center gap-1.5 border-b border-builder-card-border bg-builder-card/60 px-2 py-1.5 text-xs font-medium text-muted-foreground",
+            focusMode && "text-[13px]",
           )}
           style={{ gridTemplateColumns: gridTemplate }}
         >
-          <span>Set</span>
+          {/* The Set column's header is the column picker (reps, weight, timer,
+              calories, velocity): the numbers under it explain themselves. */}
+          {readonly ? <span>Set</span> : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Log columns for ${name}`}
+                  title="Choose what to log (reps, weight, timer, calories, velocity)"
+                  className="-my-1 inline-flex h-7 w-full items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="sr-only">Log columns</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-52">
+                {([
+                  ["reps", "Reps", showReps],
+                  ["weight", "Weight", showWeight],
+                  ["timer", "Timer", showTimer],
+                  ["distance", "Distance", showDistance],
+                  ["calories", "Calories", showCalories],
+                  ["velocity", "Avg velocity (m/s)", showVelocity],
+                ] as const).map(([field, label, on]) => (
+                  <DropdownMenuItem
+                    key={field}
+                    onSelect={(e) => { e.preventDefault(); toggleInput(field); }}
+                    className="text-xs font-semibold"
+                  >
+                    <span className={cn("mr-2 inline-flex h-3.5 w-3.5 items-center justify-center", !on && "opacity-0")}>
+                      <Check className="h-3.5 w-3.5" />
+                    </span>
+                    {label}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    const next = !velocityDefault;
+                    void persistVelocityDefault(next)
+                      .then(() => {
+                        if (next && !showVelocity) {
+                          const updated = { ...inputOverrides, velocity: true };
+                          setInputOverridesState(updated);
+                          setRowInputs(row.id, updated);
+                        }
+                        toast.success(next ? "Velocity will open by default on your workouts" : "Velocity default turned off");
+                      })
+                      .catch(() => toast.error("Could not save velocity default"));
+                  }}
+                  className="text-xs font-semibold"
+                >
+                  Velocity default: {velocityDefault ? "On" : "Off"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {showReps && <span>Reps</span>}
-          {showTimer && <span>Time</span>}
-          <span>{showRir ? "RIR" : "RPE"}</span>
-          {showVelocity && <span title="Average concentric velocity — enter the final rep for multi-rep sets">Avg Vel</span>}
+          {showTimer && (cardioRow || runRow ? (
+            <span className="flex flex-col items-center leading-tight" title="Minutes:seconds, or hours:minutes:seconds for long sessions">
+              <span>Time</span>
+              <span className="text-[9px] font-normal text-muted-foreground">
+                {(effectivePrescribedDurationSec ?? 0) >= 3600 || existingResults.some((result) => Number(result.completed_duration_seconds ?? 0) >= 3600) ? "hr:min:sec" : "min:sec"}
+              </span>
+            </span>
+          ) : <span>Time</span>)}
+          {showDistance && (readonly ? <span>{distanceUnit === "km" ? "Km" : "Mi"}</span> : (
+            <button
+              type="button"
+              onClick={flipDistanceUnit}
+              title={`Distance in ${distanceUnit === "km" ? "kilometres" : "miles"}: tap for ${distanceUnit === "km" ? "miles" : "kilometres"}`}
+              aria-label={`Distance in ${distanceUnit === "km" ? "kilometres" : "miles"}, tap to switch`}
+              data-distance-unit={distanceUnit}
+              className="-my-1 inline-flex h-7 items-center justify-center rounded-md hover:bg-secondary hover:text-foreground"
+            >
+              {distanceUnit === "km" ? "Km" : "Mi"}
+            </button>
+          ))}
+          {showCalories && <span title="Calories from the machine or your watch (optional)">Cal</span>}
+          <EffortScaleHeader rir={showRir} />
+          {showVelocity && <span title="Average concentric velocity of the set, in m/s">Avg Vel</span>}
           {!hideWeight && <span className="truncate">{loadColumnLabel(rowLoadType, activeUnit)}</span>}
-          <span className="text-right">Status</span>
+          {videoColumn && (
+            <span className="flex justify-center" title="A video of the set">
+              <Video className="h-3.5 w-3.5" aria-hidden />
+              <span className="sr-only">Video</span>
+            </span>
+          )}
         </div>
+        {(warmupSets.length > 0 || warmupAllowed) && (
+          <WarmupRows
+            sets={warmupSets}
+            unit={activeUnit}
+            gridTemplate={gridTemplate}
+            canEdit={warmupAllowed}
+            onSave={async (v) => {
+              const id = await saveWarmup(v);
+              // a clip filmed on the open warm-up is tied to it as it saves: read it back
+              if (!v.id && looseWarmupClip) void qc.invalidateQueries({ queryKey: setVideosKey(dayId) });
+              return id;
+            }}
+            onRemove={removeWarmup}
+            // added only with + Warm-up; a heavy barbell lift's logged warm-ups stay open before set 1
+            // (they can still tune today's weight), folded everywhere else
+            style={rampsUp ? warmupStyle : "secondary"}
+            ramp={!workedToday}
+            tunes={warmupTunes}
+            read={warmupRead}
+            suggestOn={showSuggestionCard}
+            // the weight set 1's tap logs once this warm-up is in (Suggest off: it's said in the header)
+            todayLoad={warmupTodayLoad}
+            target={warmupTunes && loadPlan ? loadPlan : null}
+            // the rows line up with the set table's columns
+            columns={{ focusMode, showReps, showTimer, showDistance, showCalories, showVelocity, videoColumn }}
+            effortKind={showRir ? "rir" : "rpe"}
+            looseClip={looseWarmupClip}
+            addToken={warmupAddToken}
+            draftEditRef={warmupDraftEditRef}
+            // a video for the coach on the warm-up, like a working set's (set 0)
+            video={videoColumn ? ({ warmupId, logged, label }) => (
+              <SetVideoCell
+                clientId={clientId}
+                rowId={row.id}
+                dayId={dayId}
+                dayTitle={dayTitle}
+                exerciseName={name}
+                setIndex={0}
+                resultId={warmupId}
+                logged={logged}
+                done={false}
+                readonly={readonly}
+                focusMode={focusMode}
+                label={label}
+              />
+            ) : null}
+          />
+        )}
         {Array.from({ length: setCount }).map((_, i) => {
           const existing = existingResults.find((x) => x.set_index === i + 1);
           const prevExisting = i > 0 ? existingResults.find((x) => x.set_index === i) : undefined;
-          const hasUncompletedAfter = Array.from({ length: setCount - (i + 1) }).some((_, k) => {
-            const ex = existingResults.find((x) => x.set_index === i + 2 + k);
-            return !ex?.completed_at;
-          });
+          // A swipe left takes the set out: Delete one they added, Skip one of
+          // the program's (the card's ⋯ has the same for anyone who doesn't swipe).
+          const removal = canEditSets ? setRemoval(i + 1, dbSetCount, setSession) : null;
           return (
-            <SetRow
+            <SwipeToReveal
               key={i}
+              variant="row"
+              enabled={!!removal}
+              actionText={removal === "skip" ? "Skip" : "Delete"}
+              tone={removal === "skip" ? "neutral" : "destructive"}
+              actionLabel={removal === "skip" ? `Skip set ${i + 1} of ${name} today` : `Delete set ${i + 1} of ${name}`}
+              onAction={() => void takeOutSet(i + 1)}
+            >
+            <SetRow
+              prOn={cardSetup?.prOn ?? null}
               rowId={row.id}
               workoutId={dayId}
+              clockScope={clockScope}
+              startsWorkout={startsWorkout}
               exerciseId={exerciseId ?? null}
               exerciseName={name}
               clientId={clientId}
@@ -3823,6 +5733,9 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
               gridTemplate={gridTemplate}
               showReps={showReps}
               showTimer={showTimer}
+              showDistance={showDistance}
+              distanceUnit={distanceUnit}
+              showCalories={showCalories}
               showVelocity={showVelocity}
               prescribedDurationSeconds={effectivePrescribedDurationSec}
               onTimerTargetChange={pickTimerTarget}
@@ -3835,43 +5748,99 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
               targetReps={row.reps_text}
               targetRpe={row.rpe}
               targetRir={row.rir}
-              suggestedWeight={suggestedWeight}
-              autoFillSuggestedWeight={row.percentage_basis === "top_set" && percentageBackoffWeight != null}
+              suggestedWeight={openSetWeight}
+              loadHint={loadHint}
+              quickLoad={quickLoad}
               lastTimeWeight={activeUnit === "kg" ? (previousLift?.normalizedKg ?? null) : (previousLift?.normalizedLb ?? null)}
               repTarget={repTarget}
               rpeTarget={rpeTarget}
               rirTarget={rirTarget}
-              hasUncompletedAfter={hasUncompletedAfter}
+              isNextSet={frontier === i + 1}
+              // never "Same as set 1" after a set over the RPE cap: the cap just made the next one lighter
+              repeat={frontier === i + 1 && !capHeld ? repeatPrevious : null}
               onApplyToRemaining={applyToRemaining}
               cascade={cascade}
               autoFilled={cascadeOriginRef.current.get(i + 1) === "auto"}
               onCascadeFromSet={cascadeFromSet}
+              fieldCascade={fieldCascade}
+              onFieldCascade={cascadeFieldFromSet}
               forceHydrateToken={fillToken}
               forcedFill={fillSnapshot}
+              restore={restore}
               readonly={readonly}
               unit={activeUnit}
               hideWeight={hideWeight}
               focusMode={focusMode}
               onChange={onChange}
-              onSetCompleted={bumpRestTimer}
-              onRemoveSet={!readonly && adapter?.kind !== "member" && setCount > 1 ? removeSet : undefined}
+              onSwitchUnit={!readonly && onUnitChange && !hideWeight ? switchUnitNow : undefined}
+              videoColumn={videoColumn}
+              dayTitle={dayTitle}
+              registerHandle={registerSetRow}
             />
+            </SwipeToReveal>
           );
         })}
+        {/* Program sets skipped today: said once, quietly (+ Add set brings one back). */}
+        {skippedToday > 0 && (
+          <p className="px-3 py-1.5 text-[12px] text-muted-foreground" data-sets-skipped={skippedToday}>
+            {skippedToday === 1 ? "1 set" : `${skippedToday} sets`} skipped today, still in your program
+          </p>
+        )}
+        {/* A set went over the RPE cap: the open sets start lighter (their cells
+            already hold it when untouched). Quiet, and only while sets are left. */}
+        {runLine && (
+          <p className="px-3 py-1.5 text-[12px] font-medium tabular-nums text-muted-foreground" data-run-summary>{runLine}</p>
+        )}
+        {!capHeld && backoffPlan?.adjust && openSetCount > 0 && !readonly && (
+          <p className="px-3 py-1.5 text-[12px] text-muted-foreground" data-backoff-adjust={backoffPlan.adjust.dir}>
+            Top set hit RPE {fmtNum(backoffPlan.adjust.rpe)}, {backoffPlan.adjust.dir === "down" ? "over" : "under"} its {backoffPlan.adjust.target} · back-offs {fmtNum(backoffPlan.load)} {activeUnit}
+          </p>
+        )}
+        {capHeld && openSetCount > 0 && !readonly && (
+          <p className="px-3 py-1.5 text-[12px] text-muted-foreground" data-rpe-cap-next>
+            Set {capHeld.over.set} hit RPE {fmtNum(capHeld.over.rpe)}, over the RPE {fmtNum(capValue as number)} cap · next sets {fmtNum(capHeld.load)} {activeUnit}
+          </p>
+        )}
+        {/* The latest set strayed from the plan: one quiet line, amber when it
+            was harder or short of the reps. */}
+        {setNote && (
+          <p className="flex items-start gap-2 px-3 py-1.5 text-[12px] leading-snug text-muted-foreground" data-set-guidance={setNote.kind}>
+            <span aria-hidden className={cn("mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full", setNote.kind === "easier" ? "bg-muted-foreground/50" : "bg-warning")} />
+            <span>{setNote.text}</span>
+          </p>
+        )}
+        {/* One tap adds a working set; a warm-up is its own small "+ Warm-up"
+            beside it (only where warm-ups can be logged). */}
         {!readonly && adapter?.kind !== "member" && (
-          <div className="flex justify-center border-t border-builder-card-border bg-background/80 py-1.5">
+          <div className="flex items-center justify-center gap-1 border-t border-builder-card-border bg-background/80 py-1">
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-8 rounded-full px-3 text-[11px] font-semibold text-muted-foreground"
+              className="h-10 rounded-full px-4 text-[13px] font-semibold text-muted-foreground hover:text-foreground"
               onClick={() => void addSet()}
-              disabled={setCount >= 20}
+              disabled={!canAddSet}
               aria-label={`Add set to ${name}`}
             >
-              <span className="mr-1 text-base font-medium leading-none">+</span>
+              <span className="text-base font-medium leading-none" aria-hidden>+</span>
               Add set
             </Button>
+            {warmupAllowed && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-10 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  // the new row mounts now, so its weight box opens inside this tap (keyboard up)
+                  flushSync(() => setWarmupAddToken((t) => t + 1));
+                  warmupDraftEditRef.current?.();
+                }}
+                disabled={warmupAtLimit}
+                aria-label={`Add warm-up set to ${name}`}
+                title={warmupsRead && !workedToday ? "Your last warm-up sets today's weight" : "Logged, never counted as a set"}
+              >
+                + Warm-up
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -3886,7 +5855,21 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, exis
         exerciseName={name}
         existingNote={existingNote}
         loading={notesLoading}
-        onSaved={onNoteChange}
+        onSaved={(content) => {
+          onNoteChange();
+          // "Rack height 30" typed into a note: offer to keep it as the card's setup
+          if (!equipmentOn || readonly || !content) return;
+          const found = settingsFromNote(content);
+          if (!found.length) return;
+          const saved = cardSetup?.summary ?? "";
+          if (found.every((f) => saved.toLowerCase().includes(`${f.label} ${f.value}`.toLowerCase()))) return;
+          setNoteForSetup(content);
+          toast("Save it as your setup?", {
+            description: `${found.map((f) => `${f.label} ${f.value}`).join(" · ")} shows on this card every time.`,
+            action: { label: "Save", onClick: () => setSetupOpen(true) },
+            duration: 6000,
+          });
+        }}
       />
     </Card>
   );
@@ -3940,7 +5923,8 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
   exerciseName: string;
   existingNote?: any;
   loading?: boolean;
-  onSaved: () => void;
+  /** After a save, with what was saved. */
+  onSaved: (content?: string) => void;
 }) {
   const [draft, setDraft] = useState(existingNote?.content ?? "");
   // Only re-hydrate the draft when the sheet (re)opens or the underlying
@@ -3948,12 +5932,22 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
   // out user edits whenever a refetch came back with the previous saved
   // content, making it feel like the note couldn't be edited.
   useEffect(() => { setDraft(existingNote?.content ?? ""); }, [existingNote?.id, open]);
+  // This workout's note's earlier versions, and which older note is being edited in place.
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  useEffect(() => { if (!open) { setVersionsOpen(false); setEditingId(null); } }, [open]);
   const adapter = useOptionalAdapter();
   const qc = useQueryClient();
+  // A coaching client's note goes to their coach in Messages (a member has no coach; a coach in
+  // "View as client" isn't the athlete talking, so nothing is sent then).
+  const { isCoaching } = useServiceTier();
+  const { isImpersonating } = useClientImpersonation();
+  const toCoach = isCoaching && !isImpersonating;
 
   // Per-exercise note history. Lazy: only fetched when the sheet is open,
   // keyed by canonical exercise identity, and cached so reopening is instant.
   // Same table (pl_exercise_notes) the coach view / POV read — one source.
+  // Ordered by the day each note was written: an edit never moves a note.
   const { data: historyRaw = [], isLoading: historyLoading } = useQuery({
     queryKey: ["exercise-note-history", clientId, exerciseId ?? "", exerciseName],
     enabled: open && !!clientId,
@@ -3962,10 +5956,10 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
       let q = sb
         .from("pl_exercise_notes")
         .select(
-          "id, exercise_id, exercise_name, content, status, created_at, updated_at, day_id, pl_days(title, day_index, pl_weeks(week_index, pl_blocks(name)))",
+          "id, exercise_id, exercise_name, content, status, created_at, updated_at, edited_at, day_id, pl_days(title, day_index, pl_weeks(week_index, pl_blocks(name)))",
         )
         .eq("client_id", clientId!)
-        .order("updated_at", { ascending: false })
+        .order("created_at", { ascending: false })
         .limit(50);
       q = exerciseId ? q.eq("exercise_id", exerciseId) : q.eq("exercise_name", exerciseName);
       const { data, error } = await q;
@@ -3985,28 +5979,54 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
     [historyRaw, exerciseId, exerciseName, existingNote?.id, dayId],
   );
 
+  /** Rewords a note already written (this workout's or an older one): the same row, never a second note. */
+  const updateNote = async (id: string, content: string) => {
+    // the database keeps the wording it replaces and stamps the edit; the coach's card follows it
+    const payload = { content, status: "edited" };
+    await saveExerciseNoteWithRetry(async () => {
+      if (adapter) {
+        await adapter.upsertPlExerciseNoteRaw(payload, id);
+      } else {
+        const { error } = await sb.from("pl_exercise_notes").update(payload).eq("id", id);
+        if (error) throw error;
+      }
+    });
+    qc.invalidateQueries({ queryKey: ["exercise-note-history", clientId] });
+    qc.invalidateQueries({ queryKey: ["exercise-note-revisions", id] });
+    qc.invalidateQueries({ queryKey: ["workout-note-card", "exercise", id] });
+    qc.invalidateQueries({ queryKey: ["client-workout-notes", clientId ?? null] });
+  };
+
+  const editingOlder = !!editingId;
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" hideCloseButton className="keyboard-aware-bottom-sheet h-[88vh] overflow-y-auto p-0 sm:max-w-xl sm:mx-auto sm:rounded-t-2xl">
         <SheetHeader className="sticky top-0 z-10 bg-background/95 backdrop-blur border-b border-border px-5 py-3 text-left">
-          <SheetTitle className="text-base font-black">{exerciseName}</SheetTitle>
+          <SheetTitle className="text-base font-bold">{exerciseName}</SheetTitle>
           <SheetDescription className="text-xs">{dayTitle} · Exercise notes</SheetDescription>
         </SheetHeader>
-        <div className="px-5 py-4 space-y-4 pb-32">
+        <div className="px-5 py-4 space-y-5 pb-32">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Your note</label>
+              <label htmlFor={`exercise-note-${rowId}`} className="text-[13px] font-semibold">{toCoach ? "Note for your coach" : "Your note"}</label>
               {existingNote && (
-                <span className="text-[10px] text-muted-foreground">
-                  Last saved {new Date(existingNote.updated_at).toLocaleString()}
-                  {existingNote.status === "edited" && " · edited"}
+                <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground" data-note-dates>
+                  <span>{noteDay(existingNote.created_at)}</span>
+                  {isNoteEdited(existingNote) && (
+                    <>
+                      <span aria-hidden>·</span>
+                      <EditedToggle note={existingNote} open={versionsOpen} onToggle={() => setVersionsOpen((v) => !v)} />
+                    </>
+                  )}
                 </span>
               )}
             </div>
             {loading && !existingNote ? (
-              <div className="mt-1 h-[140px] w-full animate-pulse rounded-md border border-border bg-muted/40" aria-busy="true" aria-label="Loading note" />
+              <div className="mt-1 h-[140px] w-full jf-skeleton rounded-md border border-border bg-muted/40" aria-busy="true" aria-label="Loading note" />
             ) : (
               <Textarea
+                id={`exercise-note-${rowId}`}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 rows={6}
@@ -4015,18 +6035,32 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
               />
             )}
             {existingNote && (
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Edit your note anytime — tap above to change it, then tap Save Note.
+              <NoteVersions
+                noteId={existingNote.id}
+                note={existingNote}
+                open={versionsOpen}
+                onRestore={(content) => setDraft(content)}
+                className="mt-3"
+              />
+            )}
+            {toCoach ? (
+              <p className="mt-1.5 text-[11px] text-muted-foreground" data-exercise-note-to-coach>
+                {existingNote?.coach_message_id
+                  ? "In your coach's Messages. Edits update that same message."
+                  : "Goes to your coach in Messages."}
+              </p>
+            ) : existingNote && (
+              <p className="mt-1.5 text-[11px] text-muted-foreground">
+                Edit it anytime. Earlier versions are kept.
               </p>
             )}
           </div>
 
-          {/* Previous notes for THIS exercise, newest first. Reference-only:
-              tapping/saving here never mutates a historical note. */}
+          {/* Previous notes for THIS exercise, by the day each was written,
+              newest first. Each one edits in place (the same note, its earlier
+              wording kept), never as a new note. */}
           <div data-testid="exercise-note-history">
-            <div className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-              Previous notes
-            </div>
+            <div className="text-[13px] font-semibold">Previous notes</div>
             {historyLoading ? (
               <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading history…
@@ -4038,12 +6072,25 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
             ) : (
               <ul className="mt-2 space-y-2">
                 {history.map((n) => (
-                  <NoteHistoryItem key={n.id} note={n} />
+                  <NoteHistoryItem
+                    key={n.id}
+                    note={n}
+                    canEdit={!!clientId}
+                    editing={editingId === n.id}
+                    onEdit={(on) => setEditingId(on ? n.id : null)}
+                    onSave={async (content) => {
+                      await updateNote(n.id, content);
+                      setEditingId(null);
+                      toast.success("Note updated");
+                    }}
+                  />
                 ))}
               </ul>
             )}
           </div>
         </div>
+        {/* One save button on screen at a time: an older note being edited has its own. */}
+        {!editingOlder && (
         <div
           className="sticky bottom-0 left-0 right-0 border-t border-border bg-background/95 backdrop-blur px-5 pt-3 space-y-2"
           style={{ paddingBottom: "max(env(safe-area-inset-bottom), 0.75rem)" }}
@@ -4053,42 +6100,46 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
             size="lg"
             loadingLabel="Saving…"
             successLabel={existingNote ? "Updated" : "Saved"}
-            successToast={existingNote ? "Note updated" : "Note saved"}
+            successToast={existingNote ? "Note updated" : toCoach ? "Sent to your coach" : "Note saved"}
             disabled={!clientId || (draft.trim() === (existingNote?.content ?? "").trim())}
             onAction={async () => {
               if (!clientId) return;
               const trimmed = draft.trim();
-              const doSave = async () => {
-                if (existingNote) {
-                  const payload = { content: trimmed, status: "edited", coach_seen_at: null };
-                  if (adapter) {
-                    await adapter.upsertPlExerciseNoteRaw(payload, existingNote.id);
-                  } else {
-                    const { error } = await sb.from("pl_exercise_notes").update(payload).eq("id", existingNote.id);
-                    if (error) throw error;
-                  }
-                } else {
-                  if (!trimmed) throw new Error("Note is empty");
-                  const payload = {
-                    client_id: clientId,
-                    day_id: dayId,
-                    row_id: rowId,
-                    exercise_id: exerciseId,
-                    exercise_name: exerciseName,
-                    content: trimmed,
-                    status: "new",
-                  };
+              // the card the coach had before this save (an edit updates it; only a note's first words post one)
+              const cardBefore: string | null = existingNote?.coach_message_id ?? null;
+              if (existingNote) {
+                await updateNote(existingNote.id, trimmed);
+              } else {
+                if (!trimmed) throw new Error("Note is empty");
+                const payload = {
+                  client_id: clientId,
+                  day_id: dayId,
+                  row_id: rowId,
+                  exercise_id: exerciseId,
+                  exercise_name: exerciseName,
+                  content: trimmed,
+                  status: "new",
+                };
+                await saveExerciseNoteWithRetry(async () => {
                   if (adapter) {
                     await adapter.upsertPlExerciseNoteRaw(payload, null);
                   } else {
                     const { error } = await sb.from("pl_exercise_notes").insert(payload);
                     if (error) throw error;
                   }
-                }
-              };
-              await saveExerciseNoteWithRetry(doSave);
-              qc.invalidateQueries({ queryKey: ["exercise-note-history", clientId] });
-              onSaved();
+                });
+                qc.invalidateQueries({ queryKey: ["exercise-note-history", clientId] });
+                qc.invalidateQueries({ queryKey: ["client-workout-notes", clientId] });
+              }
+              // the database put a new card in the coach's Messages: push them. An edit only
+              // updates the card they already have, so it never pushes.
+              if (toCoach && !cardBefore) {
+                void (async () => {
+                  const { data } = await sb.from("pl_exercise_notes").select("coach_message_id").eq("client_id", clientId).eq("day_id", dayId).eq("row_id", rowId).maybeSingle();
+                  if (data?.coach_message_id && data.coach_message_id !== cardBefore) await pushWorkoutNote(data.coach_message_id);
+                })().catch(() => {});
+              }
+              onSaved(trimmed);
             }}
           >
             <StickyNote className="mr-2 h-4 w-4" /> {existingNote ? "Update Note" : "Save Note"}
@@ -4097,61 +6148,154 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
             <ArrowLeft className="mr-2 h-4 w-4" /> Back to Workout
           </Button>
         </div>
+        )}
       </SheetContent>
     </Sheet>
   );
 }
 
-/** One historical note row: date-first, context secondary, long notes collapse. */
-function NoteHistoryItem({ note }: { note: any }) {
+/**
+ * One earlier note: the day it was written first (an edit never changes it),
+ * where it was, the words (long ones fold), "Edited …" opening its earlier
+ * versions, and Edit, which rewords it right here.
+ */
+function NoteHistoryItem({ note, canEdit, editing, onEdit, onSave }: {
+  note: any;
+  canEdit: boolean;
+  editing: boolean;
+  onEdit: (on: boolean) => void;
+  onSave: (content: string) => Promise<void>;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [draft, setDraft] = useState<string>(note.content ?? "");
+  const [saving, setSaving] = useState(false);
   const content: string = note.content ?? "";
   const isLong = content.length > NOTE_PREVIEW_CHARS;
   const ctx = noteContextLabel(note);
+  const written = note.created_at ? format(parseISO(note.created_at), "MMM d, yyyy") : "";
+  const unchanged = draft.trim() === content.trim();
+  const save = async () => {
+    if (saving || unchanged || !draft.trim()) return;
+    setSaving(true);
+    try {
+      await onSave(draft.trim());
+    } catch (err) {
+      toast.error((err as Error)?.message || "Couldn't save the note. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
-    <li className="rounded-md border border-border bg-secondary/30 p-2.5">
-      <div className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
-        <span className="font-bold text-foreground">
-          {format(parseISO(note.updated_at), "MMM d, yyyy")}
-        </span>
-        {ctx && <span className="text-muted-foreground">{ctx}</span>}
+    <li className={cn("rounded-xl border p-3", editing ? "border-foreground/40 bg-card" : "border-border bg-secondary/30")} data-note-history-item={note.id}>
+      <div className="flex items-center gap-2 text-[11px]">
+        <span className="shrink-0 font-semibold text-foreground">{written}</span>
+        {ctx && <span className="min-w-0 truncate text-muted-foreground">{ctx}</span>}
+        {canEdit && !editing && (
+          <button
+            type="button"
+            onClick={() => { setDraft(content); onEdit(true); }}
+            className="-my-2 ml-auto inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-muted-foreground active:bg-muted"
+            aria-label={`Edit your note from ${written}`}
+            data-note-history-edit
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
+          </button>
+        )}
       </div>
-      <p className={cn("mt-1 whitespace-pre-wrap text-sm", isLong && !expanded && "line-clamp-2")}>
-        {content}
-      </p>
-      {isLong && (
-        <button
-          type="button"
-          className="mt-0.5 text-[11px] font-semibold text-primary"
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {expanded ? "Show less" : "Read more"}
-        </button>
+      {editing ? (
+        <>
+          <Textarea
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={4}
+            className="mt-2"
+            aria-label={`Your note from ${written}`}
+          />
+          <div className="mt-2 flex items-center justify-end gap-2">
+            <Button type="button" variant="ghost" className="h-10" onClick={() => onEdit(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="button" className="h-10 min-w-[88px]" onClick={() => void save()} disabled={saving || unchanged || !draft.trim()} data-note-history-save>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save"}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className={cn("mt-1 whitespace-pre-wrap text-sm", isLong && !expanded && "line-clamp-2")}>
+            {content}
+          </p>
+          {isLong && (
+            <button
+              type="button"
+              className="mt-0.5 text-[11px] font-semibold text-muted-foreground underline underline-offset-2"
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? "Show less" : "Read more"}
+            </button>
+          )}
+        </>
+      )}
+      {isNoteEdited(note) && (
+        <div className="mt-1.5">
+          <EditedToggle note={note} open={versionsOpen} onToggle={() => setVersionsOpen((v) => !v)} />
+          <NoteVersions
+            noteId={note.id}
+            note={note}
+            open={versionsOpen}
+            onRestore={canEdit ? (c) => { setDraft(c); if (!editing) onEdit(true); } : undefined}
+            className="mt-2"
+          />
+        </div>
       )}
     </li>
   );
 }
 
+/** How long a weight typed in the other unit waits for the card's KG / LB switch to render. */
+const UNIT_PICK_WAIT_MS = 5000;
+
+/** The card's way into one set row: the chip logs through the set's own number. */
+type SetRowHandle = { logAt: (load: number) => Promise<number> };
+
 function SetRow({
-  rowId, workoutId, exerciseId, exerciseName, clientId, setIndex, existing, prevExisting,
-  targetReps, targetRpe, targetRir, suggestedWeight, autoFillSuggestedWeight = false, lastTimeWeight,
+  rowId, workoutId, clockScope, startsWorkout = true, exerciseId, exerciseName, clientId, setIndex, existing, prevExisting,
+  targetReps, targetRpe, targetRir, suggestedWeight, loadHint = null, quickLoad = null, lastTimeWeight,
   repTarget, rpeTarget, rirTarget,
   repMaxBests = null,
   assistedBests = null,
   defaultLoadType = "external",
-  hasUncompletedAfter, onApplyToRemaining, forceHydrateToken = 0,
+  isNextSet = true,
+  repeat = null, onApplyToRemaining, forceHydrateToken = 0,
   forcedFill = null,
+  restore = null,
   cascade = null,
   autoFilled = false,
   onCascadeFromSet,
-  readonly = false, unit = "kg", hideWeight = false, focusMode = false, onChange, onSetCompleted,
-  setCount, showReps = true, showTimer = false, showVelocity = false, gridTemplate, prescribedDurationSeconds = null,
+  fieldCascade = null,
+  onFieldCascade,
+  readonly = false, unit = "kg", hideWeight = false, focusMode = false, onChange,
+  setCount, showReps = true, showTimer = false, showDistance = false, distanceUnit = "km", showCalories = false, showVelocity = false, gridTemplate, prescribedDurationSeconds = null,
   onTimerTargetChange,
   onTimerCascade,
-  onRemoveSet,
+  videoColumn = false,
+  registerHandle,
+  dayTitle = "",
+  onSwitchUnit,
+  prOn = null,
 }: {
+  /** The machine the set was done on, when its weight means nothing on another one (a PR says which). */
+  prOn?: string | null;
+  loadHint?: LoadSuggestion | null;
+  /** The card's KG / LB switch: a weight typed in the other unit switches it, then saves. */
+  onSwitchUnit?: (u: "kg" | "lb") => void;
   rowId: string;
   workoutId?: string | null;
+  clockScope: string;
+  /** Logging starts the workout's clock (false: the day's cardio, done any time that day). */
+  startsWorkout?: boolean;
   exerciseId?: string | null;
   exerciseName?: string | null;
   clientId: string | undefined;
@@ -4160,6 +6304,11 @@ function SetRow({
   /** Which inputs this row shows — Timer is just another optional column. */
   showReps?: boolean;
   showTimer?: boolean;
+  /** Optional distance input (runs by default), in distanceUnit; never needed for the set to count as done. */
+  showDistance?: boolean;
+  distanceUnit?: DistanceUnit;
+  /** Optional calories input (cardio rows by default); never needed for the set to count as done. */
+  showCalories?: boolean;
   /** Optional average concentric velocity (m/s) input; multi-rep sets use the final rep. */
   showVelocity?: boolean;
   /** Shared grid-template-columns string from the exercise card header. */
@@ -4174,7 +6323,11 @@ function SetRow({
   targetRpe?: string | null;
   targetRir?: string | null;
   suggestedWeight?: number | null;
-  autoFillSuggestedWeight?: boolean;
+  /**
+   * The weight one tap on this set's number logs while its box is empty (what
+   * Suggested or the coach's planned weight fills). Never shown in the box.
+   */
+  quickLoad?: number | null;
   lastTimeWeight?: number | null;
   repTarget?: RangeTarget;
   rpeTarget?: RangeTarget;
@@ -4185,7 +6338,10 @@ function SetRow({
   assistedBests?: Map<number, PreviousLiftLog> | null;
   /** Exercise-library default load type (assisted machines open in Assisted). */
   defaultLoadType?: LoadType;
-  hasUncompletedAfter?: boolean;
+  /** First set without a completion — where helper chips appear. */
+  isNextSet?: boolean;
+  /** Offered on the next set: repeat the last logged set into every open set below. */
+  repeat?: { fromSet: number; label: string; overwrites: boolean; values: { load: string; reps: string; rpe: string; unit: "kg" | "lb"; loadType?: LoadType } } | null;
   onApplyToRemaining?: (fromSetIndex: number, payload: { load: string; reps: string; rpe: string; unit: "kg" | "lb"; loadType?: LoadType }) => Promise<void> | void;
   /** Bumped by parent after a "Fill All Sets" write to force re-hydration
    *  from the freshly-saved `existing` even if the recent-save guard would
@@ -4193,7 +6349,9 @@ function SetRow({
   forceHydrateToken?: number;
   /** Snapshot of values just written by Fill All Sets — used to bypass
    *  the cache race when force-hydrating. */
-  forcedFill?: { load: string; reps: string; rpe: string; unit: "kg" | "lb"; loadType?: LoadType } | null;
+  forcedFill?: { load: string; reps: string; rpe: string; unit: "kg" | "lb"; loadType?: LoadType; includeFirst?: boolean } | null;
+  /** Undo / redo / reset from the card's ⋯ menu: the sets just written (a set missing here was cleared). */
+  restore?: { token: number; sets: CardSet[] } | null;
   /** Broadcast of a cascade the parent just applied + persisted. */
   cascade?: {
     token: number;
@@ -4206,19 +6364,27 @@ function SetRow({
   } | null;
   /** True when this set's values came from a cascade above (not typed or confirmed by hand). */
   autoFilled?: boolean;
+  /** Reps/RPE fill-down the parent just applied + persisted. */
+  fieldCascade?: { token: number; targets: number[]; field: "reps" | "rpe"; value: string } | null;
+  /** Called when this set's reps/RPE is typed by hand — starts the fill-down. */
+  onFieldCascade?: (fromSetIndex: number, field: "reps" | "rpe", value: string, previousValue: string) => void | Promise<void>;
   /** Called when this set's load is manually changed — starts the cascade. */
   onCascadeFromSet?: (
     fromSetIndex: number,
     payload: { load: string; loadType: LoadType; unit: "kg" | "lb"; reps: string; rpe: string },
-  ) => void | Promise<void>;
+    opts?: { announce?: boolean },
+  ) => void | number | Promise<void | number>;
   readonly?: boolean;
   unit?: "kg" | "lb";
   hideWeight?: boolean;
   focusMode?: boolean;
   onChange: () => void;
-  onSetCompleted?: (setIndex: number) => void;
-  /** Removes this exact set after parent confirmation; later sets shift up. */
-  onRemoveSet?: (setIndex: number) => void | Promise<void>;
+  /** The set ends in a video cell (a coaching client: film or attach this set for the coach). */
+  videoColumn?: boolean;
+  /** The workout's name, for the set video's chat card. */
+  dayTitle?: string;
+  /** The card's way into this set: log it at a weight (the chip) or open its weight box (a range). */
+  registerHandle?: (setIndex: number, handle: SetRowHandle | null) => void;
 }) {
   const { user } = useAuth();
   const { isImpersonating, client: povClient } = useClientImpersonation();
@@ -4234,11 +6400,75 @@ function SetRow({
     return fmtNum(rounded);
   };
   const existingDisplayLoad = fmtLoad(displayLoadInUnit(existing, unit));
-  const initialDisplayLoad = existingDisplayLoad || (autoFillSuggestedWeight && suggestedWeight != null ? fmtLoad(suggestedWeight) : "");
-  const [load, setLoad] = useState(initialDisplayLoad);
+  // A set nobody has touched starts empty (the blue box): the card's Suggested
+  // or planned weight is one tap away, never put in for them.
+  const [load, setLoad] = useState(existingDisplayLoad);
+  // The unit `load` is written in. It changes in the same update as `load`, so
+  // the saved pair is always physically consistent. Saving `load` with the
+  // card's current `unit` instead let one render pair the old number with a
+  // new unit after a kg/lb flip, and a save in that render stored e.g. 135 kg
+  // for a set typed as 135 lb (Jared McIntyre, Paused Bench, Oct 2026).
+  const [loadUnit, setLoadUnit] = useState<"kg" | "lb">(unit);
+  const unitRef = useRef(unit);
+  unitRef.current = unit;
+  const setLoadPaired = (next: string | ((prev: string) => string)) => {
+    setLoad(next as any);
+    setLoadUnit(unitRef.current);
+  };
   const serverVelocity = (existing as any)?.mean_concentric_velocity_mps != null ? Number((existing as any).mean_concentric_velocity_mps) : null;
-  const [velocity, setVelocity] = useState(serverVelocity != null ? String(serverVelocity) : "");
-  useEffect(() => { setVelocity(serverVelocity != null ? String(serverVelocity) : ""); }, [serverVelocity]);
+  const serverVelocityText = serverVelocity != null ? String(serverVelocity) : "";
+  // what the server holds now: a save sends the velocity only when it's been changed from this,
+  // so saving the reps or RPE never wipes (or claims as typed) a speed read from the set's video
+  const serverVelocityRef = useRef(serverVelocityText);
+  serverVelocityRef.current = serverVelocityText;
+  const velocityFromVideo = (existing as any)?.velocity_source === "video";
+  const velocityEstimated = (existing as any)?.velocity_quality === "estimated";
+  const [velocity, setVelocity] = useState(serverVelocityText);
+  // what this set is expected to move at, from the athlete's own measured sets (velocity-model.ts):
+  // shown only in the empty box, as "≈0.42", never as a value
+  const velocityModel = useVelocityModel(clientId, exerciseId, showVelocity);
+  const velocityRef = useRef(velocity);
+  velocityRef.current = velocity;
+  const velocityFocusedRef = useRef(false);
+  useEffect(() => {
+    const shown = velocityRef.current.trim() === "" ? null : Number(velocityRef.current);
+    if (velocityFocusedRef.current || shown === serverVelocity) return;
+    setVelocity(serverVelocityText);
+    // already saved (a video's read, another device): shown, never saved a second time
+    adoptShownAsSaved(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverVelocity]);
+  const velocityChanged = (typed: string) => {
+    const a = typed.trim();
+    const b = serverVelocityRef.current;
+    if (!a || !b) return a !== b;
+    return Number(a) !== Number(b);
+  };
+  // Calories for a cardio set (from the machine or a watch). Optional.
+  const serverCalories = (existing as any)?.actual_calories != null ? Number((existing as any).actual_calories) : null;
+  const [calories, setCalories] = useState(serverCalories != null ? String(serverCalories) : "");
+  const [caloriesEdited, setCaloriesEdited] = useState(false);
+  // a save landing mid-typing must never replace what's still being typed
+  const caloriesFocusedRef = useRef(false);
+  useEffect(() => {
+    if (caloriesFocusedRef.current) return;
+    setCalories(serverCalories != null ? String(serverCalories) : "");
+  }, [serverCalories]);
+  // A run's distance (stored in metres, shown in the card's km / mi). Optional.
+  const serverDistanceM = (existing as any)?.actual_distance_m != null ? Number((existing as any).actual_distance_m) : null;
+  const [distance, setDistance] = useState(() => distanceInputValue(serverDistanceM, distanceUnit));
+  const [distanceEdited, setDistanceEdited] = useState(false);
+  const distanceFocusedRef = useRef(false);
+  useEffect(() => {
+    if (distanceFocusedRef.current) return;
+    setDistance(distanceInputValue(serverDistanceM, distanceUnit));
+  }, [serverDistanceM, distanceUnit]);
+  // what a save writes for the distance box (nothing when the row has no box)
+  const distanceFields = (raw: string, u: DistanceUnit) => {
+    if (!showDistance) return {};
+    const meters = raw ? parseDistanceInput(raw, u) : null;
+    return { actual_distance_m: meters, actual_distance_unit: meters != null ? u : null };
+  };
   // Timer result for this set (seconds actually performed). Local state keeps
   // the cell responsive; the server value re-hydrates it whenever it changes.
   const serverDuration =
@@ -4283,6 +6513,18 @@ function SetRow({
   })();
   // Initialize reps/RPE from actual (if logged) OR fall back to prescribed (Quick Log).
   const [reps, setReps] = useState(existing?.actual_reps?.toString() ?? prescribedRepsStr);
+  // the set's expected bar speed: its weight (typed, else what a tap logs it at) and reps against the
+  // athlete's own line, moved by how today's measured sets ran; null when the line can't speak for it
+  const expectedVelocity = useMemo(() => {
+    if (!showVelocity || !velocityModel?.model.ok || loadType !== "external") return null;
+    const typed = Number(load);
+    const w = typed > 0 ? typed : Number(suggestedWeight ?? 0);
+    const inKg = typed > 0 ? loadUnit === "kg" : unit === "kg";
+    const kg = inKg ? w : w * 0.45359237;
+    const r = Number(reps);
+    if (!(kg > 0) || !(r >= 1)) return null;
+    return predictVelocity(velocityModel.model, kg, r, velocityModel.today);
+  }, [showVelocity, velocityModel, loadType, load, loadUnit, unit, suggestedWeight, reps]);
   const [rpe, setRpe] = useState(existing?.actual_rpe_num != null ? String(existing.actual_rpe_num) : (existing?.actual_rpe ?? prescribedRpeStr));
   // Track whether the client has manually edited reps/RPE away from the prescription.
   const [repsEdited, setRepsEdited] = useState(Boolean(existing?.actual_reps));
@@ -4322,11 +6564,19 @@ function SetRow({
   }, [focusedField, load, reps, rpe]);
   useEffect(() => {
     if (!draftKey || hydrated) return;
-    const d = readLocalDraft<{ load: string; reps: string; rpe: string }>(draftKey);
+    const d = readLocalDraft<{ load: string; reps: string; rpe: string; unit?: "kg" | "lb" }>(draftKey);
     if (d?.value && (d.value.load || d.value.reps || d.value.rpe)) {
       // Only restore draft if server has nothing for this set yet
       if (!existing) {
-        setLoad(d.value.load);
+        // A draft keeps the unit it was typed in; show it converted to the
+        // card's unit so the screen and the saved pair agree.
+        const draftUnit = d.value.unit === "kg" || d.value.unit === "lb" ? d.value.unit : unit;
+        const draftNum = Number(d.value.load);
+        setLoadPaired(
+          d.value.load && Number.isFinite(draftNum) && draftUnit !== unit
+            ? fmtLoad(convertLoad(draftNum, draftUnit, unit))
+            : d.value.load,
+        );
         setReps(d.value.reps);
         setRpe(d.value.rpe);
       }
@@ -4356,6 +6606,21 @@ function SetRow({
   const committedLoadRef = useRef<{ load: string; loadType: LoadType } | null>(null);
   // Keep a live reference to the latest server result so the force-hydrate
   // effect can never read a stale closure when parent bumps fillToken.
+  // Values an effect here puts on screen that are already saved, or only shown
+  // (a unit switch, a fill from the set above, Fill All, undo / redo): adopted
+  // as the saved state once they've rendered (the effect after useAutosave),
+  // so they never save a second time — a fill-down must not turn untouched
+  // sets into drafts. `keepUnsaved`: a change of the person's that hasn't
+  // saved yet (waiting, retrying after a failure, offline) isn't adopted; it
+  // saves with the rest.
+  // 0 idle · 1 applied (values not rendered yet) · 2 rendered: adopt as saved
+  const adoptStepRef = useRef<0 | 1 | 2>(0);
+  const [, setAdoptTick] = useState(0);
+  const adoptShownAsSaved = (keepUnsaved: boolean) => {
+    if (keepUnsaved && saveRef.current?.hasPending()) return;
+    adoptStepRef.current = 1;
+    setAdoptTick((n) => n + 1);
+  };
   const latestExistingRef = useRef(existing);
   useEffect(() => { latestExistingRef.current = existing; }, [existing]);
   useEffect(() => { focusedFieldRef.current = focusedField; }, [focusedField]);
@@ -4382,7 +6647,7 @@ function SetRow({
     if (recentlySavedRef.current) return;
     const display = display0;
     if (focused !== "load" && !loadLocked) {
-      setLoad(display);
+      setLoadPaired(display);
       setLoadType(serverType0);
     }
     if (focused !== "reps") {
@@ -4411,15 +6676,35 @@ function SetRow({
     if (lastUnitRef.current === unit) return;
     const previousUnit = lastUnitRef.current;
     lastUnitRef.current = unit;
+    // A weight typed in the other unit ("495 lb" on a kg card) switched the
+    // card: it's the person's own number in the new unit, saved like any pick
+    // (never converted, never adopted as already saved).
+    const pick = unitPickRef.current;
+    unitPickRef.current = null;
+    if (pick && pick.unit === unit && Date.now() - pick.at < UNIT_PICK_WAIT_MS) {
+      applyWeightPick(pick);
+      return;
+    }
+    // "They were lb": the number stays exactly as typed and only its unit
+    // changes (unit-relabel.ts). Never adopted as saved, so the row saves it
+    // again in the new unit through its own save, like a weight retyped.
+    if (relabelIntent(unit)) {
+      const kept = relabeledLoad(load, previousUnit, unit, existing ? { value: originalValue(existing as any), unit: originalUnit(existing as any) } : null);
+      if (kept !== load) setLoadPaired(kept);
+      else setLoadUnit(unit);
+      return;
+    }
     // The toggle changes only the display representation. Convert the visible
     // number so 90 kg becomes 198.4 lb (and vice versa), then retain the
     // existing entered pair as the autosave baseline. No unit toggle may
     // relabel or rewrite historical storage.
     const current = Number(load);
     if (load.trim() !== "" && Number.isFinite(current)) {
-      setLoad(fmtLoad(convertLoad(current, previousUnit, unit)));
+      setLoadPaired(fmtLoad(convertLoad(current, previousUnit, unit)));
+    } else {
+      setLoadUnit(unit);
     }
-    queueMicrotask(() => { saveRef.current?.markClean(); });
+    adoptShownAsSaved(true);
   }, [unit]);
 
   // Parent-initiated "Fill All Sets" / "Apply to remaining" — force-hydrate
@@ -4448,21 +6733,21 @@ function SetRow({
     // shows the fill value (e.g. "330 lb") while the DB still holds the
     // original entry (e.g. "110 kg"), producing the history-vs-input
     // mismatch reported on Jared McIntyre's Block 1 / Wk 2 / Day 1.
-    if (forcedFill && setIndex !== 1 && !latest?.completed_at) {
+    if (forcedFill && (setIndex !== 1 || forcedFill.includeFirst) && !latest?.completed_at) {
       // forcedFill wins for uncompleted sets — it's the value just written to the DB
       const forcedLoad = Number(forcedFill.load);
-      setLoad(Number.isFinite(forcedLoad) ? fmtLoad(convertLoad(forcedLoad, forcedFill.unit, unit)) : forcedFill.load);
+      setLoadPaired(Number.isFinite(forcedLoad) ? fmtLoad(convertLoad(forcedLoad, forcedFill.unit, unit)) : forcedFill.load);
       if (forcedFill.loadType) setLoadType(forcedFill.loadType);
       if (forcedFill.reps) setReps(forcedFill.reps);
       if (forcedFill.rpe) setRpe(forcedFill.rpe);
     } else {
       const display = fmtLoad(displayLoadInUnit(latest, unit));
-      setLoad(display);
+      setLoadPaired(display);
       if (latest?.actual_reps != null) setReps(String(latest.actual_reps));
       if (latest?.actual_rpe_num != null) setRpe(String(latest.actual_rpe_num));
       else if (latest?.actual_rpe != null) setRpe(latest.actual_rpe);
     }
-    queueMicrotask(() => { saveRef.current?.markClean(); });
+    adoptShownAsSaved(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [forceHydrateToken]);
 
@@ -4478,7 +6763,7 @@ function SetRow({
     setFocusedField(null);
     setLoadType(cascade.loadType);
     const cascadeLoad = Number(cascade.load);
-    setLoad(cascade.loadType === "bodyweight" ? "0" : Number.isFinite(cascadeLoad) ? fmtLoad(convertLoad(cascadeLoad, cascade.unit, unit)) : cascade.load);
+    setLoadPaired(cascade.loadType === "bodyweight" ? "0" : Number.isFinite(cascadeLoad) ? fmtLoad(convertLoad(cascadeLoad, cascade.unit, unit)) : cascade.load);
     // The parent's batch write carries this value — treat it as our commit so
     // a stale refetch can't restore the pre-cascade weight either.
     committedLoadRef.current = {
@@ -4498,11 +6783,46 @@ function SetRow({
         durationSeconds: durationSec,
       }),
     );
-    queueMicrotask(() => { saveRef.current?.markClean(); });
+    adoptShownAsSaved(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cascade?.token]);
 
-  const value = useMemo(() => ({ load, reps, rpe, velocity, unit, bw, loadType }), [load, reps, rpe, velocity, unit, bw, loadType]);
+  // Undo / redo / reset (the card's ⋯ menu): show the restored set now — or,
+  // for a cleared set, a fresh one with the prescribed reps/RPE — drop any
+  // unsaved draft, and adopt it as the saved baseline so nothing writes back.
+  // Only a new token applies, never one that was already there at mount.
+  const seenRestoreRef = useRef(restore?.token ?? 0);
+  useEffect(() => {
+    if (!restore || restore.token === seenRestoreRef.current) return;
+    seenRestoreRef.current = restore.token;
+    const found = restore.sets.find((x) => x.set_index === setIndex);
+    const src: any = found ? setPayload(found) : null;
+    recentlySavedRef.current = false;
+    if (recentlySavedTimerRef.current) clearTimeout(recentlySavedTimerRef.current);
+    committedLoadRef.current = null;
+    setFocusedField(null);
+    setOptimisticComplete(false);
+    if (draftKey) clearLocalDraft(draftKey);
+    setLoadPaired(fmtLoad(displayLoadInUnit(src, unit)));
+    setLoadType(src ? resolveLoadType(src.load_type, src.is_bodyweight) : defaultLoadType);
+    setReps(src?.actual_reps != null ? String(src.actual_reps) : prescribedRepsStr);
+    setRpe(src?.actual_rpe_num != null ? String(src.actual_rpe_num) : src?.actual_rpe ?? prescribedRpeStr);
+    setRepsEdited(src?.actual_reps != null);
+    setRpeEdited(src?.actual_rpe_num != null || !!src?.actual_rpe);
+    setVelocity(src?.mean_concentric_velocity_mps != null ? String(src.mean_concentric_velocity_mps) : "");
+    setCalories(src?.actual_calories != null ? String(src.actual_calories) : "");
+    setCaloriesEdited(false);
+    setDistance(distanceInputValue(src?.actual_distance_m != null ? Number(src.actual_distance_m) : null, distanceUnit));
+    setDistanceEdited(false);
+    setDurationSec(src?.completed_duration_seconds != null ? Number(src.completed_duration_seconds) : null);
+    adoptShownAsSaved(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restore?.token]);
+
+  const value = useMemo(() => ({ load, reps, rpe, velocity, calories, distance, distanceUnit, unit: loadUnit, bw, loadType }), [load, reps, rpe, velocity, calories, distance, distanceUnit, loadUnit, bw, loadType]);
+  // A timed set is done at its prescribed time once RPE or calories go in (timedSetAutoDuration).
+  const autoDurationFor = (edited: boolean): number | null =>
+    timedSetAutoDuration({ showTimer, loggedSeconds: durationSec, edited, prescribedSeconds: prescribedDurationSeconds });
   // Forward-ref to the autosave handle so effects defined above can call
   // markClean() without a TDZ error.
   const saveRef = useRef<ReturnType<typeof useAutosave<typeof value>> | null>(null);
@@ -4515,7 +6835,11 @@ function SetRow({
     // Unit-only changes are display/preference only. The raw typed load is
     // the saved value, so the set row is dirty only when load/reps/RPE change.
     equals: (a, b) => {
-      if (a.reps !== b.reps || a.rpe !== b.rpe || a.velocity !== b.velocity) return false;
+      if (a.reps !== b.reps || a.rpe !== b.rpe || a.velocity !== b.velocity || a.calories !== b.calories) return false;
+      // the same distance shown in the other unit isn't a change
+      const metersOf = (v: typeof a) => (v.distance ? parseDistanceInput(v.distance, v.distanceUnit) ?? v.distance : null);
+      const [ma, mb] = [metersOf(a), metersOf(b)];
+      if (typeof ma === "number" && typeof mb === "number" ? Math.abs(ma - mb) >= 1 : ma !== mb) return false;
       if (a.bw !== b.bw) return false;
       if (a.loadType !== b.loadType) return false;
       return equalDisplayLoads(a, b);
@@ -4532,12 +6856,18 @@ function SetRow({
     // Autosave even while a field remains focused so mobile keyboards / sticky
     // focus cannot leave workout inputs unsaved. The server hydration effect
     // still refuses to overwrite the focused field, so active typing is safe.
-    enabled: !readonly && !!clientId && serverHydrated && (load.length > 0 || reps.length > 0 || rpe.length > 0 || velocity.length > 0 || bw || !!existing),
-    onPermanentFailure: ({ value }) => {
-      if (!clientId) return;
+    enabled: !readonly && !!clientId && serverHydrated && (load.length > 0 || reps.length > 0 || rpe.length > 0 || velocity.length > 0 || calories.length > 0 || distance.length > 0 || bw || !!existing),
+    // A set that can't save right now (offline, or its first failed try) goes
+    // to the durable queue at once, so leaving the workout or the app closing
+    // can't lose it; the row's own later save supersedes it.
+    permanentFailureAfter: 1,
+    onPermanentFailure: ({ value, error }) => {
+      if (!clientId || (error as { invalid?: boolean } | null)?.invalid) return;
       const repsNum = value.reps ? parseInt(value.reps, 10) : null;
       const rpeNum = value.rpe ? Number(value.rpe) : null;
       const velocityNum = value.velocity ? Number(value.velocity) : null;
+      const caloriesNum = value.calories ? Number(value.calories) : null;
+      const autoDuration = autoDurationFor(rpeEdited || caloriesEdited || distanceEdited);
       const persistedLoad = value.bw
         ? { value: 0, unit: value.unit }
         : persistedLoadForDisplayValue(value.load, value.unit, existing);
@@ -4548,7 +6878,7 @@ function SetRow({
         loadType: value.loadType,
         load: value.bw ? 0 : value.load,
         reps: repsNum,
-        durationSeconds: durationSec,
+        durationSeconds: durationSec ?? autoDuration,
       })
         ? (existing?.completed_at ?? new Date().toISOString())
         : null;
@@ -4572,30 +6902,39 @@ function SetRow({
             actual_reps: repsNum,
             actual_rpe: value.rpe || null,
             actual_rpe_num: rpeNum,
-            mean_concentric_velocity_mps: velocityNum,
+            ...(velocityChanged(value.velocity) ? { mean_concentric_velocity_mps: velocityNum } : {}),
+            ...(showCalories ? { actual_calories: caloriesNum } : {}),
+            ...distanceFields(value.distance, value.distanceUnit),
+            ...(autoDuration ? { completed_duration_seconds: autoDuration, completion_method: "prescribed_quick_confirm" } : {}),
             completed_at: completedAt,
           }, adapter, workoutId),
         },
       });
     },
-    onSave: async ({ load, reps, rpe, velocity, unit, bw, loadType }) => {
+    onSave: async ({ load, reps, rpe, velocity, calories, distance, distanceUnit: distUnit, unit, bw, loadType }) => {
       if (readonly) return;
       if (!clientId) return;
-      if (!load && !reps && !rpe && !velocity && !bw && !existing) return;
-      // Auto-start the Workout Session clock on the first meaningful log.
-      beginWorkoutSession(workoutId ?? null);
+      if (!load && !reps && !rpe && !velocity && !calories && !distance && !bw && !existing) return;
+      // Auto-start the Workout Session clock on the first meaningful log (never the day's cardio).
+      if (startsWorkout) beginWorkoutSession(clockScope);
       // Validate numerics; silently skip persistence for invalid values (input stays).
       const displayLoadNum = bw ? 0 : load ? Number(load) : null;
       const repsNum = reps ? parseInt(reps, 10) : null;
       const rpeNum = rpe ? Number(rpe) : null;
       const velocityNum = velocity ? Number(velocity) : null;
-      if (velocity && (velocityNum == null || !isFinite(velocityNum) || velocityNum <= 0 || velocityNum > 3.5)) throw new Error("Velocity must be 0.01–3.50 m/s");
-      if (load && (displayLoadNum == null || !isFinite(displayLoadNum) || displayLoadNum < 0)) throw new Error("Weight must be a number");
-      if (reps && (repsNum == null || !isFinite(repsNum) || repsNum < 0)) throw new Error("Reps must be a whole number");
-      if (rpe && (rpeNum == null || !isFinite(rpeNum) || rpeNum < 0 || rpeNum > 10)) throw new Error("RPE must be 0–10");
+      const caloriesNum = calories ? Number(calories) : null;
+      // a value that can't be saved as typed (never queued: retrying can't fix it)
+      const invalid = (message: string) => Object.assign(new Error(message), { invalid: true });
+      if (calories && (caloriesNum == null || !Number.isInteger(caloriesNum) || caloriesNum < 0 || caloriesNum > MAX_SET_CALORIES)) throw invalid(`Calories must be 0–${MAX_SET_CALORIES}`);
+      if (showDistance && distance && parseDistanceInput(distance, distUnit) == null) throw invalid(`Distance must be a number up to ${distUnit === "km" ? "300 km" : "186 mi"}`);
+      if (velocity && (velocityNum == null || !isFinite(velocityNum) || velocityNum <= 0 || velocityNum > 3.5)) throw invalid("Velocity must be 0.01–3.50 m/s");
+      if (load && (displayLoadNum == null || !isFinite(displayLoadNum) || displayLoadNum < 0)) throw invalid("Weight must be a number");
+      if (reps && (repsNum == null || !isFinite(repsNum) || repsNum < 0)) throw invalid("Reps must be a whole number");
+      if (rpe && (rpeNum == null || !isFinite(rpeNum) || rpeNum < 0 || rpeNum > 10)) throw invalid("RPE must be 0–10");
       const persistedLoad = bw
         ? { value: 0, unit }
-        : persistedLoadForDisplayValue(load, unit, existing);
+        : persistedLoadForDisplayValue(load, loadUnit, existing);
+      const autoDuration = autoDurationFor(rpeEdited || caloriesEdited || distanceEdited);
       const completedAt = isSetLogComplete({
         requireReps: showReps,
         requireTime: showTimer,
@@ -4603,10 +6942,21 @@ function SetRow({
         loadType,
         load: bw ? 0 : load,
         reps: repsNum,
-        durationSeconds: durationSec,
+        durationSeconds: durationSec ?? autoDuration,
       })
         ? (existing?.completed_at ?? new Date().toISOString())
         : null;
+      // Nothing but the plan (no weight, reps / RPE as prescribed, nothing
+      // logged): there's nothing of theirs to keep. No row is made for it, and
+      // a draft left with only the plan (its weight cleared) goes back to
+      // empty, so the prescription is never stored as if they'd typed it.
+      const onlyPlan = !completedAt && !autoDuration && durationSec == null && !bw && !load && !velocity && !calories && !distance
+        && (!reps || reps === prescribedRepsStr) && (!rpe || rpe === prescribedRpeStr);
+      if (onlyPlan && !existing) return;
+      if (autoDuration) {
+        if (startsWorkout) beginWorkoutSession(clockScope);
+        setDurationSec(autoDuration);
+      }
       const payload = withMemberWorkoutIndexes({
         row_id: rowId,
         load_type: loadType,
@@ -4617,13 +6967,28 @@ function SetRow({
         entered_value: persistedLoad.value,
         entered_unit: persistedLoad.unit,
         is_bodyweight: bw,
-        actual_reps: repsNum,
-        actual_rpe: rpe || null,
-        actual_rpe_num: rpeNum,
-        mean_concentric_velocity_mps: velocityNum,
+        actual_reps: onlyPlan ? null : repsNum,
+        actual_rpe: onlyPlan ? null : rpe || null,
+        actual_rpe_num: onlyPlan ? null : rpeNum,
+        ...(velocityChanged(velocity) ? { mean_concentric_velocity_mps: velocityNum } : {}),
+        ...(showCalories ? { actual_calories: caloriesNum } : {}),
+        ...distanceFields(distance, distUnit),
+        ...(autoDuration
+          ? { completed_duration_seconds: autoDuration, completion_method: "prescribed_quick_confirm", timer_completed_at: new Date().toISOString() }
+          : {}),
         completed_at: completedAt,
       }, adapter, workoutId);
       let savedId: string | null = existing?.id ?? null;
+      // Optimistic: today's sets drive the load suggestions, so patch the cache
+      // now and let them recalculate instantly. The hydrate guard keeps this
+      // from touching the inputs; a failed write refetches the truth below.
+      recentlySavedRef.current = true;
+      // a speed typed here is theirs (the server stamps it the same way): the video's mark comes off at once
+      const cachePatch = "mean_concentric_velocity_mps" in payload
+        ? { ...payload, velocity_source: payload.mean_concentric_velocity_mps == null ? null : "device", velocity_set_video_id: null }
+        : payload;
+      qc.setQueriesData({ queryKey: ["pl-day-results", workoutId] }, (old: any) =>
+        applyOptimisticSetResult(old, cachePatch, existing?.id ?? null));
       // PostgREST keeps a pooled connection in "current transaction is
       // aborted" (SQLSTATE 25P02) state if a prior statement on the same
       // connection failed. Detect that and retry exactly once after a brief
@@ -4653,6 +7018,8 @@ function SetRow({
             status: existing.completed_at ? "completed" : null,
           }
         : { weight: null, reps: null, rpe: null, unit: null, status: null };
+      markOwnResultWrite(payload.row_id, payload.set_index);
+      try {
       if (existing) {
         if (adapter) {
           await writeWithAbortRetry(() => adapter.upsertPlRowResultRaw(payload, existing.id));
@@ -4690,6 +7057,13 @@ function SetRow({
           savedId = (inserted as any)?.id ?? null;
         }
       }
+      } catch (writeError) {
+        // Roll the optimistic patch back to whatever the server really has.
+        void qc.invalidateQueries({ queryKey: ["pl-day-results", workoutId] });
+        throw writeError;
+      }
+      // this set's older offline copy (queued after earlier failures) must not replay over it
+      supersedeOfflineWrite(`portal_set:${rowId}:${clientId}:${setIndex}`);
       await qc.refetchQueries({ queryKey: ["pl-day-results", workoutId] });
       onChange();
       // Block the server-reset effect for 3 s after a successful save so the
@@ -4727,6 +7101,19 @@ function SetRow({
   // Keep the forward-ref synced with the latest autosave handle so the
   // unit-toggle effect above can call markClean() / retry() safely.
   saveRef.current = save;
+  // adoptShownAsSaved: the effect's state updates render on a later pass, so
+  // adopt them there — after the autosave hook has seen them — never in the
+  // effect's own pass (that would adopt the old values and count the shown
+  // ones as unsaved, saving them again). Each step forces the next render so
+  // it never waits for (and adopts) a later edit. Then one more render so the
+  // row's save badge reads the clean state.
+  useEffect(() => {
+    if (adoptStepRef.current === 0) return;
+    if (adoptStepRef.current === 1) { adoptStepRef.current = 2; setAdoptTick((n) => n + 1); return; }
+    adoptStepRef.current = 0;
+    save.markClean();
+    setAdoptTick((n) => n + 1);
+  });
 
   // Canonical "commit now" signal for the inline weight cell.
   //
@@ -4743,6 +7130,35 @@ function SetRow({
     void save.flush().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commitFlushToken]);
+
+  /** The weight cell's pick, saved at once (see commitFlushToken). */
+  const applyWeightPick = ({ load: nextLoad, bodyweight, loadType: nextType }: { load: string; bodyweight: boolean; loadType: LoadType }) => {
+    // Guard against a window-focus refetch clobbering the pick.
+    recentlySavedRef.current = true;
+    if (recentlySavedTimerRef.current) clearTimeout(recentlySavedTimerRef.current);
+    recentlySavedTimerRef.current = setTimeout(() => { recentlySavedRef.current = false; }, 8000);
+    // Canonical overwrite marker: hold this value on screen until the
+    // server reports it back (works for create, update, bodyweight,
+    // assisted and explicit clear alike).
+    committedLoadRef.current = { load: bodyweight ? "0" : nextLoad, loadType: nextType };
+    setLoadType(nextType);
+    setLoadPaired(bodyweight ? "0" : nextLoad);
+    setFocusedField(null);
+    setOptimisticComplete(false);
+    // Commit → persist + re-evaluate completion immediately, after the
+    // autosave hook has seen the new value (see commitFlushToken).
+    setCommitFlushToken((t) => t + 1);
+    // Manual change → cascade downward into eligible sets below.
+    void onCascadeFromSet?.(setIndex, {
+      load: bodyweight ? "0" : nextLoad,
+      loadType: nextType,
+      unit,
+      reps,
+      rpe,
+    });
+  };
+  /** A pick in the other unit, waiting for the card's switch to render. */
+  const unitPickRef = useRef<{ load: string; bodyweight: boolean; loadType: LoadType; unit: "kg" | "lb"; at: number } | null>(null);
 
   const flushSaveAfterEdit = () => {
     clearEditGuard();
@@ -4790,7 +7206,7 @@ function SetRow({
     loadType,
     load: bw ? 0 : load,
     reps,
-    durationSeconds: durationSec,
+    durationSeconds: durationSec ?? autoDurationFor(rpeEdited || caloriesEdited || distanceEdited),
   });
   // Optimistic green: only while the row's own save for those values is still
   // in flight. Once it lands, `existing.completed_at` carries the state — and a
@@ -4806,8 +7222,13 @@ function SetRow({
   // hasAnyEntry only counts weight (the field the client must enter) and
   // manually-edited reps/RPE. Pre-filled prescription values do NOT count
   // as draft data — otherwise every unlogged set shows the amber border.
-  const hasAnyEntry = load.length > 0 || bw || repsEdited || rpeEdited;
-  const isDraft = !isConfirmed && (hasAnyEntry || (existing && !existing.completed_at));
+  // Reps / RPE that still say what the plan says aren't theirs either: a set
+  // holding only the plan (its weight cleared, say) is an untouched set, not a draft.
+  const repsOwn = repsEdited && reps !== "" && reps !== prescribedRepsStr;
+  const rpeOwn = rpeEdited && rpe !== "" && rpe !== prescribedRpeStr;
+  const hasAnyEntry = load.length > 0 || bw || repsOwn || rpeOwn || caloriesEdited || distanceEdited;
+  const existingHolds = !!existing && !existing.completed_at && savedBeyondPlan(existing, prescribedRepsStr, prescribedRpeStr);
+  const isDraft = !isConfirmed && (hasAnyEntry || existingHolds);
 
   const isAbortError = (err: unknown) => {
     const e = err as { code?: string; message?: string } | null | undefined;
@@ -4840,20 +7261,40 @@ function SetRow({
     }
   };
 
-  const saveCompletionStatus = async () => {
-    if (readonly || !clientId || statusSaving) return;
+  // An empty weight box logs at the weight the strip shows (Suggested, or the
+  // coach's plan) with one tap on the set's number, so a set the athlete did as
+  // suggested is one tap, never a fill and then a tap. The box itself stays blank.
+  const quickWeight =
+    !isConfirmed && !bw && !hideWeight && loadType === "external" && load === "" && quickLoad != null && quickLoad > 0
+      ? fmtLoad(quickLoad)
+      : null;
+
+  // Opens this set's weight box from a tap on its number (WeightValueInput editRef).
+  const weightEditRef = useRef<(() => void) | null>(null);
+  // Open, nothing to log at, and only the weight is missing: the number opens the weight box.
+  const weightOnlyMissing =
+    !isConfirmed && !hideWeight && !bw && loadType === "external" && load === "" && !quickWeight &&
+    (!showReps || !!reps) && !showTimer;
+  /**
+   * The set's number: done / not done. `weight` logs it at that weight (the
+   * strip's chip, through the same path); with none, at the strip's weight
+   * while the box is empty (quickWeight). Resolves to how many sets it logged.
+   */
+  const saveCompletionStatus = async (opts?: { weight?: string }): Promise<number> => {
+    if (readonly || !clientId || statusSaving) return 0;
     const nextCompletedAt = isConfirmed ? null : new Date().toISOString();
     const repsNum = reps ? parseInt(reps, 10) : null;
     const rpeNum = rpe ? Number(rpe) : null;
+    const quick = nextCompletedAt && !bw && !hideWeight ? (opts?.weight ?? quickWeight) : null;
     const persistedLoad = bw
       ? { value: 0, unit }
-      : persistedLoadForDisplayValue(load, unit, existing);
+      : quick ? persistedLoadForDisplayValue(quick, unit, existing) : persistedLoadForDisplayValue(load, loadUnit, existing);
     const currentHasRequiredValues = isSetLogComplete({
       requireReps: showReps,
       requireTime: showTimer,
       hideWeight,
       loadType,
-      load: bw ? 0 : load,
+      load: bw ? 0 : quick ?? load,
       reps: repsNum,
       durationSeconds: durationSec,
     });
@@ -4862,12 +7303,18 @@ function SetRow({
       // prescribed / adjusted target directly.
       if (isTimeKind && prescribedDurationSeconds && prescribedDurationSeconds > 0) {
         await saveTimeCompletion(prescribedDurationSeconds, { method: "prescribed_quick_confirm" });
-        return;
+        return 1;
+      }
+      // Only the weight is missing (a range to pick from, no suggestion yet):
+      // the tap opens the weight box, and typing it logs the set.
+      if (weightOnlyMissing && weightEditRef.current) {
+        weightEditRef.current();
+        return 0;
       }
       toast.error(isTimeKind ? "Enter a time first" : hideWeight ? "Enter reps before marking complete" : "Enter reps and weight before marking complete (use 0 for bodyweight)");
-      return;
+      return 0;
     }
-    if (nextCompletedAt) beginWorkoutSession(workoutId ?? null);
+    if (nextCompletedAt && startsWorkout) beginWorkoutSession(clockScope);
     let payload: Record<string, any> = {
         load_type: loadType,
         row_id: rowId,
@@ -4881,6 +7328,8 @@ function SetRow({
         actual_reps: repsNum,
         actual_rpe: rpe || null,
         actual_rpe_num: rpeNum,
+        ...(showCalories ? { actual_calories: calories ? Number(calories) : null } : {}),
+        ...distanceFields(distance, distanceUnit),
       completed_at: nextCompletedAt,
     };
       payload = withMemberWorkoutIndexes(payload, adapter, workoutId);
@@ -4906,27 +7355,48 @@ function SetRow({
           if (error) throw error;
         }));
       }
+      // Logged at a weight (the strip's, or the chip's): the untouched sets
+      // below fill in with it and log too, exactly as if it had been typed (one
+      // tap logs the exercise; a set that went differently is changed in its
+      // box). Written before the read-back, so the card changes in one step and
+      // one Undo takes it all back.
+      const below = quick
+        ? Number((await onCascadeFromSet?.(setIndex, { load: quick, loadType: "external", unit, reps, rpe }, { announce: true })) ?? 0)
+        : 0;
       await qc.refetchQueries({ queryKey: ["pl-day-results", workoutId] });
       onChange();
-      if (nextCompletedAt) onSetCompleted?.(setIndex);
+      // the weight it logged at came back from the server: it's saved, not a new edit
+      if (quick) adoptShownAsSaved(true);
+      return nextCompletedAt ? 1 + below : 0;
     } catch (err: any) {
       const message = err?.message ?? "Set status failed to save";
       setStatusError(message);
-      toast.error("Set status didn’t save — tap the status icon to retry");
+      toast.error("Set status didn’t save — tap the set number to retry");
+      return 0;
     } finally {
       setStatusSaving(false);
     }
   };
+  // The card's chip logs through this set's own number (its handle).
+  const saveStatusRef = useRef(saveCompletionStatus);
+  saveStatusRef.current = saveCompletionStatus;
+  useEffect(() => {
+    if (!registerHandle || readonly) return;
+    registerHandle(setIndex, {
+      logAt: (w: number) => saveStatusRef.current({ weight: fmtLoad(w) }),
+    });
+    return () => registerHandle(setIndex, null);
+  }, [registerHandle, setIndex, readonly]);
 
   // Quick-fill helpers — these only update local state, never auto-confirm.
-  const applySuggestedWeight = () => { if (suggestedWeight != null) setLoad(fmtNum(suggestedWeight)); };
+  const applySuggestedWeight = () => { if (suggestedWeight != null) setLoadPaired(fmtNum(suggestedWeight)); };
   const bumpWeight = (delta: number) => {
     const base = load ? Number(load) : (suggestedWeight ?? 0);
     const next = Math.max(0, base + delta);
-    setLoad(fmtNum(Math.round(next / weightIncrement(unit)) * weightIncrement(unit)));
+    setLoadPaired(fmtNum(Math.round(next / weightIncrement(unit)) * weightIncrement(unit)));
   };
   const useTargets = () => {
-    if (suggestedWeight != null) setLoad(fmtNum(suggestedWeight));
+    if (suggestedWeight != null) setLoadPaired(fmtNum(suggestedWeight));
     if (repTarget?.max != null) setReps(String(repTarget.max));
     else if (repTarget?.exact != null) setReps(String(repTarget.exact));
     else if (repTarget?.min != null) setReps(String(repTarget.min));
@@ -4937,14 +7407,6 @@ function SetRow({
     else if (rirTarget?.max != null) setRpe(String(Math.min(10, Math.max(0, 10 - rirTarget.max))));
     else if (rirTarget?.min != null) setRpe(String(Math.min(10, Math.max(0, 10 - rirTarget.min))));
   };
-  const copyPrevious = () => {
-    if (!prevExisting) return;
-    const pkg = displayLoadInUnit(prevExisting, unit);
-    if (pkg != null) setLoad(fmtLoad(pkg));
-    if (prevExisting.actual_reps != null) setReps(String(prevExisting.actual_reps));
-    const prevRpe = prevExisting.actual_rpe_num ?? prevExisting.actual_rpe;
-    if (prevRpe != null) setRpe(String(prevRpe));
-  };
 
   const repChipValues = useMemo(() => (repTarget ? repChips(repTarget) : []), [repTarget]);
   const rpeChipValues = useMemo(() => (rpeTarget ? rpeChips(rpeTarget) : []), [rpeTarget]);
@@ -4953,22 +7415,6 @@ function SetRow({
 
   const hasAnyTarget = suggestedWeight != null || repChipValues.length > 0 || rpeChipValues.length > 0 || rirChipValues.length > 0;
 
-  // ── Fast tap selectors (reps / RPE / RIR) ─────────────────────────────
-  // Smart one-tap options parsed locally from the prescription text — no
-  // DB queries. Custom manual entry stays available inside the popover.
-  const repSelectOptions = useMemo(() => repQuickOptions(parseRepQuickTarget(targetReps)), [targetReps]);
-  const repSelectMore = useMemo(
-    () => moreOptions(Array.from({ length: 20 }, (_, i) => i + 1), repSelectOptions),
-    [repSelectOptions],
-  );
-  const effortSelectOptions = useMemo(
-    () => (showRir ? rirQuickOptions(parseEffortQuickTarget(targetRir)) : rpeQuickOptions(parseEffortQuickTarget(targetRpe))),
-    [showRir, targetRir, targetRpe],
-  );
-  const effortSelectMore = useMemo(
-    () => moreOptions(showRir ? RIR_FULL_OPTIONS : RPE_FULL_OPTIONS, effortSelectOptions),
-    [showRir, effortSelectOptions],
-  );
   // Selector-facing value: for RIR rows the stored value is RPE (10 − RIR),
   // so the selector displays/picks the RIR number and we convert on pick.
   const effortSelectValue = showRir
@@ -4981,22 +7427,20 @@ function SetRow({
     if (recentlySavedTimerRef.current) clearTimeout(recentlySavedTimerRef.current);
     recentlySavedTimerRef.current = setTimeout(() => { recentlySavedRef.current = false; }, 8000);
   };
-  const dispatchInputCascade = (field: CascadedInputField, value: string) => {
-    if (typeof window === "undefined") return;
-    window.dispatchEvent(new CustomEvent(SET_INPUT_CASCADE_EVENT, {
-      detail: { rowId, fromSetIndex: setIndex, field, value },
-    }));
-  };
+  // A typed reps / RPE is a commit, like a weight pick: save this set now
+  // (after the autosave hook has seen the value, see commitFlushToken), then
+  // fill down. The sets below are written by the parent; this one only by us.
   const pickReps = (v: string) => {
+    const previous = reps;
     setReps(v);
     setRepsEdited(true);
-    markManualInputBoundary(rowId, "reps", setIndex);
     guardRecentSave();
-    dispatchInputCascade("reps", v);
+    setCommitFlushToken((t) => t + 1);
+    void onFieldCascade?.(setIndex, "reps", v, previous);
   };
   const pickEffort = (v: string) => {
+    const previous = rpe;
     setRpeEdited(true);
-    markManualInputBoundary(rowId, "rpe", setIndex);
     let stored = v;
     if (v === "") {
       stored = "";
@@ -5011,34 +7455,20 @@ function SetRow({
       setRpe(v);
     }
     guardRecentSave();
-    dispatchInputCascade("rpe", stored);
+    setCommitFlushToken((t) => t + 1);
+    void onFieldCascade?.(setIndex, "rpe", stored, previous);
   };
 
-  // Reps and RPE use the same downward funnel as weight. A manual edit on a
-  // lower set is a boundary: cascades from above stop there and never jump
-  // across it. Confirmed sets are also protected. Auto-derived values remain
-  // eligible for a later change from a higher set.
+  // Reps / RPE fill-down from a set above (planned + persisted by the parent,
+  // see planFieldCascade). Applied directly so it shows instantly.
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ rowId: string; fromSetIndex: number; field: CascadedInputField; value: string }>).detail;
-      if (!detail || detail.rowId !== rowId) return;
-      // Same rule as weight: sets confirmed by hand are protected, but sets the
-      // weight cascade filled (and auto-completed) still follow edits above.
-      if (existing?.completed_at && !autoFilled) return;
-      if (!canCascadeInputTo(rowId, detail.field, detail.fromSetIndex, setIndex)) return;
-      if (detail.field === "reps") {
-        if (repsEdited) return;
-        setReps(detail.value);
-      } else {
-        if (rpeEdited) return;
-        setRpe(detail.value);
-      }
-      guardRecentSave();
-    };
-    window.addEventListener(SET_INPUT_CASCADE_EVENT, handler);
-    return () => window.removeEventListener(SET_INPUT_CASCADE_EVENT, handler);
-  }, [rowId, setIndex, existing?.completed_at, autoFilled, repsEdited, rpeEdited]);
+    if (!fieldCascade || !fieldCascade.targets.includes(setIndex)) return;
+    // Marked edited so the prescription pre-fill can't snap it back.
+    if (fieldCascade.field === "reps") { setReps(fieldCascade.value); setRepsEdited(true); }
+    else { setRpe(fieldCascade.value); setRpeEdited(true); }
+    adoptShownAsSaved(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldCascade?.token]);
 
   // ── Exact rep-max PR badge ────────────────────────────────────────────
   // Compares the confirmed set against the historical best for the same
@@ -5077,19 +7507,43 @@ function SetRow({
     ? (setLoadRecord && existing?.completed_at ? setLoadRecord : null)
     : null;
 
+  // The same records the pills showed, as one indicator (set-pr-items.ts): the
+  // server's records for this set, else (no records here, or assisted) the on-phone check.
+  const assistedSet = (existing as any)?.load_type === "assisted";
+  const prItems = useMemo(
+    () => setPrItems({
+      record: recordForBadge,
+      loadRecord: loadRecordForBadge,
+      localPr: prBadge && (!hasRecords || assistedSet) ? prBadge : null,
+      assisted: assistedSet,
+      unit,
+      equipment: prOn,
+    }),
+    [recordForBadge, loadRecordForBadge, prBadge, hasRecords, assistedSet, unit, prOn],
+  );
+  // It pops in once when it's just been earned, never on reopening an old workout.
+  const prFresh = useMemo(() => {
+    const at = existing?.completed_at ? Date.parse(existing.completed_at) : NaN;
+    return Number.isFinite(at) && Date.now() - at < 2 * 60_000;
+  }, [existing?.completed_at]);
+
   // ── Time-based completion (per-set countdown timer + quick-confirm) ────
-  const prSoundedRef = useRef<string | null>(null);
+  // A genuine PR (isGenuineSetPr: an all-time record at 10 reps or fewer, or the
+  // heaviest weight yet) gets its celebration, the PR chip's pop and the success
+  // tap together: once per set (keyed by when it was logged, so a re-render,
+  // the server's record arriving after the phone's check, or a remount never
+  // repeats it), only while it's just been earned (opening an old workout never
+  // replays its PRs), never in a coach's read-only view. A block or program
+  // best, or a 15-rep accessory record, keeps its chip and the set's own pop.
+  const genuinePr = isGenuineSetPr({
+    record: recordForBadge,
+    loadRecord: loadRecordForBadge,
+    localPr: prBadge && (!hasRecords || assistedSet) ? prBadge : null,
+  });
   useEffect(() => {
-    if (!existing?.completed_at) return;
-    if (hasRecords ? !recordForBadge && !loadRecordForBadge : !prBadge) return;
-    const key = recordForBadge || loadRecordForBadge
-      ? `${rowId}:${setIndex}:${existing.completed_at}:rec:${recordForBadge?.reps}:${recordForBadge?.atpr}:${recordForBadge?.program_pr}:${recordForBadge?.block_pr}:w:${loadRecordForBadge?.atpr}:${loadRecordForBadge?.program_pr}:${loadRecordForBadge?.block_pr}`
-      : `${rowId}:${setIndex}:${existing.completed_at}:${prBadge!.reps}:${prBadge!.amount}`;
-    if (prSoundedRef.current === key) return;
-    prSoundedRef.current = key;
-    playUiSound("pr", 0.055);
-    haptic("success");
-  }, [prBadge, recordForBadge, loadRecordForBadge, hasRecords, existing?.completed_at, rowId, setIndex]);
+    if (readonly || !existing?.completed_at || !genuinePr) return;
+    feedback("pr", { key: `${rowId}:${setIndex}:${existing.completed_at}`, at: existing.completed_at });
+  }, [genuinePr, readonly, existing?.completed_at, rowId, setIndex]);
 
   const prescribedSec = prescribedDurationSeconds ?? null;
 
@@ -5101,14 +7555,14 @@ function SetRow({
   }) => {
     // Allow saving even when prescribedSec is null (e.g. reps_text-detected time exercises)
     if (readonly || !clientId) return;
-    beginWorkoutSession(workoutId ?? null);
+    if (startsWorkout) beginWorkoutSession(clockScope);
     const nowIso = opts.completedAt ?? new Date().toISOString();
     setDurationSec(completedSeconds);
     const repsNumNow = reps ? parseInt(reps, 10) : null;
     const rpeNumNow = rpe ? Number(rpe) : null;
     const persistedLoadNow = bw
       ? { value: 0, unit }
-      : persistedLoadForDisplayValue(load, unit, existing);
+      : persistedLoadForDisplayValue(load, loadUnit, existing);
     // Timer is one of several inputs — the set only turns green when every
     // required input for this row has a value.
     const completeNow = isSetLogComplete({
@@ -5137,6 +7591,8 @@ function SetRow({
       actual_reps: repsNumNow,
       actual_rpe: rpe || null,
       actual_rpe_num: rpeNumNow,
+      ...(showCalories && calories && Number.isInteger(Number(calories)) ? { actual_calories: Number(calories) } : {}),
+      ...(showDistance && distance && parseDistanceInput(distance, distanceUnit) != null ? distanceFields(distance, distanceUnit) : {}),
       completed_at: completeNow ? (existing?.completed_at ?? nowIso) : null,
       }, adapter, workoutId);
     try {
@@ -5155,10 +7611,12 @@ function SetRow({
           if (error) throw error;
         }
       }
+      // it carries the whole set: older queued copies must not replay over it
+      supersedeOfflineWrite(`portal_set:${rowId}:${clientId}:${setIndex}`);
+      supersedeOfflineWrite(`portal_set_time:${rowId}:${clientId}:${setIndex}`);
       await qc.refetchQueries({ queryKey: ["pl-day-results", workoutId] });
       onChange();
-      if (!existing?.completed_at) onSetCompleted?.(setIndex);
-      if (completeNow) { playUiSound("success"); haptic("light"); }
+      // The card gives the set's tock and tap (it hears every way a set completes).
       toast.success(
         opts.finishedEarly && prescribedSec
           ? `Saved ${formatDuration(completedSeconds)} of ${formatDuration(prescribedSec)}`
@@ -5186,37 +7644,81 @@ function SetRow({
   };
 
   return (
-    <div className={cn(
+    <div data-set-row={isConfirmed ? "done" : isDraft ? "draft" : "open"} className={cn(
       "border-t border-builder-card-border/70 transition-colors",
-      isConfirmed && "bg-emerald-500/[0.07] border-l-2 border-l-emerald-500/70",
+      // done: a whisper of green (the number says it), no left bar shifting the row
+      isConfirmed && "bg-success/[0.04]",
       isDraft && "bg-amber-500/[0.07] border-l-2 border-l-amber-500/60",
       statusError && "bg-destructive/10 border-l-2 border-l-destructive ring-1 ring-destructive/40",
     )}>
     <div
-      className="grid items-start gap-1.5 px-2.5 py-1.5"
+      className="grid items-center gap-1.5 px-2 py-1.5"
       style={{ gridTemplateColumns: gridTemplate }}
     >
-      <span className={cn("font-mono text-muted-foreground pt-1.5", focusMode ? "text-sm" : "text-xs")}>{setIndex}</span>
-      {/* Fast tap reps selector — smart chips from the prescription, custom entry inside */}
+      {/* The set number is the done button: green when the set is done, tap
+          to mark it done / not done (the same save as before), a spinner while
+          that saves, red to retry. Logging the set's numbers still completes
+          it by itself. */}
+      <div className="relative flex justify-center">
+        {(() => {
+          if (readonly || isConfirmed) return null;
+          const dirty = save.hasPending();
+          const displayState: typeof save.state =
+            save.state === "saving" || save.state === "offline" || save.state === "saved"
+              ? save.state
+              : dirty
+                ? "idle"
+                : null as any;
+          if (!displayState) return null;
+          // A corner badge on the number, so nothing in the row moves mid-save.
+          return (
+            <SaveStatus
+              state={displayState}
+              savedAt={save.savedAt}
+              compact
+              className="pointer-events-none absolute -right-1 -top-1 z-10 rounded-full bg-background p-0.5"
+            />
+          );
+        })()}
+        {!readonly ? (
+          <button
+            type="button"
+            onClick={() => void saveCompletionStatus()}
+            disabled={statusSaving}
+            aria-pressed={isConfirmed}
+            data-set-done={isConfirmed ? "true" : "false"}
+            title={statusError ? "Status failed to save — tap to retry" : isConfirmed ? "Mark set incomplete" : quickWeight ? `Log this set at ${quickWeight} ${unit} (the sets below fill in with it)` : weightOnlyMissing ? "Type the weight: the set logs once it's in" : "Mark set complete"}
+            aria-label={statusError ? `Retry saving set ${setIndex} status` : isConfirmed ? `Mark set ${setIndex} incomplete` : quickWeight ? `Log set ${setIndex} at ${quickWeight} ${unit}` : weightOnlyMissing ? `Type set ${setIndex}'s weight` : `Mark set ${setIndex} complete`}
+            className={cn(
+              "relative flex h-11 w-full items-center justify-center sm:h-9",
+              statusSaving && "cursor-wait",
+            )}
+          >
+            <SetNumberBadge setIndex={setIndex} done={isConfirmed} saving={statusSaving} error={!!statusError} focusMode={focusMode} />
+            {/* the iPhone's tap on the finger's own touch (the card's tock and tap follow as it logs) */}
+            {!statusSaving && <HapticTap />}
+          </button>
+        ) : (
+          <SetNumberBadge setIndex={setIndex} done={isConfirmed} focusMode={focusMode} />
+        )}
+      </div>
+      {/* Reps start filled in from the prescription, at full strength like a typed
+          value: they fill in only the weight, and a tap types over a rep or RPE. */}
       {showReps && (
-      <QuickValueSelect
+      <TypedValueInput
         value={reps}
-        onPick={pickReps}
-        options={repSelectOptions}
-        moreOptions={repSelectMore}
+        kind="reps"
+        onCommit={pickReps}
         ariaLabel={`Set ${setIndex} reps`}
-        title="Reps"
-        inputMode="numeric"
-        sanitize={(v) => v.replace(/[^0-9]/g, "").slice(0, 3)}
         disabled={readonly}
         focusMode={focusMode}
-        customPlaceholder="Reps"
       />
       )}
       {/* Timer — just another set input, same size/aesthetic as the others */}
       {showTimer && (
         <SetTimerInput
           timerKey={`${rowId}:${setIndex}`}
+          cardio={isTimedCardio(exerciseName) || isRunningExercise(exerciseName ?? "")}
           prescribedSeconds={prescribedSec}
           completedSeconds={durationSec}
           isConfirmed={isConfirmed}
@@ -5230,32 +7732,92 @@ function SetRow({
           }}
         />
       )}
-      {/* Fast tap RPE/RIR selector — half-step smart chips from the prescription */}
-      <QuickValueSelect
-          value={effortSelectValue}
-          onPick={pickEffort}
-          options={effortSelectOptions}
-          moreOptions={effortSelectMore}
-          ariaLabel={`Set ${setIndex} ${showRir ? "RIR" : "RPE"}`}
-          title={showRir ? "RIR" : "RPE"}
-          inputMode="decimal"
-          sanitize={(v) => v.replace(/[^0-9.]/g, "").slice(0, 4)}
-          disabled={readonly}
-          focusMode={focusMode}
-          customPlaceholder={showRir ? "RIR" : "RPE"}
-      />
-      {showVelocity && (
+      {showDistance && (
         <Input
-          value={velocity}
-          onChange={(e) => setVelocity(e.target.value.replace(/[^0-9.]/g, "").slice(0, 5))}
-          onBlur={flushSaveAfterEdit}
+          value={distance}
+          onChange={(e) => {
+            setDistanceEdited(true);
+            setDistance(e.target.value.replace(/[^0-9.,]/g, "").slice(0, 6));
+          }}
+          onFocus={() => { distanceFocusedRef.current = true; }}
+          onBlur={() => { distanceFocusedRef.current = false; flushSaveAfterEdit(); }}
           onKeyDown={onEnter}
           inputMode="decimal"
-          placeholder="m/s"
-          aria-label={`Set ${setIndex} average concentric velocity in metres per second; for multi-rep sets enter the final rep`}
+          enterKeyHint="done"
+          placeholder={distanceUnit}
+          aria-label={`Set ${setIndex} distance in ${distanceUnit === "km" ? "kilometres" : "miles"} (optional)`}
           disabled={readonly}
-          className={cn("h-8 px-1.5 text-center text-xs tabular-nums", focusMode && "h-10 text-sm")}
+          data-set-distance
+          data-set-box
+          className={cn(
+            "px-1.5 text-center tabular-nums placeholder:text-muted-foreground/60",
+            focusMode ? "h-12 text-lg sm:h-10 sm:text-base" : "h-11 text-base sm:h-8 sm:text-sm",
+          )}
         />
+      )}
+      {showCalories && (
+        <Input
+          value={calories}
+          onChange={(e) => {
+            setCaloriesEdited(true);
+            setCalories(e.target.value.replace(/[^0-9]/g, "").slice(0, 4));
+          }}
+          onFocus={() => { caloriesFocusedRef.current = true; }}
+          onBlur={() => { caloriesFocusedRef.current = false; flushSaveAfterEdit(); }}
+          onKeyDown={onEnter}
+          inputMode="numeric"
+          enterKeyHint="done"
+          placeholder="kcal"
+          aria-label={`Set ${setIndex} calories (optional)`}
+          disabled={readonly}
+          data-set-calories
+          data-set-box
+          className={cn(
+            "px-1.5 text-center tabular-nums placeholder:text-muted-foreground/60",
+            // the same height as the set's other boxes: 44px on a phone
+            focusMode ? "h-12 text-lg sm:h-10 sm:text-base" : "h-11 text-base sm:h-8 sm:text-sm",
+          )}
+        />
+      )}
+      {/* Fast tap RPE/RIR selector — half-step smart chips from the prescription */}
+      <TypedValueInput
+          value={effortSelectValue}
+          kind={showRir ? "rir" : "rpe"}
+          onCommit={pickEffort}
+          ariaLabel={`Set ${setIndex} ${showRir ? "RIR" : "RPE"}`}
+          disabled={readonly}
+          focusMode={focusMode}
+      />
+      {showVelocity && (
+        <div className="relative min-w-0">
+          <Input
+            value={velocityFocusedRef.current ? velocity : velocity ? Number(velocity).toFixed(2) : ""}
+            data-velocity-expected={expectedVelocity ? expectedVelocity.v.toFixed(2) : undefined}
+            onChange={(e) => setVelocity(e.target.value.replace(/[^0-9.]/g, "").slice(0, 5))}
+            onFocus={() => { velocityFocusedRef.current = true; }}
+            onBlur={() => { velocityFocusedRef.current = false; flushSaveAfterEdit(); }}
+            onKeyDown={onEnter}
+            inputMode="decimal"
+            placeholder={expectedVelocity ? `≈${expectedVelocity.v.toFixed(2)}` : "m/s"}
+            aria-label={`Set ${setIndex} average concentric velocity in metres per second${velocityFromVideo && !velocityChanged(velocity) ? ", read from the set video" : expectedVelocity ? `, expected about ${expectedVelocity.v.toFixed(2)}` : ""}`}
+            title={
+              velocityFromVideo && !velocityChanged(velocity)
+                ? "Read from the set video (average of every rep)"
+                : expectedVelocity
+                  ? `Expected ${expectedVelocity.lo.toFixed(2)}–${expectedVelocity.hi.toFixed(2)} m/s, from ${expectedVelocity.sets} of your measured sets${expectedVelocity.today ? " and today's" : ""}. An estimate, not a measurement.`
+                  : undefined
+            }
+            disabled={readonly}
+            data-velocity-source={velocityFromVideo && !velocityChanged(velocity) ? "video" : undefined}
+            className={cn(
+              "min-w-0 px-0.5 text-center tabular-nums",
+              focusMode ? "h-12 text-base sm:h-10 sm:text-sm" : "h-11 text-sm sm:h-8 sm:text-xs",
+            )}
+          />
+          {velocityFromVideo && !velocityChanged(velocity) && (
+            velocityEstimated ? <span aria-label="Estimated speed" className="pointer-events-none absolute left-0.5 top-0 text-[10px] text-muted-foreground">≈</span> : <Video aria-hidden className="pointer-events-none absolute right-1 top-0 h-2 w-2 text-muted-foreground" />
+          )}
+        </div>
       )}
       {!hideWeight && (
       <WeightValueInput
@@ -5269,112 +7831,64 @@ function SetRow({
           // previous set in this exercise → Last Time → prescribed load.
           (displayLoadInUnit(prevExisting, unit) != null && Number(displayLoadInUnit(prevExisting, unit)) > 0
             ? Number(displayLoadInUnit(prevExisting, unit))
-            : null) ?? lastTimeWeight ?? suggestedWeight ?? null
+            : null) ?? loadHint?.target ?? lastTimeWeight ?? suggestedWeight ?? null
         }
+        // The box stays empty until they act: the weight a tap on the set's
+        // number logs is the strip's (Suggested, or the coach's planned weight).
         disabled={readonly}
         focusMode={focusMode}
-        onPick={({ load: nextLoad, bodyweight, loadType: nextType }: { load: string; bodyweight: boolean; loadType: LoadType }) => {
-          // Guard against a window-focus refetch clobbering the pick.
-          recentlySavedRef.current = true;
-          if (recentlySavedTimerRef.current) clearTimeout(recentlySavedTimerRef.current);
-          recentlySavedTimerRef.current = setTimeout(() => { recentlySavedRef.current = false; }, 8000);
-          // Canonical overwrite marker: hold this value on screen until the
-          // server reports it back (works for create, update, bodyweight,
-          // assisted and explicit clear alike).
-          committedLoadRef.current = { load: bodyweight ? "0" : nextLoad, loadType: nextType };
-          setLoadType(nextType);
-          setLoad(bodyweight ? "0" : nextLoad);
-          setFocusedField(null);
-          setOptimisticComplete(false);
-          // Commit → persist + re-evaluate completion immediately, after the
-          // autosave hook has seen the new value (see commitFlushToken).
-          setCommitFlushToken((t) => t + 1);
-          // Manual change → cascade downward into eligible sets below.
-          void onCascadeFromSet?.(setIndex, {
-            load: bodyweight ? "0" : nextLoad,
-            loadType: nextType,
-            unit,
-            reps,
-            rpe,
-          });
+        canSwitchUnit={!!onSwitchUnit}
+        editRef={weightEditRef}
+        onPick={(next) => {
+          if (next.unit && next.unit !== unit && onSwitchUnit) {
+            // Switch the card first; the unit effect saves the number once the
+            // switch has rendered, so it's never converted as if it were kg.
+            unitPickRef.current = { ...next, unit: next.unit, at: Date.now() };
+            onSwitchUnit(next.unit);
+            return;
+          }
+          applyWeightPick(next);
         }}
       />
       )}
-      <div className="flex items-center justify-end gap-1">
-        {/* Compact indicator — smooth pencil (pending) → spinner (saving) →
-            check (saved) transition so the row reflects sync status in real
-            time. Full error label renders below the row to avoid overlapping
-            the weight input. */}
-        {(() => {
-          if (readonly || isConfirmed) return null;
-          const dirty = save.hasPending();
-          const displayState: typeof save.state =
-            save.state === "saving" || save.state === "offline" || save.state === "saved"
-              ? save.state
-              : dirty
-                ? "idle"
-                : null as any;
-          if (!displayState) return null;
-          return <SaveStatus state={displayState} savedAt={save.savedAt} compact />;
-        })()}
-        {!readonly ? (
-          <button
-            type="button"
-            onClick={() => void saveCompletionStatus()}
-            disabled={statusSaving}
-            title={statusError ? "Status failed to save — tap to retry" : isConfirmed ? "Mark set incomplete" : "Mark set complete"}
-            aria-label={statusError ? `Retry saving set ${setIndex} status` : isConfirmed ? `Mark set ${setIndex} incomplete` : `Mark set ${setIndex} complete`}
-            className={cn(
-              "inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors",
-              isConfirmed
-                ? "border-green-500/40 bg-green-500/10 text-green-500"
-                : "border-border bg-background text-muted-foreground hover:border-green-500/50 hover:text-green-500",
-              statusError && "border-destructive bg-destructive/10 text-destructive hover:text-destructive",
-              statusSaving && "cursor-wait opacity-70",
-            )}
-          >
-            {statusSaving ? (
-              <RefreshCw className="h-4 w-4 animate-spin" />
-            ) : statusError ? (
-              <AlertTriangle className="h-4 w-4" />
-            ) : isConfirmed ? (
-              <CheckCircle2 className="h-4 w-4" />
-            ) : (
-              <Circle className="h-4 w-4" />
-            )}
-          </button>
-        ) : (
-          isConfirmed && <CheckCircle2 className="h-4 w-4 text-green-500" />
-        )}
-        {onRemoveSet && (
-          <button
-            type="button"
-            onClick={() => void onRemoveSet(setIndex)}
-            title={`Remove set ${setIndex}`}
-            aria-label={`Remove set ${setIndex}`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive"
-          >
-            <span className="text-base font-medium leading-none">−</span>
-          </button>
-        )}
-      </div>
+      {videoColumn && (
+        workoutId ? <SetVideoCell
+          clientId={clientId}
+          rowId={rowId}
+          dayId={workoutId}
+          dayTitle={dayTitle}
+          exerciseName={exerciseName ?? "Exercise"}
+          setIndex={setIndex}
+          resultId={existing?.id ?? null}
+          logged={!!existing?.id && (isConfirmed || hasLoggedValue || existing?.actual_reps != null || existing?.actual_load != null)}
+          done={!!existing?.id && isConfirmed}
+          readonly={readonly}
+          focusMode={focusMode}
+          label={setVideoLabel({
+            load: bw ? (load ? Number(load) : 0) : load ? Number(load) : null,
+            unit,
+            reps: reps ? Number(reps) : null,
+            rpe: !showRir && effortSelectValue ? Number(effortSelectValue) : null,
+            rir: showRir && effortSelectValue ? Number(effortSelectValue) : null,
+            loadType,
+            durationSec: showTimer ? durationSec ?? null : null,
+          })}
+          // what the camera shows while they set up: the weight in the box, else the one a
+          // tap on the set's number logs (Suggested / the coach's plan), with its reps and effort
+          aim={setVideoLabel({
+            load: bw ? (load ? Number(load) : 0) : load ? Number(load) : quickWeight && quickLoad != null ? quickLoad : null,
+            unit,
+            reps: reps ? Number(reps) : null,
+            rpe: !showRir && effortSelectValue ? Number(effortSelectValue) : null,
+            rir: showRir && effortSelectValue ? Number(effortSelectValue) : null,
+            loadType,
+            durationSec: showTimer ? durationSec ?? null : null,
+          })}
+        /> : <div aria-hidden />
+      )}
     </div>
-    {/* Record badge — one pill, highest scope only, never interrupts logging */}
-    {recordForBadge || loadRecordForBadge ? (
-      <div className="px-3 pb-1.5">
-        <SetRecordBadge record={recordForBadge} loadRecord={loadRecordForBadge} />
-      </div>
-    ) : prBadge && (!hasRecords || (existing as any)?.load_type === "assisted") && (
-      <div className="px-3 pb-1.5">
-        <span
-          className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-500"
-          title={`Beats your previous all-time best for ${prBadge.reps} reps by ${fmtNum(prBadge.amount)} ${prBadge.unit}`}
-        >
-          <Trophy className="h-3 w-3" />
-          {(existing as any)?.load_type === "assisted" ? `New ${prBadge.reps}-rep ATPR · −${fmtNum(prBadge.amount)} ${prBadge.unit} assist` : `New ${prBadge.reps}-rep ATPR · +${fmtNum(prBadge.amount)} ${prBadge.unit}`}
-        </span>
-      </div>
-    )}
+    {/* The set's PRs: one small gold trophy under the set, tap for each record and what it beat */}
+    <SetPrIndicator items={prItems} celebrate={prFresh} />
     {!readonly && !isConfirmed && save.state === "error" && (
       <div className="flex items-center justify-between gap-2 px-3 pb-1.5">
         <SaveStatus
@@ -5386,45 +7900,32 @@ function SetRow({
     )}
     {statusError && (
       <div className="px-3 pb-1.5 text-[11px] font-medium text-destructive">
-        Status failed to save. Tap the status icon to retry.
+        Status failed to save. Tap the set number to retry.
       </div>
     )}
 
-    {/* Quick-fill chip row — Suggested values are visible but never auto-confirm */}
-    {/* Copy Previous — compact secondary action for set 2+ */}
-    {!readonly && !isConfirmed && setIndex > 1 && prevExisting?.completed_at && (() => {
-      const prevWeight = prevExisting.actual_load;
-      if (prevWeight == null) return null;
-      return (
-        <div className="px-3 pb-1.5">
+    {/* Next-set helper — only on the set the athlete is about to log:
+        "Same as set N" copies the last logged set into every open set below.
+        (The suggested load lives in the weight cell itself.) */}
+    {!readonly && !isConfirmed && isNextSet && repeat && (
+      <div className="flex flex-wrap gap-1.5 px-2 pb-2">
+        {repeat && onApplyToRemaining && (
           <button
             type="button"
-            onClick={copyPrevious}
-            className="h-7 rounded-md border border-border/60 bg-transparent px-2.5 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+            onClick={async () => {
+              if (repeat.overwrites && typeof window !== "undefined"
+                && !window.confirm(`Replace the numbers in the remaining sets with set ${repeat.fromSet} (${repeat.label})?`)) return;
+              await onApplyToRemaining(repeat.fromSet, repeat.values);
+            }}
+            aria-label={`Same as set ${repeat.fromSet}: fill the remaining sets with ${repeat.label}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground transition-colors hover:bg-secondary active:scale-[0.98]"
           >
-            Copy Previous ({fmtNum(Number(prevWeight))} {unit})
+            <Repeat className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            Same as set {repeat.fromSet}
           </button>
-        </div>
-      );
-    })()}
-
-    {/* Apply to remaining sets (visible after this set is confirmed) */}
-    {!readonly && isConfirmed && hasUncompletedAfter && onApplyToRemaining && (
-      <div className="px-3 pb-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-          onClick={async () => {
-            const ok = typeof window !== "undefined" ? window.confirm("Apply this result to the remaining sets as drafts?") : true;
-            if (!ok) return;
-            await onApplyToRemaining(setIndex, { load, reps, rpe, unit, loadType });
-          }}>
-            Apply to remaining sets
-        </Button>
+        )}
       </div>
     )}
-
     {/* WorkoutTimerSheet replaced by DurationTimerInCard (in-card timer, no overlay) */}
     </div>
   );
@@ -5434,33 +7935,44 @@ function SetRow({
 /* kg/lb toggle                                                                */
 /* -------------------------------------------------------------------------- */
 
-function UnitToggle({ unit, onChange, label, compact = false }: { unit: "kg" | "lb"; onChange: (u: "kg" | "lb") => void; label?: string; compact?: boolean }) {
+/**
+ * The card's unit top right as a small two-way switch, "kg | lb", the one in
+ * use filled: both units on show is what says it can be changed (a lone "LB"
+ * read as a label; the filled one is neutral like a picked day, never the
+ * brand red). A tap on the other one switches every card of the exercise
+ * and remembers it for that exercise; the toast has Undo. With weights on
+ * the card in the unit it's leaving it asks first (UnitSwitchSheet): they
+ * were typed in the other unit (keep the numbers) or convert them.
+ */
+function UnitSwitch({ unit, onChange }: { unit: "kg" | "lb"; onChange: (u: "kg" | "lb") => void }) {
+  const word = (u: "kg" | "lb") => (u === "kg" ? "kilograms" : "pounds");
   return (
-    <div className="inline-flex items-center gap-1.5">
-      {label && (
-        <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-          {label}
-        </span>
-      )}
-      <div className={cn("inline-flex items-center overflow-hidden rounded-md border border-border bg-secondary/40", compact ? "text-[11px]" : "text-xs")}
-           role="group"
-           aria-label={label ?? "Unit toggle"}>
-      {(["kg", "lb"] as const).map((u) => (
-        <button
-          key={u}
-          type="button"
-          onClick={() => unit !== u && onChange(u)}
-          aria-pressed={unit === u}
-          className={cn(
-            "font-bold uppercase tracking-wider transition-colors",
-            compact ? "px-2 py-1 min-w-[34px]" : "px-3 py-1.5",
-            unit === u ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {u}
-        </button>
-      ))}
-      </div>
+    <div
+      role="radiogroup"
+      aria-label="Weight unit for this exercise"
+      data-card-unit={unit}
+      className="-my-1.5 -mr-1 inline-flex h-10 shrink-0 items-center rounded-lg border border-border p-0.5"
+    >
+      {(["kg", "lb"] as const).map((u) => {
+        const on = u === unit;
+        return (
+          <button
+            key={u}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            aria-label={on ? `Weights in ${word(u)}` : `Switch to ${word(u)}`}
+            data-unit-option={u}
+            onClick={() => { if (!on) onChange(u); }}
+            className={cn(
+              "inline-flex h-full min-w-[2.5rem] items-center justify-center rounded-md px-2 text-[13px] font-semibold transition-colors active:scale-[0.97]",
+              on ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {u}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -5511,16 +8023,16 @@ class WorkoutLoadBoundary extends Component<
 function WorkoutExerciseCardsSkeleton({ focusMode = false }: { focusMode?: boolean }) {
   return (
     <div
-      className={cn("grid gap-3.5", focusMode ? "grid-cols-1" : "grid-cols-1 lg:col-span-2 lg:grid-cols-2")}
+      className={cn("jf-load-reveal grid gap-3.5", focusMode ? "grid-cols-1" : "grid-cols-1 lg:col-span-2 lg:grid-cols-2")}
       aria-busy="true"
       aria-label="Loading workout exercises"
     >
       {[0, 1, 2, 3].map((index) => (
         <Card key={index} className="space-y-3 p-4">
-          <div className="h-5 w-2/3 animate-pulse rounded bg-muted" />
-          <div className="h-4 w-1/3 animate-pulse rounded bg-muted" />
-          <div className="h-8 w-full animate-pulse rounded bg-muted" />
-          <div className="h-24 w-full animate-pulse rounded bg-muted" />
+          <div className="h-5 w-2/3 jf-skeleton rounded bg-muted" />
+          <div className="h-4 w-1/3 jf-skeleton rounded bg-muted" />
+          <div className="h-8 w-full jf-skeleton rounded bg-muted" />
+          <div className="h-24 w-full jf-skeleton rounded bg-muted" />
         </Card>
       ))}
     </div>
@@ -5537,6 +8049,7 @@ function WorkoutLoadFailureCard({
   error: Error | null;
   onRetry: () => void;
 }) {
+  const nav = useWorkoutNavigation();
   const notifyFn = useServerFn(notifyCoachOfWorkoutFailure);
   return (
     <Card className="border-destructive/40 bg-destructive/5 p-6 space-y-4">
@@ -5544,7 +8057,7 @@ function WorkoutLoadFailureCard({
         <AlertTriangle className="mt-1 h-6 w-6 shrink-0 text-destructive" />
         <div className="space-y-1">
           <div className="text-base font-bold">Workout didn’t load properly.</div>
-          <div className="text-sm text-muted-foreground">Please contact your coach so we can fix this fast. Your logged data is protected, and Finish Workout is disabled until the logger recovers.</div>
+          <div className="text-sm text-muted-foreground">Try loading your workout again. You can finish it once the logger recovers.</div>
         </div>
       </div>
       {error?.message && (
@@ -5553,37 +8066,43 @@ function WorkoutLoadFailureCard({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <ActionButton
-          jobLabel="Notifying coach"
-          jobDescription={clientName ?? undefined}
-          loadingLabel="Notifying…"
-          successLabel="Coach notified"
-          icon={<Send className="h-4 w-4" />}
-          onAction={async () => {
-            await runJob(
-              { title: "Notifying coach", description: clientName ?? "Workout load failure", steps: ["Capturing context", "Creating alert", "Sending SMS", "Done"], successToast: "Coach has been notified" },
-              async (job) => {
-                job.completeStep(0);
-                const device = typeof navigator !== "undefined" ? { userAgent: navigator.userAgent } : null;
-                job.completeStep(1);
-                const res: any = await notifyFn({ data: {
-                  client_id: clientId ?? undefined,
-                  workout_id: dayId,
-                  page_route: route,
-                  error_type: "workout_load_failure",
-                  error_message: error?.message ?? null,
-                  device_info: device,
-                  details: { stack: error?.stack ?? null },
-                } });
-                job.completeStep(2);
-                job.completeStep(3);
-                return res;
-              },
-            );
-          }}
-        >
-          Notify Coach
-        </ActionButton>
+        {nav.hasCoach ? (
+          <ActionButton
+            jobLabel="Notifying coach"
+            jobDescription={clientName ?? undefined}
+            loadingLabel="Notifying…"
+            successLabel="Coach notified"
+            icon={<Send className="h-4 w-4" />}
+            onAction={async () => {
+              await runJob(
+                { title: "Notifying coach", description: clientName ?? "Workout load failure", steps: ["Capturing context", "Creating alert", "Sending SMS", "Done"], successToast: "Coach has been notified" },
+                async (job) => {
+                  job.completeStep(0);
+                  const device = typeof navigator !== "undefined" ? { userAgent: navigator.userAgent } : null;
+                  job.completeStep(1);
+                  const res: any = await notifyFn({ data: {
+                    client_id: clientId ?? undefined,
+                    workout_id: dayId,
+                    page_route: route,
+                    error_type: "workout_load_failure",
+                    error_message: error?.message ?? null,
+                    device_info: device,
+                    details: { stack: error?.stack ?? null },
+                  } });
+                  job.completeStep(2);
+                  job.completeStep(3);
+                  return res;
+                },
+              );
+            }}
+          >
+            Notify Coach
+          </ActionButton>
+        ) : (
+          <Button asChild variant="outline">
+            <Link to={nav.messagesPath}>Contact support</Link>
+          </Button>
+        )}
         <Button variant="outline" onClick={onRetry}>
           <RefreshCw className="mr-2 h-4 w-4" /> Try Again
         </Button>
@@ -5596,34 +8115,34 @@ function WorkoutLoadFailureCard({
 /* Compact top-of-page summary + overflow menu                                 */
 /* -------------------------------------------------------------------------- */
 
-function WorkoutTopMenu() {
-  const { undo, canUndo } = useWorkoutUndo();
-  const [helpOpen, setHelpOpen] = useState(false);
-  return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-9 w-9 text-muted-foreground hover:text-foreground"
-            aria-label="More actions"
-          >
-            <MoreHorizontal className="h-5 w-5" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
-          <DropdownMenuItem disabled={!canUndo} onSelect={() => void undo()}>
-            <Undo2 className="mr-2 h-4 w-4" /> Undo
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
-            <HelpCircle className="mr-2 h-4 w-4" /> Help
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <TrainingHelpSheet open={helpOpen} onOpenChange={setHelpOpen} />
-    </>
-  );
+/**
+ * Scroll to the exercise card for `rowId` once it renders (rows load async) and
+ * ring it for a moment so the coach lands on the exact exercise a note is about.
+ */
+function useFocusExerciseRow(rowId: string | undefined) {
+  useEffect(() => {
+    if (!rowId || typeof document === "undefined") return;
+    let tries = 0;
+    let ringTimer: number | undefined;
+    const selector = `[data-workout-row="${CSS.escape(rowId)}"]`;
+    const timer = window.setInterval(() => {
+      const el = document.querySelector<HTMLElement>(selector);
+      tries += 1;
+      if (!el && tries < 40) return; // ~6s for slow cold loads
+      window.clearInterval(timer);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-primary", "ring-offset-2", "ring-offset-background");
+      ringTimer = window.setTimeout(
+        () => el.classList.remove("ring-2", "ring-primary", "ring-offset-2", "ring-offset-background"),
+        2400,
+      );
+    }, 150);
+    return () => {
+      window.clearInterval(timer);
+      if (ringTimer) window.clearTimeout(ringTimer);
+    };
+  }, [rowId]);
 }
 
 function scrollToFirstIncompleteExercise() {

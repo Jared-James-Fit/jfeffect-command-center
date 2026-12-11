@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
+import { epley1RM } from "@/lib/analytics/e1rm";
+import { inWorkoutOrder } from "@/lib/logged-set-order";
 
 const sb = supabase as any;
 
@@ -14,7 +16,7 @@ type Block = { id: string; name: string; start_date: string | null; end_date: st
 type Row = { id: string; day_id: string; exercise_id: string | null; exercise_name_override: string | null; sort_order: number };
 type Day = { id: string; week_id: string; day_index: number; title: string | null };
 type Week = { id: string; block_id: string; week_index: number };
-type Result = { row_id: string; set_index: number; actual_load: number | null; actual_load_unit: string | null; actual_reps: number | null; actual_rpe: string | null; notes: string | null; completed_at: string | null };
+export type Result = { row_id: string; set_index: number; actual_load: number | null; actual_load_unit: string | null; actual_reps: number | null; actual_rpe: string | null; notes: string | null; completed_at: string | null };
 type Completion = { day_id: string; completed_at: string | null };
 type Exercise = { id: string; name: string };
 
@@ -65,15 +67,54 @@ function rowExerciseName(r: Row, nameMap: Map<string, string>): string {
   return r.exercise_name_override ?? (r.exercise_id ? nameMap.get(r.exercise_id) ?? "Exercise" : "Exercise");
 }
 
-function bestSet(results: Result[]): Result | null {
+/** A set's load in kg, so a kg set and an lb set are compared as the same physical weight. */
+export function loadKg(r: Pick<Result, "actual_load" | "actual_load_unit">): number | null {
+  if (r.actual_load == null) return null;
+  return r.actual_load_unit === "lb" ? r.actual_load / 2.2046226218 : r.actual_load;
+}
+
+/** A's best minus B's, in A's unit (one decimal), whatever unit each was logged in. */
+export function bestSetDelta(a: Result | null, b: Result | null): number | null {
+  const ka = a ? loadKg(a) : null;
+  const kb = b ? loadKg(b) : null;
+  if (ka == null || kb == null) return null;
+  const inA = a!.actual_load_unit === "lb" ? 2.2046226218 : 1;
+  return Math.round((ka - kb) * inA * 10) / 10;
+}
+
+export function bestSet(results: Result[]): Result | null {
   if (results.length === 0) return null;
-  // Best by load, tiebreak by reps
+  // Best by load (as a physical weight: 140 kg beats 225 lb), tiebreak by reps
   return [...results].sort((a, b) => {
-    const la = a.actual_load ?? -1;
-    const lb = b.actual_load ?? -1;
+    const la = loadKg(a) ?? -1;
+    const lb = loadKg(b) ?? -1;
     if (lb !== la) return lb - la;
     return (b.actual_reps ?? 0) - (a.actual_reps ?? 0);
   })[0];
+}
+
+/**
+ * The latest session's top set: of the sets in the workout done last, the
+ * highest e1RM (a tie goes to the earlier set in the workout). Never "the set
+ * saved last": sets filled down together save in any order.
+ */
+export function latestSessionTop(results: Result[], rows: Pick<Row, "id" | "day_id" | "sort_order">[]): Result | null {
+  const rowById = new Map(rows.map((r) => [r.id, r]));
+  const done = results.filter((r) => r.completed_at);
+  const ordered = inWorkoutOrder(done.length ? done : results, (r) => ({
+    workout: rowById.get(r.row_id)?.day_id,
+    at: r.completed_at,
+    rowOrder: rowById.get(r.row_id)?.sort_order,
+    rowId: r.row_id,
+    setIndex: r.set_index,
+  }));
+  const last = ordered[ordered.length - 1];
+  if (!last) return null;
+  const day = rowById.get(last.row_id)?.day_id;
+  const session = day ? ordered.filter((r) => rowById.get(r.row_id)?.day_id === day) : [last];
+  // compare in kg so a kg set and a lb set never mix
+  const e1 = (r: Result) => epley1RM((r.actual_load ?? 0) / (r.actual_load_unit === "lb" ? 2.2046226218 : 1), r.actual_reps ?? 0);
+  return session.reduce((top, r) => (e1(r) > e1(top) ? r : top));
 }
 
 function fmtSet(s: Result | null): string {
@@ -102,7 +143,7 @@ function blockSummary(data: BlockData) {
   const prs = [...byExercise.entries()]
     .map(([name, results]) => ({ name, best: bestSet(results) }))
     .filter((x) => x.best && x.best.actual_load != null)
-    .sort((a, b) => (b.best!.actual_load ?? 0) - (a.best!.actual_load ?? 0))
+    .sort((a, b) => (loadKg(b.best!) ?? 0) - (loadKg(a.best!) ?? 0))
     .slice(0, 3);
 
   return { totalWorkouts, completed, missed: totalWorkouts - completed, pct, prs };
@@ -227,7 +268,7 @@ function SummaryCard({ data, loading, tone }: { data: BlockData | null; loading:
     <Card className={`p-4 ${tone === "primary" ? "border-primary/40" : ""}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-sm font-black">{data.block.name}</div>
+          <div className="truncate text-sm font-bold">{data.block.name}</div>
           <div className="text-[11px] text-muted-foreground">
             {data.block.start_date ? format(parseISO(data.block.start_date), "MMM d, yyyy") : "—"}
             {data.block.end_date ? ` → ${format(parseISO(data.block.end_date), "MMM d, yyyy")}` : ""}
@@ -263,7 +304,7 @@ function SummaryCard({ data, loading, tone }: { data: BlockData | null; loading:
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md bg-secondary/40 p-2">
-      <div className="text-base font-black">{value}</div>
+      <div className="text-base font-bold">{value}</div>
       <div className="text-[10px] uppercase tracking-widest text-muted-foreground">{label}</div>
     </div>
   );
@@ -300,11 +341,9 @@ function ExerciseView({ a, b, loadingA, loadingB }: { a: BlockData | null; b: Bl
   const bResults = selected ? resultsFor(b, selected) : [];
   const aBest = bestSet(aResults);
   const bBest = bestSet(bResults);
-  const recent = (rs: Result[]) =>
-    [...rs].sort((x, y) => (y.completed_at ?? "").localeCompare(x.completed_at ?? ""))[0] ?? null;
+  const recent = (d: BlockData | null, rs: Result[]) => latestSessionTop(rs, d?.rows ?? []);
 
-  const delta = aBest && bBest && aBest.actual_load != null && bBest.actual_load != null
-    ? aBest.actual_load - bBest.actual_load : null;
+  const delta = bestSetDelta(aBest, bBest);
 
   return (
     <div className="space-y-3">
@@ -322,8 +361,8 @@ function ExerciseView({ a, b, loadingA, loadingB }: { a: BlockData | null; b: Bl
         <Card className="p-6 text-center text-sm text-muted-foreground">No logged sets found for this exercise yet.</Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <ExerciseCard label={a?.block.name ?? "Block A"} best={aBest} recent={recent(aResults)} count={aResults.length} tone="primary" />
-          <ExerciseCard label={b?.block.name ?? "Block B"} best={bBest} recent={recent(bResults)} count={bResults.length} />
+          <ExerciseCard label={a?.block.name ?? "Block A"} best={aBest} recent={recent(a, aResults)} count={aResults.length} tone="primary" />
+          <ExerciseCard label={b?.block.name ?? "Block B"} best={bBest} recent={recent(b, bResults)} count={bResults.length} />
         </div>
       )}
 
@@ -347,7 +386,7 @@ function ExerciseCard({ label, best, recent, count, tone }: { label: string; bes
       <div className="truncate text-sm font-bold">{label}</div>
       <div className="mt-2 space-y-1 text-xs">
         <div className="flex justify-between gap-2"><span className="text-muted-foreground">Best set</span><span className="font-semibold">{fmtSet(best)}</span></div>
-        <div className="flex justify-between gap-2"><span className="text-muted-foreground">Most recent</span><span>{fmtSet(recent)}</span></div>
+        <div className="flex justify-between gap-2"><span className="text-muted-foreground">Latest session</span><span>{fmtSet(recent)}</span></div>
         <div className="flex justify-between gap-2"><span className="text-muted-foreground">Sets logged</span><span>{count}</span></div>
       </div>
       {recent?.notes && <div className="mt-2 line-clamp-2 rounded bg-secondary/40 p-1.5 text-[11px] text-foreground/80">"{recent.notes}"</div>}

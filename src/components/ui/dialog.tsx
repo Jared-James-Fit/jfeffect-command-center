@@ -2,9 +2,12 @@
 
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronLeft } from "lucide-react";
 
+import { HeaderAction } from "@/components/ui/header-action";
+import { OverlayHeader, withOverlayNavigation, type OverlayHeaderProps } from "@/components/ui/overlay-header";
+import { focusOverlayOnOpen, keepOpenForToasts } from "@/lib/overlay-focus";
 import { cn } from "@/lib/utils";
+import { OverlayLayerContext, useOverlayLayer } from "@/lib/overlay-layer";
 
 const Dialog = DialogPrimitive.Root;
 
@@ -30,41 +33,45 @@ const DialogOverlay = React.forwardRef<
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
 type DialogContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
-  /** Consumers with a dedicated header can suppress the default floating Back control. */
+  /** Consumers with their own exit action can suppress the default Close. */
   showBackButton?: boolean;
+  /** e.g. fading the dim behind it while it's dragged away (Crew Stories). */
+  overlayStyle?: React.CSSProperties;
 };
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, showBackButton = true, ...props }, ref) => (
+>(({ className, children, showBackButton = true, onOpenAutoFocus, overlayStyle, onPointerDownOutside, style, ...props }, ref) => {
+  const layer = useOverlayLayer();
+  return (
   <DialogPortal>
-    <DialogOverlay />
+    <DialogOverlay style={layer === undefined ? overlayStyle : { ...overlayStyle, zIndex: layer - 1 }} />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-[calc(100vw-1.5rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background dark:bg-card p-4 sm:p-6 shadow-lg duration-200 max-h-[calc(100dvh-2rem)] overflow-x-hidden overflow-y-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
+        "fixed left-[50%] top-[50%] z-50 grid w-[calc(100vw-1.5rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background dark:bg-card p-4 sm:p-6 shadow-lg duration-200 focus:outline-none max-h-[calc(100dvh-max(2rem,2*env(safe-area-inset-top),2*env(safe-area-inset-bottom)))] overflow-x-hidden overflow-y-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
+        layer !== undefined && "dark",
         className,
       )}
+      style={layer === undefined ? style : { ...style, zIndex: layer }}
+      onOpenAutoFocus={(e) => focusOverlayOnOpen(e, onOpenAutoFocus)}
+      onPointerDownOutside={(e) => keepOpenForToasts(e, onPointerDownOutside)}
       {...props}
     >
-      {children}
-      {showBackButton && (
-        <DialogPrimitive.Close
-          aria-label="Back"
-          className="absolute left-3 top-3 z-20 inline-flex h-10 min-w-[72px] items-center justify-center gap-1 rounded-full border border-border bg-background/90 px-3 text-sm font-semibold text-foreground shadow-sm ring-offset-background backdrop-blur cursor-pointer transition hover:bg-secondary focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          <span>Back</span>
-        </DialogPrimitive.Close>
-      )}
+      <OverlayLayerContext.Provider value={layer}>
+      {withOverlayNavigation(children, DialogHeader, showBackButton && (
+        <DialogClose asChild><HeaderAction action="close" data-dialog-dismiss /></DialogClose>
+      ))}
+      </OverlayLayerContext.Provider>
     </DialogPrimitive.Content>
   </DialogPortal>
-));
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
-const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex flex-col space-y-1.5 pl-24 min-h-[3.5rem] justify-center text-left", className)} {...props} />
+const DialogHeader = ({ className, ...props }: OverlayHeaderProps) => (
+  <OverlayHeader className={cn("space-y-1.5", className)} {...props} />
 );
 DialogHeader.displayName = "DialogHeader";
 

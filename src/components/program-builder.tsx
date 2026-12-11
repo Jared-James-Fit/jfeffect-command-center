@@ -10,6 +10,10 @@ import { Search, Star, GripVertical, Check, Loader2, AlertCircle, Circle, Plus, 
 import { cn } from "@/lib/utils";
 import { QuickAddExerciseDialog } from "@/components/quick-add-exercise-dialog";
 import { searchExercises } from "@/lib/exercise-search";
+import { resultsNote, useExerciseSearch } from "@/hooks/use-exercise-search";
+import { DescribedMatches } from "@/components/exercise-search/described-matches";
+import { familyStripeClass, isMovementFamily, resolveMovementFamily } from "@/lib/exercise-family";
+import { FamilyDot } from "@/components/exercise-order-badge";
 import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -602,6 +606,8 @@ export interface ExerciseRef {
   category?: string | null;
   equipment?: string | null;
   tags?: string[] | null;
+  movement_family?: string | null;
+  competition_lift_type?: string | null;
 }
 
 /**
@@ -652,6 +658,13 @@ const QUICK_FILTERS = [
 ];
 
 function exerciseMatchesFilter(ex: ExerciseRef, f: string): boolean {
+  // The four family chips are exact: they use the exercise's movement family
+  // (so "Leg Curl" never shows up under Deadlift, "Pause Squat" always shows
+  // under Squat) instead of text-matching names.
+  const famFilter = f.toLowerCase().trim() === "accessories" ? "accessory" : f.toLowerCase().trim();
+  if (isMovementFamily(famFilter) && (ex.movement_family || ex.competition_lift_type)) {
+    return resolveMovementFamily(ex) === famFilter;
+  }
   const hay = [ex.name, ex.muscle_group, ex.category, ex.equipment, ...(ex.tags ?? [])]
     .filter(Boolean)
     .join(" ")
@@ -762,14 +775,23 @@ export function ExerciseLibraryPanel({
     };
   }, [collapsed, onToggleCollapse]);
 
-  // Quick-filter chip first, then the shared keyword ranker.
-  const searched = useMemo(() => {
-    const list = filter ? exercises.filter((e) => exerciseMatchesFilter(e, filter)) : exercises;
-    return searchExercises(list, q, { limit: 200 });
-  }, [exercises, q, filter]);
-  const filtered = searched.results.map((r) => r.exercise);
+  // Quick-filter chip first, then the shared keyword ranker; the coach's
+  // favourites and recent picks rank first among equally good matches.
+  const pool = useMemo(
+    () => (filter ? exercises.filter((e) => exerciseMatchesFilter(e, filter)) : exercises),
+    [exercises, filter],
+  );
+  const boost = useMemo(() => {
+    const m = new Map<string, number>();
+    recentIds.forEach((id, i) => m.set(id, Math.max(0.3, 1 - i * 0.05)));
+    for (const id of favs) m.set(id, Math.max(m.get(id) ?? 0, 0.8));
+    return m.size ? m : null;
+  }, [recentIds, favs]);
+  const search = useExerciseSearch(pool, q, { limit: 200, minChars: 1, boost });
+  const searched = search.local ?? searchExercises(pool, "", { limit: 200 });
+  const describedIds = new Set(search.described.map((d) => d.exercise.id));
+  const filtered = searched.results.map((r) => r.exercise).filter((e) => !describedIds.has(e.id));
   const highlightTerms = searched.highlightTerms;
-  const showingClosest = q.trim().length > 0 && !searched.hasExactMatches && filtered.length > 0;
 
   const recent = useMemo(() => {
     const map = new Map(exercises.map((e) => [e.id, e]));
@@ -801,7 +823,7 @@ export function ExerciseLibraryPanel({
             ref={inputRef}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search exercises…   ( / )"
+            placeholder="Search or describe…   ( / )"
             className="h-8 border-0 bg-transparent px-1 text-sm font-medium focus-visible:ring-0"
             onKeyDown={(e) => {
               if (e.key === "Escape") { e.preventDefault(); setQ(""); (e.currentTarget as HTMLInputElement).blur(); }
@@ -855,7 +877,7 @@ export function ExerciseLibraryPanel({
           onClick={() => setFilter(null)}
           className={cn(
             "rounded px-1.5 py-0.5 text-[10px]",
-            filter === null ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground",
+            filter === null ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground",
           )}
         >
           All
@@ -866,7 +888,7 @@ export function ExerciseLibraryPanel({
             onClick={() => setFilter(filter === f ? null : f)}
             className={cn(
               "rounded px-1.5 py-0.5 text-[10px]",
-              filter === f ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground",
+              filter === f ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground",
             )}
           >
             {f}
@@ -889,12 +911,22 @@ export function ExerciseLibraryPanel({
           </Section>
         )}
         <Section label={q || filter ? "Results" : "Library"}>
-          {showingClosest && (
-            <div className="px-2 pb-1 text-[10px] text-muted-foreground">
-              No exact matches. Showing closest results.
-            </div>
+          <DescribedMatches
+            compact
+            state={search.describeState}
+            matches={search.described}
+            renderRow={(m, hint) => (
+              <div title={hint}>
+                <ExerciseItem ex={m.exercise} fav={favs.has(m.exercise.id)} onFav={toggleFav} onPick={onPick} />
+                <div className="px-2 pb-1 text-[10px] text-muted-foreground">{hint}</div>
+              </div>
+            )}
+            className="px-1 pb-1"
+          />
+          {resultsNote(search.local, search.described.length) && filtered.length > 0 && (
+            <div className="px-2 pb-1 text-[10px] text-muted-foreground">{resultsNote(search.local, search.described.length)}</div>
           )}
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && search.described.length === 0 && search.describeState !== "loading" ? (
             <div className="space-y-2 p-3 text-center text-[11px] text-muted-foreground">
               <div>No exercises{q ? <> matching “{q}”</> : null}.</div>
               <Button
@@ -982,6 +1014,7 @@ function ExerciseItem({
       )}
     >
       <GripVertical className="h-3 w-3 shrink-0 text-muted-foreground/60" />
+      <FamilyDot family={resolveMovementFamily(ex)} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-xs">
           <HighlightedText text={ex.name} query={query} terms={terms} />
@@ -1156,31 +1189,21 @@ export function movementAccent(name?: string | null, override?: string | null): 
 }
 
 /**
- * Metadata-driven card accent. Uses exercise category and competition-lift
- * type — never matches on the exercise name. Prefer this over `movementAccent`
- * in new code. A per-row `override` (row.card_color) still wins.
+ * Card accent stripe. Colour comes from the exercise's movement family only
+ * (squat yellow / bench blue / deadlift green / accessory red) via the shared
+ * `exercise-family` module — never from the exercise name, its muscles, or the
+ * unused per-row `card_color`, so every screen shows the same colour.
+ * `_override` is accepted for call-site compatibility and ignored.
  */
 export function exerciseAccent(
   ex?: {
-    is_competition_lift?: boolean | null;
+    movement_family?: string | null;
     competition_lift_type?: "squat" | "bench" | "deadlift" | null;
-    exercise_category?: "competition" | "variation" | "assistance" | null;
   } | null,
-  override?: string | null,
+  _override?: string | null,
+  rowMovementFamily?: string | null,
 ): string {
-  if (override) {
-    const found = EXERCISE_CARD_COLORS.find((c) => c.value === override);
-    if (found) return found.cls;
-  }
-  if (ex?.is_competition_lift) {
-    switch (ex.competition_lift_type) {
-      case "squat":    return "bg-yellow-500/70";
-      case "bench":    return "bg-sky-500/70";
-      case "deadlift": return "bg-emerald-500/70";
-    }
-  }
-  if (ex?.exercise_category === "variation") return "bg-amber-500/70";
-  return "bg-red-500/70";
+  return familyStripeClass(ex, rowMovementFamily);
 }
 
 // ---------------- Edit scope dialog ----------------

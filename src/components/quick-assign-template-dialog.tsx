@@ -1,7 +1,11 @@
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { saveCommittedSchedule } from "@/lib/schedule-bulk.functions";
+import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
 import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
+import { coachingTemplates } from "@/lib/programs/library-view";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +40,7 @@ type Props = {
 
 export function QuickAssignTemplateDialog({ open, onOpenChange, clientId, clientName }: Props) {
   const qc = useQueryClient();
+  const saveSchedule = useServerFn(saveCommittedSchedule);
   const navigate = useNavigate();
   const today = todayLocalISO();
   const [templateId, setTemplateId] = useState<string>("");
@@ -50,12 +55,13 @@ export function QuickAssignTemplateDialog({ open, onOpenChange, clientId, client
   const { data: templates = [] } = useQuery({
     queryKey: ["pl-templates-assignable"],
     enabled: open,
-    queryFn: async () => (await (supabase as any)
+    queryFn: async () => coachingTemplates((await (supabase as any)
       .from("pl_templates")
       .select("id, name, template_type, weeks, training_style, training_focus, goal, tags, days_per_week, est_duration_min, payload")
       .in("template_type", ["block", "full_prep"])
       .eq("archived", false)
-      .order("updated_at", { ascending: false })).data ?? [],
+      // the members' programs (JF Effect library) are started by members, never put on a coaching client
+      .order("updated_at", { ascending: false })).data ?? []),
   });
 
   const selected = (templates as any[]).find((t) => t.id === templateId);
@@ -138,14 +144,9 @@ export function QuickAssignTemplateDialog({ open, onOpenChange, clientId, client
   /** Persist the coach's chosen weekdays so the canonical scheduler uses them. */
   const persistDays = async (days: Weekday[]) => {
     const longDays = days.map((d) => GUARD_WEEKDAY_LABEL[d]);
-    const { data: auth } = await supabase.auth.getUser();
-    await supabase.from("clients").update({
-      committed_training_days: longDays,
-      committed_training_frequency: longDays.length,
-      training_schedule_completed: true,
-      training_schedule_last_updated: new Date().toISOString(),
-      training_schedule_updated_by: auth.user?.id ?? null,
-    } as any).eq("id", clientId);
+    // One server call: saves the days AND re-dates the client's upcoming workouts.
+    await saveSchedule({ data: { clientId, frequency: longDays.length, days: longDays } });
+    invalidateScheduleQueries(qc, { clientId });
     qc.invalidateQueries({ queryKey: ["quick-assign-client-availability", clientId] });
     qc.invalidateQueries({ queryKey: ["client", clientId] });
   };
@@ -204,7 +205,7 @@ export function QuickAssignTemplateDialog({ open, onOpenChange, clientId, client
           successToast: "Template assigned",
           successAction: {
             label: "Open client",
-            onClick: () => navigate({ to: "/admin/client-programs/$clientId", params: { clientId } }),
+            onClick: () => navigate({ to: "/admin/clients/$id", params: { id: clientId }, search: { tab: "training" } as any }),
           },
         },
         async (job) => {
@@ -228,7 +229,7 @@ export function QuickAssignTemplateDialog({ open, onOpenChange, clientId, client
       onOpenChange(false);
       setTemplateId("");
       setEndDate("");
-      navigate({ to: "/admin/client-programs/$clientId", params: { clientId } });
+      navigate({ to: "/admin/clients/$id", params: { id: clientId }, search: { tab: "training" } as any });
     } catch (e: any) {
       // runJob already surfaced the error toast + drawer entry with Retry.
     } finally {

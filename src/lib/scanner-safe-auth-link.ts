@@ -9,7 +9,9 @@
  * taps "Continue", which a scanner never does.
  */
 
-const SAFE_PATHS = ["/setup", "/reset-password"] as const;
+import { cleanInviteParam } from "@/lib/setup-invite";
+
+const SAFE_PATHS = ["/setup", "/reset-password", "/welcome"] as const;
 const ALLOWED_HOSTS = [/(^|\.)jfeffect\.com$/i, /\.lovable\.app$/i, /^localhost$/i];
 const TYPES = new Set(["invite", "magiclink", "recovery", "signup"]);
 
@@ -41,12 +43,18 @@ export function scannerSafeAuthLink(input: {
   let path = target.pathname.replace(/\/+$/, "") || "/";
   if (!(SAFE_PATHS as readonly string[]).includes(path)) {
     // Default redirect (site root) → the matching safe page. Anything more
-    // specific (member onboarding etc.) keeps the original link.
+    // specific (member onboarding etc.) keeps the original link. A sign-up is
+    // only ever the free /join (FreeSignup), so it lands on /welcome even when
+    // Supabase dropped its redirect, never on /setup's coaching password page.
     if (path !== "/") return null;
-    path = type === "recovery" ? "/reset-password" : "/setup";
+    path = type === "recovery" ? "/reset-password" : type === "signup" ? "/welcome" : "/setup";
   }
   const out = new URL(path, target.origin);
   out.searchParams.set("token_hash", tokenHash);
   out.searchParams.set("type", type);
+  // A setup email's link keeps the client's invite (setup-invite.ts), so once
+  // this one-time token has expired or been spent the page carries on anyway.
+  const invite = path === "/setup" ? cleanInviteParam(target.searchParams.get("invite")) : null;
+  if (invite) out.searchParams.set("invite", invite);
   return out.toString();
 }

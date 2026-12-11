@@ -48,6 +48,8 @@ type IntakeRow = {
 export type IntakeAnswersDialogProps = {
   clientId: string;
   clientName?: string | null;
+  completedOnly?: boolean;
+  externalOnly?: boolean;
   trigger: ReactNode;
 };
 
@@ -60,38 +62,42 @@ export type IntakeAnswersDialogProps = {
 export function IntakeAnswersDialog({
   clientId,
   clientName,
+  completedOnly = false,
+  externalOnly = false,
   trigger,
 }: IntakeAnswersDialogProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const { data: fillout = [], isLoading: filloutLoading } = useQuery({
-    queryKey: ["intake-fillout", clientId],
+  const { data: fillout = [], isLoading: filloutLoading, isError: filloutError } = useQuery({
+    queryKey: ["intake-fillout", clientId, completedOnly],
     enabled: open && !!clientId,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      let query = (supabase as any)
         .from("fillout_submissions")
         .select(
           "id, form_name, form_type, response_json, submitted_at, created_at",
         )
-        .eq("client_id", clientId)
-        .order("submitted_at", { ascending: false, nullsFirst: false });
+        .eq("client_id", clientId);
+      if (completedOnly) query = query.eq("unmatched", false);
+      const { data, error } = await query.order("submitted_at", { ascending: false, nullsFirst: false });
       if (error) throw error;
       return (data ?? []) as any[];
     },
   });
 
-  const { data: native = [], isLoading: nativeLoading } = useQuery({
-    queryKey: ["intake-native", clientId],
-    enabled: open && !!clientId,
+  const { data: native = [], isLoading: nativeLoading, isError: nativeError } = useQuery({
+    queryKey: ["intake-native", clientId, completedOnly, externalOnly],
+    enabled: open && !!clientId && !externalOnly,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      let query = (supabase as any)
         .from("nf_submissions")
         .select(
           "id, status, submitted_at, created_at, form_id, form:form_id(id,title,form_type)",
         )
-        .eq("client_id", clientId)
-        .order("submitted_at", { ascending: false, nullsFirst: false });
+        .eq("client_id", clientId);
+      if (completedOnly) query = query.not("submitted_at", "is", null).neq("status", "in_progress");
+      const { data, error } = await query.order("submitted_at", { ascending: false, nullsFirst: false });
       if (error) throw error;
       return (data ?? []) as any[];
     },
@@ -111,7 +117,7 @@ export function IntakeAnswersDialog({
         responseJson: f.response_json,
       });
     }
-    for (const n of native) {
+    for (const n of externalOnly ? [] : native) {
       out.push({
         key: `n-${n.id}`,
         source: "native",
@@ -129,7 +135,7 @@ export function IntakeAnswersDialog({
       return db - da;
     });
     return out;
-  }, [fillout, native]);
+  }, [fillout, native, externalOnly]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -147,21 +153,20 @@ export function IntakeAnswersDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="max-h-[88vh] max-w-3xl overflow-hidden p-0">
-        <DialogHeader className="border-b border-border bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-5">
+        <DialogHeader className="border-b border-border p-5">
           <div className="flex items-start gap-3">
             <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground">
               <ClipboardList className="h-5 w-5" />
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-lg">
-                Intake & Form Answers
+                {externalOnly ? "Imported intake and forms" : completedOnly ? "Completed form responses" : "Intake & Form Answers"}
                 {clientName ? (
                   <span className="text-muted-foreground"> · {clientName}</span>
                 ) : null}
               </DialogTitle>
               <DialogDescription className="text-xs">
-                Every questionnaire response in one place — intake forms from
-                sign-up plus any in-app form you’ve completed.
+                {completedOnly ? "Submitted intake and in-app questionnaires on this client’s record." : "Intake forms from sign-up and in-app questionnaire answers."}
               </DialogDescription>
             </div>
           </div>
@@ -178,11 +183,14 @@ export function IntakeAnswersDialog({
             />
           </div>
 
+          {(filloutError || nativeError) && (
+            <p role="alert" className="text-sm text-destructive">Some form responses couldn’t be loaded.</p>
+          )}
           {loading ? (
             <Card className="p-8 text-center text-sm text-muted-foreground">
               Loading answers…
             </Card>
-          ) : filtered.length === 0 ? (
+          ) : filtered.length === 0 ? !filloutError && !nativeError && (
             <Card className="flex flex-col items-center gap-2 p-10 text-center text-sm text-muted-foreground">
               <Inbox className="h-8 w-8 opacity-40" />
               <div className="font-medium">No form answers yet</div>
@@ -210,7 +218,7 @@ export function IntakeAnswersDialog({
                           <Badge variant="outline" className="text-[10px]">
                             {r.source === "fillout" ? "Intake" : "In-app"}
                           </Badge>
-                          {r.status === "submitted" || r.status === "reviewed" ? (
+                          {r.status === "submitted" || r.status === "reviewed" || r.status === "pending_review" ? (
                             <Badge className="gap-1 text-[10px]">
                               <CheckCircle2 className="h-3 w-3" />
                               {r.status === "reviewed" ? "Reviewed" : "Submitted"}
@@ -341,7 +349,9 @@ function FilloutAnswers({
   );
 }
 
-function NativeAnswers({
+const NOT_EDITABLE = new Set(["file", "video", "image", "info", "signature", "acknowledgement", "multi_choice", "ranking", "competitions", "checklist", "sets"]);
+
+export function NativeAnswers({
   submissionId,
   formId,
 }: {
@@ -397,7 +407,10 @@ function NativeAnswers({
           order: 9999,
           answer: a,
         }));
-    return list.sort((a, b) => a.order - b.order);
+    // only answers that are words or a number can be fixed here: files, lists, signatures and
+    // checklists keep their own shape (a text box would flatten them), and the original of any
+    // fix stays in nf_answer_history
+    return list.filter((r) => !NOT_EDITABLE.has(r.type)).sort((a, b) => a.order - b.order);
   }, [answers, questions]);
 
   const [values, setValues] = useState<Record<string, string>>({});
@@ -521,11 +534,13 @@ function formatValue(v: any): string {
 export function IntakeAnswersBigButton({
   clientId,
   clientName,
+  completedOnly,
   subtitle = "All your intake & questionnaire answers in one place",
   label = "View Intake & Form Answers",
 }: {
   clientId: string;
   clientName?: string | null;
+  completedOnly?: boolean;
   subtitle?: string;
   label?: string;
 }) {
@@ -533,10 +548,11 @@ export function IntakeAnswersBigButton({
     <IntakeAnswersDialog
       clientId={clientId}
       clientName={clientName}
+      completedOnly={completedOnly}
       trigger={
         <Button
           variant="outline"
-          className="group flex h-auto w-full items-center gap-4 rounded-xl border-2 border-primary/30 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-4 text-left hover:border-primary/60 hover:from-primary/15"
+          className="group flex h-auto w-full items-center gap-4 rounded-xl border border-border bg-card p-4 text-left hover:bg-accent"
         >
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm transition group-hover:scale-105">
             <ClipboardList className="h-6 w-6" />

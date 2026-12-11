@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { PageHeader } from "@/components/app-shell";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,23 +14,25 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Plus, Pencil, CheckCircle2, Ban, CircleOff, MoreHorizontal, Undo2, Wallet, Trash2,
-  AlertTriangle, SlidersHorizontal, CalendarClock,
+  AlertTriangle, SlidersHorizontal, CalendarClock, StickyNote,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PtSessionDialog } from "@/components/pt-session-dialog";
-import { BookingCardsPanel } from "@/components/booking-cards/booking-cards-panel";
-import type { BookingCard } from "@/lib/booking-cards";
 import {
   AdjustPtCreditDialog, CancelPtSessionDialog, DeletePtSessionDialog, NoShowPtDialog,
 } from "@/components/pt-session-manage-dialogs";
 import { setPtSessionStatus } from "@/lib/pt-pack.functions";
-import { getPtSessionCreditEvents, revertPtSessionDeduction } from "@/lib/pt-session-manage.functions";
+import { getPtSessionCreditEvents } from "@/lib/pt-session-manage.functions";
+import { sessionStatusLabel, statusForDate } from "@/lib/session-credit";
+import { useCoachNotes } from "@/lib/session-coach-notes";
 import {
   creditImpact, creditToneClasses, duplicateKey, invalidatePtSessionCaches, isNeedsReview,
   todayISOLocal, type PtLedgerEvent,
 } from "@/lib/pt-session-manage";
 import { SESSION_TYPES, statusTone, fmtTimeRange } from "@/lib/pt-sessions";
 import { useAuth } from "@/lib/auth";
+import { SessionActionsSheet } from "@/components/schedule/session-actions-sheet";
+import { listenChannel } from "@/lib/realtime-channel";
 
 type TabKey = "upcoming" | "review" | "completed" | "cancelled" | "noshow" | "all";
 
@@ -46,16 +47,15 @@ export function PtCalendarPanel() {
   const { role } = useAuth();
   const isAdmin = role === "admin";
   const [tab, setTab] = useState<TabKey>("upcoming");
-  const [section, setSection] = useState<"sessions" | "cards">("sessions");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
-  const [cardFor, setCardFor] = useState<BookingCard | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState({ client: "all", type: "all", location: "", from: "", to: "" });
   const [noShowFor, setNoShowFor] = useState<any>(null);
   const [deleteFor, setDeleteFor] = useState<any>(null);
   const [cancelFor, setCancelFor] = useState<any>(null);
   const [adjustFor, setAdjustFor] = useState<any>(null);
+  const [actFor, setActFor] = useState<any>(null);
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients-min"],
@@ -80,8 +80,7 @@ export function PtCalendarPanel() {
 
   // Keep the list live across tabs/devices (targeted invalidation, no polling).
   useEffect(() => {
-    const ch = supabase
-      .channel("pt-calendar-sessions")
+    const ch = listenChannel("pt-calendar-sessions")
       .on("postgres_changes", { event: "*", schema: "public", table: "pt_sessions" }, () => {
         qc.invalidateQueries({ queryKey: ["pt-sessions"] });
         qc.invalidateQueries({ queryKey: ["pt-session-events"] });
@@ -91,6 +90,9 @@ export function PtCalendarPanel() {
       supabase.removeChannel(ch);
     };
   }, [qc]);
+
+  // The coach's own notes (why a session was cancelled, moved or missed).
+  const { data: coachNotes } = useCoachNotes(null);
 
   // Credit events for visible sessions → credit impact chips + history.
   const sessionIds = useMemo(() => sessions.map((s: any) => s.id).slice(0, 300), [sessions]);
@@ -162,21 +164,6 @@ export function PtCalendarPanel() {
     }
   };
 
-  const undoNoShow = async (s: any) => {
-    try {
-      const events = eventsBySession[s.id] ?? [];
-      const impact = creditImpact("Missed", events);
-      if (impact.tone === "destructive") {
-        await revertPtSessionDeduction({ data: { sessionId: s.id } });
-      }
-      await setPtSessionStatus({ data: { sessionId: s.id, status: "Scheduled" } });
-      toast.success("No-show undone — session is scheduled again");
-      invalidatePtSessionCaches(qc, s.client_id);
-    } catch (e: any) {
-      toast.error(e?.message ?? "Undo failed");
-    }
-  };
-
   const openEdit = (s: any) => {
     setEditing(s);
     setOpen(true);
@@ -191,10 +178,10 @@ export function PtCalendarPanel() {
       <li key={s.id} className="py-3 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className={`${statusTone(s.status)} shrink-0`}>
-            {s.status === "Missed" ? "No-show" : s.status}
+            {sessionStatusLabel(s.status)}
           </Badge>
           {isNeedsReview(s, today) && (
-            <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning">Needs Review</Badge>
+            <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning">Waiting on you</Badge>
           )}
           {isDup && (
             <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning">
@@ -203,7 +190,7 @@ export function PtCalendarPanel() {
           )}
           <span className="text-sm font-semibold break-words">{s.title}</span>
           <Badge variant="outline" className={`${creditToneClasses(impact.tone)} shrink-0`}>
-            Sessions: {impact.label}
+            {impact.label}
           </Badge>
         </div>
         <div className="text-xs text-muted-foreground break-words">
@@ -216,22 +203,26 @@ export function PtCalendarPanel() {
           {s.location ? ` · ${s.location}` : ""}
           {s.session_type ? ` · ${s.session_type === "Custom Session" ? s.custom_type || s.session_type : s.session_type}` : ""}
         </div>
+        {coachNotes?.get(s.id) && (
+          <div className="flex items-start gap-1 text-xs text-amber-700 dark:text-amber-200">
+            <StickyNote className="mt-0.5 h-3 w-3 shrink-0" />
+            <span className="break-words">{coachNotes.get(s.id)}</span>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
             <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
           </Button>
-          {scheduled && (
+          <Button size="sm" variant="outline" onClick={() => setActFor(s)}>
+            <CalendarClock className="mr-1.5 h-3.5 w-3.5" /> {scheduled ? "Reschedule · cancel" : "Change"}
+          </Button>
+          {scheduled && s.session_date < today && (
             <Button
               size="sm" variant="outline"
               className="border-success/40 text-success hover:bg-success/10"
-              onClick={() => changeStatus(s, "Completed", "Marked completed — reserved session converted to used")}
+              onClick={() => changeStatus(s, "Completed", "Done · 1 credit used")}
             >
-              <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> Complete
-            </Button>
-          )}
-          {s.status === "Completed" && (
-            <Button size="sm" variant="outline" onClick={() => changeStatus(s, "Scheduled", "Completion undone — session restored and reserved again")}>
-              <Undo2 className="mr-1.5 h-3.5 w-3.5" /> Undo Completion
+              <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> It happened
             </Button>
           )}
           <DropdownMenu>
@@ -246,22 +237,27 @@ export function PtCalendarPanel() {
               </DropdownMenuItem>
               {scheduled && (
                 <>
-                  <DropdownMenuItem onClick={() => setNoShowFor(s)}>
-                    <Ban className="mr-2 h-4 w-4" /> Mark No-show
-                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setCancelFor(s)}>
-                    <CircleOff className="mr-2 h-4 w-4" /> Cancel Session
+                    <CircleOff className="mr-2 h-4 w-4" /> Cancel · bank the credit
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setNoShowFor(s)}>
+                    <Ban className="mr-2 h-4 w-4" /> Late cancel / no-show
                   </DropdownMenuItem>
                 </>
               )}
-              {s.status === "Cancelled" && (
-                <DropdownMenuItem onClick={() => changeStatus(s, "Scheduled", "Session restored — 1 session reserved")}>
-                  <Undo2 className="mr-2 h-4 w-4" /> Restore Session
+              {(s.status === "Completed" || s.status === "Missed") && (
+                <DropdownMenuItem onClick={() => changeStatus(s, "Cancelled", "Credit banked · it goes back to the client")}>
+                  <Undo2 className="mr-2 h-4 w-4" /> {s.status === "Completed" ? "Didn't happen · bank the credit" : "Don't count it · bank the credit"}
                 </DropdownMenuItem>
               )}
-              {s.status === "Missed" && (
-                <DropdownMenuItem onClick={() => undoNoShow(s)}>
-                  <Undo2 className="mr-2 h-4 w-4" /> Undo No-show
+              {s.status === "Cancelled" && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    const next = statusForDate(s.session_date, today);
+                    void changeStatus(s, next, next === "Completed" ? "Back on · it counts as done (1 credit used)" : "Booked again · holds 1 credit");
+                  }}
+                >
+                  <Undo2 className="mr-2 h-4 w-4" /> Book it again
                 </DropdownMenuItem>
               )}
               {isAdmin && (
@@ -282,37 +278,24 @@ export function PtCalendarPanel() {
 
   return (
     <>
-      <PageHeader title="1:1 Calendar" subtitle="Quickly book and manage training sessions and meetings." actions={
-        <Button size="sm" className="bg-gradient-primary font-bold uppercase" onClick={() => { setEditing(null); setCardFor(null); setOpen(true); }}>
-          <Plus className="mr-2 h-4 w-4" /> Quick Book
-        </Button>
-      } />
+      {/* No second title: the Calendar page's Sessions tab already names it. */}
       <div className="p-3 sm:p-6 md:p-8 space-y-4">
-        <Tabs value={section} onValueChange={(v) => setSection(v as "sessions" | "cards")}>
-          <TabsList className="flex w-full flex-wrap h-auto gap-1 sm:w-max">
-            <TabsTrigger value="sessions">Sessions</TabsTrigger>
-            <TabsTrigger value="cards">Booking Cards</TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {section === "cards" && (
-          <BookingCardsPanel
-            clients={clients}
-            onBook={(card) => { setCardFor(card); setEditing(null); setOpen(true); }}
-          />
-        )}
-
-        {section === "sessions" && (
-          <>
+        <div className="flex items-center justify-between gap-3">
+          <p className="min-w-0 text-[13px] text-muted-foreground">Every 1:1 session in one list: book, move, close out.</p>
+          <Button size="sm" className="h-10 shrink-0" onClick={() => { setEditing(null); setOpen(true); }}>
+            <Plus className="mr-2 h-4 w-4" /> Quick book
+          </Button>
+        </div>
+        <>
             <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
               <TabsList className="flex w-full flex-wrap h-auto gap-1 sm:w-max">
                 <TabsTrigger value="upcoming">Upcoming ({groups.upcoming.length})</TabsTrigger>
                 <TabsTrigger value="review" className={groups.review.length > 0 ? "text-warning" : ""}>
-                  Needs Review ({groups.review.length})
+                  Waiting on you ({groups.review.length})
                 </TabsTrigger>
-                <TabsTrigger value="completed">Completed ({groups.completed.length})</TabsTrigger>
+                <TabsTrigger value="completed">Done ({groups.completed.length})</TabsTrigger>
                 <TabsTrigger value="cancelled">Cancelled ({groups.cancelled.length})</TabsTrigger>
-                <TabsTrigger value="noshow">No-show ({groups.noshow.length})</TabsTrigger>
+                <TabsTrigger value="noshow">Missed ({groups.noshow.length})</TabsTrigger>
                 <TabsTrigger value="all">All ({groups.all.length})</TabsTrigger>
               </TabsList>
             </Tabs>
@@ -361,11 +344,17 @@ export function PtCalendarPanel() {
                 <ul className="divide-y divide-border">{visible.map(sessionRow)}</ul>
               )}
             </Card>
-          </>
-        )}
+        </>
       </div>
 
-      <PtSessionDialog open={open} onOpenChange={setOpen} clients={clients} initial={editing ?? undefined} initialCard={cardFor} />
+      <PtSessionDialog open={open} onOpenChange={setOpen} clients={clients} initial={editing ?? undefined} />
+      <SessionActionsSheet
+        session={actFor}
+        clientName={actFor?.clients?.full_name}
+        open={!!actFor}
+        onOpenChange={(o) => { if (!o) setActFor(null); }}
+        onEdit={(x) => openEdit(sessions.find((r: any) => r.id === x.id) ?? x)}
+      />
       <NoShowPtDialog open={!!noShowFor} onOpenChange={(o) => { if (!o) setNoShowFor(null); }} session={noShowFor} />
       <CancelPtSessionDialog
         open={!!cancelFor}

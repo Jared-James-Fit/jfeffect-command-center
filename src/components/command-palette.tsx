@@ -5,9 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import {
   CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 } from "@/components/ui/command";
+import { DialogTitle } from "@/components/ui/dialog";
 import {
   Users, UserCog, IdCard, BookOpen, Dumbbell, Library, ChefHat,
-  Megaphone, ShoppingBag, Clock, History, X, Sparkles, ArrowRight,
+  Megaphone, ShoppingBag, Clock, History, X, ArrowRight, Keyboard, Eye,
   type LucideIcon,
 } from "lucide-react";
 import { globalSearchFn, type GlobalSearchHit } from "@/lib/global-search.functions";
@@ -16,12 +17,12 @@ import {
   type AdminRouteEntry, type AdminRole,
 } from "@/lib/admin-route-registry";
 import { fuzzyMatch, highlightSegments } from "@/lib/fuzzy-match";
+import { openKeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import {
   getRecentPicks, pushRecentPick, getFrequentPicks,
   getRecentQueries, pushRecentQuery, clearRecentQueries,
   type RecentPick,
 } from "@/lib/command-palette-history";
-import { cn } from "@/lib/utils";
 
 const KIND_META: Record<GlobalSearchHit["kind"], { heading: string; icon: LucideIcon }> = {
   client: { heading: "Clients", icon: Users },
@@ -31,7 +32,6 @@ const KIND_META: Record<GlobalSearchHit["kind"], { heading: string; icon: Lucide
   exercise: { heading: "Exercises", icon: Dumbbell },
   member_plan: { heading: "Member Plans", icon: Library },
   recipe: { heading: "Recipes", icon: ChefHat },
-  broadcast: { heading: "Broadcasts", icon: Megaphone },
   purchase: { heading: "Purchases", icon: ShoppingBag },
 };
 
@@ -165,13 +165,24 @@ export function CommandPalette({
     filteredRegistry.length > 0 || serverHits.length > 0;
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange}>
-      <CommandInput
-        autoFocus
-        value={query}
-        onValueChange={setQuery}
-        placeholder="Search clients, programs, pages, tools, settings…"
-      />
+    // its own Cancel beside the field, not the dialogs' floating Back (which sat on top of the field)
+    <CommandDialog open={open} onOpenChange={onOpenChange} showBackButton={false}>
+      <DialogTitle className="sr-only">Search everything</DialogTitle>
+      <div className="flex items-center border-b border-border [&_[cmdk-input-wrapper]]:min-w-0 [&_[cmdk-input-wrapper]]:flex-1 [&_[cmdk-input-wrapper]]:border-0">
+        <CommandInput
+          autoFocus
+          value={query}
+          onValueChange={setQuery}
+          placeholder="Search clients, programs, pages, tools, settings…"
+        />
+        <button
+          type="button"
+          onClick={() => onOpenChange(false)}
+          className="mr-1.5 h-10 shrink-0 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          Cancel
+        </button>
+      </div>
       <CommandList className="max-h-[70vh]">
         {/* Empty-state surfaces */}
         {!debounced && (
@@ -232,6 +243,7 @@ export function CommandPalette({
               limit={5}
               onPick={pickRoute}
             />
+            <HelpGroup role={role} onDone={() => onOpenChange(false)} />
             {recents.length === 0 && recentQueries.length === 0 && (
               <div className="px-4 py-6 text-center text-xs text-muted-foreground">
                 Start typing to find clients, programs, pages, settings — anything in the admin.
@@ -277,7 +289,7 @@ export function CommandPalette({
                   value={`${kind}-${hit.id}-${hit.label}-${hit.sub ?? ""}-${debounced}`}
                   onSelect={() => pickServer(hit)}
                 >
-                  <Icon className="mr-2 h-4 w-4 shrink-0 text-primary" />
+                  <Icon className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold">
                       <Highlighted text={hit.label} query={debounced} />
@@ -294,6 +306,8 @@ export function CommandPalette({
             </CommandGroup>
           );
         })}
+
+        {debounced && HELP_MATCH.test(debounced) && <HelpGroup role={role} onDone={() => onOpenChange(false)} />}
 
         {/* Local registry hits — pages, tools, settings, quick actions */}
         {debounced && groupedRegistry.map(([category, rows]) => (
@@ -316,23 +330,15 @@ export function CommandPalette({
                   value={value}
                   onSelect={() => pickRoute(e)}
                 >
-                  <Icon className={cn(
-                    "mr-2 h-4 w-4 shrink-0",
-                    e.isAction ? "text-emerald-500" : "text-primary",
-                  )} />
+                  <Icon className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-semibold">
                         <Highlighted text={e.label} ranges={e._ranges} query={debounced} />
                       </span>
                       {e.isAction && (
-                        <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-600">
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                           Action
-                        </span>
-                      )}
-                      {e.hidden && !e.isAction && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          Hidden
                         </span>
                       )}
                     </div>
@@ -373,6 +379,34 @@ function RecentItem({ r, onPick }: { r: RecentPick; onPick: (r: RecentPick) => v
   );
 }
 
+/** Words that bring the Help rows up while searching. */
+const HELP_MATCH = /^(sh|ke|he|vi|pr|cl|po)|short|keyboard|help|view as|preview|pov/i;
+
+/**
+ * What used to sit in the strip above every admin page: the keyboard
+ * shortcuts and "View as client". Both stay a keystroke away (`?`, ⌘⇧M) and
+ * here, without taking a row of every page.
+ */
+function HelpGroup({ role, onDone }: { role: AdminRole | null; onDone: () => void }) {
+  const canPov = role === "admin" || role === "coach";
+  return (
+    <CommandGroup heading="Help">
+      <CommandItem value="help-keyboard-shortcuts" onSelect={() => { onDone(); window.setTimeout(openKeyboardShortcuts, 0); }} data-palette-shortcuts>
+        <Keyboard className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="flex-1 text-sm">Keyboard shortcuts</span>
+        <kbd className="rounded border border-border bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">?</kbd>
+      </CommandItem>
+      {canPov && (
+        <CommandItem value="help-view-as-client" onSelect={() => { onDone(); window.setTimeout(() => { try { window.dispatchEvent(new CustomEvent("open-client-pov-picker")); } catch { /* no window */ } }, 0); }} data-palette-pov>
+          <Eye className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="flex-1 text-sm">View as a client…</span>
+          <kbd className="rounded border border-border bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">⌘⇧M</kbd>
+        </CommandItem>
+      )}
+    </CommandGroup>
+  );
+}
+
 function QuickActionsGroup({ role, limit, onPick }: {
   role: AdminRole | null;
   limit?: number;
@@ -394,14 +428,14 @@ function QuickActionsGroup({ role, limit, onPick }: {
             value={`qa-${a.id}-${a.label}`}
             onSelect={() => onPick(a)}
           >
-            <Icon className="mr-2 h-4 w-4 shrink-0 text-emerald-500" />
+            <Icon className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-semibold">{a.label}</div>
               {a.parent && (
                 <div className="truncate text-[11px] text-muted-foreground">{a.parent}</div>
               )}
             </div>
-            <Sparkles className="ml-2 h-3.5 w-3.5 shrink-0 text-emerald-500/60" />
+            <ArrowRight className="ml-2 h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
           </CommandItem>
         );
       })}

@@ -1,6 +1,5 @@
 /**
- * Presentation plan for recurring chat forms (Weekly Check-In, Nutrition
- * Review). Pure + synchronous so the thread decides expanded vs compact
+ * Presentation plan for recurring chat forms (Weekly Check-In). Pure + synchronous so the thread decides expanded vs compact
  * BEFORE rendering — no flash of big cards that then collapse.
  *
  * Rules, per form type (types are independent):
@@ -19,7 +18,7 @@
  */
 import type { Message } from "@/lib/messages";
 
-export type FormTaskType = "weekly_checkin" | "nutrition_review";
+export type FormTaskType = "weekly_checkin";
 export type FormUnitState = "pending" | "completed" | "superseded";
 
 export type FormPresentation = {
@@ -27,6 +26,10 @@ export type FormPresentation = {
   state: FormUnitState;
   taskType: FormTaskType;
   submissionId: string;
+  /** The visible message that carries the attachment. Older messages have their own UUID. */
+  messageId: string;
+  /** The newest unit of its type: never folded into the history summary. */
+  latest: boolean;
   /** When the request was sent (falls back to the visible message time). */
   sentAt: string;
   /** When the client opened the request message, if known. */
@@ -43,7 +46,7 @@ export function formAttachment(m: Pick<Message, "attachments" | "deleted_at">): 
     if (
       (a?.kind === "checkin_request" || a?.kind === "checkin_submission") &&
       a.checkin_submission_id &&
-      (a.checkin_task_type === "weekly_checkin" || a.checkin_task_type === "nutrition_review")
+      a.checkin_task_type === "weekly_checkin"
     ) {
       return { kind: a.kind, id: a.checkin_submission_id, taskType: a.checkin_task_type };
     }
@@ -84,13 +87,17 @@ export function planFormMessages(
   for (const [id, u] of units) {
     const req = requests.get(id);
     const sub = submissions.get(id);
+    const visible = sub ?? req;
+    if (!visible) continue;
     const isNewest = newestByType.get(u.taskType)?.id === id;
     const state: FormUnitState = sub ? "completed" : isNewest ? "pending" : "superseded";
     const expanded = isNewest && (state === "pending" || role === "admin");
     const base = {
       state,
+      latest: isNewest,
       taskType: u.taskType,
       submissionId: id,
+      messageId: visible.msgId,
       sentAt: req?.at ?? u.firstAt,
       readAt: req?.readAt ?? null,
       submittedAt: sub?.at ?? null,
@@ -102,4 +109,56 @@ export function planFormMessages(
     if (sub) plan.set(sub.msgId, p);
   }
   return plan;
+}
+
+export type FormHistoryGroup = {
+  taskType: FormTaskType;
+  /** Older units of this type, newest first. */
+  units: FormPresentation[];
+  filled: number;
+  /** Requests that were never answered before a newer one replaced them. */
+  missed: number;
+};
+
+/**
+ * Collapse the older (compact) units of each form type into ONE summary so a
+ * thread with months of check-ins doesn't become a wall of rows, while missed
+ * ones stay countable. Types with a single older unit keep their own row.
+ * Presentation only: no message is removed.
+ *
+ * `orderedMessageIds` is the visible thread order. `leaders` maps the message
+ * that renders the summary (the oldest older unit's message) to its group;
+ * `hidden` holds the other older units' messages, which render nothing.
+ */
+export function groupFormHistory(
+  plan: Map<string, FormPresentation>,
+  orderedMessageIds: string[],
+): { leaders: Map<string, FormHistoryGroup>; hidden: Set<string> } {
+  const byType = new Map<FormTaskType, { msgId: string; p: FormPresentation }[]>();
+  const seen = new Set<string>();
+  for (const msgId of orderedMessageIds) {
+    const p = plan.get(msgId);
+    // The newest unit stays at its own spot in the thread. For the client a
+    // finished check-in is compact, and folding it into the history row (which
+    // sits at the OLDEST check-in) left no "submitted" sign at the bottom.
+    if (!p || p.mode !== "compact" || p.latest || seen.has(p.submissionId)) continue;
+    seen.add(p.submissionId);
+    const list = byType.get(p.taskType) ?? [];
+    list.push({ msgId, p });
+    byType.set(p.taskType, list);
+  }
+
+  const leaders = new Map<string, FormHistoryGroup>();
+  const hidden = new Set<string>();
+  for (const [taskType, list] of byType) {
+    if (list.length < 2) continue;
+    leaders.set(list[0].msgId, {
+      taskType,
+      units: list.map((x) => x.p).reverse(),
+      filled: list.filter((x) => x.p.state === "completed").length,
+      missed: list.filter((x) => x.p.state === "superseded").length,
+    });
+    for (const x of list.slice(1)) hidden.add(x.msgId);
+  }
+  return { leaders, hidden };
 }

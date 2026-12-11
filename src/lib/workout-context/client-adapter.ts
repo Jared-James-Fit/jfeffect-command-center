@@ -269,7 +269,7 @@ export function createClientAdapter(ref: WorkoutContextRef): WorkoutContextAdapt
       const { data, error } = await sb
         .from("pl_exercise_rows")
         .select(
-          "*, exercises(id,name,cues,muscle_group,category,equipment,difficulty,pl_lift_group,default_load_unit,default_load_type,exercise_category,is_competition_lift,competition_lift_type,default_measurement_type)",
+          "*, exercises(id,name,cues,muscle_group,category,equipment,difficulty,pl_lift_group,default_load_unit,default_load_type,exercise_category,is_competition_lift,competition_lift_type,movement_family,default_measurement_type)",
         )
         .eq("day_id", dayId)
         .order("sort_order");
@@ -337,7 +337,7 @@ export function createClientAdapter(ref: WorkoutContextRef): WorkoutContextAdapt
     async getActiveSubject() {
       const { data, error } = await sb
         .from("clients")
-        .select("id, full_name, preferred_weight_unit")
+        .select("id, full_name, preferred_weight_unit, weight_unit_confirmed_at")
         .eq("user_id", ref.userId)
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -347,6 +347,7 @@ export function createClientAdapter(ref: WorkoutContextRef): WorkoutContextAdapt
         id: (data as any).id as string,
         full_name: (data as any).full_name ?? null,
         preferred_weight_unit: unit === "kg" ? "kg" : unit === "lb" ? "lb" : null,
+        weight_unit_confirmed_at: (data as any).weight_unit_confirmed_at ?? null,
       };
     },
 
@@ -354,7 +355,7 @@ export function createClientAdapter(ref: WorkoutContextRef): WorkoutContextAdapt
       const { data, error } = await sb
         .from("pl_exercise_rows")
         .select(
-          "*, exercises(id,name,video_url,vimeo_embed_url,thumbnail_url,cues,common_mistakes,muscle_group,category,pl_lift_group,warmup_protocol_id,is_powerlifting,warmup_notes,default_load_unit,exercise_category,is_competition_lift,competition_lift_type)",
+          "*, exercises(id,name,video_url,vimeo_embed_url,thumbnail_url,cues,common_mistakes,muscle_group,category,pl_lift_group,warmup_protocol_id,is_powerlifting,warmup_notes,default_load_unit,exercise_category,is_competition_lift,competition_lift_type,movement_family)",
         )
         .eq("day_id", dayId)
         .order("sort_order");

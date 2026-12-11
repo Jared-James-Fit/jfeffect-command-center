@@ -14,6 +14,9 @@ import { labelForMuscle } from "@/lib/volume";
 
 export type LibraryExercise = SearchableExercise & {
   exercise_family?: string | null;
+  /** squat | bench | deadlift | accessory — card colour. */
+  movement_family?: string | null;
+  competition_lift_type?: string | null;
   muscle_groups?: string[] | null;
   secondary_muscle_groups?: string[] | null;
   needs_muscle_review?: boolean | null;
@@ -23,6 +26,8 @@ export type LibraryExercise = SearchableExercise & {
   secondary_vimeo_embed_url?: string | null;
   video_migration_status?: string | null;
   quality_warning?: string | null;
+  /** No video of its own yet: How To plays this exercise's demo (labelled). */
+  demo_exercise_id?: string | null;
   created_at?: string | null;
 };
 

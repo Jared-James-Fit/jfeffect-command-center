@@ -11,7 +11,8 @@ export type PushCategory =
   | "billing"
   | "coaching_apps"
   | "wins"
-  | "reminders";
+  | "reminders"
+  | "community";
 
 export type PushPayload = {
   title: string;
@@ -233,6 +234,15 @@ export async function deliverQueuedPushes(admin: SupabaseClient, limit = 300) {
     .limit(limit);
   let sent = 0;
   for (const row of (due ?? []) as any[]) {
+    if (row.payload?.data?.kind === "weekly_checkin") {
+      const { data: occurrence, error } = await admin.from("client_task_occurrences")
+        .select("status,due_at_utc").eq("id", row.payload.data.occurrenceId).maybeSingle();
+      if (error) continue; // retry at the next queue pass
+      if (!occurrence || ["completed", "skipped"].includes(occurrence.status) || Date.parse(occurrence.due_at_utc) < Date.now()) {
+        await admin.from("push_notification_queue").update({ sent_at: new Date().toISOString() }).eq("id", row.id);
+        continue;
+      }
+    }
     await admin.from("push_notification_queue").update({ sent_at: new Date().toISOString() }).eq("id", row.id);
     const r = await sendWebPushToUser(admin, row.user_id, row.payload, { category: row.category ?? undefined, fromQueue: true });
     if (r.sent > 0) sent++;

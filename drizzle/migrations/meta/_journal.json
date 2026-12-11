@@ -85,6 +85,293 @@
       "when": 1790548859512,
       "tag": "0011_logging_level_expansion",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795032358562,
+      "tag": "0012_role_permissions_own_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795036566231,
+      "tag": "0013_tighten_open_read_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795550903002,
+      "tag": "0014_velocity_jobs_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795551001306,
+      "tag": "0015_velocity_calibration_and_controls",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795551574460,
+      "tag": "0016_velocity_worker_service_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795627758369,
+      "tag": "0017_bind_agreement_versions_and_documents_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796335593659,
+      "tag": "0018_external_activity_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796345484233,
+      "tag": "0019_messaging_inbox_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796348327346,
+      "tag": "0020_scheduled_plan_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796351177615,
+      "tag": "0021_competition_gameplan_workflow",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796357712480,
+      "tag": "0022_program_ai_apply_static_insert",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796359457853,
+      "tag": "0023_competition_meet_execution",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796416270344,
+      "tag": "0024_workout_recap_league",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796416686316,
+      "tag": "0025_private_account_onboarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796420676397,
+      "tag": "0026_private_account_onboarding_reconcile",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796421122910,
+      "tag": "0027_repair_league_migration_drift",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796430815743,
+      "tag": "0028_competition_workspace_forms",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796430817690,
+      "tag": "0029_meet_prep_review_and_briefing",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796438856826,
+      "tag": "0030_meet_prep_review_managed_release_marker",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796445692185,
+      "tag": "0031_staff_pov_edit_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796445852002,
+      "tag": "0032_staff_pov_edit_access_managed_release_marker",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796584963075,
+      "tag": "0033_personal_message_sender_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796584963076,
+      "tag": "0034_coach_pov_session_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796584963077,
+      "tag": "0035_coach_pov_scoped_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796584963078,
+      "tag": "0036_coach_pov_reviewed_edits",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796661324527,
+      "tag": "0037_coach_pov_managed_release_marker",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796665330000,
+      "tag": "0038_coach_program_workspaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796668195417,
+      "tag": "0039_coach_program_workspaces_managed_release_marker",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796668195418,
+      "tag": "0040_finance_pov_group_privacy",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796669214554,
+      "tag": "0041_finance_pov_group_privacy_managed_release_marker",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796669214555,
+      "tag": "0042_coach_pov_add_client",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796669214556,
+      "tag": "0043_cleo_control_center",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796669214557,
+      "tag": "0044_cleo_tasks_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796669214558,
+      "tag": "0045_staff_direct_registered_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796669214559,
+      "tag": "0046_calls_and_meetings",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796669214560,
+      "tag": "0047_calls_and_meetings_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796669214561,
+      "tag": "0048_hooks_follow_site_domain",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796848775780,
+      "tag": "0049_managed_release_marker_0042_0048",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796869311462,
+      "tag": "0050_exercise_usage_counts_and_shorthand_aliases",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796939671523,
+      "tag": "0051_email_queue_follows_site_domain",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796944669191,
+      "tag": "0052_retire_drive_archive_jobs",
+      "breakpoints": true
     }
   ]
 }
