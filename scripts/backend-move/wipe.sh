@@ -17,6 +17,7 @@ SET statement_timeout = 0;
 SET client_min_messages = warning;
 DROP SCHEMA IF EXISTS drizzle CASCADE;
 DROP SCHEMA IF EXISTS supabase_migrations CASCADE;
+DROP SCHEMA IF EXISTS backend_move CASCADE;
 SELECT format('DROP MATERIALIZED VIEW IF EXISTS %I.%I CASCADE', schemaname, matviewname) FROM pg_matviews WHERE schemaname = 'public' \gexec
 SELECT format('DROP VIEW IF EXISTS %I.%I CASCADE', schemaname, viewname) FROM pg_views WHERE schemaname = 'public' \gexec
 SELECT format('DROP TABLE IF EXISTS %I.%I CASCADE', schemaname, tablename) FROM pg_tables WHERE schemaname = 'public' \gexec

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   exportAccess,
   importExport,
+  storageLinks,
+  MAX_LINKS,
   LINK_SECONDS,
   BACKEND_MOVE_WORKFLOW,
 } from "@/lib/backend-move/export-access.server";
@@ -134,5 +136,69 @@ describe("backend-move export import", () => {
     expect(isDatabaseExportBucket("database_export_10_12_26")).toBe(true);
     expect(isDatabaseExportBucket("avatars")).toBe(false);
     expect(isDatabaseExportBucket("database_export_x")).toBe(false);
+  });
+});
+
+describe("backend-move storage links", () => {
+  const stored = [
+    { key: "storage/avatars/u1/a.png", size: 1234, etag: '"0cc175b9c0f1b6a831c399e269772661"' },
+    { key: "storage/videos/u2/lift clip.mp4", size: 99, etag: "92eb5ffee6ae2fec3ad71c777531578f" },
+  ];
+  const sdeps = (calls: string[]) => ({
+    list: async (_c: unknown, prefix: string) => {
+      calls.push(`list:${prefix}`);
+      return stored;
+    },
+    presign: async (_c: unknown, key: string, s: number) => {
+      calls.push(`presign:${key}:${s}`);
+      return `https://signed/${key}`;
+    },
+  });
+
+  it("signs mirrored files with R2's size and unquoted MD5, and reports missing ones", async () => {
+    const calls: string[] = [];
+    const r = await storageLinks(
+      cfg,
+      ["storage/avatars/u1/a.png", "storage/videos/u2/lift clip.mp4", "storage/avatars/gone.png"],
+      sdeps(calls),
+    );
+    expect(r.error).toBeUndefined();
+    expect(r.links).toEqual([
+      {
+        key: "storage/avatars/u1/a.png",
+        url: "https://signed/storage/avatars/u1/a.png",
+        size: 1234,
+        md5: "0cc175b9c0f1b6a831c399e269772661",
+      },
+      {
+        key: "storage/videos/u2/lift clip.mp4",
+        url: "https://signed/storage/videos/u2/lift clip.mp4",
+        size: 99,
+        md5: "92eb5ffee6ae2fec3ad71c777531578f",
+      },
+    ]);
+    expect(r.missing).toEqual(["storage/avatars/gone.png"]);
+    expect(calls).toEqual([
+      "list:storage/",
+      `presign:storage/avatars/u1/a.png:${LINK_SECONDS}`,
+      `presign:storage/videos/u2/lift clip.mp4:${LINK_SECONDS}`,
+    ]);
+  });
+
+  it("refuses anything outside storage/, traversal, non-strings, empty and oversized batches", async () => {
+    const calls: string[] = [];
+    for (const bad of [
+      ["exports/jfeffect.backup"],
+      ["storage/../exports/x"],
+      ["storage/a/./b"],
+      [42],
+      [],
+      "storage/a",
+      undefined,
+    ])
+      expect((await storageLinks(cfg, bad, sdeps(calls))).error).toBe("bad_key");
+    const many = Array.from({ length: MAX_LINKS + 1 }, (_, i) => `storage/b/${i}`);
+    expect((await storageLinks(cfg, many, sdeps(calls))).error).toBe("too_many");
+    expect(calls).toEqual([]);
   });
 });

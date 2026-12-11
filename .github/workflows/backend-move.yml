@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, check-target, wipe]
+        options: [inventory, restore, copy-files, check-target, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -97,11 +97,49 @@ jobs:
           sudo apt-get install -y -qq postgresql-common >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
           sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Delete the copied files through the Storage API (bytes, not just rows)
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          PSQL: /usr/lib/postgresql/18/bin/psql
+        run: python3 -I repo/scripts/backend-move/wipe-files.py
       - name: Wipe the rehearsal copy
         env:
           NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
           PG_BIN: /usr/lib/postgresql/18/bin
         run: repo/scripts/backend-move/wipe.sh
+
+  # Loads the Storage files into the new project after a restore
+  # (scripts/backend-move/copy-files.py): bytes from the R2 backup through
+  # 15-minute links, each checked against R2's MD5 and read back after upload.
+  # Restartable; a later run copies only what is missing.
+  copy-files:
+    if: inputs.step == 'copy-files'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Copy files from the R2 backup into the new project
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          APP: https://jfeffect.com
+          PSQL: /usr/lib/postgresql/18/bin/psql
+          READBACK: '1'
+        run: |
+          [ -n "$NEW_DB" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
+          python3 -I repo/scripts/backend-move/copy-files.py
 
   run:
     if: inputs.step == 'inventory' || inputs.step == 'restore'
