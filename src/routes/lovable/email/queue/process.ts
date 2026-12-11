@@ -1,4 +1,3 @@
-import { sendLovableEmail } from '@lovable.dev/email-js'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createFileRoute } from '@tanstack/react-router'
 
@@ -64,13 +63,12 @@ export const Route = createFileRoute("/lovable/email/queue/process")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        // Resend once its key is set (docs/migration/phase-2-plan.md); Lovable Emails until then.
+        // Sends through Resend (Lovable Emails retired with the backend move, 2026-12-11).
         const resendKey = process.env.RESEND_API_KEY
-        const apiKey = process.env.LOVABLE_API_KEY
         const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
         const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
-        if ((!resendKey && !apiKey) || !supabaseUrl || !supabaseServiceKey) {
+        if (!resendKey || !supabaseUrl || !supabaseServiceKey) {
           console.error('Missing required environment variables')
           return Response.json(
             { error: 'Server configuration error' },
@@ -223,31 +221,11 @@ export const Route = createFileRoute("/lovable/email/queue/process")({
             }
 
             try {
-              if (resendKey) {
-                const { sendResendEmail } = await import('@/lib/email/resend.server')
-                await sendResendEmail(
-                  {
-                    to: payload.to,
-                    from: payload.from,
-                    reply_to: payload.reply_to || undefined,
-                    subject: payload.subject,
-                    html: payload.html,
-                    text: payload.text,
-                    purpose: payload.purpose,
-                    label: payload.label,
-                    idempotency_key: payload.idempotency_key,
-                    unsubscribe_token: payload.unsubscribe_token,
-                    message_id: payload.message_id,
-                  },
-                  { apiKey: resendKey }
-                )
-              } else await sendLovableEmail(
+              const { sendResendEmail } = await import('@/lib/email/resend.server')
+              await sendResendEmail(
                 {
-                  run_id: payload.run_id,
                   to: payload.to,
                   from: payload.from,
-                  sender_domain: payload.sender_domain,
-                  // Older queued messages have no reply_to; replies then go to From.
                   reply_to: payload.reply_to || undefined,
                   subject: payload.subject,
                   html: payload.html,
@@ -258,7 +236,7 @@ export const Route = createFileRoute("/lovable/email/queue/process")({
                   unsubscribe_token: payload.unsubscribe_token,
                   message_id: payload.message_id,
                 },
-                { apiKey: apiKey!, sendUrl: process.env.LOVABLE_SEND_URL }
+                { apiKey: resendKey }
               )
 
               // Log success

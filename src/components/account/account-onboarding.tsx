@@ -14,13 +14,22 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PasswordInput } from "@/components/ui/password-input";
 import { TeamLoginTest } from "./team-login-test";
 import { Switch } from "@/components/ui/switch";
-import { accessContact, type AccountKind, type AccountRef } from "@/lib/account-onboarding";
 import {
+  accessContact,
+  ADMIN_PASSWORD_MIN,
+  adminPasswordError,
+  type AccountKind,
+  type AccountRef,
+} from "@/lib/account-onboarding";
+import {
+  addAccountLoginEmail,
   manageAccountInvitation,
   readAccountOnboarding,
   saveAccountContact,
+  setAccountPassword,
 } from "@/lib/account-onboarding.functions";
 
 type InvitationAction = "send" | "resend" | "copy" | "revoke";
@@ -106,6 +115,14 @@ export function AccountOnboarding({
   const [busy, setBusy] = useState(false);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [settingPassword, setSettingPassword] = useState(false);
+  const [addingEmail, setAddingEmail] = useState(false);
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey });
+    void qc.invalidateQueries({ queryKey: ["team-access"] });
+    void qc.invalidateQueries({ queryKey: ["coaches"] });
+    onChanged?.();
+  };
 
   async function run(action: InvitationAction) {
     setBusy(true);
@@ -148,8 +165,31 @@ export function AccountOnboarding({
     <section className="space-y-3" aria-label="Access setup">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Access setup</h3>
-        <Badge variant="outline">{data.testLogin ? "Testing" : data.status}</Badge>
+        <Badge variant="outline">{data.testLogin ? "Testing" : data.emailNeeded ? "Email needed" : data.status}</Badge>
       </div>
+      {data.signIn && (
+        <>
+          <p className="break-words text-sm text-muted-foreground">
+            Signs in with <span className="font-medium text-foreground">{data.signIn}</span>
+          </p>
+          {data.emailNeeded && (
+            <p className="text-xs text-muted-foreground">
+              Setup isn’t complete until this login has an email. They can add it in Settings, or you can add it here.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {data.emailNeeded && (
+              <Button size="sm" disabled={busy} onClick={() => setAddingEmail(true)}>Add email</Button>
+            )}
+            {data.canSetPassword && (
+              <Button size="sm" variant={data.emailNeeded ? "ghost" : "outline"} disabled={busy}
+                onClick={() => setSettingPassword(true)}>
+                Reset password
+              </Button>
+            )}
+          </div>
+        </>
+      )}
       {!active && !data.legacy && !data.testLogin && (
             <>
               {data.restricted && (
@@ -194,6 +234,11 @@ export function AccountOnboarding({
                     Copy setup link
                   </Button>
                 )}
+                {data.canSetPassword && (
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSettingPassword(true)}>
+                    Set password
+                  </Button>
+                )}
                 {data.canRevoke && (
                   <Button
                     size="sm"
@@ -207,7 +252,7 @@ export function AccountOnboarding({
               </div>
             </>
           )}
-      {(kind === "coach" || kind === "staff") && (data.canTest || data.testLogin) && (
+      {(kind === "coach" || kind === "staff") && data.testLogin && (
         <TeamLoginTest kind={kind} id={id} testLogin={data.testLogin}
           recipientEmail={accessContact(kind, data.email) === "email" ? data.email : null}
           onChanged={() => {
@@ -236,6 +281,12 @@ export function AccountOnboarding({
             onChanged?.();
           }}
         />
+      )}
+      {settingPassword && (
+        <PasswordDialog refData={ref} reset={!!data.signIn} onClose={() => setSettingPassword(false)} onSaved={refresh} />
+      )}
+      {addingEmail && (
+        <LoginEmailDialog refData={ref} suggested={data.email} onClose={() => setAddingEmail(false)} onSaved={refresh} />
       )}
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>
@@ -360,8 +411,8 @@ function ContactDialog({
           {!hasAccessContact && (
             <p className="text-xs text-muted-foreground">
               {refData.kind === "coach" || refData.kind === "staff"
-                ? "A valid email is needed when you invite this person."
-                : "A valid email or mobile number is needed when you invite this person."}
+                ? "Add a mobile number to set their password now, or an email to send an invitation."
+                : "Add an email or mobile number to set their password or send an invitation."}
             </p>
           )}
           <DialogFooter>
@@ -371,6 +422,117 @@ function ContactDialog({
             <Button type="submit" disabled={busy}>
               Save details
             </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PasswordDialog({ refData, reset, onClose, onSaved }: {
+  refData: AccountRef;
+  reset: boolean;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const save = useServerFn(setAccountPassword);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ signIn: string; emailNeeded: boolean } | null>(null);
+  const problem = adminPasswordError(password);
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{done ? "Password saved" : reset ? "Reset password" : "Set password"}</DialogTitle>
+        </DialogHeader>
+        {done ? (
+          <div className="space-y-3 text-sm">
+            <p>They sign in with <span className="font-medium">{done.signIn}</span> and the password you just set.</p>
+            {done.emailNeeded && (
+              <p className="text-muted-foreground">
+                The account shows “Email needed” until an email is added. They can add it in Settings, or you can add it here.
+              </p>
+            )}
+            <DialogFooter><Button onClick={onClose}>Done</Button></DialogFooter>
+          </div>
+        ) : (
+          <form className="space-y-3" onSubmit={async (event) => {
+            event.preventDefault();
+            if (problem) return toast.error(problem);
+            setBusy(true);
+            try {
+              const result = await save({ data: { ...refData, password } });
+              setPassword("");
+              setDone(result);
+              await onSaved();
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : "Could not save the password.");
+            } finally {
+              setBusy(false);
+            }
+          }}>
+            <p className="text-sm text-muted-foreground">
+              {reset
+                ? "Their current password stops working."
+                : "This makes their login now. No email needed: without one, they sign in with their mobile number."}
+            </p>
+            <Label className="block space-y-2">
+              <span>Password</span>
+              <PasswordInput required autoComplete="new-password" minLength={ADMIN_PASSWORD_MIN} value={password}
+                onChange={(event) => setPassword(event.target.value)} />
+              <span className="block text-xs font-normal text-muted-foreground">
+                Anything you like, at least {ADMIN_PASSWORD_MIN} characters.
+              </span>
+            </Label>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+              <Button type="submit" disabled={busy || !!problem}>{busy ? "Saving…" : "Save password"}</Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LoginEmailDialog({ refData, suggested, onClose, onSaved }: {
+  refData: AccountRef;
+  suggested: string | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const save = useServerFn(addAccountLoginEmail);
+  const [email, setEmail] = useState(suggested ?? "");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Add email</DialogTitle></DialogHeader>
+        <form className="space-y-3" onSubmit={async (event) => {
+          event.preventDefault();
+          setBusy(true);
+          try {
+            const result = await save({ data: { ...refData, email } });
+            toast.success("Email added. Setup complete.", { description: `They now sign in with ${result.email}.` });
+            await onSaved();
+            onClose();
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not add the email.");
+          } finally {
+            setBusy(false);
+          }
+        }}>
+          <p className="text-sm text-muted-foreground">
+            From now on they sign in with this email instead of their mobile number. Their password stays the same.
+          </p>
+          <Label className="block space-y-2">
+            <span>Email</span>
+            <Input type="text" inputMode="email" autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />
+          </Label>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={busy || !email.trim()}>{busy ? "Saving…" : "Add email"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

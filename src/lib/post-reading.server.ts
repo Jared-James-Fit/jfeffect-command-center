@@ -6,6 +6,7 @@ import type { CommunityPost } from "./community";
 import { readingEvents, readingSubject, type ReadingFormat, type ReadingPost } from "./post-reading";
 
 import { deckOf } from "./post-decks";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 const SUBJECT = "crew_post_reading";
 
@@ -86,7 +87,7 @@ export async function savePostReading(userDb: SupabaseClient<Database>, userId: 
 
   // The id is scoped to one post AND milestone. Nothing identifies a person across rows.
   // The unique key makes duplicate devices, replays and concurrent retries harmless.
-  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const secret = linkSigningKey();
   if (!secret) throw new Error("Reading metrics unavailable");
   const revision = readingRevision(post, image?.picture);
   const rows = marks.map((kind) => {

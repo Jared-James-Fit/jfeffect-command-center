@@ -7,7 +7,7 @@ type DirectoryPlace = { key: string; y: number };
 let place: DirectoryPlace | null = null;
 let cancelRestore: (() => void) | undefined;
 
-const OVERLAY_PARAMS = ["clientId", "clientTab", "teamUserId", "memberId", "memberTab", "peek"];
+const OVERLAY_PARAMS = ["clientId", "clientTab", "teamUserId", "teamCoachId", "memberId", "memberTab", "peek"];
 // The directory's validated defaults may be written to the URL on navigation.
 const DIRECTORY_DEFAULTS = {
   search: "", status: "all", flags: "", coachingType: "all", sort: "name",
@@ -27,7 +27,7 @@ export function clientDirectoryPlaceKey(pathname: string, search: string): strin
 
 function hasOverlay(search: string): boolean {
   const params = new URLSearchParams(search);
-  return ["clientId", "teamUserId", "memberId", "peek"].some((name) => params.has(name));
+  return ["clientId", "teamUserId", "teamCoachId", "memberId", "peek"].some((name) => params.has(name));
 }
 
 export function captureClientDirectoryPlace(): void {

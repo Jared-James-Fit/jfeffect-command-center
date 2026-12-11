@@ -61,6 +61,7 @@ import { verifiedMeet } from "./verified-meet";
 import { classLimitKg } from "@/lib/weight-management/target";
 import { readFinalMeetPrep } from "./prep-evidence.server";
 import type { Brief } from "./brief";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 type Db = any;
 export const SITE = "https://jfeffect.com";
@@ -73,7 +74,7 @@ export function todayIn(tz: string | null | undefined, at = new Date()): string 
 /* The invite link                                                    */
 
 function inviteSecret(): string {
-  const s = process.env.HANDLING_INVITE_SECRET || process.env.SETUP_INVITE_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const s = process.env.HANDLING_INVITE_SECRET || process.env.SETUP_INVITE_SECRET || linkSigningKey();
   if (!s) throw new Error("Handling links can't be made: no server secret configured.");
   return s;
 }

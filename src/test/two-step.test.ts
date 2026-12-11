@@ -171,22 +171,25 @@ describe("wired in", () => {
     }
   });
 
-  it("sends only for team logins, and a phone's code goes to the login's own confirmed email (texts are off)", () => {
+  it("sends only for team logins: a phone's code is texted with the account's own Twilio, else emailed to the login", () => {
     const send = fns.slice(
       fns.indexOf("export const sendTwoStepCode"),
       fns.indexOf("export type ConfirmResult"),
     );
     expect(send).toContain("await s.requireTeam(db, uid)");
-    expect(send).not.toContain("sendSms(");
+    // texts go only through the one gateway, as a security text that's never retried
+    expect(send).toContain("const texting = await s.textsOn();");
+    expect(send).toContain('category: "security"');
+    expect(send).toContain("maxAttempts: 1");
     expect(send).not.toMatch(/twilioFetch|api\.twilio/);
     // a new phone on a login that has a way already needs a confirmed session
     expect(send).toContain(
       "if (hasAny && !(await s.sessionConfirmed(db, uid, context.claims as any)))",
     );
     // ...and no phone can be added while texts are off
-    expect(send).toContain('if (data.purpose === "add_phone") {');
+    expect(send).toContain('if (!texting && data.purpose === "add_phone") {');
     // the address is the login's own confirmed email, never the request's
-    expect(send).toContain("const to = await s.confirmedLoginEmail(db, uid);");
+    expect(send).toContain("const to = texting ? null : await s.confirmedLoginEmail(db, uid);");
     const server = readFileSync("src/lib/two-step.server.ts", "utf8");
     expect(server).toContain("if (!u?.email_confirmed_at");
     // the code is made, limited and checked as before; only the email carries it, never a log
@@ -238,12 +241,23 @@ describe("wired in", () => {
     expect(finish.indexOf(".update({ used_at")).toBeLessThan(finish.indexOf("verifyAssertion("));
   });
 
+  it("re-proves a phone already on the login by text once texts are on, without a second row", () => {
+    const send = fns.slice(fns.indexOf("export const sendTwoStepCode"), fns.indexOf("async function emailCode"));
+    expect(send).toContain('m.phone === phone) && !(await s.textsOn())');
+    expect(send).toContain("Twilio said: ${sent.error}");
+    const check = fns.slice(fns.indexOf("export const verifyTwoStepCode"), fns.indexOf("export const removeTwoStepMethod"));
+    expect(check).toContain("const existing = own.find(");
+    expect(check).toContain("if (!first && !existing)");
+    const server = readFileSync("src/lib/two-step.server.ts", "utf8");
+    expect(server).toContain("`Text to ${maskPhone(m.phone)}`");
+  });
+
   it("never lets the last way go while the login needs two-step", () => {
     const remove = fns.slice(
       fns.indexOf("export const removeTwoStepMethod"),
       fns.indexOf("export const setTwoStepPreferred"),
     );
-    expect(remove).toContain("if (required && methods.length <= 1)");
+    expect(remove).toContain("if (required && noStrongLeft)");
     expect(remove).toContain("requireConfirmed(context)");
   });
 

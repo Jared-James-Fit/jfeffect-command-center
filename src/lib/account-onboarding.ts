@@ -21,6 +21,56 @@ export function accessContact(kind: AccountKind, email?: string | null, phone?: 
   return null;
 }
 
+export function isTeamKind(kind: AccountKind): kind is "coach" | "staff" {
+  return kind === "coach" || kind === "staff";
+}
+
+// An admin-set password has no character rules. Auth's own floor is 6
+// characters and bcrypt reads at most 72 bytes.
+export const ADMIN_PASSWORD_MIN = 6;
+export function adminPasswordError(password: string): string | null {
+  if (password.length < ADMIN_PASSWORD_MIN) return `Use at least ${ADMIN_PASSWORD_MIN} characters.`;
+  if (new TextEncoder().encode(password).length > 72) return "Use a shorter password (72 bytes at most).";
+  return null;
+}
+
+// A login made before the person has an email signs in with their mobile
+// number. Auth needs an email, so the number becomes a placeholder address
+// that can never receive mail. Team and personal logins stay separate.
+const PHONE_LOGIN_DOMAIN = { personal: "phone.jfeffect.invalid", team: "team-phone.jfeffect.invalid" } as const;
+type LoginSide = keyof typeof PHONE_LOGIN_DOMAIN;
+
+export function phoneLoginEmail(phone: string | null | undefined, side: LoginSide): string | null {
+  const e164 = normalizePhoneToE164(phone ?? "");
+  return e164 ? `${e164.slice(1)}@${PHONE_LOGIN_DOMAIN[side]}` : null;
+}
+
+/** True for any address JF Effect made up because the person had no email yet. */
+export function isPlaceholderLoginEmail(email: string | null | undefined): boolean {
+  return /@([a-z0-9-]+\.)*jfeffect\.invalid$/i.test(email?.trim() ?? "");
+}
+
+/** What a person types to sign in: their email, or the mobile number of a login with no email. */
+export function signInDisplay(email: string | null | undefined): string {
+  const value = email?.trim().toLowerCase() ?? "";
+  const phone = value.match(/^(\d{8,15})@(phone|team-phone)\.jfeffect\.invalid$/);
+  if (!phone) return value;
+  const digits = phone[1];
+  return digits.length === 11 && digits.startsWith("1")
+    ? `(${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`
+    : `+${digits}`;
+}
+
+/** The addresses to try for what was typed on the sign-in form, most likely first. */
+export function signInEmails(typed: string, kind?: "personal" | "team" | null): string[] {
+  const value = typed.trim().toLowerCase();
+  if (!value) return [];
+  if (value.includes("@")) return [value];
+  const sides: LoginSide[] = kind === "team" ? ["team"] : kind === "personal" ? ["personal"] : ["personal", "team"];
+  const emails = sides.map((side) => phoneLoginEmail(value, side)).filter((e): e is string => !!e);
+  return emails.length ? emails : [value];
+}
+
 export function onboardingSummary({
   kind,
   email,

@@ -17,6 +17,7 @@ import {
   inviteState,
   type InviteState,
 } from "@/lib/booking-invite";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 type Admin = SupabaseClient<any, any, any>;
 
@@ -196,7 +197,7 @@ export async function finishInvite(
 const LEGACY_PREFIX = "booking-invite:v1:";
 
 function legacySecret(): string | null {
-  return process.env.BOOKING_INVITE_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
+  return process.env.BOOKING_INVITE_SECRET || linkSigningKey() || null;
 }
 
 /** The client a pre-Nov 20 link names, while it's unexpired and genuine; null for anything else. */

@@ -66,3 +66,16 @@ export const requestEmailChange = createServerFn({ method: "POST" })
 
     return { ok: true, pendingEmail: data.newEmail };
   });
+// A login made without an email (the admin set its password) adds its first
+// one here, confirmed by a code sent to that address.
+export const requestLoginEmailCode = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i: unknown) => z.object({ newEmail: z.string().trim().toLowerCase().email().max(254) }).parse(i))
+  .handler(async ({ data, context }) =>
+    (await import("@/lib/account-onboarding.server")).requestOwnLoginEmail(context.userId, data.newEmail));
+
+export const confirmLoginEmailCode = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i: unknown) => z.object({ code: z.string().trim().regex(/^\d{6}$/) }).parse(i))
+  .handler(async ({ data, context }) =>
+    (await import("@/lib/account-onboarding.server")).confirmOwnLoginEmail(context.userId, data.code));

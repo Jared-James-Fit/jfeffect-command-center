@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { AlertCircle, BriefcaseBusiness, Dumbbell, Eye, EyeOff, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { signInDisplay, signInEmails } from "@/lib/account-onboarding";
 import { forgetSavedSignIns, hasSeparateSignIns, readSavedSignIns, SIGN_IN_OPTIONS, type SignInKind } from "@/lib/remembered-sign-ins";
 
 const LAST_EMAIL_KEY = "jf:last-email";
@@ -61,12 +62,19 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
     e.preventDefault();
     if (busy) return;
     const normalized = email.trim().toLowerCase();
-    if (!normalized) { fail("Enter your email."); emailRef.current?.focus(); return; }
+    if (!normalized) { fail("Enter your email or mobile number."); emailRef.current?.focus(); return; }
     if (!password) { fail("Enter your password."); passwordRef.current?.focus(); return; }
     setError(null);
     setBusy(true);
     try {
-      const { data, error: authError } = await supabase.auth.signInWithPassword({ email: normalized, password });
+      // A login made before the person had an email signs in with their mobile number.
+      let result: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>> | null = null;
+      for (const candidate of signInEmails(normalized, kind)) {
+        result = await supabase.auth.signInWithPassword({ email: candidate, password });
+        if (!result.error || !/invalid (login|credentials)/i.test(result.error.message)) break;
+      }
+      if (!result) { fail("Enter your email or mobile number."); return; }
+      const { data, error: authError } = result;
       if (authError) { fail(friendlySignInError(authError.message)); return; }
       if (!data.session?.user) { fail("Sign-in didn't finish. Please try again."); return; }
       writeLastEmail(normalized);
@@ -82,7 +90,7 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
 
   const selectAccount = (next: SignInKind) => {
     setKind(next);
-    setEmail(saved[next] ?? "");
+    setEmail(signInDisplay(saved[next]));
     setPassword("");
     setShow(false);
     setError(null);
@@ -104,7 +112,7 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
           <div className="grid grid-cols-2 gap-2" role="group" aria-label="Account type">
             {SIGN_IN_OPTIONS.map((option) => {
               const Icon = option.kind === "personal" ? Dumbbell : BriefcaseBusiness;
-              const selected = kind === option.kind || (kind === null && !!saved[option.kind] && saved[option.kind] === email.trim().toLowerCase());
+              const selected = kind === option.kind || (kind === null && !!saved[option.kind] && signInDisplay(saved[option.kind]) === email.trim().toLowerCase());
               return <button key={option.kind} type="button" disabled={busy} aria-pressed={selected}
                 onClick={() => selectAccount(option.kind)}
                 className={cn("rounded-xl border p-3 text-left transition hover:border-primary/60 disabled:opacity-60", selected ? "border-primary bg-primary/5" : "border-border bg-card")}>
@@ -114,7 +122,7 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
               </button>;
             })}
           </div>
-          <p className="text-center text-xs text-muted-foreground">Use the email and password for that account.</p>
+          <p className="text-center text-xs text-muted-foreground">Use the email (or mobile number) and password for that account.</p>
         </div>
       )}
       <div
@@ -129,14 +137,14 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
           <input
             ref={emailRef}
             name="email"
-            type="email"
+            type="text"
             inputMode="email"
             autoComplete="username"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
             enterKeyHint="next"
-            placeholder="you@example.com"
+            placeholder="Email or mobile number"
             value={email}
             onChange={(e) => { setEmail(e.target.value); if (error) setError(null); }}
             onKeyDown={(e) => {

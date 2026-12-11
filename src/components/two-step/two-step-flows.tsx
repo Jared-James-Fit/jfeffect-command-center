@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { ChevronRight, Loader2, Mail, ScanFace, Smartphone } from "lucide-react";
+import { ChevronRight, Loader2, MessageSquareText, ScanFace, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -88,8 +88,9 @@ function clock(ms: number): string {
  * fills in itself (an iPhone suggests it above the keyboard; Android reads it
  * in), a resend after 30 seconds, and the code's 10 minutes. With `channel`
  * "email" the code goes to the login's own email instead (the backup, sign-in
- * only): the same steps, an iPhone offering it from Mail. Texts are off (Dec
- * 2026), so a phone's sign-in code is emailed too, and the words say so.
+ * only): the same steps, an iPhone offering it from Mail. Without `texts` (the
+ * server has no Twilio account set), a phone's sign-in code is emailed too, and
+ * the words say so.
  */
 export function SmsCodeStep({
   purpose,
@@ -100,6 +101,7 @@ export function SmsCodeStep({
   trust,
   onConfirmed,
   channel = "sms",
+  texts = false,
 }: {
   purpose: "sign_in" | "add_phone";
   methodId?: string | null;
@@ -110,10 +112,12 @@ export function SmsCodeStep({
   trust: boolean;
   onConfirmed: (c: Confirmed) => void | Promise<void>;
   channel?: "sms" | "email";
+  /** The server texts a phone's code (TwoStepStatus.texts); without it a sign-in code is emailed. */
+  texts?: boolean;
 }) {
   const byEmail = channel === "email";
-  // A phone's sign-in code goes to the login's email now that texts are off.
-  const emailed = byEmail || purpose === "sign_in";
+  // Without texts, a phone's sign-in code goes to the login's email.
+  const emailed = byEmail || (purpose === "sign_in" && !texts);
   const send = useServerFn(sendTwoStepCode);
   const verify = useServerFn(verifyTwoStepCode);
   const [sent, setSent] = useState<{ to: string; resendAt: number; expiresAt: number } | null>(
@@ -584,12 +588,12 @@ export function TotpConfirm({
 // ── Choosing a way to set up ────────────────────────────────────────────────
 export const KIND_ICON: Record<TwoStepKind, typeof ScanFace> = {
   passkey: ScanFace,
-  sms: Mail,
+  sms: MessageSquareText,
   totp: Smartphone,
 };
 
-/** Face ID first when this device has it, then an authenticator app (texts are off: no new phones). */
-export function useAddableKinds(): { kinds: TwoStepKind[]; ready: boolean } {
+/** Face ID first when this device has it, then a text (only while the server texts), then an authenticator app. */
+export function useAddableKinds(texts = false): { kinds: TwoStepKind[]; ready: boolean } {
   const [passkey, setPasskey] = useState<boolean | null>(null);
   useEffect(() => {
     let off = false;
@@ -598,7 +602,12 @@ export function useAddableKinds(): { kinds: TwoStepKind[]; ready: boolean } {
       off = true;
     };
   }, []);
-  return { kinds: passkey ? ["passkey", "totp"] : ["totp"], ready: passkey !== null };
+  const kinds: TwoStepKind[] = [
+    ...(passkey ? (["passkey"] as const) : []),
+    ...(texts ? (["sms"] as const) : []),
+    "totp",
+  ];
+  return { kinds, ready: passkey !== null };
 }
 
 export function WayChoices({

@@ -27,8 +27,12 @@ import {
 
 export { normalizePhone } from "@/lib/sms-policy";
 
-/** Twilio through the Lovable connector (the account's own Twilio, billed by Twilio). */
-export const TWILIO_GATEWAY_URL = "https://connector-gateway.lovable.dev/twilio";
+/**
+ * Twilio's REST API, called straight from the Worker with the founder's own
+ * account (TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN, Worker secrets). Until Dec
+ * 2026 this went through Lovable's connector gateway; that path is gone.
+ */
+export const TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts";
 
 type Db = any;
 
@@ -62,25 +66,59 @@ export type SmsRequest = {
 /**
  * Texts are switched off (Dec 2026, leaving Lovable). Session reminders and
  * changes, and unread-message nudges, go by push and email instead; staff
- * alerts by push. Account security moved to email too: two-step sign-in codes
- * go to the login's own email, recovery, setup and invitation links by email
- * (two-step.functions.ts, account-recovery.functions.ts,
- * account-onboarding.server.ts, staff-invites.server.ts, sms-links.functions.ts).
- * While off, every text, security and admin test texts included, comes back
+ * alerts by push. Recovery, setup and invitation links go by email
+ * (account-recovery.functions.ts, account-onboarding.server.ts,
+ * staff-invites.server.ts, sms-links.functions.ts).
+ *
+ * The one exception is two-step sign-in codes (category "security"): they are
+ * texted once the account's own Twilio is set on the Worker (twilioConfigured),
+ * and emailed until then (two-step.functions.ts). Everything else comes back
  * "skipped: sms_disabled" without touching the database or Twilio, so manual,
  * bulk, automation and payment texts report "Texts are switched off".
  * Past texts in sms_log stay readable either way.
  */
 export const SMS_ENABLED = false;
-const SENT_WHILE_DISABLED: readonly SmsCategory[] = [];
+const SENT_WHILE_DISABLED: readonly SmsCategory[] = ["security"];
 
 export type SmsResult =
   | { status: "sent"; sid: string; id: string; segments: number }
   | { status: "failed"; error: string; code?: number | null; id?: string; segments: number }
   | { status: "skipped"; reason: string; id?: string; segments: number };
 
+/** Strips what a paste can carry along: spaces, quotes, a trailing newline. */
+function secretValue(name: string): string {
+  return String(process.env[name] ?? "").trim().replace(/^["']|["']$/g, "").trim();
+}
+
+/**
+ * Why texts are off on this server, or null when the account's own Twilio is
+ * set. Names only, never a value: the Account settings show it to an admin.
+ * A SID that isn't an Account SID (AC…) still counts as set; Twilio's own
+ * answer then says what's wrong instead of codes silently going by email.
+ */
+export function twilioProblem(): string | null {
+  const sid = secretValue("TWILIO_ACCOUNT_SID");
+  const token = secretValue("TWILIO_AUTH_TOKEN");
+  if (!sid && !token) return "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN aren't set on the server.";
+  if (!sid) return "TWILIO_ACCOUNT_SID isn't set on the server.";
+  if (!token) return "TWILIO_AUTH_TOKEN isn't set on the server.";
+  if (!/^[A-Za-z0-9]+$/.test(sid)) return "TWILIO_ACCOUNT_SID has characters an Account SID can't have.";
+  return null;
+}
+
+function twilioAccount(): { sid: string; token: string } | null {
+  if (twilioProblem()) return null;
+  return { sid: secretValue("TWILIO_ACCOUNT_SID"), token: secretValue("TWILIO_AUTH_TOKEN") };
+}
+
+/** The account's own Twilio is set on this Worker. */
 export function twilioConfigured(): boolean {
-  return !!process.env.LOVABLE_API_KEY && !!process.env.TWILIO_API_KEY;
+  return twilioAccount() !== null;
+}
+
+/** Two-step sign-in codes are texted (not emailed): the account's own Twilio is set. */
+export function securityTextsOn(): boolean {
+  return twilioConfigured();
 }
 
 /** One call to Twilio's REST API (account-scoped path, e.g. "/Messages.json"). */
@@ -96,14 +134,12 @@ export async function twilioFetch(
     timeoutMs?: number;
   } = {},
 ): Promise<{ ok: boolean; status: number; data: any }> {
-  const lovableKey = process.env.LOVABLE_API_KEY;
-  const twilioKey = process.env.TWILIO_API_KEY;
-  if (!lovableKey || !twilioKey) return { ok: false, status: 0, data: { message: "Twilio not configured" } };
-  const res = await fetch(`${TWILIO_GATEWAY_URL}${path}`, {
+  const account = twilioAccount();
+  if (!account) return { ok: false, status: 0, data: { message: "Twilio not configured" } };
+  const res = await fetch(`${TWILIO_API_BASE}/${account.sid}${path}`, {
     method: init.method ?? (init.form ? "POST" : "GET"),
     headers: {
-      Authorization: `Bearer ${lovableKey}`,
-      "X-Connection-Api-Key": twilioKey,
+      Authorization: `Basic ${btoa(`${account.sid}:${account.token}`)}`,
       ...(init.form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
     },
     body: init.form ? new URLSearchParams(init.form).toString() : undefined,
@@ -125,7 +161,7 @@ export async function sendSms(admin: Db, req: SmsRequest): Promise<SmsResult> {
   const text = prepareSmsText(req.body, req.linkHeadsUp ?? req.category !== "staff_alert");
   const segments = Math.max(1, smsSegments(text));
   const logBody = req.logBody ?? (req.category === "security" ? redactSecrets(text) : text);
-  if (!SMS_ENABLED && !SENT_WHILE_DISABLED.includes(req.category)) {
+  if (!SMS_ENABLED && !(SENT_WHILE_DISABLED.includes(req.category) && twilioConfigured())) {
     return { status: "skipped", reason: "sms_disabled", segments };
   }
 

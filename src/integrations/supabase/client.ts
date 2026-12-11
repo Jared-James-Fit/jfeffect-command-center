@@ -1,9 +1,13 @@
 // Supabase bootstrap: the real login and the isolated coach read client are deliberately separate.
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
-import { brokeredPreviewStorage } from './previewAuthStorage';
+import { browserAuthStorage } from './browser-storage';
+import { handOverStoredSession } from './session-handover';
 import { getCoachPovBoot } from '@/lib/pov/coach-pov-browser';
 import { createCoachPovClient } from '@/lib/pov/coach-pov-client';
+
+/** Browser session key; equals supabase-js's default for the original project (ref ojrsinmwkqfuukfmtryx). */
+export const AUTH_STORAGE_KEY = 'sb-ojrsinmwkqfuukfmtryx-auth-token';
 
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
@@ -16,14 +20,20 @@ function createSupabaseClient() {
       ...(!SUPABASE_URL ? ['SUPABASE_URL'] : []),
       ...(!SUPABASE_PUBLISHABLE_KEY ? ['SUPABASE_PUBLISHABLE_KEY'] : []),
     ];
-    const message = `Missing Supabase environment variable(s): ${missing.join(', ')}. Connect Supabase in Lovable Cloud.`;
+    const message = `Missing Supabase environment variable(s): ${missing.join(', ')}. Set them on the Worker (deploy/cloudflare/worker-settings.json) and in .env.`;
     console.error(`[Supabase] ${message}`);
     throw new Error(message);
   }
 
+  handOverStoredSession(AUTH_STORAGE_KEY, SUPABASE_URL);
+
   return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     auth: {
-      storage: brokeredPreviewStorage(),
+      storage: browserAuthStorage(),
+      // Pinned to the name supabase-js derives today from the original project
+      // ref, so moving the backend to a new project keeps returning users'
+      // stored sessions instead of orphaning them under the old name.
+      storageKey: AUTH_STORAGE_KEY,
       persistSession: true,
       autoRefreshToken: true,
     }

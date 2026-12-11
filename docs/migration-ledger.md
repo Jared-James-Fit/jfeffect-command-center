@@ -216,6 +216,13 @@ Founder-only steps: superseded by §16.
 
 - **Lovable database export copied to R2 and inventoried, 2026-12-11 ~01:00 UTC:** Lovable saved the export in its Cloud Storage (private bucket `database_export_10_12_26`, one file `jfeffect-command-center_261210.backup`, 54,917,305 bytes), not as a download. #1666 (founder-approved fix to #1665; squash `18c544a`, production deploy run 48685382646, healthy at `18c544a`) added a server-to-server import to the `backend-export` hook (OIDC, backend-move workflow on main only; only `database_export_*` buckets) and kept those buckets out of the nightly storage mirror, so no second copy of every record lands in `storage/`. Run 48686027528: Worker copied it Storage → R2 `exports/database_export_10_12_26/jfeffect-command-center_261210.backup` in 6 s; the runner's download **MD5 `0e3709f0…` = R2 ETag**, and its 6 MiB-part multipart ETag reproduces the **source's `051e3b10…-9`**, so the R2 copy is byte-identical to Lovable's file (sha256 `63f2d9ed…`). Copy on the runner shredded. Inventory (names and counts only): PostgreSQL **custom** format v1.16, zstd, created 2026-12-10 23:43:40 UTC, server **17.6**, dumped by **pg_dump 18.7**; 11,359 TOC entries (684 tables, 679 with data: public 620, auth 27, storage 10, realtime 9, pgmq 8, cron 2, vault 1, drizzle 1, supabase_migrations 1; 1,571 functions, 1,276 policies, 635 triggers, 11 extensions, 61 publication entries). **Data present for every key table:** `auth.users`, `auth.identities`, `auth.mfa_factors`, `auth.sessions`, `storage.buckets`, `storage.objects`, `cron.job`, `vault.secrets`, `drizzle.__drizzle_migrations`, so logins (with password hashes), two-step factors and file records restore from it. Read by pg_restore 17.12; for the rehearsal, restore with **pg_restore 18** (matches the dumper) into the PG17 target and keep cron inactive. The file stays in Lovable's bucket too until Lovable is cancelled.
 
+- **Restore rehearsal into the new Supabase project, 2026-12-11 04:08–04:46 UTC (founder-approved):** target `jfeffect` (ref `bxenedkkfefgfbenioei`, ca-central-1, **PostgreSQL 17.6**, checked before restoring). Isolation checked first: the new project's send-email hook off, no custom SMTP, pg_cron not installed; no Worker secret, app build or Stripe endpoint references it (live bundle still points at the Lovable Cloud backend). Tooling: `backend-move.yml` step `restore` → `scripts/backend-move/restore.sh` + `restore-filter.py` + `roles-used.py` (#1668, #1670–#1673). Three attempts rolled back cleanly in their single transaction and were fixed: partition `ATTACH` entries on `realtime.messages` (filter misparse), a too-strict schema guard, and grants to Lovable's `sandbox_exec` role (now created NOLOGIN). **Run 48710937389 succeeded:** 649 tables / 173,463 rows restored, **649 of 649 row counts equal the export**; 57 logins (56 with password hashes), 57 identities, 1 two-step factor, 83 sessions, 4,715 refresh tokens, 1,483 file records, 29 buckets, 620 public tables, 1,517 public functions, 1,278 policies, 53 app migrations, 4 queues (empty), **0 scheduled jobs, 0 vault secrets**. **Against the live database** (read-only counts at ~04:20 UTC): 594 tables identical, 55 grew or shrank by activity since the export (export 23:43 UTC; e.g. `pl_exercise_rows` +355, `analytics_events` +224, `storage.objects` +4, `drizzle.__drizzle_migrations` +1 = `0052`, applied after the export); totals 173,463 vs 174,800 (+1,337, 0.8%). So a cutover needs a fresh export taken inside the write freeze. **Timings:** Lovable export generation ~14 min (archive 23:43:40 → stored 23:57:34), copy into R2 6 s, download 1 s, plan 1 s, **restore 378 s**, verify 17 s; whole job ~7 min. **Wiped afterwards** (`wipe` step, #1674; first try hit lock limits and rolled back): run 48715265717, 108 s → public tables 0, functions 0, logins 0, sessions 0, refresh tokens 0, file records 0, buckets 0, app policies 0. The runner's copies of the export and restore script were shredded each run.
+- **Rehearsal 2, 2026-12-11 (founder-approved), in progress.** Tooling #1677 (squash `d5bdc80`; production deploy healthy at `d5bdc80`), fixes #1678 (export search after restore; `step=jobs`) and #1679 (named User-Agent: Cloudflare's bot protection 403s Python's default; rollback job takes `target=staging`).
+  - **Restore** run 48723074382 (05:45–06:04 UTC): rehearsal sign-in settings applied first (site URL and redirects staging only, sign-ups off, email hook off, no SMTP); PostgreSQL 17.6; **649 of 649 tables match the export**, 57 logins (56 with hashes), 620 public tables; **restore 1,043 s** (vs 378 s in rehearsal 1: same export, so the variance is the target/pooler; budget the window on the slower figure), verify 45 s.
+  - **Jobs** run 48726818594: 71 jobs in the Dec 10 export (incl. the 2 Drive archive jobs `0052` later removed), **71 created, 0 active**, definitions identical; Vault empty; push subscriptions and queued pushes cleared in the copy.
+  - **Files** run 48729083943 (06:32–07:24 UTC): **1,483 of 1,483 files, 12,442,233,594 bytes**, each download = R2 size + MD5 and each upload read back with the same MD5; 0 failed; row ids unchanged, owner fields put back on 482 rows (0 differ); project file limit raised to 500 MiB; bucket limits restored. **Copy with read-back 3,119 s (52 min)**: at cutover only files added since this copy are copied (restartable), so the window carries a delta, not 52 min.
+  - Next: staging pointed at the copy (`SUPABASE_BACKEND=own` on the `staging` environment, founder), sign-in tests, staging rolled back (`target=staging, rollback=true`), `wipe` (now deletes file bytes through the Storage API, unschedules jobs, empties Vault).
+
 ### Unrelated work that landed on `main` during step 5
 
 - `claude/elegant-ride-rjoqyz` (another session) merged straight into `main`: coach add-client hand-off. It first called a missing `default_coach_id()` RPC (typecheck failed on `b69d508`); `03481ea` replaced it with app code and deleted the unapplied `supabase/migrations/20271217090000_assign_clients_to_default_coach.sql` (which would have reassigned every coaching client's coach). Behaviour change: an admin adding a client without picking a coach now gets the owner's coach record, not "Unassigned".
@@ -238,3 +245,91 @@ Founder-only steps: superseded by §16.
 | 12 | Both | DNS step A, rehearsal on `staging.jfeffect.com`, step B (runbook). | runbook checks |
 
 The `jfeffect` Worker can't be reached before step 12, so its secrets are confirmed by Cloudflare accepting each write in the same run that wrote staging's (same bytes from one loop), and by step 9 on staging. A fingerprint check on jfeffect.com after step B needs the tool back; if wanted, delay step 11 until after cutover.
+
+- **Two-step codes, 2026-12-11:** sign-in codes now go straight to Resend from the Worker (queue only as fallback), so they arrive even where the database's scheduled jobs are off (the rehearsal copy on staging). Texts move off Lovable: `sms-gateway.server.ts` calls `api.twilio.com` directly with the founder's own Twilio account (Worker secrets `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`; Basic auth), never `connector-gateway.lovable.dev`. Only two-step codes (category `security`) are texted, and only once both secrets are set; until then they're emailed as before. Every other text stays off (`SMS_ENABLED = false`); recovery, setup and invitation links stay on email. The sender number is still `sms_settings.from_phone` (must belong to that Twilio account). `LOVABLE_API_KEY` / `TWILIO_API_KEY` are no longer read for texts.
+
+### Own Vite config, no Lovable build package (2026-12-11)
+
+- **What `@lovable.dev/vite-tanstack-config` 2.28.0 did outside Lovable's sandbox** (read from its `dist/index.js`):
+  - Plugins in this order: Tailwind, tsconfig paths, TanStack Start (with import protection), Nitro (build only, `defaultPreset: "cloudflare-module"`), React.
+  - `VITE_*` values defined as `import.meta.env.*`, lightningcss, the `@` alias, the React/Query dedupe, optimizeDeps, and a dev server on `::`:8080 with a watch debounce.
+  - Everything else in it is gated on Lovable's sandbox (`LOVABLE_SANDBOX` / `DEV_SERVER__PROJECT_PATH`) or on the dev server only.
+- **`vite.config.ts`** now builds exactly that with the plain plugins (`jfeffectViteConfig`). Both configs resolve to the same plugin list, defines, aliases, dedupe, CSS transformer and build options.
+- **Build evidence** (`APP_BUILD_ID=parity`, same route tree, local machine):
+  - Lovable config: 270 s. Own config: 248 s.
+  - Both produce **3,430 files with byte-identical content** once content hashes and the source fingerprint are normalised.
+  - The only differences are Nitro's build date and file mtimes inside the server bundle. A second own-config build differs from the first in exactly those two files, so that is build-to-build noise.
+  - An earlier comparison showed 11 files differing. That came from `routeTree.gen.ts` being re-sorted by the first build, not from the config.
+- **Packages:**
+  - `@lovable.dev/vite-tanstack-config` removed, along with its 29 now-unused sub-dependencies (devtools-vite, oxc-parser and others). No other resolved version changed.
+  - `lightningcss@1.32.0` is now a direct dev dependency (same version as before).
+  - `bunfig.toml`'s age-check exemption for the Lovable package is gone.
+- **Registry:** `bun.lock` and `package-lock.json` no longer reference Lovable's private npm mirror. Same tarballs, same integrity hashes, from registry.npmjs.org. The seven CI workflows no longer rewrite the lockfile.
+- **Guard:** `src/test/lovable-independence.test.ts` fails if a Lovable import, package or mirror URL comes back.
+- **Still to remove (after the backend cutover):** `@lovable.dev/email-js` and `@lovable.dev/webhooks-js`, used only by the `/lovable/email/*` routes that Lovable Email calls while auth still runs on Lovable Cloud.
+
+### Cutover risks closed, editor hooks removed, founder checklist (2026-12-11)
+
+- **Maintenance-mode health checks:** the 503 page carries `jf-release-revision`, and the deploy check reads it without `curl -f`. Static files, `sw.js` included, are served before the Worker and stay 200.
+- **Scheduled-job rollback:** `backend-move` step `jobs-off` turns the new database's jobs off, and fails unless 0 are left. The rollback order is now jobs-off, then Worker rollback, then old-database unfreeze, then maintenance off.
+- **Stored signed links:** `resign-links` was run on the rehearsal copy: 9 rows (2 files) now point at the new project, 0 left on the old host.
+- **Signed links already sent:** `LINK_SIGNING_KEY`, preserved from today's service key by `secret-transfer` → `preserve-link-key` before the switch.
+- **Storage reconciliation:** `file-summary` on the new database, against the same query on the old one (`cutover-freeze.sql` step 5).
+  - The fingerprint uses name and size: the new project computes different eTags for large uploads.
+  - The copy matched live except for 4 files uploaded after the Dec 10 export (2 headshots, 1 avatar, 1 community post).
+- **Staging after the cutover:** it shares the new project behind Access, as it shares Lovable's database today. A separate staging database is deferred (it's a new cost).
+- **Two-step (founder's call):**
+  - Required for admins only, and only Face ID or an authenticator app counts.
+  - A phone already on a login is texted again through the account's own Twilio, and Twilio's error is shown when a text fails.
+  - Admins without a strong way: Jared. Non-admins with two-step on: Jarrett Simard (coach). His setup is untouched pending Jared's decision.
+- **Lovable editor hooks removed:**
+  - The preview auth broker became `browser-storage.ts`: same localStorage and same key on our hosts.
+  - The `__lovableEvents` error hook.
+  - Editor framing on non-production hosts.
+  - Preview-host checks, and the dead "Use Lovable AI" toggle.
+- **Founder-only steps:** now one ordered list, `docs/migration/founder-checklist.md`.
+- **Still on Lovable until the cutover:** the database, auth, realtime and storage; Lovable Email's auth hook (`notify.jfeffect.com`); the `/lovable/email` routes and their two packages; and the Calendar connector fallback.
+
+### Gmail and Drive connectors gone, own migration runner (2026-12-11)
+
+- **Gmail connector:** the four admin emails (billing alerts, coaching applications, sender test, missing maxes) send only through Resend. With no `RESEND_API_KEY` they fail loudly instead of calling Lovable.
+- **Drive connector:** the code that called it now refuses with "no longer connected"; R2 holds the copies. No UI reaches it, `lift_videos` is empty and no progress photo has a Drive id.
+- **Guard:** the only `connector-gateway.lovable.dev` caller allowed in `src/lib` and `src/routes` is `google-cal.server.ts`, until Google sign-in is connected under Admin → Calendar → Booking.
+- **Migrations without Lovable:** `scripts/release/migrate.sh` + `.github/workflows/db-migrate.yml` (environment `database`, secret `NEW_SUPABASE_DB_URL`). Preflight against the live ledger, exact approved queue, one transaction with the ledger rows, preflight again. `drizzle.config.ts` reads `DATABASE_URL`, not `LOVABLE_DB_MIGRATION_URL`.
+  - Evidence (backend-move `migrations-check`, rehearsal copy): 53 ledger rows, `0052_retire_drive_archive_jobs` pending because the copy predates it, and the runner refused because that wasn't the approved queue.
+  - `db-migrate.yml` can only be dispatched once it's on `main` (#1682).
+- **Release check:** `site-health` no longer asks for "the SHA shown in the Lovable editor"; `docs/PRODUCTION_RELEASE.md` now describes Cloudflare deploys and the runner.
+
+### Backend cutover under outage (2026-12-11, founder-approved)
+
+Lovable Cloud's database (Mini, 1 GB, disk near its 2 GB) stopped answering around 18:00 UTC: sign-in and data API 522, Lovable's SQL tool "database_unreachable", no restart option, no public incident. Jared chose the fallback: production onto the own project from the Dec 10 23:43 UTC export, accepting that later data is missing until merged.
+
+- 18:30 #1682 merged (maintenance mode, cutover tooling, two-step for admins, build without Lovable); deployed `33b1c13`.
+- 18:33 `wipe` of the rehearsal copy: 0 tables, logins, files left (files deleted through the Storage API, 28 s; DB 141 s).
+- 18:37 `preserve-link-key`: production Worker stored `LINK_SIGNING_KEY` (old service key); staging failed (Cloudflare 10215; behind Access, no users).
+- 18:39 maintenance on (503 page).
+- 18:39–18:57 `cutover` (new backend-move step): restore 990 s, 649/649 tables match the export (173,463 rows); 71 jobs created, 70 active (`forms-scheduled-send-worker` off), fresh `cron_hook_secret` / `payment_reminder_hook_secret` / `email_queue_service_role_key` in Vault; auth site URL jfeffect.com, sign-ups open (accounts are created server-side; open matches Lovable), send-email hook → `https://jfeffect.com/api/public/hooks/auth-email`, `SEND_EMAIL_HOOK_SECRET` written to the Worker in the same run.
+- 18:58 `db-migrate` applied `0052` on the new DB (53 → 54 ledger rows, nothing pending).
+- 18:59 #1684: deploys use the own project unless `SUPABASE_BACKEND=lovable` (GitHub variables can't be set from the session). Deploy `0a8b64d` built against `bxenedkkfefgfbenioei`; secrets inherited (`JF_MAINTENANCE` survived). Its health check failed only because curl didn't ask for HTML during maintenance; fixed (Accept: text/html).
+- 19:07 maintenance off: `/`, `/auth`, `/sw.js` 200; the browser bundle names only `bxenedkkfefgfbenioei.supabase.co`; Stripe webhook answers 401 to an unsigned request.
+- 19:11 `copy-files` from R2: 1,483/1,483 files, 12,442,233,594 bytes, read back, 0 failed, 795 s.
+- `resign-links`: 9 rows (2 files) re-pointed, 0 rows left naming the old host.
+
+Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since Dec 10 23:43 (resend any the copy lacks), merge of data written to the old database after the export once it answers (old DB stays untouched until Jared says otherwise; its jobs can no longer call the app because the Vault secrets changed).
+
+### Lovable leftovers removed after the cutover (2026-12-11)
+
+- Email: the queue processor sends only through Resend; `@lovable.dev/email-js` and `@lovable.dev/webhooks-js` removed from package.json and both lockfiles (only their own entries; no other version changed). Lovable Email's auth webhook and suppression routes deleted (only Lovable called them; the new project's auth hook is `/api/public/hooks/auth-email`). Resend bounce/complaint handling is a backlog item.
+- The one-off secret copy tool (workflow, hook, libs, tests) deleted; `LINK_SIGNING_KEY` stays on the production Worker.
+- Velocity worker default hook: `https://jfeffect.com/...` (it was still calling Lovable's hosted copy, on the dead database).
+- `.env`, `deploy/cloudflare/worker-settings.json` and `supabase/config.toml` name the own project (`bxenedkkfefgfbenioei`), so PR previews and local builds no longer use Lovable's. `AUTH_STORAGE_KEY` keeps the old ref on purpose (session handover).
+- Site health: a runner without IPv6 no longer fails the check (Cloudflare serves IPv6); hints point at Cloudflare, not Lovable. Release preflight wording no longer mentions Lovable.
+- Still Lovable-related: the Google Calendar connector fallback (until Google sign-in is connected), `LOVABLE_*` Worker secrets (delete after the recovery period), DNS (`notify` NS, `_lovable*` TXT, DMARC `rua`), the old database itself (down; untouched).
+
+### Independent backups and the last code leftovers (2026-12-11, evening)
+
+- Nightly database backup independent of Lovable: `.github/workflows/db-backup.yml` (07:41 UTC). `pg_dump` of the own project (`public`, `auth`, `storage`, `drizzle`, `cron`, `pgmq`), manifest with rows per table and SHA-256, uploaded through the OIDC-guarded `/api/public/hooks/db-backup` to `jfeffect-backups/backups/db/<date>/`, read back and checked (SHA-256 and `pg_restore -l`). Never overwrites a day's backup. PR run against the live own project: 40,909,067 bytes in 58 s, 432 tables with rows, 174,153 rows (173,463 at restore; growth since cutover). Files are already mirrored nightly by `storage-backup.yml`.
+- Removed: Lovable's two email preview routes (only Lovable's API called them, gated by `LOVABLE_API_KEY`), the `*.lovable.app` allowance in checkout return URLs, and the stale `@lovable.dev/vite-tanstack-config` entries left in `package-lock.json` (package.json and bun.lock already had none).
+- Kept on purpose: `meet-checklist-sql.ts` still renders the historical migration's Lovable URL (it must match the applied migration; the live job was repointed by `0048`). Applied migrations under `supabase/migrations` keep their historical text.
+- Still Lovable-related in code: the Google Calendar connector fallback and the inert Drive archive code (`drive*.server.ts`, `*-archive*`; their jobs were dropped by `0052`, and both need `LOVABLE_API_KEY`). Both go in one follow-up PR once Google sign-in is connected.
+- Old Lovable database: still unreachable (521 at 20:33 UTC); untouched.

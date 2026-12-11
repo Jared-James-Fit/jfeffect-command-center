@@ -4,7 +4,8 @@ import { createFileRoute } from "@tanstack/react-router";
  * The database export for the backend move (src/lib/backend-move/export-access.server.ts):
  * lists `exports/` in the R2 backup bucket and, when asked for one key, answers a
  * 15-minute download link; with `import`, first copies one Lovable Cloud database
- * export (database_export_* bucket) from Supabase Storage into exports/. Only this repository's backend-move workflow on main
+ * export (database_export_* bucket) from Supabase Storage into exports/; with `files`, answers
+ * links to mirrored Storage files under storage/ (for loading the new project). Only this repository's backend-move workflow on main
  * gets in (GitHub OIDC).
  */
 export const Route = createFileRoute("/api/public/hooks/backend-export")({
@@ -29,7 +30,16 @@ export const Route = createFileRoute("/api/public/hooks/backend-export")({
           key?: string;
           import?: string;
           size?: number;
+          files?: unknown;
         };
+        if (body.files !== undefined) {
+          const { storageLinks } = await import("@/lib/backend-move/export-access.server");
+          const result = await storageLinks(cfg, body.files, {
+            list: (c, p) => r2List(c, p),
+            presign: (c, k, s) => r2PresignGet(c, k, s),
+          });
+          return Response.json(result, { status: result.error ? 400 : 200 });
+        }
         if (typeof body.import === "string") {
           const supabaseUrl = process.env.SUPABASE_URL;
           const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

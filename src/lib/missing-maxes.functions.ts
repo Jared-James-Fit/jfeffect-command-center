@@ -2,10 +2,6 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-function b64url(s: string) {
-  return Buffer.from(s, "utf8").toString("base64")
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 const Input = z.object({
   clientId: z.string().uuid(),
@@ -71,7 +67,6 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
     try {
       const { data: emailSettings } = await supabase
         .from("email_sender_settings").select("*").eq("singleton", true).maybeSingle();
-      const LOVABLE_API_KEY = process.env.LOVABLE_API_KEY;
       const to = emailSettings?.reply_to_email;
       if (to && emailSettings) {
         const from = `${emailSettings.sender_name} <${emailSettings.sender_email}>`;
@@ -80,25 +75,8 @@ export const notifyMissingMaxesFn = createServerFn({ method: "POST" })
           const { sendResendText } = await import("@/lib/email/resend.server");
           await sendResendText({ to, from, replyTo: to, subject, text: body }, { apiKey: RESEND_KEY });
           channels.push("email");
-        } else if (emailSettings.provider === "gmail") {
-          const GMAIL_KEY = process.env.GOOGLE_MAIL_API_KEY;
-          if (LOVABLE_API_KEY && GMAIL_KEY) {
-            const raw = [
-              `From: ${from}`, `To: ${to}`, `Reply-To: ${to}`,
-              `Subject: ${subject}`,
-              `Content-Type: text/plain; charset="UTF-8"`,
-              ``, body,
-            ].join("\r\n");
-            const res = await fetch("https://connector-gateway.lovable.dev/google_mail/gmail/v1/users/me/messages/send", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}`, "X-Connection-Api-Key": GMAIL_KEY },
-              body: JSON.stringify({ raw: b64url(raw) }),
-            });
-            if (!res.ok) throw new Error(`Gmail ${res.status}`);
-            channels.push("email");
-          } else {
-            errors.push("email: Gmail connector not linked");
-          }
+        } else {
+          errors.push("email: RESEND_API_KEY isn't set on the Worker");
         }
       } else {
         errors.push("email: no admin email configured");

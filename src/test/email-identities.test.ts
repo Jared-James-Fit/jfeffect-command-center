@@ -45,7 +45,7 @@ describe("sender identities", () => {
       "src/lib/setup-reminder.server.ts",
       "src/lib/coaching-agreement.server.ts",
       "src/routes/lovable/email/transactional/send.ts",
-      "src/routes/lovable/email/auth/webhook.ts",
+      "src/lib/auth-email.server.ts",
     ]) {
       const src = read(p);
       expect(src, p).toContain("emailEnvelope(");

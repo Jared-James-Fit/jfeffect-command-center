@@ -365,6 +365,12 @@ async function applyPayloadDiff(blockId: string, originalTree: any, current: any
         const desired: any = { sort_order: k };
         for (const f of ROW_FIELDS) desired[f] = cr[f] ?? null;
         if (!desired.time_profile) desired.time_profile = "accessory_compound";
+        // NOT NULL columns with a database default. A row that never set them
+        // (pasted, copied or added by AI) would send an explicit null, and the
+        // save failed with "null value in column manual_override".
+        if (desired.manual_override == null) desired.manual_override = false;
+        if (!desired.measurement_type) desired.measurement_type = "reps";
+        if (!desired.tracking_type) desired.tracking_type = "reps_weight";
 
         if (cr._dbId) {
           const orr = odRows.find((o) => o._dbId === cr._dbId);

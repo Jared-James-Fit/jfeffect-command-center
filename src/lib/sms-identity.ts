@@ -154,8 +154,8 @@ export async function isAssignedCoachOf(db: any, userId: string, clientId: strin
 /** Said wherever we send someone a link: a cold open can be slow, so they don't give up. */
 export const LINK_HEADS_UP = "The link can take up to a minute to load.";
 
-/** A link into our own app (jfeffect.com, or the lovable.app host), not Meet / YouTube etc. */
-const APP_LINK = /https?:\/\/([a-z0-9-]+\.)*(jfeffect\.com|lovable\.app)(\/|\b)/i;
+/** A link into our own app (jfeffect.com), not Meet / YouTube etc. */
+const APP_LINK = /https?:\/\/([a-z0-9-]+\.)*jfeffect\.com(\/|\b)/i;
 
 /**
  * Add the link heads-up to a text with a link into the app (once, before "Reply STOP…"

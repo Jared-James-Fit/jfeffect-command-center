@@ -24,13 +24,18 @@ on:
         type: choice
         options: [staging, production]
       rollback:
-        description: "Roll production back instead of deploying (works even with CF_PRODUCTION_ENABLED off)"
+        description: "Roll the target Worker back instead of deploying (production works even with CF_PRODUCTION_ENABLED off)"
         type: boolean
         default: false
       version_id:
         description: "Rollback only: the Worker version to go back to (default: the previous one)"
         required: false
         default: ""
+      maintenance:
+        description: "Backend move: turn the target Worker's maintenance mode on or off instead of deploying"
+        type: choice
+        default: unchanged
+        options: [unchanged, "on", "off"]
 
 concurrency:
   group: deploy-cloudflare-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
@@ -46,6 +51,7 @@ jobs:
       enabled: ${{ steps.p.outputs.enabled }}
       target: ${{ steps.p.outputs.target }}
       rollback: ${{ steps.p.outputs.rollback }}
+      maintenance: ${{ steps.p.outputs.maintenance }}
     steps:
       - id: p
         env:
@@ -56,6 +62,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_TARGET: ${{ inputs.target }}
           INPUT_ROLLBACK: ${{ inputs.rollback }}
+          INPUT_MAINTENANCE: ${{ inputs.maintenance }}
         run: |
           target=staging
           if [ "$EVENT" = "push" ]; then target=production; fi
@@ -69,36 +76,75 @@ jobs:
             enabled=false
             echo "::notice::Staging deploy skipped: CF_STAGING_ENABLED is not true."
           fi
-          # CF_PRODUCTION_ENABLED gates deploys only: a rollback must always work.
-          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ] && [ "$INPUT_ROLLBACK" != "true" ]; then
+          maintenance="${INPUT_MAINTENANCE:-unchanged}"
+          if [ "$maintenance" != "unchanged" ] && [ "$INPUT_ROLLBACK" = "true" ]; then
+            echo "::error::Choose a rollback or a maintenance change, not both."; exit 1
+          fi
+          # CF_PRODUCTION_ENABLED gates deploys only: a rollback or maintenance switch must always work.
+          if [ "$target" = "production" ] && [ "$PROD_ON" != "true" ] && [ "$INPUT_ROLLBACK" != "true" ] && [ "$maintenance" = "unchanged" ]; then
             enabled=false
             echo "::notice::Production deploy skipped: CF_PRODUCTION_ENABLED is not true."
           fi
           echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
           echo "target=$target" >> "$GITHUB_OUTPUT"
           echo "rollback=${INPUT_ROLLBACK:-false}" >> "$GITHUB_OUTPUT"
+          echo "maintenance=$maintenance" >> "$GITHUB_OUTPUT"
 
   rollback:
     needs: plan
-    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback == 'true' && needs.plan.outputs.target == 'production'
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback == 'true'
     runs-on: ubuntu-latest
-    environment: production
+    environment: ${{ needs.plan.outputs.target }}
     steps:
       - name: Roll back to the previous version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           VERSION_ID: ${{ inputs.version_id }}
+          WORKER: ${{ needs.plan.outputs.target == 'production' && 'jfeffect' || 'jfeffect-staging' }}
         run: |
           if [ -n "$VERSION_ID" ] && ! echo "$VERSION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
             echo "::error::version_id must be a Worker version id (UUID)"; exit 1
           fi
-          npx --yes wrangler@4 rollback $VERSION_ID --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
-          npx --yes wrangler@4 deployments status --name jfeffect
+          echo "Live before the rollback:"
+          npx --yes wrangler@4 deployments status --name "$WORKER"
+          npx --yes wrangler@4 rollback $VERSION_ID --name "$WORKER" --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+          echo "Live after the rollback:"
+          npx --yes wrangler@4 deployments status --name "$WORKER"
+
+  # Backend move write freeze: JF_MAINTENANCE=on makes the Worker answer 503
+  # (src/lib/maintenance.ts). A secret change goes live at once as a new version.
+  maintenance:
+    needs: plan
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.maintenance != 'unchanged'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.target }}
+    steps:
+      - name: Switch maintenance mode
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          MODE: ${{ needs.plan.outputs.maintenance }}
+          WORKER: ${{ needs.plan.outputs.target == 'production' && 'jfeffect' || 'jfeffect-staging' }}
+          URL: ${{ needs.plan.outputs.target == 'production' && 'https://jfeffect.com/' || '' }}
+        run: |
+          if [ "$MODE" = on ]; then
+            printf on | npx --yes wrangler@4 secret put JF_MAINTENANCE --name "$WORKER"
+          else
+            npx --yes wrangler@4 secret delete JF_MAINTENANCE --name "$WORKER" || echo "::notice::JF_MAINTENANCE was not set"
+          fi
+          npx --yes wrangler@4 deployments status --name "$WORKER"
+          if [ -n "$URL" ]; then
+            sleep 15
+            code=$(curl -s -o /dev/null -w '%{http_code}' -A "jfeffect-deploy-check/1" "$URL")
+            echo "$URL answers HTTP $code"
+            if [ "$MODE" = on ] && [ "$code" != 503 ]; then echo "::error::expected 503 in maintenance"; exit 1; fi
+            if [ "$MODE" = off ] && [ "$code" = 503 ]; then echo "::error::still answering 503"; exit 1; fi
+          fi
 
   deploy:
     needs: plan
-    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback != 'true'
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback != 'true' && needs.plan.outputs.maintenance == 'unchanged'
     runs-on: ubuntu-latest
     environment: ${{ needs.plan.outputs.target }}
     timeout-minutes: 30
@@ -115,16 +161,48 @@ jobs:
         with:
           bun-version: '1.4.4'
 
-      # Same install as web-build-check.yml: bun.lock's tarballs point at
-      # Lovable's private npm mirror; the identical files (same integrity
-      # hashes) are on the public registry.
+      # Same install as web-build-check.yml: exactly the versions in bun.lock.
       - name: Install dependencies (exactly as locked)
         run: |
-          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
           bun install --frozen-lockfile --ignore-scripts
 
       - name: Unit tests for the deploy config
         run: npx vitest run src/test/deploy-prepare-wrangler.test.ts src/test/security-hardening.test.ts
+
+      # Backend: every staging and production deploy points the Worker and the
+      # browser build at the founder's own Supabase project (OWN_SUPABASE_REF,
+      # default bxenedkkfefgfbenioei; Lovable Cloud was retired as the backend
+      # on 2026-12-11). Its URL and public key go into the build and Worker
+      # vars, its service key rides with the same Worker version
+      # (--secrets-file). An environment variable SUPABASE_BACKEND=lovable
+      # builds against the old backend instead. Not for PRs.
+      - name: Backend selection
+        id: backend
+        if: github.event_name != 'pull_request' && vars.SUPABASE_BACKEND != 'lovable'
+        env:
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ vars.OWN_SUPABASE_REF || 'bxenedkkfefgfbenioei' }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[a-z0-9]{20}$ ]] || { echo "::error::bad OWN_SUPABASE_REF"; exit 1; }
+          curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" > keys.json
+          anon=$(jq -r '[.[] | select(.name == "anon")][0].api_key // empty' keys.json)
+          service=$(jq -r '[.[] | select(.name == "service_role")][0].api_key // empty' keys.json)
+          shred -u keys.json
+          [ -n "$anon" ] && [ -n "$service" ] || { echo "::error::keys not returned for $REF"; exit 1; }
+          echo "::add-mask::$service"
+          url="https://$REF.supabase.co"
+          {
+            echo "VITE_SUPABASE_URL=$url"
+            echo "VITE_SUPABASE_PUBLISHABLE_KEY=$anon"
+            echo "VITE_SUPABASE_PROJECT_ID=$REF"
+            echo "BACKEND_SUPABASE_URL=$url"
+            echo "BACKEND_SUPABASE_PUBLISHABLE_KEY=$anon"
+          } >> "$GITHUB_ENV"
+          umask 077
+          jq -n --arg k "$service" '{SUPABASE_SERVICE_ROLE_KEY: $k}' > "$RUNNER_TEMP/backend-secrets.json"
+          echo "secrets_file=$RUNNER_TEMP/backend-secrets.json" >> "$GITHUB_OUTPUT"
+          echo "This deploy uses the backend at $url"
 
       - name: Build
         env:
@@ -175,14 +253,18 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           EVENT: ${{ github.event_name }}
           TARGET: ${{ needs.plan.outputs.target }}
+          SECRETS_FILE: ${{ steps.backend.outputs.secrets_file }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             # A preview version of staging, never promoted to live traffic.
             npx --yes wrangler@4 versions upload --config .output/server/wrangler.json \
               --preview-alias "pr-${{ github.event.number }}" --message "PR #${{ github.event.number }} ${{ github.sha }}"
           else
-            npx --yes wrangler@4 deploy --config .output/server/wrangler.json --message "${{ github.sha }}"
+            extra=()
+            if [ -n "$SECRETS_FILE" ]; then extra=(--secrets-file "$SECRETS_FILE"); fi
+            npx --yes wrangler@4 deploy --config .output/server/wrangler.json --message "${{ github.sha }}" "${extra[@]}"
           fi
+          if [ -n "$SECRETS_FILE" ]; then shred -u "$SECRETS_FILE"; fi
 
       # Saved only after a successful deploy, so the archive never holds a build that didn't ship.
       - name: Save the assets archive
@@ -208,7 +290,10 @@ jobs:
           if [ "$TARGET" = production ]; then URL="$PRODUCTION_URL"; else URL="$STAGING_URL"; fi
           if [ -z "$URL" ]; then echo "::notice::No health-check URL set for $TARGET; skipped."; exit 0; fi
           for i in 1 2 3 4 5 6; do
-            html=$(curl -fsS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+            # No -f: in maintenance mode the page is a 503 that still names the
+            # build it came from (src/lib/maintenance.ts), so a deploy made
+            # during the backend move is checked the same way.
+            html=$(curl -sS --max-time 20 -H "Accept: text/html" -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
             if echo "$html" | grep -q "name=\"jf-release-revision\" content=\"$SHA\""; then
               echo "Healthy: $URL serves $SHA"
               curl -fsS -o /dev/null --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/sw.js"

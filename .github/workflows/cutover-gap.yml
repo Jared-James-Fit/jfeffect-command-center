@@ -1,0 +1,114 @@
+name: Cutover gap (rows the Dec 10 export missed)
+
+# The backend cutover (2026-12-11, run 48849639005) restored the Dec 10 Lovable
+# export, so everything written to the old database after that export and
+# before its freeze (~17:51 UTC Dec 11) is missing on the new one: workouts,
+# sets, messages, sign-ups (docs/migration-ledger.md, "Cutover gap").
+#
+# report: read-only. Prints, per table of the new database, the id and
+#   timestamps of every row created or updated since `since` (ids and times
+#   only, never contents), plus auth.users. Compared with the old database to
+#   find what is missing.
+# apply: reads an AES-256 encrypted SQL file (scripts/cutover-gap/payload.sql.enc)
+#   from `payload_ref`, decrypts it with `payload_key`, and runs it in ONE
+#   transaction. The file only INSERTs ... ON CONFLICT DO NOTHING (and UPDATEs
+#   guarded on the row being unchanged since the export), so a row written on
+#   the new database since the cutover is never overwritten. dry_run rolls back.
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        type: choice
+        options: [report, apply]
+        default: report
+      since:
+        description: 'report: rows created or updated at or after this UTC time'
+        default: '2026-12-09 12:00'
+      payload_ref:
+        description: 'apply: branch holding scripts/cutover-gap/payload.sql.enc'
+        default: ''
+      payload_key:
+        description: 'apply: passphrase for the payload (one-off, random)'
+        default: ''
+      dry_run:
+        description: 'apply: roll back at the end (nothing written)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cutover-gap
+  cancel-in-progress: false
+
+jobs:
+  gap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+
+      - name: Report (ids and times only)
+        if: inputs.step == 'report'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SINCE: ${{ inputs.since }}
+        run: |
+          set -euo pipefail
+          [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2}(:[0-9]{2})?)?$ ]] || { echo "::error::bad since"; exit 1; }
+          PSQL=(/usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
+          "${PSQL[@]}" -c "select 'NEWEST', max(created_at) from public.clients"
+          "${PSQL[@]}" -c "select 'NEWEST_LOGIN', max(created_at) from auth.users"
+          # Every public table with an id and a created_at or updated_at column.
+          "${PSQL[@]}" -c "
+            select c.table_name,
+                   bool_or(c2.column_name='created_at'), bool_or(c2.column_name='updated_at')
+              from information_schema.columns c
+              join information_schema.tables t on t.table_schema=c.table_schema and t.table_name=c.table_name and t.table_type='BASE TABLE'
+              join information_schema.columns c2 on c2.table_schema=c.table_schema and c2.table_name=c.table_name
+                   and c2.column_name in ('created_at','updated_at') and c2.data_type like 'timestamp%'
+             where c.table_schema='public' and c.column_name='id'
+             group by c.table_name order by 1" > tables.tsv
+          echo "Tables: $(wc -l < tables.tsv)"
+          while IFS=$'\t' read -r t hasc hasu; do
+            cond=""
+            [ "$hasc" = t ] && cond="created_at >= '$SINCE'"
+            [ "$hasu" = t ] && cond="${cond:+$cond or }updated_at >= '$SINCE'"
+            cc=$([ "$hasc" = t ] && echo "created_at" || echo "null")
+            uc=$([ "$hasu" = t ] && echo "updated_at" || echo "null")
+            "${PSQL[@]}" -c "select 'ROW', '$t', id, $cc, $uc from public.\"$t\" where $cond order by 4 nulls last" || echo "SKIP $t"
+          done < tables.tsv
+          "${PSQL[@]}" -c "select 'ROW', 'auth.users', id, created_at, updated_at from auth.users where created_at >= '$SINCE' or updated_at >= '$SINCE'"
+
+      - name: Fetch the payload
+        if: inputs.step == 'apply'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.payload_ref }}
+          path: payload
+          sparse-checkout: scripts/cutover-gap
+
+      - name: Apply in one transaction
+        if: inputs.step == 'apply'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          KEY: ${{ inputs.payload_key }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$KEY"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:KEY \
+            -in payload/scripts/cutover-gap/payload.sql.enc -out "$RUNNER_TEMP/p.sql"
+          end=$([ "$DRY" = true ] && echo "ROLLBACK;" || echo "COMMIT;")
+          { echo "BEGIN;"; echo "SET LOCAL session_replication_role = replica;"; cat "$RUNNER_TEMP/p.sql"; echo "$end"; } > "$RUNNER_TEMP/run.sql"
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -At -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/run.sql" | grep -E "^(INSERT|UPDATE|RESULT)" | sort | uniq -c
+          shred -u "$RUNNER_TEMP/p.sql" "$RUNNER_TEMP/run.sql"
+          echo "Done ($end)"

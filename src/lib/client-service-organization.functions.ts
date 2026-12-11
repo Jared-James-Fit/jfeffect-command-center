@@ -48,7 +48,8 @@ export const saveServiceOrganizationFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { saveOrganizationSettings } = await import("./client-service-settings.server");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const { linkSigningKey } = await import("@/lib/link-signing-key.server");
+    const key = linkSigningKey();
     if (!key) throw new Error("Service organization is temporarily unavailable.");
     return saveOrganizationSettings(context, data, supabaseAdmin, key);
   });

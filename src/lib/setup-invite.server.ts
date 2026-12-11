@@ -3,11 +3,12 @@
 // ever lets someone ask for the setup email, never sign in.
 import { createHmac, timingSafeEqual } from "crypto";
 import { SETUP_INVITE_DAYS } from "@/lib/setup-invite";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 const PREFIX = "setup-invite:v1:";
 
 function secret(): string {
-  const s = process.env.SETUP_INVITE_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const s = process.env.SETUP_INVITE_SECRET || linkSigningKey();
   if (!s) throw new Error("Setup links can't be signed: no server secret configured.");
   return s;
 }

@@ -166,7 +166,7 @@ export const Route = createFileRoute("/_authenticated")({
 function AuthenticatedLayout() {
   const {coachPov}=useAuth();
   return (
-    // Two-step sign-in first (the admin and finance logins, and anyone with an authenticator):
+    // Two-step sign-in first (admin logins, and anyone who turned two-step on):
     // nothing behind it renders until the session has had its code.
     <StaffMfaGate>
       {coachPov ? (

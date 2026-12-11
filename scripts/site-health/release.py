@@ -81,13 +81,9 @@ def main():
     last_verified = prior.get("last_successful_production_verification")
     manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     if manual:
-        lovable = os.environ.get("LOVABLE_SYNC_REVISION", "").strip()
-        if lovable and not SHA.fullmatch(lovable):
-            raise SystemExit("Enter the full 40-character SHA from the Lovable editor.")
         attestation = {
             "checked_at": checked_at,
             "github_main": main_revision,
-            "lovable_sync": lovable or None,
             "production_revision": main_revision if published else live.get("revision"),
             "backend": os.environ.get("BACKEND_STATUS", "unknown"),
             "migrations": os.environ.get("OUTSTANDING_MIGRATIONS", "").strip() or None,
@@ -97,7 +93,6 @@ def main():
     current = attestation and attestation["github_main"] == main_revision
     verified_checks = (
         current and published and live.get("build") not in {None, "", "dev"}
-        and attestation["lovable_sync"] == main_revision
         and attestation["production_revision"] == main_revision
         and attestation["backend"] == "verified"
         and (attestation["migrations"] or "").lower() == "none"

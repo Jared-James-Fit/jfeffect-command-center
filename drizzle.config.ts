@@ -5,6 +5,7 @@ export default defineConfig({
   schema: "./drizzle/schema.ts",
   out: "./drizzle/migrations",
   dbCredentials: {
-    url: process.env["LOVABLE_DB_MIGRATION_URL"] ?? "",
+    // Our own database (scripts/release/migrate.sh applies migrations in CI).
+    url: process.env["DATABASE_URL"] ?? "",
   },
 });

@@ -31,7 +31,6 @@ jobs:
           bun-version: '1.4.4'
       - name: Install locked dependencies
         run: |
-          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
           bun install --frozen-lockfile --ignore-scripts
       - run: bun run test src/lib/nutrition-targets/weekly-summary.test.ts src/lib/plan-event-timeline.test.ts
       - run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit

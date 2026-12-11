@@ -31,6 +31,17 @@ export type TwoStepMethod = {
   lastUsedAt: string | null;
 };
 
+/**
+ * The ways that count for a login that must have two-step (admins): Face ID /
+ * Touch ID and the authenticator app. A phone's code is emailed now that texts
+ * are off, so it is a backup like the email code, not a way on its own.
+ */
+export const STRONG_KINDS: ReadonlySet<TwoStepKind> = new Set(["passkey", "totp"]);
+
+export function hasStrongMethod(methods: ReadonlyArray<Pick<TwoStepMethod, "kind">>): boolean {
+  return methods.some((m) => STRONG_KINDS.has(m.kind));
+}
+
 export const CODE_DIGITS = 6;
 export const CODE_TTL_S = 600;
 export const RESEND_AFTER_S = 30;
@@ -268,6 +279,13 @@ export type TwoStepStatus = {
   suggestedPhone: string | null;
   /** Codes by email, a backup (null for a login with no way, or before the database has it). */
   emailBackup: EmailBackup | null;
+  /**
+   * A phone's code is texted (the account's own Twilio is set on the server).
+   * False or missing: it's emailed to the login instead, and no phone can be added.
+   */
+  texts?: boolean;
+  /** For an admin while texts are off: why, in words (names of what's missing, never a value). */
+  textsOff?: string | null;
 };
 
 export type TwoStepGateStep = "pass" | "check" | "verify" | "enroll";
@@ -294,7 +312,11 @@ export function twoStepGateStep(input: {
   if (!input.team && input.verifiedFactors === 0) return "pass";
   if (input.status) {
     if (input.status.methods.length === 0) return input.required ? "enroll" : "pass";
-    return input.status.verified ? "pass" : "verify";
+    if (!input.status.verified) return "verify";
+    // Confirmed is confirmed, whichever way they used: an admin who got in with a code
+    // goes straight in. Face ID / Touch ID or the app is offered after (skippable),
+    // never a second wall (Dec 11 2026: the founder was locked out right after a valid code).
+    return "pass";
   }
   if (input.verifiedFactors > 0 && input.aal === "aal2") return "pass";
   if (input.rememberedVerified) return "pass";
@@ -383,6 +405,6 @@ export const KIND_TITLE: Record<TwoStepKind, string> = {
 
 export const KIND_BLURB: Record<TwoStepKind, string> = {
   passkey: "Confirm with your face, fingerprint or device lock. The fastest.",
-  sms: "We email you a 6-digit code.",
+  sms: "We text you a 6-digit code.",
   totp: "A code from an app like Google Authenticator or the iPhone's Passwords app.",
 };

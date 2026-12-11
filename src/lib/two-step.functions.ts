@@ -5,10 +5,11 @@
  * Confirming a session (callable before it's confirmed: MFA_EXEMPT_FNS):
  *   getTwoStepStatus          what the gate needs: the ways, whether this
  *                             session is confirmed, the preferred way
- *   sendTwoStepCode           a 6-digit code for a phone on the login, emailed
- *                             to the login's own confirmed email since texts went
- *                             off (Dec 2026; a new phone can't be added), or the
- *                             email backup's code (sign-in only:
+ *   sendTwoStepCode           a 6-digit code for a phone on the login: texted
+ *                             through the account's own Twilio when it's set on
+ *                             the server, else emailed to the login's confirmed
+ *                             email (and no phone can be added); or the email
+ *                             backup's code (sign-in only:
  *                             20270515090000_two_step_email_backup.sql)
  *   verifyTwoStepCode         check it: confirms the session, or adds the phone
  *   startTwoStepPasskey       a one-time challenge for Face ID / Touch ID
@@ -35,10 +36,13 @@ import {
   checkRefusalText,
   maskEmail,
   maskPhone,
+  hasStrongMethod,
   normalizeSmsCode,
   sendRefusalText,
   smsCodeHash,
+  smsCodeText,
   smsLabel,
+  STRONG_KINDS,
   twoStepPhone,
   type EmailBackup,
   type TwoStepKind,
@@ -121,7 +125,10 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
       if (hasAny && !(await s.sessionConfirmed(db, uid, context.claims as any))) {
         throw new Error("Confirm it's you first, then add a phone.");
       }
-      if (own.some((m) => m.kind === "sms" && m.phone === phone)) {
+      // With texts on, a phone already on the login (one whose codes were
+      // emailed while texts were off) is proved again by text: the check below
+      // keeps the same row, so nothing is duplicated.
+      if (own.some((m) => m.kind === "sms" && m.phone === phone) && !(await s.textsOn())) {
         return {
           ok: false,
           reason: "exists",
@@ -139,11 +146,12 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
       }
     }
 
-    // Texts are off (SMS_ENABLED in sms-gateway.server.ts): a new phone can't be
-    // proved, and a phone's sign-in code goes to the login's own confirmed email
-    // instead. The code is made, hashed, limited and checked exactly as before;
-    // only where it's sent changed.
-    if (data.purpose === "add_phone") {
+    // With the account's own Twilio set on the server, the code is texted to
+    // the phone. Without it, a new phone can't be proved, and a phone's sign-in
+    // code goes to the login's own confirmed email instead. The code is made,
+    // hashed, limited and checked the same way either way.
+    const texting = await s.textsOn();
+    if (!texting && data.purpose === "add_phone") {
       return {
         ok: false,
         reason: "sms_disabled",
@@ -151,8 +159,8 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
         message: "Texts are switched off, so a phone can't be added. Use Face ID or an authenticator app.",
       };
     }
-    const to = await s.confirmedLoginEmail(db, uid);
-    if (!to) return { ok: false, reason: "email_none", waitS: null, message: sendRefusalText("email_none") };
+    const to = texting ? null : await s.confirmedLoginEmail(db, uid);
+    if (!texting && !to) return { ok: false, reason: "email_none", waitS: null, message: sendRefusalText("email_none") };
 
     const { newSmsCode } = await import("@/lib/two-step");
     const code = newSmsCode();
@@ -176,14 +184,42 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
       };
     }
 
+    if (texting) {
+      const { sendSms } = await import("@/lib/sms-gateway.server");
+      const sent = await sendSms(db, {
+        category: "security",
+        kind: "security",
+        to: phone,
+        body: smsCodeText(code, data.purpose),
+        logBody: `JF Effect two-step code (${data.purpose === "add_phone" ? "adding a phone" : "sign-in"}); code hidden`,
+        key: `two_step:${issued.id}`,
+        maxAttempts: 1,
+        linkHeadsUp: false,
+        senderUserId: uid,
+      });
+      if (sent.status !== "sent") {
+        await db.rpc("two_step_code_unsent", { _id: issued.id });
+        const reason = sent.status === "skipped" ? sent.reason : "failed";
+        console.warn("[two-step] code text didn't go", reason, sent.status === "failed" ? sent.code : null);
+        // Twilio's own words (they never hold a secret), so a refused text can be fixed.
+        const message =
+          sent.status === "failed"
+            ? `The text didn't go. Twilio said: ${sent.error}${sent.code ? ` (error ${sent.code})` : ""}`
+            : sendRefusalText(reason);
+        return { ok: false, reason, waitS: null, message };
+      }
+      return { ok: true, to: maskPhone(phone!), resendInS: RESEND_AFTER_S, expiresInS: CODE_TTL_S };
+    }
+
     // Never the code in the log: it goes only into the email (sensitive).
     const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
     const sent = await sendTemplateEmail(db, {
       template: "two-step-code",
-      to,
+      to: to!,
       data: { code },
       idempotencyKey: `two_step:${issued.id}`,
       sensitive: true,
+      direct: true,
     });
     if (!sent.sent) {
       await db.rpc("two_step_code_unsent", { _id: issued.id });
@@ -191,7 +227,7 @@ export const sendTwoStepCode = createServerFn({ method: "POST" })
       console.warn("[two-step] phone's code email didn't go", sent.reason);
       return { ok: false, reason, waitS: null, message: sendRefusalText(reason) };
     }
-    return { ok: true, to: maskEmail(to), resendInS: RESEND_AFTER_S, expiresInS: CODE_TTL_S };
+    return { ok: true, to: maskEmail(to!), resendInS: RESEND_AFTER_S, expiresInS: CODE_TTL_S };
   });
 
 /**
@@ -231,6 +267,7 @@ async function emailCode(
     data: { code },
     idempotencyKey: `two_step:${issued.id}`,
     sensitive: true,
+    direct: true,
   });
   if (!sent.sent) {
     await db.rpc("two_step_code_unsent", { _id: issued.id });
@@ -321,7 +358,14 @@ export const verifyTwoStepCode = createServerFn({ method: "POST" })
     if (!first && !(await s.sessionConfirmed(db, uid, context.claims as any))) {
       throw new Error("Confirm it's you first, then add a phone.");
     }
-    if (!own.some((m) => m.kind === "sms" && m.phone === r.phone)) {
+    const existing = own.find((m) => m.kind === "sms" && m.phone === r.phone);
+    if (existing) {
+      await db
+        .from("two_step_methods")
+        .update({ last_used_at: new Date().toISOString() })
+        .eq("id", existing.id)
+        .eq("user_id", uid);
+    } else {
       const { error: insErr } = await db.from("two_step_methods").insert({
         user_id: uid,
         kind: "sms",
@@ -335,7 +379,7 @@ export const verifyTwoStepCode = createServerFn({ method: "POST" })
     }
     await s.preferIfNone(db, uid, "sms");
     await s.markSession(db, uid, sid, "sms");
-    if (!first) {
+    if (!first && !existing) {
       await s.tellTwoStep(
         db,
         uid,
@@ -694,9 +738,12 @@ export const removeTwoStepMethod = createServerFn({ method: "POST" })
     const methods = await s.methodsFor(db, uid);
     const target = methods.find((m) => m.kind === data.kind && m.id === data.id);
     if (!target) throw new Error("That's already gone.");
-    if (required && methods.length <= 1) {
+    const left = methods.filter((m) => m !== target);
+    const noStrongLeft =
+      !hasStrongMethod(left) && (STRONG_KINDS.has(target.kind) || left.length === 0);
+    if (required && noStrongLeft) {
       throw new Error(
-        "Your login needs a way to confirm. Add another one first, then remove this.",
+        "Your login needs Face ID / Touch ID or an authenticator app. Add another one first, then remove this.",
       );
     }
     // Removing an authenticator app drops Supabase's aal2 from the sessions it
@@ -716,7 +763,6 @@ export const removeTwoStepMethod = createServerFn({ method: "POST" })
       if (error) throw new Error(`Couldn't remove it: ${error.message}`);
     }
     await s.recordEvent(db, uid, "method_removed");
-    const left = methods.filter((m) => !(m.kind === data.kind && m.id === data.id));
     const pref = await s.preferredOf(db, uid);
     if (pref && !left.some((m) => m.kind === pref)) {
       if (left[0]) await s.setPreferred(db, uid, left[0].kind);

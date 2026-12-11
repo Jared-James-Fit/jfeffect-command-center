@@ -70,3 +70,70 @@ Used, small: session texts 61, reminders 67, account texts 15, manual 4, automat
 - **Google Calendar → own Google sign-in.** `calendarAccess()` in `src/lib/google-cal.server.ts` uses the business owner's own OAuth token (full calendar scope) when one exists, else Lovable's connector. Today's owner row has no token, so nothing changes until the owner signs in: Admin → Calendar → Booking → Google Calendar → **Sign in with Google**, with the same Google account the connector uses. Redirect URI (must be on the Google OAuth client): `https://jfeffect.com/api/public/google/oauth/callback`; the coach/owner flow now uses the fixed site address instead of the request host. Remove `GOOGLE_CALENDAR_API_KEY` only after the badge reads "Connected (Google sign-in)".
 - **Security texts → email; Twilio never called.** `SENT_WHILE_DISABLED = []`. Two-step codes for a phone method go to the login's confirmed email (same code rules); adding a phone is refused; recovery, admin reset, staff invites and coach-sent links go by email; phone-only clients/members without an email get a clear error and "Copy setup link" still works. Trade-off: for the 2 logins whose only second step is a phone, the code now goes to the same inbox that can reset the password; they should add Face ID or an authenticator app.
 
+
+## Rehearsal 1 result and what rehearsal 2 adds (2026-12-11)
+
+Rehearsal 1 (database only, run 48710937389): 649/649 tables match the export, 173,463 rows, restore 378 s, verify 17 s; wiped after (run 48715265717). Details in the ledger.
+
+Built for rehearsal 2 and the cutover (PR from `claude/compassionate-cerf-maitzk`):
+
+- **Files** (`scripts/backend-move/copy-files.py`, workflow step `copy-files`): restore brings back the 1,486 `storage.objects` rows but not the bytes. The job loads each file from the R2 backup (15-minute links from the backend-export hook; it never holds the R2 keys), checks size and MD5 against R2, upserts it into the new project (keeps the row id), reads it back and checks the MD5 again, then puts owner, owner_id, user_metadata and created_at back from a snapshot. Raises the project file size limit to 500 MiB (largest file 369 MiB; 57 over 50 MiB) and lifts bucket limits during the copy, restoring them even if the run stops. Restartable: progress lives in `backend_move.copied`, so the cutover window copies only files added since the rehearsal. Logs bucket names and counts only. Tested against a local Postgres with a mock Storage/R2 (missing file reported and failed; owners and limits restored; rerun copies nothing).
+- **Wipe deletes the bytes too** (`scripts/backend-move/wipe-files.py`): every file is deleted through the Storage API before `wipe.sh` clears the rows, so no client file stays orphaned in the new project.
+- **Sessions survive the switch**:
+  - `AUTH_STORAGE_KEY` pins the browser session key to `sb-ojrsinmwkqfuukfmtryx-auth-token`, the name supabase-js derives today, so a new project URL doesn't orphan stored sessions.
+  - `session-handover.ts`: when the stored access token was issued by another backend than the current one, the session is marked expired before the client starts, so supabase-js swaps the carried-over refresh token for a fresh session at once. No-op today (issuer = current backend).
+  - Unproven until rehearsal 2 signs in through staging against the restored copy.
+
+Checked, nothing to do:
+- **Edge function `sync-discount-code-to-stripe`:** no caller in the app, the database (functions, triggers) or scheduled jobs; discount codes sync to Stripe from the app's own server code. It isn't deployed to the new project; the folder can go in the final cleanup.
+- **Realtime:** the restore keeps the dump's 59 `PUBLICATION TABLE` entries (schema `public`), so the same tables publish changes on the new project.
+
+- **Scheduled jobs and Vault** (`scripts/backend-move/jobs-and-vault.sh`): the restore leaves out the 69 pg_cron jobs and the 3 Vault secrets. In a rehearsal the jobs are re-created from the export inactive (created and switched off in one transaction), Vault stays empty, and the copy's push subscriptions are cleared, so staging pointed at the copy can't run a job, call the live app with a valid secret, or push to a real client's phone. At cutover the jobs keep their original active flag (68 of 69), `cron_hook_secret` and `payment_reminder_hook_secret` are fresh random values (the app reads both from its own database), and `email_queue_service_role_key` is the new project's service key. The wipe now unschedules jobs and empties Vault. Tested locally in both modes against a stand-in pg_cron and Vault.
+- **Staging during rehearsal 2** still holds the live Stripe key: billing actions must not be tested on staging while it points at the copy.
+
+- **Sign-in settings** (`scripts/backend-move/auth-config.sh`): in a rehearsal the new project's site URL and redirects are staging only, sign-ups are off and the email hook is off; Supabase's built-in mailer only delivers to the project team, so nothing reaches a client. At cutover: site URL `https://jfeffect.com`, redirects for jfeffect.com, www and staging, the email hook → `/api/public/hooks/auth-email` with a fresh secret written to the Worker as `SEND_EMAIL_HOOK_SECRET` first, and sign-ups matching Lovable's current setting (founder to read it in Lovable → Cloud → Auth).
+- **Native apps need no update:** `capacitor.config.ts` loads `https://jfeffect.com` (`server.url`), so installed iOS/Android apps follow the backend switch with the website.
+
+- **Backend switch per environment** (`deploy-cloudflare.yml` step "Backend selection", `prepare-wrangler.mjs` `backend` option): set the GitHub *environment* variable `SUPABASE_BACKEND=own` (on `staging` for rehearsal 2, on `production` at cutover) and the next deploy builds the browser app with the new project's URL and public key, sets the Worker's `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` vars, and uploads its service key with the same Worker version (`--secrets-file`), all fetched from the Management API, never printed. **Going back is a Worker version rollback**, not a redeploy: deploys never delete secrets, so a redeploy without the variable would pair Lovable's URL with the new project's service key. Rolling back to the version before the switch restores URL, public key and service key together (seen on Dec 10, when a rollback restored that version's secrets). Note each environment's live version id before switching it.
+
+Rehearsal 2 order: merge → `backend-move` restore (rehearsal sign-in settings, jobs inactive, push subscriptions cleared) → `copy-files` → note staging's live version → `SUPABASE_BACKEND=own` on the staging environment → deploy staging → sign-in tests on staging.jfeffect.com (no billing actions) → roll staging back to the noted version and remove the variable → `wipe`.
+
+## Cutover plan (draft for Gate 3, 2026-12-11)
+
+Checked read-only on the live database for this plan: PostgreSQL 17.6; the `postgres` role (what the no-credit SQL tool runs as) owns the database and has ADMIN on `authenticator` (the login role behind every browser and server API call), but not on `supabase_auth_admin` or `supabase_storage_admin`. 69 scheduled jobs, 68 active (`forms-scheduled-send-worker` is the one off); 29 of them write with SQL only (no call to the app), so a maintenance page alone does not stop writes.
+
+**Write freeze (old project), all plain SQL through the no-credit tool, all reversible:**
+1. Worker maintenance mode on `jfeffect.com` (to build): every page and server call answers 503 with Retry-After, except the OIDC-guarded backend-move hooks. Stripe retries 503s for days, so webhooks wait for the new backend instead of landing on the old one.
+2. Every active job off with `cron.alter_job` (68 jobs; `docs/migration/cutover-freeze.sql`).
+3. `alter role authenticator nologin` and end its open connections: no API read or write reaches the old database from browsers, installed apps or the Worker.
+   - Not covered: sign-ins and direct file uploads (Auth and Storage use roles the tool can't lock). With the app showing maintenance, only an already-open page could do either. Sign-ins only cost that person a fresh sign-in later. Uploads are caught by a straggler sweep after the switch (old `storage.objects` newer than the export → copy from the old project).
+4. Founder starts Lovable's export (about 14 minutes). Lovable allows one export a day, so the cutover can't be within 24 hours of a rehearsal export.
+
+**Move:** copy the export to R2, then:
+- `restore`: 6–17 minutes measured.
+- `copy-files`: 52 minutes measured for all 1,483 files with read-back, one at a time. Now copies 6 at once (`WORKERS`); to be timed in the next rehearsal, target under 15 minutes.
+- `jobs` in cutover mode with `JOBS_OFF=forms-scheduled-send-worker`.
+- `auth-config` in cutover mode: sign-up setting to read from Lovable first.
+- `SUPABASE_BACKEND=own` on the production environment, then a production deploy (about 5 minutes).
+- Smoke test: sign-in, a workout save, a message, a video, a scheduled-job run, a password-reset email.
+- Then lift maintenance.
+
+**Old project afterwards:** stays frozen (authenticator locked, jobs off) for the 14–30 day recovery window. An un-updated page or app still pointing at it can't write anything there. The workout queue keeps failed saves in the browser and retries every 10 seconds until the new build loads, then the session handover moves the person to the new backend with the same account.
+
+**Rollback (same order every time, so the two backends never run jobs together):**
+1. `backend-move` step `jobs-off`: every scheduled job on the new database off, checked at 0 active. Skip it if the `jobs` step hasn't run yet.
+2. If production was already switched: Worker version rollback to the pre-switch version (35 s; restores Lovable's URL, public key and service key together). Note that version id before the switch.
+3. `cutover-freeze.sql` step 3 on the old database: `authenticator` login back, the 68 jobs back on by name.
+4. Maintenance off (`deploy-cloudflare`, target production, maintenance `off`).
+- Before maintenance lifts nothing was written anywhere new, so this loses nothing. After it lifts, writes made on the new backend in between would have to be copied back by hand, which is why the smoke test happens first.
+
+**Also in place for the window:**
+- A deploy made while maintenance is on is still health-checked: the maintenance page names the build it came from (`jf-release-revision`), and the static files (`sw.js` included) are served before the Worker runs, so they stay 200.
+- Signed links already sent (invites, booking, setup, activation, intel and handling links, swap receipts, Google sign-in state) keep working: before the switch, `secret-transfer` action `preserve-link-key` stores today's signing key as `LINK_SIGNING_KEY` on both Workers, and the code prefers it over the new project's service key.
+
+**After the switch:**
+- `resign-links`: the 9 rows that stored a full signed link on the old host (voice notes, chat sounds) point at the same files on the new project. Tested on the rehearsal copy: 9 rows, 2 files, 0 left on the old host.
+- File reconciliation: `cutover-freeze.sql` step 5 on both databases (count, bytes and a fingerprint per bucket must match), then step 4 for anything uploaded to the old project during the window.
+- **Staging afterwards** points at the same new project as production, behind Access, exactly as it shares Lovable's database today: `SUPABASE_BACKEND=own` on the staging environment, set at cutover. A separate staging database would be a new cost (a second project or Supabase branching); deferred, not needed for independence. The rehearsal copy is wiped before the cutover restore, which reuses the same project.
+
+**Window estimate from measured steps:** about 75 minutes with a parallel file copy, 1h50 without. To be confirmed by one timed rehearsal of the whole sequence, which needs its own export day.

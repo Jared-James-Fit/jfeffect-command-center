@@ -29,11 +29,21 @@ describe("who has to set up or enter a code", () => {
   const verified = { verified: true, methods: [{ id: "1", kind: "sms" as const, label: "", createdAt: null, lastUsedAt: null }] };
   const unverified = { ...verified, verified: false };
 
-  it("is the admin, the finance login and coaches (they see client records or the money), nobody else", () => {
+  it("is admins only: coaches, finance, staff, clients and members sign in with a password", () => {
     expect(roleRequiresMfa("admin")).toBe(true);
-    expect(roleRequiresMfa("finance")).toBe(true);
-    expect(roleRequiresMfa("coach")).toBe(true);
-    for (const r of ["client", "member", "media_manager", null, undefined, ""]) expect(roleRequiresMfa(r as any)).toBe(false);
+    for (const r of ["finance", "coach", "client", "member", "media_manager", null, undefined, ""]) expect(roleRequiresMfa(r as any)).toBe(false);
+  });
+
+  it("lets an admin in once they've confirmed, with a code or any other way: no second setup wall", () => {
+    const way = (kind: "passkey" | "totp") => ({ id: "2", kind, label: "", createdAt: null, lastUsedAt: null });
+    const strong = (kind: "passkey" | "totp") => ({ verified: true, methods: [...verified.methods, way(kind)] });
+    expect(gate({ team: true, required: true, status: unverified })).toBe("verify");
+    expect(gate({ team: true, required: true, status: verified })).toBe("pass");
+    expect(gate({ team: true, required: true, status: strong("passkey") })).toBe("pass");
+    expect(gate({ team: true, required: true, status: strong("totp") })).toBe("pass");
+    // a coach who turned two-step on keeps it, emailed code and all, with no setup asked
+    expect(gate({ team: true, required: false, status: verified })).toBe("pass");
+    expect(gate({ team: true, required: false, status: unverified })).toBe("verify");
   });
 
   it("lets clients and members straight through with no request", () => {
@@ -56,7 +66,7 @@ describe("who has to set up or enter a code", () => {
 
   it("asks a login with any way (text, passkey, app) to confirm once per session", () => {
     expect(gate({ team: true, required: true, status: unverified })).toBe("verify");
-    expect(gate({ team: true, required: true, status: verified })).toBe("pass");
+    expect(gate({ team: true, required: false, status: verified })).toBe("pass");
     // the server's answer wins over what this device remembered
     expect(gate({ team: true, required: true, rememberedVerified: true, status: unverified })).toBe("verify");
     // anyone with an authenticator app, whatever their role

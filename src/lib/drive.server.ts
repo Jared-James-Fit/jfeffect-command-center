@@ -1,18 +1,17 @@
-// Server-only helpers for Google Drive API via the Lovable connector gateway.
-// Uses the `drive.file` scope, so the app can only see files it creates.
+// Server-only Google Drive helpers. They went through Lovable's connector
+// gateway; that path is gone (Dec 2026, leaving Lovable). Nothing in the app
+// calls them any more: the Drive screens were removed, the archive jobs were
+// dropped (migration 0052), lift_videos has no Drive rows, and file backups go
+// to R2 (storage-backup.yml). Every helper now refuses before any request is
+// made. Drive files already shared stay viewable through Google's own public
+// links (lift-videos.ts), which never used the connector.
 
-const GATEWAY = "https://connector-gateway.lovable.dev/google_drive";
+const GATEWAY = "";
 
-function gwHeaders() {
-  const lovable = process.env.LOVABLE_API_KEY;
-  const drive = process.env.GOOGLE_DRIVE_API_KEY;
-  if (!lovable || !drive) {
-    throw new Error("Google Drive connector is not configured. Reconnect it under Settings → Integrations.");
-  }
-  return {
-    Authorization: `Bearer ${lovable}`,
-    "X-Connection-Api-Key": drive,
-  } as Record<string, string>;
+function gwHeaders(): Record<string, string> {
+  throw new Error(
+    "Google Drive is no longer connected (Dec 2026). Files are backed up to R2 instead.",
+  );
 }
 
 async function driveJson<T = any>(path: string, init: RequestInit = {}): Promise<T> {
@@ -153,7 +152,7 @@ export async function driveMultipartUpload(params: {
   }
   return (await res.json()) as { id: string; name: string; mimeType: string; size?: string; webViewLink?: string; thumbnailLink?: string };
 }
-/** Size, MD5 and type of a file, for the R2 backup (drive-mirror.server.ts). */
+/** Size, MD5 and type of a file, for the R2 backup. */
 export async function driveFileMeta(fileId: string) {
   const f = await driveJson<{ size?: string; md5Checksum?: string; mimeType?: string }>(
     `/drive/v3/files/${encodeURIComponent(fileId)}?fields=size,md5Checksum,mimeType&supportsAllDrives=true`,

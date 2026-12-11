@@ -1,8 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { passwordIsValid } from "@/lib/account-recovery.constants";
-import { ACCOUNT_KINDS } from "@/lib/account-onboarding";
+import { ACCOUNT_KINDS, adminPasswordError } from "@/lib/account-onboarding";
 
 const ref = z.object({ kind: z.enum(ACCOUNT_KINDS), id: z.string().uuid() });
 const contact = z.object({
@@ -11,6 +10,9 @@ const contact = z.object({
 });
 const token = z.object({ token: z.string().max(190) });
 const server = () => import("@/lib/account-onboarding.server");
+// An admin-set password has no character rules (adminPasswordError).
+const adminPassword = z.string().max(200).refine((value) => !adminPasswordError(value),
+  (value) => ({ message: adminPasswordError(value) ?? "Choose a password." }));
 
 export const prepareAccount = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -75,10 +77,7 @@ const teamRef = z.object({ kind: z.enum(["coach", "staff"]), id: z.string().uuid
 
 export const startTeamLoginTest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(teamRef.extend({ password: z.string().max(72).refine(
-    (value) => passwordIsValid(value) && new TextEncoder().encode(value).length <= 72,
-    "Use 10–72 characters with uppercase, lowercase, a number and a symbol (up to 72 bytes).",
-  ) }))
+  .inputValidator(teamRef.extend({ password: adminPassword }))
   .handler(async ({ data, context }) => (await server()).startTeamTest(context, data, data.password));
 
 export const endTeamLoginTest = createServerFn({ method: "POST" })
@@ -89,3 +88,13 @@ export const endTeamLoginTest = createServerFn({ method: "POST" })
 export const listAssignableCoachesFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => (await server()).listAssignableCoaches(context));
+
+export const setAccountPassword = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(ref.extend({ password: adminPassword }))
+  .handler(async ({ data, context }) => (await server()).setPassword(context, data, data.password));
+
+export const addAccountLoginEmail = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(ref.extend({ email: z.string().trim().max(254) }))
+  .handler(async ({ data, context }) => (await server()).addLoginEmail(context, data, data.email));

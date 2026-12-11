@@ -33,7 +33,7 @@ jobs:
           {
             echo '## Production release inventory'
             echo
-            echo 'Compare this inventory with the live Lovable ledger before approving a migration.'
+            echo 'Compare this inventory with the live migration ledger (Database migrations workflow, dry run) before approving a migration.'
             echo
             echo '```json'
             node scripts/release/preflight.mjs --since "$AUDIT_START_SHA" --commit "$GITHUB_SHA"
