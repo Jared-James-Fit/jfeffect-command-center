@@ -66,10 +66,17 @@ echo "  $(wc -l < expected.txt) tables carry rows: $(awk '{s+=$2} END {print s+0
   for q in ${QUEUES:-}; do echo "SELECT pgmq.create('$q');"; done
 } > pre.sql
 echo "RESET session_replication_role;" > post.sql
+# Roles the export grants to but the new project lacks (Lovable's own, e.g.
+# its sandbox role) are created inert: NOLOGIN, holding only those grants.
+python3 -I "$HERE/roles-used.py" restore.sql > roles.txt
+"${PSQL[@]}" -At -c "select rolname from pg_roles" > have-roles.txt
+missing=$(grep -vxF -f have-roles.txt roles.txt || true)
+echo "  roles named by grants/policies: $(wc -l < roles.txt); missing in the new project: ${missing:-none}" | tr '\n' ' '; echo
+for r in $missing; do printf 'CREATE ROLE "%s" NOLOGIN;\n' "$r" >> pre.sql; done
 lap 'plan (filter + script + counts)'
 
 echo "== Restore (one transaction)"
-if ! "${PSQL[@]}" -1 -f pre.sql -f restore.sql -f post.sql 2> err.txt; then
+if ! "${PSQL[@]}" -1 -f pre.sql -f restore.sql -f post.sql > /dev/null 2> err.txt; then
   echo "::error::restore failed and was rolled back; the new project is unchanged"
   grep -m5 'ERROR' err.txt | while IFS= read -r l; do
     ln=$(printf '%s' "$l" | sed -n 's/^psql:restore\.sql:\([0-9]*\):.*/\1/p')
