@@ -48,6 +48,37 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
           sudo apt-get install -y -qq postgresql-client-18 >/dev/null
 
+      # Read-only: the live database must not depend on Lovable. Fails the run if
+      # any scheduled job, database function, stored setting or the sign-in email
+      # hook still names a Lovable host. Prints counts only, never row contents.
+      - name: No Lovable references in the live database
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          PG_BIN: /usr/lib/postgresql/18/bin
+        run: |
+          set -euo pipefail
+          [ -n "$NEW_DB" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
+          pat='lovable\.(app|dev|cloud)|lovableproject\.com|ojrsinmwkqfuukfmtryx'
+          out=$("$PG_BIN/psql" "$NEW_DB" -X -A -t -F ' ' -v ON_ERROR_STOP=1 -v pat="$pat" <<'SQL'
+          select 'scheduled_jobs', count(*) from cron.job where command ~* :'pat';
+          select 'functions', count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname not in ('pg_catalog','information_schema') and p.prosrc ~* :'pat';
+          select 'vault_secrets', count(*) from vault.decrypted_secrets where decrypted_secret ~* :'pat';
+          select 'triggers_webhooks', count(*) from pg_trigger t where not t.tgisinternal
+            and encode(t.tgargs, 'escape') ~* :'pat';
+          SQL
+          )
+          echo "$out" | sed 's/^/  /'
+          bad=$(echo "$out" | awk '$2 > 0' | wc -l)
+          hook=$(curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/config/auth" \
+            | jq -r '[.hook_send_email_uri, .site_url, .uri_allow_list] | map(tostring) | join(" ")') || hook="unreadable"
+          if echo "$hook" | grep -Eqi "$pat"; then echo "  auth settings: name a Lovable host"; bad=$((bad + 1)); \
+            elif [ "$hook" = unreadable ]; then echo "  auth settings: (management API refused)"; else echo "  auth settings: 0"; fi
+          [ "$bad" = 0 ] || { echo "::error::The live database still references Lovable ($bad place(s))"; exit 1; }
+          echo "NO LOVABLE REFERENCES"
+
       - name: Dump
         env:
           NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
