@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bearerToken,
   decodeJwtClaims,
-  MFA_NEEDED_MESSAGE,
   roleRequiresMfa,
   serverRefusesForMfa,
+  TWO_STEP_ENABLED,
   verifiedFactorCount,
 } from "@/lib/mfa-rules";
 import { twoStepGateStep } from "@/lib/two-step";
@@ -111,75 +111,23 @@ describe("reading the session's level from its token", () => {
   });
 });
 
-describe("the server guard every server function runs through", () => {
+describe("the server guard every server function runs through (two-step is off)", () => {
   beforeEach(() => {
     resetMfaGuardCache();
     rpc.fn.mockReset();
     rpc.fn.mockResolvedValue({ data: [ADMIN], error: null });
   });
 
-  it("refuses an enrolled admin's password-only session and lets the same login through after its code", async () => {
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1" })}`)).rejects.toThrow(MFA_NEEDED_MESSAGE);
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal2" })}`)).resolves.toBeUndefined();
+  it("is switched off: TWO_STEP_ENABLED is false", () => {
+    expect(TWO_STEP_ENABLED).toBe(false);
   });
 
-  it("lets clients and signed-out calls through, and reads the list once a minute, not per call", async () => {
-    for (let i = 0; i < 5; i++) await checkStaffMfa(`Bearer ${token({ sub: CLIENT, aal: "aal1" })}`);
-    await checkStaffMfa(null);
-    await checkStaffMfa("Bearer not-a-token");
-    expect(rpc.fn).toHaveBeenCalledTimes(1);
-    expect(rpc.fn).toHaveBeenCalledWith("mfa_enforced_logins");
-  });
-
-  it("never asks the database for a session that has had its code", async () => {
-    await checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal2" })}`);
-    expect(rpc.fn).not.toHaveBeenCalled();
-  });
-
-  it("goes through when the list can't be read (the database's own checks still hold)", async () => {
-    rpc.fn.mockResolvedValue({ data: null, error: { code: "PGRST202", message: "function not found" } });
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("lets every login through on a password alone and never asks the database", async () => {
     await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1" })}`)).resolves.toBeUndefined();
-    warn.mockRestore();
-  });
-
-  it("lets a session the server confirmed (a text, Face ID, a trusted device) through, and remembers it a minute", async () => {
-    const SID = "a1000000-0000-0000-0000-000000000001";
-    rpc.fn.mockImplementation(async (name: string, args: any) => {
-      if (name === "mfa_enforced_logins") return { data: [ADMIN], error: null };
-      if (name === "two_step_session_live") return { data: args._session === SID && args._uid === ADMIN, error: null };
-      return { data: null, error: null };
-    });
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1", session_id: SID })}`)).resolves.toBeUndefined();
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1", session_id: SID })}`)).resolves.toBeUndefined();
-    expect(rpc.fn.mock.calls.filter((c) => c[0] === "two_step_session_live")).toHaveLength(1);
-    // another session of the same login, not confirmed, is refused (and asked about every time)
-    const other = "a2000000-0000-0000-0000-000000000002";
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1", session_id: other })}`)).rejects.toThrow(MFA_NEEDED_MESSAGE);
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1", session_id: other })}`)).rejects.toThrow(MFA_NEEDED_MESSAGE);
-    expect(rpc.fn.mock.calls.filter((c) => c[0] === "two_step_session_live")).toHaveLength(3);
-    // no session id at all: refused without asking
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1" })}`)).rejects.toThrow(MFA_NEEDED_MESSAGE);
-  });
-
-  it("refuses when it can't check a session (never lets an unknown one through)", async () => {
-    rpc.fn.mockImplementation(async (name: string) =>
-      name === "mfa_enforced_logins" ? { data: [ADMIN], error: null } : { data: null, error: { message: "timeout" } },
-    );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1", session_id: "a1000000-0000-0000-0000-000000000001" })}`)).rejects.toThrow(MFA_NEEDED_MESSAGE);
-    warn.mockRestore();
-  });
-
-  it("keeps the last list it read when a later read fails", async () => {
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1" })}`)).rejects.toThrow(MFA_NEEDED_MESSAGE);
-    vi.useFakeTimers();
-    vi.setSystemTime(Date.now() + 120_000);
-    rpc.fn.mockRejectedValue(new Error("network"));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1" })}`)).rejects.toThrow(MFA_NEEDED_MESSAGE);
-    warn.mockRestore();
-    vi.useRealTimers();
+    await expect(checkStaffMfa(`Bearer ${token({ sub: ADMIN, aal: "aal1", session_id: "a1000000-0000-0000-0000-000000000001" })}`)).resolves.toBeUndefined();
+    await expect(checkStaffMfa(`Bearer ${token({ sub: CLIENT, aal: "aal1" })}`)).resolves.toBeUndefined();
+    await expect(checkStaffMfa(null)).resolves.toBeUndefined();
+    expect(rpc.fn).not.toHaveBeenCalled();
   });
 });
 
@@ -190,13 +138,10 @@ describe("wired in everywhere", () => {
     expect(start).toContain('import("@/lib/mfa-guard.server")');
   });
 
-  it("puts the gate over every signed-in page, and the backup authenticator card on the admin's account", () => {
+  it("shows no two-step screen over signed-in pages and no two-step card on the admin's account", () => {
     const layout = readFileSync("src/routes/_authenticated/route.tsx", "utf8");
-    const body = layout.slice(layout.indexOf("function AuthenticatedLayout"));
-    expect(body.indexOf("<StaffMfaGate>")).toBeGreaterThan(-1);
-    expect(body.indexOf("<StaffMfaGate>")).toBeLessThan(body.indexOf("<CoachingAgreementProvider>"));
-    expect(body.indexOf("</StaffMfaGate>")).toBeGreaterThan(body.indexOf("</CoachingAgreementProvider>"));
-    expect(readFileSync("src/routes/_authenticated/admin/account.tsx", "utf8")).toContain("<TwoStepCard />");
+    expect(layout).not.toContain("StaffMfaGate");
+    expect(readFileSync("src/routes/_authenticated/admin/account.tsx", "utf8")).not.toContain("TwoStepCard");
   });
 });
 

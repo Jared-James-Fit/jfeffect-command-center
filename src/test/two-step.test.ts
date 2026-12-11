@@ -261,10 +261,8 @@ describe("wired in", () => {
     expect(remove).toContain("requireConfirmed(context)");
   });
 
-  it("puts Account's two-step card on the admin account page", () => {
-    expect(readFileSync("src/routes/_authenticated/admin/account.tsx", "utf8")).toContain(
-      "<TwoStepCard />",
-    );
+  it("keeps two-step off the admin account page (switched off, mfa-rules.ts)", () => {
+    expect(readFileSync("src/routes/_authenticated/admin/account.tsx", "utf8")).not.toContain("TwoStepCard");
   });
 });
 
