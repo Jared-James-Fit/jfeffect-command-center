@@ -68,36 +68,6 @@ jobs:
           done
           echo "Stopped after $BATCHES batches with files remaining; the next run continues."
 
-      # The 22 client clips that live only in Google Drive (media_items), copied to
-      # drive/media_items/<id> in R2 while the Lovable Drive gateway still works
-      # (src/lib/drive-mirror.server.ts). A copy counts only when its MD5 equals Drive's.
-      - name: Mirror Drive-only media
-        if: ${{ !cancelled() && !inputs.verify_only }}
-        run: |
-          set -u
-          call() { # $1 hook, $2 output file; retried up to 3 times on a hiccup (GitHub's token, R2/Worker 5xx)
-            for try in 1 2 3; do
-              token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-storage-backup" | jq -r .value) || token=""
-              echo "::add-mask::$token"
-              code=$(curl -sS -o "$2" -w '%{http_code}' --max-time 600 -X POST "$APP/api/public/hooks/$1" \
-                -H "Authorization: Bearer $token") || code=000
-              case "$code" in 200) return 0 ;; 401|5*|000) sleep $((try * 20)) ;; *) return 1 ;; esac
-            done
-            return 1
-          }
-          for i in $(seq 1 30); do
-            if ! call drive-mirror drive.json; then
-              echo "Drive batch $i: HTTP $code $(jq -c '{error, why, r2, drive}' drive.json 2>/dev/null || head -c 200 drive.json)"
-              exit 1
-            fi
-            jq -r --arg i "$i" '"Drive batch \($i): copied \(.copied) (\(.copiedBytes/1048576|floor) MB), failed \(.failed), \(.verified) of \(.items) copies MD5-matched, \(.remaining) remaining" + (if (.errors|length)>0 then " | " + (.errors|join("; ")) else "" end)' drive.json
-            remaining=$(jq -r .remaining drive.json); copied=$(jq -r .copied drive.json)
-            [ "$remaining" = 0 ] && { echo "Drive mirror complete: every copy matches Drive's MD5."; exit 0; }
-            [ "$copied" = 0 ] && { echo "No progress in this batch; $remaining item(s) still failing."; exit 1; }
-          done
-          echo "Stopped with Drive items remaining; the next run continues."
-
       # Every Storage file has an R2 copy with the same size and MD5, per bucket
       # (src/lib/storage-verify.server.ts). Files uploaded in parts are hashed once
       # and remembered, so the first check takes longer than the nightly ones.
