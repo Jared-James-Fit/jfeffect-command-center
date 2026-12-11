@@ -31,10 +31,31 @@ def ident(name: str) -> str:
     return name if name.startswith('"') else f'"{name}"'
 
 
+LIVEONLY = ("EXECUTE format($q$SELECT count(*) FROM public.{t} x WHERE NOT EXISTS "
+            "(SELECT 1 FROM pg_temp.{tmp} m WHERE %s)$q$, pkj) INTO liveonly;")
+# A gap merge's source holds only the gap, so "live rows missing from it" means nothing.
+LIVEONLY_GAP = "liveonly := 0;"
+
 tables = []
+GAP = src.endswith(".tsv")  # rows read from the old database's API: "table<TAB>json" per line
 with open(src, encoding="utf-8") as f, open(out + ".data", "w", encoding="utf-8") as d:
+    if GAP:
+        names = []
+        d.write("CREATE TEMP TABLE _raw (t text, j jsonb) ON COMMIT DROP;\nCOPY _raw FROM stdin;\n")
+        for line in f:
+            t, _, j = line.rstrip("\n").partition("\t")
+            assert re.fullmatch(r"[a-z][a-z0-9_]{0,62}", t), t
+            if t not in names:
+                names.append(t)
+            d.write(t + "\t" + j.replace("\\", "\\\\") + "\n")
+        d.write("\\.\n")
+        for name in names:
+            t, tmp = ident(name), '"_m_' + name + '"'
+            tables.append((t, tmp, None))
+            d.write(f"CREATE TEMP TABLE {tmp} (LIKE public.{t}) ON COMMIT DROP;\n")
+            d.write(f"INSERT INTO pg_temp.{tmp} SELECT (jsonb_populate_record(NULL::pg_temp.{tmp}, j)).* FROM _raw WHERE t = '{name}';\n")
     copying = False
-    for line in f:
+    for line in ([] if GAP else f):
         if not copying:
             m = COPY.match(line.rstrip("\n"))
             if m:
@@ -73,7 +94,7 @@ BEGIN
     RETURN;
   END IF;
   SELECT string_agg(format('x.%s = m.%s', c, c), ' AND ') INTO pkj FROM unnest(pk) c;
-  cl := '{cols.replace("'", "''")}';
+{"  cl := '" + cols.replace("'", "''") + "';" if cols is not None else "  SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) INTO cl FROM pg_attribute WHERE attrelid = 'public." + t + "'::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = '';"}
   SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.{t}'::regclass
                   AND attname = 'updated_at' AND NOT attisdropped) INTO has_upd;
   mcl := regexp_replace(cl, '([^, ]+)', 'm.\\1', 'g');
@@ -91,7 +112,7 @@ BEGIN
   EXECUTE format($q$WITH i AS (INSERT INTO public.{t} (%s) SELECT %s FROM pg_temp.{tmp} m
                     WHERE NOT EXISTS (SELECT 1 FROM public.{t} x WHERE %s) ON CONFLICT DO NOTHING RETURNING 1)
                     SELECT count(*) FROM i$q$, cl, mcl, pkj) INTO ins;
-  EXECUTE format($q$SELECT count(*) FROM public.{t} x WHERE NOT EXISTS (SELECT 1 FROM pg_temp.{tmp} m WHERE %s)$q$, pkj) INTO liveonly;
+  {LIVEONLY_GAP if cols is None else LIVEONLY.format(t=t, tmp=tmp)}
   INSERT INTO _merge_report VALUES ('{lit}', ins, upd, kept, nostamp, liveonly);
 END
 $m$;
