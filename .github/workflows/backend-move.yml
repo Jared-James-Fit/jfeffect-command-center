@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore]
+        options: [inventory, restore, check-target]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -44,7 +44,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Diagnoses NEW_SUPABASE_DB_URL without printing it: its user, host, port and
+  # database against what Supabase says the session pooler expects, and the
+  # password's shape (set, length, placeholder, characters that need encoding).
+  check-target:
+    if: inputs.step == 'check-target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check the new project's connection string
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+        run: |
+          set -uo pipefail
+          echo "Supabase says (session pooler):"
+          curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/config/database/pooler" \
+            | jq -r '.[] | "  \(.database_type) \(.pool_mode): user \(.db_user) host \(.db_host) port \(.db_port) db \(.db_name)"' \
+            || echo "  (management API refused: token or project ref)"
+          python3 -I - <<'PY'
+          import os, re, urllib.parse as u
+          s = os.environ.get("NEW_DB", "")
+          if not s:
+              raise SystemExit("NEW_SUPABASE_DB_URL is empty")
+          m = re.match(r"^([a-z]+)://([^:@/]*)(?::(.*))?@([^@:/?]+)(?::([0-9]+))?/?([^?]*)", s.strip())
+          if not m:
+              raise SystemExit("NEW_SUPABASE_DB_URL is not a postgresql://user:password@host:port/db URI")
+          scheme, user, pw, host, port, db = m.groups()
+          pw = pw or ""
+          print("NEW_SUPABASE_DB_URL has:")
+          print(f"  scheme {scheme}, user {u.unquote(user)}, host {host}, port {port}, db {db}")
+          print(f"  password set: {bool(pw)}, length {len(u.unquote(pw))}")
+          print(f"  placeholder left in: {'YOUR-PASSWORD' in s or '[' in pw}")
+          print(f"  raw @ : / # ? in password (must be %-encoded): {bool(re.search(r'[@:/#?]', pw))}")
+          print(f"  surrounding spaces or quotes: {s != s.strip() or s[:1] in chr(39) + chr(34)}")
+          PY
+
   run:
+    if: inputs.step != 'check-target'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
