@@ -241,6 +241,17 @@ describe("wired in", () => {
     expect(finish.indexOf(".update({ used_at")).toBeLessThan(finish.indexOf("verifyAssertion("));
   });
 
+  it("re-proves a phone already on the login by text once texts are on, without a second row", () => {
+    const send = fns.slice(fns.indexOf("export const sendTwoStepCode"), fns.indexOf("async function emailCode"));
+    expect(send).toContain('m.phone === phone) && !(await s.textsOn())');
+    expect(send).toContain("Twilio said: ${sent.error}");
+    const check = fns.slice(fns.indexOf("export const verifyTwoStepCode"), fns.indexOf("export const removeTwoStepMethod"));
+    expect(check).toContain("const existing = own.find(");
+    expect(check).toContain("if (!first && !existing)");
+    const server = readFileSync("src/lib/two-step.server.ts", "utf8");
+    expect(server).toContain("`Text to ${maskPhone(m.phone)}`");
+  });
+
   it("never lets the last way go while the login needs two-step", () => {
     const remove = fns.slice(
       fns.indexOf("export const removeTwoStepMethod"),
