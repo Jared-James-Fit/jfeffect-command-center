@@ -346,3 +346,9 @@ Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since D
 - **Verified** (`diagnose`, run 48893014430): the reported member has 14 scheduled / 11 completed (was 7 / 6); admin reads as the live session return them; December league: rank 5, 170 points, 11 workouts, qualified (same points as on the old database); every top-15 member has at least the points the old database showed.
 - Temporary branch `claude/cutover-gap-payload`: payload removed (tip is a README only; the session can't delete branches). Delete the branch in GitHub. The one-off passphrase was shredded locally but is visible in the three apply runs' inputs, so the old commit holding the encrypted file should go with the branch.
 - **Not copied:** the 4 post-export files (one member's Dec 11 headshot, also his avatar; one community daily photo). All three buckets are private on the old project and no workflow holds its service key, so they need re-uploading (or a one-off copy with that key).
+
+## Cutover gap restored (2026-12-11, late evening)
+
+- The other session's `cutover-gap.yml` apply (run 48890008808, committed) restored the rows written to the old database between the Dec 10 export and the 19:07 UTC cutover. That includes Jarrett Simard's program for his client: pl_preps 2, pl_blocks 5, pl_days 77, pl_exercise_rows 393, messages 18.
+- Independent check: `backend-move.yml gap-plan` (run 48893170734, rolled back) read 70,463 old-database rows created or updated from Dec 9 12:00 UTC to the cutover. Every program and message row matches the live database. 139 log-type rows remain unmerged on purpose: funnel events, push dedupe, 16 workout_versions snapshots, 5 queued pushes (stale, must not be sent), email log. `gap-merge` was not run, so one merge path stays authoritative.
+- The program builder save error (null `manual_override`) was fixed in #1686.
