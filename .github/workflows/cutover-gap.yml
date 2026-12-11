@@ -20,7 +20,7 @@ on:
     inputs:
       step:
         type: choice
-        options: [report, apply]
+        options: [report, apply, diagnose]
         default: report
       since:
         description: 'report: rows created or updated at or after this UTC time'
@@ -88,6 +88,38 @@ jobs:
           done < tables.tsv
           "${PSQL[@]}" -c "select 'ROW', 'auth.users', id, created_at, updated_at from auth.users where created_at >= '$SINCE' or updated_at >= '$SINCE'"
 
+      # diagnose: why an admin's browser reads (POV) come back empty on the new
+      # database. Session ids, times and true/false only; every simulated read
+      # runs inside a transaction that is rolled back.
+      - name: Diagnose admin reads (read-only)
+        if: inputs.step == 'diagnose'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          PSQL=(/usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
+          A=0076110b-cd9c-4459-9ac4-42df8bee5ca5   # the admin login
+          J=386b54c6-1bc4-4d1b-9ef6-18ab20ff50aa   # a member (client id)
+          "${PSQL[@]}" -c "select 'login_has', public.two_step_login_has('$A'), (select count(*) from auth.mfa_factors where user_id='$A' and status='verified'), (select count(*) from public.two_step_methods where user_id='$A' and removed_at is null)"
+          "${PSQL[@]}" -c "select 'session', id, created_at, refreshed_at, not_after, aal, (select string_agg(method||'@'||verified_at, ' ') from public.two_step_sessions s where s.session_id=a.id) from auth.sessions a where user_id='$A' order by created_at desc limit 10"
+          "${PSQL[@]}" -c "select 'confirmed_rows', session_id, method, verified_at, exists(select 1 from auth.sessions a where a.id=s.session_id) from public.two_step_sessions s where user_id='$A' order by verified_at desc limit 10"
+          "${PSQL[@]}" -c "select 'trusted', count(*) filter (where revoked_at is null and expires_at > now()), count(*) from public.two_step_trusted_devices where user_id='$A'"
+          "${PSQL[@]}" -c "select 'pre_request', coalesce((select string_agg(v, ' ') from pg_db_role_setting cfg join pg_roles r on r.oid=cfg.setrole cross join lateral unnest(cfg.setconfig) v where r.rolname='authenticator'), 'none')"
+          # Replay the workouts read as the admin with each live session, then with an aal2 token.
+          for sid in $("${PSQL[@]}" -c "select id from auth.sessions where user_id='$A' order by created_at desc limit 5") none; do
+            claims="{\"sub\":\"$A\",\"role\":\"authenticated\",\"aal\":\"aal1\"$([ "$sid" = none ] || echo ",\"session_id\":\"$sid\"")}"
+            "${PSQL[@]}" -c "begin; set local role authenticated; select set_config('request.jwt.claims', '$claims', true);
+              select 'as_session', '$sid', public.has_role('$A','admin'),
+                (select count(*) from public.pl_blocks where client_id='$J'),
+                (select count(*) from public.pl_scheduled_workouts where client_id='$J'),
+                (select count(*) from public.pl_day_completions where client_id='$J'),
+                (select count(*) from public.clients where id='$J');
+              rollback;" | grep as_session || true
+          done
+          "${PSQL[@]}" -c "begin; set local role authenticated; select set_config('request.jwt.claims', '{\"sub\":\"$A\",\"role\":\"authenticated\",\"aal\":\"aal2\"}', true);
+            select 'as_aal2', public.has_role('$A','admin'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'); rollback;" | grep as_aal2 || true
+          "${PSQL[@]}" -c "select 'john', (select count(*) from public.pl_blocks where client_id='$J'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'), (select count(*) from public.pl_day_completions where client_id='$J'), (select string_agg(id::text||' '||name||' visible='||client_visible||' '||status||' key='||coalesce(source_template_block_key,'-'), '; ') from public.pl_blocks where client_id='$J')"
+
       - name: Fetch the payload
         if: inputs.step == 'apply'
         uses: actions/checkout@v4
@@ -109,6 +141,6 @@ jobs:
             -in payload/scripts/cutover-gap/payload.sql.enc -out "$RUNNER_TEMP/p.sql"
           end=$([ "$DRY" = true ] && echo "ROLLBACK;" || echo "COMMIT;")
           { echo "BEGIN;"; echo "SET LOCAL session_replication_role = replica;"; cat "$RUNNER_TEMP/p.sql"; echo "$end"; } > "$RUNNER_TEMP/run.sql"
-          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -At -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/run.sql" | grep -E "^(INSERT|UPDATE|RESULT)" | sort | uniq -c
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -At -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/run.sql" | grep -E "^(INSERT|UPDATE|RESULT)"
           shred -u "$RUNNER_TEMP/p.sql" "$RUNNER_TEMP/run.sql"
           echo "Done ($end)"
