@@ -84,4 +84,8 @@ Built for rehearsal 2 and the cutover (PR from `claude/compassionate-cerf-maitzk
   - `session-handover.ts`: when the stored access token was issued by another backend than the current one, the session is marked expired before the client starts, so supabase-js swaps the carried-over refresh token for a fresh session at once. No-op today (issuer = current backend).
   - Unproven until rehearsal 2 signs in through staging against the restored copy.
 
-Still to build or decide before the cutover plan: the edge function `sync-discount-code-to-stripe` deployed to the new project; auth settings on the new project (site URL `https://jfeffect.com`, redirect URLs incl. Capacitor, send-email hook → `/api/public/hooks/auth-email` with `SEND_EMAIL_HOOK_SECRET`); the 3 Vault secrets and 69 cron jobs re-created (inactive in rehearsal); Worker secrets and `VITE_SUPABASE_*` swapped for staging only in rehearsal 2.
+Checked, nothing to do:
+- **Edge function `sync-discount-code-to-stripe`:** no caller in the app, the database (functions, triggers) or scheduled jobs; discount codes sync to Stripe from the app's own server code. It isn't deployed to the new project; the folder can go in the final cleanup.
+- **Realtime:** the restore keeps the dump's 59 `PUBLICATION TABLE` entries (schema `public`), so the same tables publish changes on the new project.
+
+Still to build or decide before the cutover plan: auth settings on the new project (site URL `https://jfeffect.com`, redirect URLs incl. Capacitor, send-email hook → `/api/public/hooks/auth-email` with `SEND_EMAIL_HOOK_SECRET`); the 3 Vault secrets and 69 cron jobs re-created (inactive in rehearsal); Worker secrets and `VITE_SUPABASE_*` swapped for staging only in rehearsal 2.
