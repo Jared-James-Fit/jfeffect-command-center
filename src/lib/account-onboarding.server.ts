@@ -19,6 +19,7 @@ import { cleanInviteEmail, maskEmail, SETUP_INVITE_DAYS } from "@/lib/setup-invi
 import { normalizePhoneToE164 } from "@/lib/phone-e164";
 import { loginForEmail } from "@/lib/account-recovery-lookup.server";
 import { appOrigin } from "@/lib/staff-invites.server";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 const tables = {
   client: "clients",
@@ -685,7 +686,7 @@ export async function finishLoginEmail(userId: string, email: string) {
 }
 
 function signature(payload: string) {
-  const secret = process.env.SETUP_INVITE_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const secret = process.env.SETUP_INVITE_SECRET || linkSigningKey();
   if (!secret) throw new Error("Setup links are unavailable.");
   return createHmac("sha256", secret)
     .update("account-onboarding:" + payload)

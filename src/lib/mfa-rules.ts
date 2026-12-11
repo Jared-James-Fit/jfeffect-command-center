@@ -8,17 +8,18 @@
 // password alone (a stolen one included) gets no staff rights anywhere: the
 // app shows the confirm screen, every server function refuses (src/start.ts →
 // mfa-guard.server.ts) and the database's role checks say no (caller_mfa_ok,
-// 20270512090000_two_step_sms_passkeys.sql). The admin, finance and coach
-// logins are asked to set one up the first time they open the app; nothing
-// changes for anyone else.
+// 20270512090000_two_step_sms_passkeys.sql). Only admin logins must set one
+// up, and it must be Face ID / Touch ID or an authenticator app (the emailed
+// code is a backup, not enough on its own); coaches, staff, clients and members
+// sign in with email and password unless they turned two-step on themselves.
 //
 // Pure: no Supabase, no React, so the rules are tested on their own.
 
 /**
- * Account roles that must have a way to confirm before the app opens: the
- * ones that see client records or the business's money.
+ * Account roles that must have a strong way to confirm (two-step.ts
+ * STRONG_KINDS) before the app opens: admins only (founder's call, Dec 2026).
  */
-export const MFA_REQUIRED_ROLES: ReadonlySet<string> = new Set(["admin", "finance", "coach"]);
+export const MFA_REQUIRED_ROLES: ReadonlySet<string> = new Set(["admin"]);
 
 export function roleRequiresMfa(role: string | null | undefined): boolean {
   return !!role && MFA_REQUIRED_ROLES.has(role);

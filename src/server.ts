@@ -3,6 +3,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { withPageSecurityHeaders } from "./lib/security-headers";
+import { maintenanceResponse } from "./lib/maintenance";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -46,9 +47,20 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
  */
 function withGeoHeaders(request: Request): Request {
   try {
-    if (request.method !== "POST" || !new URL(request.url).pathname.startsWith("/api/public/app-pulse")) return request;
+    if (
+      request.method !== "POST" ||
+      !new URL(request.url).pathname.startsWith("/api/public/app-pulse")
+    )
+      return request;
     const headers = new Headers(request.headers);
-    for (const k of ["x-jf-geo-country", "x-jf-geo-region", "x-jf-geo-city", "x-jf-geo-lat", "x-jf-geo-lng"]) headers.delete(k);
+    for (const k of [
+      "x-jf-geo-country",
+      "x-jf-geo-region",
+      "x-jf-geo-city",
+      "x-jf-geo-lat",
+      "x-jf-geo-lng",
+    ])
+      headers.delete(k);
     const cf = (request as any).cf as Record<string, unknown> | undefined;
     if (cf) {
       const set = (k: string, v: unknown) => {
@@ -68,6 +80,12 @@ function withGeoHeaders(request: Request): Request {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const paused = maintenanceResponse(
+      request,
+      process.env.JF_MAINTENANCE,
+      typeof __APP_RELEASE_REVISION__ === "undefined" ? "unknown" : __APP_RELEASE_REVISION__,
+    );
+    if (paused) return paused;
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(withGeoHeaders(request), env, ctx);

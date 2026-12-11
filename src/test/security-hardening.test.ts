@@ -231,12 +231,9 @@ describe("the retired paid checkout stays off", () => {
 });
 
 describe("page security headers", () => {
-  it("the published site frames only itself; previews also allow the Lovable editor", () => {
-    expect(frameAncestorsFor("jfeffect.com")).toBe("'self'");
-    expect(frameAncestorsFor("www.jfeffect.com")).toBe("'self'");
-    expect(frameAncestorsFor("id-preview--abc.lovable.app")).toContain("https://*.lovable.app");
-    expect(frameAncestorsFor("id-preview--abc.lovable.app")).toContain("https://lovable.dev");
-    expect(frameAncestorsFor("evil-jfeffect.com")).toContain("https://lovable.dev");
+  it("every host frames only itself (no editor is allowed to frame a build)", () => {
+    for (const h of ["jfeffect.com", "www.jfeffect.com", "staging.jfeffect.com", "jfeffect-staging.x.workers.dev", "evil-jfeffect.com"])
+      expect(frameAncestorsFor(h)).toBe("'self'");
   });
 
   it("only HTML pages get them, and headers already set win", async () => {

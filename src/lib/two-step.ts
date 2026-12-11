@@ -31,6 +31,17 @@ export type TwoStepMethod = {
   lastUsedAt: string | null;
 };
 
+/**
+ * The ways that count for a login that must have two-step (admins): Face ID /
+ * Touch ID and the authenticator app. A phone's code is emailed now that texts
+ * are off, so it is a backup like the email code, not a way on its own.
+ */
+export const STRONG_KINDS: ReadonlySet<TwoStepKind> = new Set(["passkey", "totp"]);
+
+export function hasStrongMethod(methods: ReadonlyArray<Pick<TwoStepMethod, "kind">>): boolean {
+  return methods.some((m) => STRONG_KINDS.has(m.kind));
+}
+
 export const CODE_DIGITS = 6;
 export const CODE_TTL_S = 600;
 export const RESEND_AFTER_S = 30;
@@ -299,7 +310,9 @@ export function twoStepGateStep(input: {
   if (!input.team && input.verifiedFactors === 0) return "pass";
   if (input.status) {
     if (input.status.methods.length === 0) return input.required ? "enroll" : "pass";
-    return input.status.verified ? "pass" : "verify";
+    if (!input.status.verified) return "verify";
+    // An admin confirmed with a backup (an emailed code) still adds Face ID or the app.
+    return input.required && !hasStrongMethod(input.status.methods) ? "enroll" : "pass";
   }
   if (input.verifiedFactors > 0 && input.aal === "aal2") return "pass";
   if (input.rememberedVerified) return "pass";

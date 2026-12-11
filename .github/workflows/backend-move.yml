@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, jobs, copy-files, check-target, wipe]
+        options: [inventory, restore, cutover, jobs, copy-files, resign-links, file-summary, migrations-check, check-target, jobs-off, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -34,6 +34,15 @@ on:
         description: 'Expected size in bytes of import_source'
         required: false
         default: ''
+      signups:
+        description: 'Cutover only: new sign-ups on the new project (the app creates accounts server-side; open keeps Lovable behaviour)'
+        type: choice
+        options: [open, closed]
+        default: open
+      jobs_off:
+        description: 'Cutover only: scheduled jobs that stay off (were off on Lovable), comma-separated, or none'
+        required: false
+        default: forms-scheduled-send-worker
 
 permissions:
   contents: read
@@ -80,6 +89,82 @@ jobs:
           print(f"  raw @ : / # ? in password (must be %-encoded): {bool(re.search(r'[@:/#?]', pw))}")
           print(f"  surrounding spaces or quotes: {s != s.strip() or s[:1] in chr(39) + chr(34)}")
           PY
+
+  # Rollback, first step: stops every scheduled job on the NEW database before the
+  # old one is unfrozen (docs/migration/cutover-freeze.sql step 3), so the two
+  # backends never run jobs at the same time. Touches nothing but cron.job.active.
+  jobs-off:
+    if: inputs.step == 'jobs-off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Turn off every scheduled job on the new database
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          PSQL=(/usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
+          if [ "$("${PSQL[@]}" -c "select to_regclass('cron.job') is not null")" != t ]; then
+            echo "No pg_cron on the new database: nothing to turn off."; exit 0
+          fi
+          echo "Turned off: $("${PSQL[@]}" -c "select count(cron.alter_job(jobid, active := false)) from cron.job where active")"
+          left=$("${PSQL[@]}" -c "select count(*) from cron.job where active")
+          running=$("${PSQL[@]}" -c "select count(*) from cron.job_run_details where status in ('starting','running')")
+          echo "Active jobs left: $left; runs still in flight: $running"
+          [ "$left" = 0 ] || { echo "::error::$left jobs are still active on the new database"; exit 1; }
+
+  # After copy-files: rows that stored a full signed link on the old project's
+  # host (voice notes, chat sounds) get a link to the same file on the new
+  # project (scripts/backend-move/resign-links.py). DRY_RUN signs nothing.
+  resign-links:
+    if: inputs.step == 'resign-links' || inputs.step == 'file-summary' || inputs.step == 'migrations-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      # The new database's Drizzle ledger against this commit's journal
+      # (scripts/release/migrate.sh, dry run: nothing is written).
+      - name: Migrations check (dry run)
+        if: inputs.step == 'migrations-check'
+        env:
+          DB_URL: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PSQL: /usr/lib/postgresql/18/bin/psql
+          EXPECT_PENDING: none
+          APPLY: '0'
+        run: cd repo && scripts/release/migrate.sh
+      - name: Files per bucket (compare with the old database, cutover-freeze.sql step 5)
+        if: inputs.step == 'file-summary'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -v ON_ERROR_STOP=1 -c "select bucket_id, count(*) files,
+            sum((metadata->>'size')::bigint) bytes,
+            md5(string_agg(name || ':' || coalesce(metadata->>'size',''), ',' order by name)) fingerprint
+            from storage.objects group by bucket_id order by bucket_id"
+      - name: Re-sign stored file links
+        if: inputs.step == 'resign-links'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          PSQL: /usr/lib/postgresql/18/bin/psql
+        run: python3 -I repo/scripts/backend-move/resign-links.py
 
   # Empties the new project again after a rehearsal (scripts/backend-move/wipe.sh).
   wipe:
@@ -142,7 +227,7 @@ jobs:
           python3 -I repo/scripts/backend-move/copy-files.py
 
   run:
-    if: inputs.step == 'inventory' || inputs.step == 'restore' || inputs.step == 'jobs'
+    if: inputs.step == 'inventory' || inputs.step == 'restore' || inputs.step == 'cutover' || inputs.step == 'jobs'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -268,7 +353,7 @@ jobs:
           if [ "$hook" = true ] || [ "$smtp" = true ]; then echo "::error::the new project could send email; refusing a rehearsal"; exit 1; fi
 
       - name: Restore into the new project and check row counts
-        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
+        if: steps.link.outputs.fetch == 'yes' && (inputs.step == 'restore' || inputs.step == 'cutover')
         env:
           NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
           PG_BIN: /usr/lib/postgresql/18/bin
@@ -286,6 +371,40 @@ jobs:
           PG_BIN: /usr/lib/postgresql/18/bin
           MODE: rehearsal
         run: repo/scripts/backend-move/jobs-and-vault.sh "$RUNNER_TEMP/export"
+
+      # Cutover: the new project becomes production. Jobs live (except JOBS_OFF)
+      # with fresh hook secrets in Vault, so jobs still on the old database
+      # can't call the app successfully; then the sign-in email hook on
+      # jfeffect.com with a fresh secret written to the Worker first.
+      - name: Scheduled jobs and Vault (cutover)
+        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'cutover'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PG_BIN: /usr/lib/postgresql/18/bin
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          MODE: cutover
+          JOBS_OFF: ${{ inputs.jobs_off }}
+        run: |
+          set -euo pipefail
+          curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" > keys.json
+          SERVICE_KEY=$(jq -r '[.[] | select(.name == "service_role")][0].api_key // empty' keys.json)
+          shred -u keys.json
+          [ -n "$SERVICE_KEY" ] || { echo "::error::service key not returned"; exit 1; }
+          echo "::add-mask::$SERVICE_KEY"
+          export SERVICE_KEY
+          repo/scripts/backend-move/jobs-and-vault.sh "$RUNNER_TEMP/export"
+
+      - name: Sign-in settings (cutover)
+        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'cutover'
+        env:
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          MODE: cutover
+          SIGNUPS: ${{ inputs.signups }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: repo/scripts/backend-move/auth-config.sh
 
       - name: Delete the copy
         if: always()

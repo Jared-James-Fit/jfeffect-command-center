@@ -386,8 +386,9 @@ function EnrollScreen({
         {!kind ? (
           <>
             <p className="text-sm text-muted-foreground">
-              Your login can see clients' records and the business's money, so after your password
-              you'll confirm it's you. Pick how. You can add more ways later in Account.
+              {status.methods.length
+                ? "Admin logins now need Face ID / Touch ID or an authenticator app. The emailed code stays as a backup. Pick one to finish signing in."
+                : "Your admin login can see every client's records and the business's money, so after your password you'll confirm it's you. Pick how. You can add more ways later in Account."}
             </p>
             {ready ? (
               <WayChoices kinds={kinds} onPick={setKind} />

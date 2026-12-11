@@ -8,6 +8,7 @@
 //   the inbox is theirs, so that link sets a password straight away.
 // - A code we email proves the same thing for someone who opened a DM'd link.
 import { createHash, createHmac, randomInt, timingSafeEqual } from "crypto";
+import { linkSigningKey } from "@/lib/link-signing-key.server";
 
 /** How long an activation link works. A new approval or a resend makes a new one. */
 export const ACTIVATION_DAYS = 30;
@@ -21,7 +22,7 @@ const PROOF = "membership-email-proof:v1:";
 const CODE = "membership-code:v1:";
 
 function secret(): string {
-  const s = process.env.SETUP_INVITE_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const s = process.env.SETUP_INVITE_SECRET || linkSigningKey();
   if (!s) throw new Error("Activation links can't be signed: no server secret configured.");
   return s;
 }

@@ -103,13 +103,23 @@ export async function activeMethods(db: Db, userId: string): Promise<MethodRow[]
 
 /** Every way to confirm, as the app shows it (a phone masked, never a key). */
 export async function methodsFor(db: Db, userId: string): Promise<TwoStepMethod[]> {
-  const [own, totp] = await Promise.all([activeMethods(db, userId), totpFactors(db, userId)]);
+  const [own, totp, texting] = await Promise.all([
+    activeMethods(db, userId),
+    totpFactors(db, userId),
+    textsOn(),
+  ]);
   return [
     ...own.map((m) => ({
       id: m.id,
       kind: m.kind as TwoStepKind,
-      // Texts are off: a phone's code goes to the login's email (two-step.functions.ts).
-      label: m.kind === "sms" ? `Code by email (was texts to ${maskPhone(m.phone)})` : m.label,
+      // A phone's code is texted while the account's Twilio is set, else emailed
+      // (two-step.functions.ts). The screens read the masked number after "Text to ".
+      label:
+        m.kind === "sms"
+          ? texting
+            ? `Text to ${maskPhone(m.phone)}`
+            : `Code by email (was texts to ${maskPhone(m.phone)})`
+          : m.label,
       createdAt: m.created_at,
       lastUsedAt: m.last_used_at,
     })),

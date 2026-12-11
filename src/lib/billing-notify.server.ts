@@ -15,10 +15,6 @@ const ADMIN_EMAILS = [
   "jaredmcintyre1998@gmail.com",
 ];
 
-function b64url(s: string) {
-  return Buffer.from(s, "utf8").toString("base64")
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 async function sendEmailViaProvider(
   supabaseAdmin: any,
@@ -31,7 +27,6 @@ async function sendEmailViaProvider(
   if (!settings) throw new Error("Email sender not configured");
   const from = `${settings.sender_name} <${settings.sender_email}>`;
   const replyTo = settings.reply_to_email;
-  const LOVABLE_API_KEY = process.env.LOVABLE_API_KEY;
 
   // The account's own Resend key, when set, sends every provider's mail.
   const RESEND_KEY = process.env.RESEND_API_KEY;
@@ -41,28 +36,10 @@ async function sendEmailViaProvider(
     return;
   }
 
-  if (settings.provider === "gmail") {
-    const GMAIL_KEY = process.env.GOOGLE_MAIL_API_KEY;
-    if (!LOVABLE_API_KEY || !GMAIL_KEY) throw new Error("Gmail connector not linked");
-    const raw = [
-      `From: ${from}`, `To: ${to}`, `Reply-To: ${replyTo}`,
-      `Subject: ${subject}`, `Content-Type: text/plain; charset="UTF-8"`, ``, body,
-    ].join("\r\n");
-    const res = await fetch("https://connector-gateway.lovable.dev/google_mail/gmail/v1/users/me/messages/send", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "X-Connection-Api-Key": GMAIL_KEY,
-      },
-      body: JSON.stringify({ raw: b64url(raw) }),
-    });
-    if (!res.ok) throw new Error(`Gmail send failed (${res.status})`);
-    return;
-  }
+  
 
 
-  throw new Error(`Provider ${settings.provider} not supported`);
+  throw new Error("Email can't be sent: RESEND_API_KEY isn't set on the Worker.");
 }
 
 /**

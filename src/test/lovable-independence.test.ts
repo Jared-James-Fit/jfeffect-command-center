@@ -1,0 +1,48 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+// Guards for the move off Lovable (docs/migration-ledger.md): nothing that
+// builds or installs the app may depend on Lovable again. Extend this list as
+// each remaining dependency is removed.
+const read = (p: string) => readFileSync(p, "utf8");
+
+describe("independence from Lovable: build and install", () => {
+  it("builds with our own Vite config, not Lovable's", () => {
+    const config = read("vite.config.ts");
+    expect(config).not.toMatch(/from ["']@lovable\.dev\//);
+    expect(config).toContain("tanstackStart(");
+    expect(config).toContain('nitro({ defaultPreset: "cloudflare-module" })');
+  });
+
+  it("has no Lovable build package", () => {
+    const pkg = JSON.parse(read("package.json"));
+    const all = { ...pkg.dependencies, ...pkg.devDependencies };
+    expect(Object.keys(all)).not.toContain("@lovable.dev/vite-tanstack-config");
+    expect(read("bunfig.toml")).not.toMatch(/lovable/i);
+  });
+
+  it("installs from the public npm registry, never Lovable's mirror", () => {
+    for (const lock of ["bun.lock", "package-lock.json"])
+      expect(read(lock)).not.toMatch(/lovable-core-prod/);
+    for (const wf of readdirSync(".github/workflows"))
+      expect(read(`.github/workflows/${wf}`)).not.toMatch(/lovable-core-prod/);
+  });
+
+  it("keeps Lovable's editor hooks out of the app (preview auth broker, error hook, editor framing)", () => {
+    expect(existsSync("src/integrations/supabase/previewAuthStorage.ts")).toBe(false);
+    expect(existsSync("src/lib/lovable-error-reporting.ts")).toBe(false);
+    expect(readFileSync("src/integrations/supabase/client.ts", "utf8")).toContain("browserAuthStorage()");
+    expect(readFileSync("src/lib/security-headers.ts", "utf8")).not.toMatch(/lovable\.(dev|app)/);
+  });
+
+  it("calls no Lovable connector gateway, except the Calendar fallback until Google sign-in is connected", () => {
+    const walk = (d: string): string[] =>
+      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : [],
+      );
+    const callers = walk("src/lib")
+      .concat(walk("src/routes"))
+      .filter((f) => readFileSync(f, "utf8").includes("connector-gateway.lovable.dev"));
+    expect(callers).toEqual(["src/lib/google-cal.server.ts"]);
+  });
+});
