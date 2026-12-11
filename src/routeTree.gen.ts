@@ -277,7 +277,9 @@ import { Route as ApiPublicHooksAiHealthTickRouteImport } from './routes/api/pub
 import { Route as ApiPublicHooksAiModelsCheckRouteImport } from './routes/api/public/hooks/ai-models-check'
 import { Route as ApiPublicHooksAppointmentRemindersRouteImport } from './routes/api/public/hooks/appointment-reminders'
 import { Route as ApiPublicHooksAthleteIntelTickRouteImport } from './routes/api/public/hooks/athlete-intel-tick'
+import { Route as ApiPublicHooksAuthEmailRouteImport } from './routes/api/public/hooks/auth-email'
 import { Route as ApiPublicHooksAutoPaySendRouteImport } from './routes/api/public/hooks/auto-pay-send'
+import { Route as ApiPublicHooksBackendExportRouteImport } from './routes/api/public/hooks/backend-export'
 import { Route as ApiPublicHooksBirthdayNotificationsRouteImport } from './routes/api/public/hooks/birthday-notifications'
 import { Route as ApiPublicHooksCleanupPendingSignupsRouteImport } from './routes/api/public/hooks/cleanup-pending-signups'
 import { Route as ApiPublicHooksCleoAttachmentsSweepRouteImport } from './routes/api/public/hooks/cleo-attachments-sweep'
@@ -292,8 +294,6 @@ import { Route as ApiPublicHooksCompetitionIntelTickRouteImport } from './routes
 import { Route as ApiPublicHooksCompetitionSelfcheckRouteImport } from './routes/api/public/hooks/competition-selfcheck'
 import { Route as ApiPublicHooksDailyVisualsTickRouteImport } from './routes/api/public/hooks/daily-visuals-tick'
 import { Route as ApiPublicHooksDocumentsPurgeRouteImport } from './routes/api/public/hooks/documents-purge'
-import { Route as ApiPublicHooksAuthEmailRouteImport } from './routes/api/public/hooks/auth-email'
-import { Route as ApiPublicHooksBackendExportRouteImport } from './routes/api/public/hooks/backend-export'
 import { Route as ApiPublicHooksDriveMirrorRouteImport } from './routes/api/public/hooks/drive-mirror'
 import { Route as ApiPublicHooksEmailCheckRouteImport } from './routes/api/public/hooks/email-check'
 import { Route as ApiPublicHooksFeedCopiesTickRouteImport } from './routes/api/public/hooks/feed-copies-tick'
@@ -347,10 +347,10 @@ import { Route as LovableEmailTransactionalSendRouteImport } from './routes/lova
 import { Route as AuthenticatedAdminChallengesIdIndexRouteImport } from './routes/_authenticated/admin/challenges.$id.index'
 import { Route as AuthenticatedAdminChallengesIdEditRouteImport } from './routes/_authenticated/admin/challenges.$id.edit'
 import { Route as AuthenticatedAdminClientProgramsClientIdAnalyticsRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.analytics'
+import { Route as AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.generator'
 import { Route as AuthenticatedAdminClientProgramsClientIdHistoryRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.history'
 import { Route as AuthenticatedAdminClientProgramsClientIdIntelligenceRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.intelligence'
 import { Route as AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.next-program'
-import { Route as AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport } from './routes/_authenticated/admin/client-programs.$clientId.generator'
 import { Route as AuthenticatedAdminClientsIdProgressRouteImport } from './routes/_authenticated/admin/clients.$id.progress'
 import { Route as AuthenticatedAdminClientsIdScheduleRouteImport } from './routes/_authenticated/admin/clients.$id.schedule'
 import { Route as AuthenticatedAdminCrmContactsIndexRouteImport } from './routes/_authenticated/admin/crm.contacts.index'
@@ -1899,10 +1899,21 @@ const ApiPublicHooksAthleteIntelTickRoute =
     path: '/api/public/hooks/athlete-intel-tick',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksAuthEmailRoute = ApiPublicHooksAuthEmailRouteImport.update({
+  id: '/api/public/hooks/auth-email',
+  path: '/api/public/hooks/auth-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicHooksAutoPaySendRoute =
   ApiPublicHooksAutoPaySendRouteImport.update({
     id: '/api/public/hooks/auto-pay-send',
     path: '/api/public/hooks/auto-pay-send',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksBackendExportRoute =
+  ApiPublicHooksBackendExportRouteImport.update({
+    id: '/api/public/hooks/backend-export',
+    path: '/api/public/hooks/backend-export',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicHooksBirthdayNotificationsRoute =
@@ -1985,18 +1996,6 @@ const ApiPublicHooksDocumentsPurgeRoute =
   ApiPublicHooksDocumentsPurgeRouteImport.update({
     id: '/api/public/hooks/documents-purge',
     path: '/api/public/hooks/documents-purge',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiPublicHooksAuthEmailRoute =
-  ApiPublicHooksAuthEmailRouteImport.update({
-    id: '/api/public/hooks/auth-email',
-    path: '/api/public/hooks/auth-email',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiPublicHooksBackendExportRoute =
-  ApiPublicHooksBackendExportRouteImport.update({
-    id: '/api/public/hooks/backend-export',
-    path: '/api/public/hooks/backend-export',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicHooksDriveMirrorRoute =
@@ -2313,6 +2312,12 @@ const AuthenticatedAdminClientProgramsClientIdAnalyticsRoute =
     path: '/client-programs/$clientId/analytics',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminClientProgramsClientIdGeneratorRoute =
+  AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport.update({
+    id: '/client-programs/$clientId/generator',
+    path: '/client-programs/$clientId/generator',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminClientProgramsClientIdHistoryRoute =
   AuthenticatedAdminClientProgramsClientIdHistoryRouteImport.update({
     id: '/client-programs/$clientId/history',
@@ -2329,12 +2334,6 @@ const AuthenticatedAdminClientProgramsClientIdNextProgramRoute =
   AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport.update({
     id: '/client-programs/$clientId/next-program',
     path: '/client-programs/$clientId/next-program',
-    getParentRoute: () => AuthenticatedAdminRouteRoute,
-  } as any)
-const AuthenticatedAdminClientProgramsClientIdGeneratorRoute =
-  AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport.update({
-    id: '/client-programs/$clientId/generator',
-    path: '/client-programs/$clientId/generator',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminClientsIdProgressRoute =
@@ -2672,7 +2671,9 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/ai-models-check': typeof ApiPublicHooksAiModelsCheckRoute
   '/api/public/hooks/appointment-reminders': typeof ApiPublicHooksAppointmentRemindersRoute
   '/api/public/hooks/athlete-intel-tick': typeof ApiPublicHooksAthleteIntelTickRoute
+  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
   '/api/public/hooks/auto-pay-send': typeof ApiPublicHooksAutoPaySendRoute
+  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
   '/api/public/hooks/birthday-notifications': typeof ApiPublicHooksBirthdayNotificationsRoute
   '/api/public/hooks/cleanup-pending-signups': typeof ApiPublicHooksCleanupPendingSignupsRoute
   '/api/public/hooks/cleo-attachments-sweep': typeof ApiPublicHooksCleoAttachmentsSweepRoute
@@ -2687,8 +2688,6 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
-  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
-  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
   '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
@@ -2761,10 +2760,10 @@ export interface FileRoutesByFullPath {
   '/portal/workouts/': typeof AuthenticatedPortalWorkoutsIndexRoute
   '/admin/challenges/$id/edit': typeof AuthenticatedAdminChallengesIdEditRoute
   '/admin/client-programs/$clientId/analytics': typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
+  '/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   '/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   '/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
-  '/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
@@ -3025,7 +3024,9 @@ export interface FileRoutesByTo {
   '/api/public/hooks/ai-models-check': typeof ApiPublicHooksAiModelsCheckRoute
   '/api/public/hooks/appointment-reminders': typeof ApiPublicHooksAppointmentRemindersRoute
   '/api/public/hooks/athlete-intel-tick': typeof ApiPublicHooksAthleteIntelTickRoute
+  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
   '/api/public/hooks/auto-pay-send': typeof ApiPublicHooksAutoPaySendRoute
+  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
   '/api/public/hooks/birthday-notifications': typeof ApiPublicHooksBirthdayNotificationsRoute
   '/api/public/hooks/cleanup-pending-signups': typeof ApiPublicHooksCleanupPendingSignupsRoute
   '/api/public/hooks/cleo-attachments-sweep': typeof ApiPublicHooksCleoAttachmentsSweepRoute
@@ -3040,8 +3041,6 @@ export interface FileRoutesByTo {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
-  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
-  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
   '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
@@ -3114,10 +3113,10 @@ export interface FileRoutesByTo {
   '/portal/workouts': typeof AuthenticatedPortalWorkoutsIndexRoute
   '/admin/challenges/$id/edit': typeof AuthenticatedAdminChallengesIdEditRoute
   '/admin/client-programs/$clientId/analytics': typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
+  '/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   '/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   '/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
-  '/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
@@ -3384,7 +3383,9 @@ export interface FileRoutesById {
   '/api/public/hooks/ai-models-check': typeof ApiPublicHooksAiModelsCheckRoute
   '/api/public/hooks/appointment-reminders': typeof ApiPublicHooksAppointmentRemindersRoute
   '/api/public/hooks/athlete-intel-tick': typeof ApiPublicHooksAthleteIntelTickRoute
+  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
   '/api/public/hooks/auto-pay-send': typeof ApiPublicHooksAutoPaySendRoute
+  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
   '/api/public/hooks/birthday-notifications': typeof ApiPublicHooksBirthdayNotificationsRoute
   '/api/public/hooks/cleanup-pending-signups': typeof ApiPublicHooksCleanupPendingSignupsRoute
   '/api/public/hooks/cleo-attachments-sweep': typeof ApiPublicHooksCleoAttachmentsSweepRoute
@@ -3399,8 +3400,6 @@ export interface FileRoutesById {
   '/api/public/hooks/competition-selfcheck': typeof ApiPublicHooksCompetitionSelfcheckRoute
   '/api/public/hooks/daily-visuals-tick': typeof ApiPublicHooksDailyVisualsTickRoute
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
-  '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
-  '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
   '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
@@ -3473,10 +3472,10 @@ export interface FileRoutesById {
   '/_authenticated/portal/workouts/': typeof AuthenticatedPortalWorkoutsIndexRoute
   '/_authenticated/admin/challenges/$id/edit': typeof AuthenticatedAdminChallengesIdEditRoute
   '/_authenticated/admin/client-programs/$clientId/analytics': typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
+  '/_authenticated/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/_authenticated/admin/client-programs/$clientId/history': typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   '/_authenticated/admin/client-programs/$clientId/intelligence': typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   '/_authenticated/admin/client-programs/$clientId/next-program': typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
-  '/_authenticated/admin/client-programs/$clientId/generator': typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   '/_authenticated/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/_authenticated/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/_authenticated/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
@@ -3743,7 +3742,9 @@ export interface FileRouteTypes {
     | '/api/public/hooks/ai-models-check'
     | '/api/public/hooks/appointment-reminders'
     | '/api/public/hooks/athlete-intel-tick'
+    | '/api/public/hooks/auth-email'
     | '/api/public/hooks/auto-pay-send'
+    | '/api/public/hooks/backend-export'
     | '/api/public/hooks/birthday-notifications'
     | '/api/public/hooks/cleanup-pending-signups'
     | '/api/public/hooks/cleo-attachments-sweep'
@@ -3758,8 +3759,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
-    | '/api/public/hooks/auth-email'
-    | '/api/public/hooks/backend-export'
     | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
@@ -3832,10 +3831,10 @@ export interface FileRouteTypes {
     | '/portal/workouts/'
     | '/admin/challenges/$id/edit'
     | '/admin/client-programs/$clientId/analytics'
+    | '/admin/client-programs/$clientId/generator'
     | '/admin/client-programs/$clientId/history'
     | '/admin/client-programs/$clientId/intelligence'
     | '/admin/client-programs/$clientId/next-program'
-    | '/admin/client-programs/$clientId/generator'
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
@@ -4096,7 +4095,9 @@ export interface FileRouteTypes {
     | '/api/public/hooks/ai-models-check'
     | '/api/public/hooks/appointment-reminders'
     | '/api/public/hooks/athlete-intel-tick'
+    | '/api/public/hooks/auth-email'
     | '/api/public/hooks/auto-pay-send'
+    | '/api/public/hooks/backend-export'
     | '/api/public/hooks/birthday-notifications'
     | '/api/public/hooks/cleanup-pending-signups'
     | '/api/public/hooks/cleo-attachments-sweep'
@@ -4111,8 +4112,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
-    | '/api/public/hooks/auth-email'
-    | '/api/public/hooks/backend-export'
     | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
@@ -4185,10 +4184,10 @@ export interface FileRouteTypes {
     | '/portal/workouts'
     | '/admin/challenges/$id/edit'
     | '/admin/client-programs/$clientId/analytics'
+    | '/admin/client-programs/$clientId/generator'
     | '/admin/client-programs/$clientId/history'
     | '/admin/client-programs/$clientId/intelligence'
     | '/admin/client-programs/$clientId/next-program'
-    | '/admin/client-programs/$clientId/generator'
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
@@ -4454,7 +4453,9 @@ export interface FileRouteTypes {
     | '/api/public/hooks/ai-models-check'
     | '/api/public/hooks/appointment-reminders'
     | '/api/public/hooks/athlete-intel-tick'
+    | '/api/public/hooks/auth-email'
     | '/api/public/hooks/auto-pay-send'
+    | '/api/public/hooks/backend-export'
     | '/api/public/hooks/birthday-notifications'
     | '/api/public/hooks/cleanup-pending-signups'
     | '/api/public/hooks/cleo-attachments-sweep'
@@ -4469,8 +4470,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/competition-selfcheck'
     | '/api/public/hooks/daily-visuals-tick'
     | '/api/public/hooks/documents-purge'
-    | '/api/public/hooks/auth-email'
-    | '/api/public/hooks/backend-export'
     | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
@@ -4543,10 +4542,10 @@ export interface FileRouteTypes {
     | '/_authenticated/portal/workouts/'
     | '/_authenticated/admin/challenges/$id/edit'
     | '/_authenticated/admin/client-programs/$clientId/analytics'
+    | '/_authenticated/admin/client-programs/$clientId/generator'
     | '/_authenticated/admin/client-programs/$clientId/history'
     | '/_authenticated/admin/client-programs/$clientId/intelligence'
     | '/_authenticated/admin/client-programs/$clientId/next-program'
-    | '/_authenticated/admin/client-programs/$clientId/generator'
     | '/_authenticated/admin/clients/$id/progress'
     | '/_authenticated/admin/clients/$id/schedule'
     | '/_authenticated/admin/crm/contacts/$id'
@@ -4627,7 +4626,9 @@ export interface RootRouteChildren {
   ApiPublicHooksAiModelsCheckRoute: typeof ApiPublicHooksAiModelsCheckRoute
   ApiPublicHooksAppointmentRemindersRoute: typeof ApiPublicHooksAppointmentRemindersRoute
   ApiPublicHooksAthleteIntelTickRoute: typeof ApiPublicHooksAthleteIntelTickRoute
+  ApiPublicHooksAuthEmailRoute: typeof ApiPublicHooksAuthEmailRoute
   ApiPublicHooksAutoPaySendRoute: typeof ApiPublicHooksAutoPaySendRoute
+  ApiPublicHooksBackendExportRoute: typeof ApiPublicHooksBackendExportRoute
   ApiPublicHooksBirthdayNotificationsRoute: typeof ApiPublicHooksBirthdayNotificationsRoute
   ApiPublicHooksCleanupPendingSignupsRoute: typeof ApiPublicHooksCleanupPendingSignupsRoute
   ApiPublicHooksCleoAttachmentsSweepRoute: typeof ApiPublicHooksCleoAttachmentsSweepRoute
@@ -4642,8 +4643,6 @@ export interface RootRouteChildren {
   ApiPublicHooksCompetitionSelfcheckRoute: typeof ApiPublicHooksCompetitionSelfcheckRoute
   ApiPublicHooksDailyVisualsTickRoute: typeof ApiPublicHooksDailyVisualsTickRoute
   ApiPublicHooksDocumentsPurgeRoute: typeof ApiPublicHooksDocumentsPurgeRoute
-  ApiPublicHooksAuthEmailRoute: typeof ApiPublicHooksAuthEmailRoute
-  ApiPublicHooksBackendExportRoute: typeof ApiPublicHooksBackendExportRoute
   ApiPublicHooksDriveMirrorRoute: typeof ApiPublicHooksDriveMirrorRoute
   ApiPublicHooksEmailCheckRoute: typeof ApiPublicHooksEmailCheckRoute
   ApiPublicHooksFeedCopiesTickRoute: typeof ApiPublicHooksFeedCopiesTickRoute
@@ -6576,11 +6575,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksAthleteIntelTickRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/auth-email': {
+      id: '/api/public/hooks/auth-email'
+      path: '/api/public/hooks/auth-email'
+      fullPath: '/api/public/hooks/auth-email'
+      preLoaderRoute: typeof ApiPublicHooksAuthEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/auto-pay-send': {
       id: '/api/public/hooks/auto-pay-send'
       path: '/api/public/hooks/auto-pay-send'
       fullPath: '/api/public/hooks/auto-pay-send'
       preLoaderRoute: typeof ApiPublicHooksAutoPaySendRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/backend-export': {
+      id: '/api/public/hooks/backend-export'
+      path: '/api/public/hooks/backend-export'
+      fullPath: '/api/public/hooks/backend-export'
+      preLoaderRoute: typeof ApiPublicHooksBackendExportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/birthday-notifications': {
@@ -6679,20 +6692,6 @@ declare module '@tanstack/react-router' {
       path: '/api/public/hooks/documents-purge'
       fullPath: '/api/public/hooks/documents-purge'
       preLoaderRoute: typeof ApiPublicHooksDocumentsPurgeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/public/hooks/auth-email': {
-      id: '/api/public/hooks/auth-email'
-      path: '/api/public/hooks/auth-email'
-      fullPath: '/api/public/hooks/auth-email'
-      preLoaderRoute: typeof ApiPublicHooksAuthEmailRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/public/hooks/backend-export': {
-      id: '/api/public/hooks/backend-export'
-      path: '/api/public/hooks/backend-export'
-      fullPath: '/api/public/hooks/backend-export'
-      preLoaderRoute: typeof ApiPublicHooksBackendExportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/drive-mirror': {
@@ -7066,6 +7065,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/client-programs/$clientId/generator': {
+      id: '/_authenticated/admin/client-programs/$clientId/generator'
+      path: '/client-programs/$clientId/generator'
+      fullPath: '/admin/client-programs/$clientId/generator'
+      preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/client-programs/$clientId/history': {
       id: '/_authenticated/admin/client-programs/$clientId/history'
       path: '/client-programs/$clientId/history'
@@ -7085,13 +7091,6 @@ declare module '@tanstack/react-router' {
       path: '/client-programs/$clientId/next-program'
       fullPath: '/admin/client-programs/$clientId/next-program'
       preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdNextProgramRouteImport
-      parentRoute: typeof AuthenticatedAdminRouteRoute
-    }
-    '/_authenticated/admin/client-programs/$clientId/generator': {
-      id: '/_authenticated/admin/client-programs/$clientId/generator'
-      path: '/client-programs/$clientId/generator'
-      fullPath: '/admin/client-programs/$clientId/generator'
-      preLoaderRoute: typeof AuthenticatedAdminClientProgramsClientIdGeneratorRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/clients/$id/progress': {
@@ -7478,10 +7477,10 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminSalesIndexRoute: typeof AuthenticatedAdminSalesIndexRoute
   AuthenticatedAdminChallengesIdEditRoute: typeof AuthenticatedAdminChallengesIdEditRoute
   AuthenticatedAdminClientProgramsClientIdAnalyticsRoute: typeof AuthenticatedAdminClientProgramsClientIdAnalyticsRoute
+  AuthenticatedAdminClientProgramsClientIdGeneratorRoute: typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   AuthenticatedAdminClientProgramsClientIdHistoryRoute: typeof AuthenticatedAdminClientProgramsClientIdHistoryRoute
   AuthenticatedAdminClientProgramsClientIdIntelligenceRoute: typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   AuthenticatedAdminClientProgramsClientIdNextProgramRoute: typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
-  AuthenticatedAdminClientProgramsClientIdGeneratorRoute: typeof AuthenticatedAdminClientProgramsClientIdGeneratorRoute
   AuthenticatedAdminCrmContactsIdRoute: typeof AuthenticatedAdminCrmContactsIdRoute
   AuthenticatedAdminMeetingsSessionIdDeckRoute: typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
   AuthenticatedAdminMeetingsSessionIdPresentRoute: typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
@@ -7665,14 +7664,14 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
       AuthenticatedAdminChallengesIdEditRoute,
     AuthenticatedAdminClientProgramsClientIdAnalyticsRoute:
       AuthenticatedAdminClientProgramsClientIdAnalyticsRoute,
+    AuthenticatedAdminClientProgramsClientIdGeneratorRoute:
+      AuthenticatedAdminClientProgramsClientIdGeneratorRoute,
     AuthenticatedAdminClientProgramsClientIdHistoryRoute:
       AuthenticatedAdminClientProgramsClientIdHistoryRoute,
     AuthenticatedAdminClientProgramsClientIdIntelligenceRoute:
       AuthenticatedAdminClientProgramsClientIdIntelligenceRoute,
     AuthenticatedAdminClientProgramsClientIdNextProgramRoute:
       AuthenticatedAdminClientProgramsClientIdNextProgramRoute,
-    AuthenticatedAdminClientProgramsClientIdGeneratorRoute:
-      AuthenticatedAdminClientProgramsClientIdGeneratorRoute,
     AuthenticatedAdminCrmContactsIdRoute: AuthenticatedAdminCrmContactsIdRoute,
     AuthenticatedAdminMeetingsSessionIdDeckRoute:
       AuthenticatedAdminMeetingsSessionIdDeckRoute,
@@ -7965,7 +7964,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksAppointmentRemindersRoute:
     ApiPublicHooksAppointmentRemindersRoute,
   ApiPublicHooksAthleteIntelTickRoute: ApiPublicHooksAthleteIntelTickRoute,
+  ApiPublicHooksAuthEmailRoute: ApiPublicHooksAuthEmailRoute,
   ApiPublicHooksAutoPaySendRoute: ApiPublicHooksAutoPaySendRoute,
+  ApiPublicHooksBackendExportRoute: ApiPublicHooksBackendExportRoute,
   ApiPublicHooksBirthdayNotificationsRoute:
     ApiPublicHooksBirthdayNotificationsRoute,
   ApiPublicHooksCleanupPendingSignupsRoute:
@@ -7990,8 +7991,6 @@ const rootRouteChildren: RootRouteChildren = {
     ApiPublicHooksCompetitionSelfcheckRoute,
   ApiPublicHooksDailyVisualsTickRoute: ApiPublicHooksDailyVisualsTickRoute,
   ApiPublicHooksDocumentsPurgeRoute: ApiPublicHooksDocumentsPurgeRoute,
-  ApiPublicHooksAuthEmailRoute: ApiPublicHooksAuthEmailRoute,
-  ApiPublicHooksBackendExportRoute: ApiPublicHooksBackendExportRoute,
   ApiPublicHooksDriveMirrorRoute: ApiPublicHooksDriveMirrorRoute,
   ApiPublicHooksEmailCheckRoute: ApiPublicHooksEmailCheckRoute,
   ApiPublicHooksFeedCopiesTickRoute: ApiPublicHooksFeedCopiesTickRoute,

@@ -8,7 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { startCoachPovFn, startFinancePovFn, endCoachPovFn } from "@/lib/pov/coach-pov-session.functions";
 import { enterCoachPov } from "@/lib/pov/coach-pov-browser";
-import { useOpenTeamProfile } from "@/lib/open-client-profile";
+import { useOpenTeamCoach, useOpenTeamProfile } from "@/lib/open-client-profile";
 import { listInactiveTeam, type InactiveTeamPerson } from "@/lib/team-lifecycle.functions";
 import { staffRoleLabel } from "@/lib/staff-roles";
 import { teamDirectory, type TeamCoach } from "@/lib/team-directory";
@@ -141,7 +141,8 @@ export function TeamDirectory({
       setWorking("");
     }
   }
-  const openCoach = (id: string) => void navigate({ to: "/admin/coaches/$id", params: { id } });
+  // A coach opens over the list like a client does (one without a login has no team account yet).
+  const openCoach = useOpenTeamCoach();
   const viewCoachRoster = (id: string) => void navigate({ to: "/admin/clients", search: { kind: "clients", coachId: id, service: "all", page: 1, lifecycle: "active" } });
   const needle = search.trim().toLocaleLowerCase();
   const inactivePeople = canManage ? (inactive.data?.people ?? []) : [];
