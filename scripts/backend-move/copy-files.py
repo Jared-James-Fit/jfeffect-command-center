@@ -22,12 +22,14 @@ Logs bucket names and counts only: paths can carry client ids.
 Env: NEW_DB, SB_TOKEN, REF, APP, PSQL, ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN,
 READBACK (1 = verify every upload by reading it back), LIMIT (max files, for tests).
 """
+import concurrent.futures
 import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -40,6 +42,7 @@ PSQL = os.environ.get("PSQL", "psql")
 READBACK = os.environ.get("READBACK", "1") == "1"
 LIMIT = int(os.environ.get("LIMIT", "0") or 0)
 BATCH = 20
+WORKERS = max(1, int(os.environ.get("WORKERS", "6") or 6))  # files copied at once within a batch
 STORAGE = os.environ.get("STORAGE_URL") or f"https://{REF}.supabase.co/storage/v1"
 MGMT = os.environ.get("MGMT_URL", "https://api.supabase.com")
 UA = "jfeffect-backend-move/1 (+https://github.com/Jared-James-Fit/jfeffect-command-center)"
@@ -155,66 +158,79 @@ done = failed = missing = 0
 done_bytes = 0
 errors = {}
 work = tempfile.mkdtemp()
-tmp = os.path.join(work, "f")
+lock = threading.Lock()
 
 
 def fail(bucket, why):
     global failed
-    failed += 1
-    errors.setdefault(f"{bucket}: {why}", 0)
-    errors[f"{bucket}: {why}"] += 1
+    with lock:
+        failed += 1
+        errors[f"{bucket}: {why}"] = errors.get(f"{bucket}: {why}", 0) + 1
+
+
+def copy_one(f, link, tmp):
+    """Download from R2, check, upload, read back, record. Returns bytes copied or None."""
+    print(f"::add-mask::{link['url']}", flush=True)
+    r = curl(["-f", "-o", tmp, link["url"]])
+    if r.returncode != 0:
+        return fail(f["b"], "download failed")
+    size, md5 = os.path.getsize(tmp), md5_of(tmp)
+    if size != link["size"] or md5 != link["md5"]:
+        return fail(f["b"], "download differs from R2")
+    if size != f["s"]:
+        return fail(f["b"], "R2 copy size differs from the database row")
+    url = f"{STORAGE}/object/{urllib.parse.quote(f['b'], safe='')}/{enc(f['n'])}"
+    r = curl(["-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", "-T", tmp, url,
+              "-H", f"Authorization: Bearer {service}", "-H", f"apikey: {service}",
+              "-H", "x-upsert: true", "-H", f"Content-Type: {f['m']}",
+              "-H", f"cache-control: {f['c']}"])
+    if r.stdout.strip() != "200":
+        return fail(f["b"], f"upload HTTP {r.stdout.strip() or r.returncode}")
+    if READBACK:
+        r = curl(["-f", "-o", tmp, f"{STORAGE}/object/authenticated/{urllib.parse.quote(f['b'], safe='')}/{enc(f['n'])}",
+                  "-H", f"Authorization: Bearer {service}", "-H", f"apikey: {service}"])
+        if r.returncode != 0 or md5_of(tmp) != md5:
+            return fail(f["b"], "read-back differs")
+    sql("insert into backend_move.copied (bucket_id, name, size, md5) values ("
+        + ", ".join("'" + str(v).replace("'", "''") + "'" for v in (f["b"], f["n"], size, md5))
+        + ") on conflict (bucket_id, name) do update set size = excluded.size, md5 = excluded.md5, at = now()")
+    return size
+
+
+def run_one(job):
+    f, link, slot = job
+    tmp = os.path.join(work, f"f{slot}")
+    try:
+        return copy_one(f, link, tmp)
+    finally:
+        if os.path.exists(tmp):
+            subprocess.run(["shred", "-u", tmp])
 
 
 try:
-    for i in range(0, len(todo), BATCH):
-        batch = todo[i:i + BATCH]
-        keys = [f"storage/{f['b']}/{f['n']}" for f in batch]
-        links = api("POST", f"{APP}/api/public/hooks/backend-export", token=oidc(), body={"files": keys})
-        if links.get("error"):
-            sys.exit(f"::error::backend-export refused the batch: {links['error']}")
-        by_key = {l["key"]: l for l in links["links"]}
-        for f, key in zip(batch, keys):
-            link = by_key.get(key)
-            if not link:
-                missing += 1
-                fail(f["b"], "not in the R2 backup")
-                continue
-            print(f"::add-mask::{link['url']}", flush=True)
-            r = curl(["-f", "-o", tmp, link["url"]])
-            if r.returncode != 0:
-                fail(f["b"], "download failed")
-                continue
-            size, md5 = os.path.getsize(tmp), md5_of(tmp)
-            if size != link["size"] or md5 != link["md5"]:
-                fail(f["b"], "download differs from R2")
-                continue
-            if size != f["s"]:
-                fail(f["b"], "R2 copy size differs from the database row")
-                continue
-            url = f"{STORAGE}/object/{urllib.parse.quote(f['b'], safe='')}/{enc(f['n'])}"
-            r = curl(["-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", "-T", tmp, url,
-                      "-H", f"Authorization: Bearer {service}", "-H", f"apikey: {service}",
-                      "-H", "x-upsert: true", "-H", f"Content-Type: {f['m']}",
-                      "-H", f"cache-control: {f['c']}"])
-            if r.stdout.strip() != "200":
-                fail(f["b"], f"upload HTTP {r.stdout.strip() or r.returncode}")
-                continue
-            if READBACK:
-                r = curl(["-f", "-o", tmp, f"{STORAGE}/object/authenticated/{urllib.parse.quote(f['b'], safe='')}/{enc(f['n'])}",
-                          "-H", f"Authorization: Bearer {service}", "-H", f"apikey: {service}"])
-                if r.returncode != 0 or md5_of(tmp) != md5:
-                    fail(f["b"], "read-back differs")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for i in range(0, len(todo), BATCH):
+            batch = todo[i:i + BATCH]
+            keys = [f"storage/{f['b']}/{f['n']}" for f in batch]
+            links = api("POST", f"{APP}/api/public/hooks/backend-export", token=oidc(), body={"files": keys})
+            if links.get("error"):
+                sys.exit(f"::error::backend-export refused the batch: {links['error']}")
+            by_key = {l["key"]: l for l in links["links"]}
+            jobs = []
+            for slot, (f, key) in enumerate(zip(batch, keys)):
+                link = by_key.get(key)
+                if not link:
+                    missing += 1
+                    fail(f["b"], "not in the R2 backup")
                     continue
-            sql("insert into backend_move.copied (bucket_id, name, size, md5) values ("
-                + ", ".join("'" + str(v).replace("'", "''") + "'" for v in (f["b"], f["n"], size, md5))
-                + ") on conflict (bucket_id, name) do update set size = excluded.size, md5 = excluded.md5, at = now()")
-            done += 1
-            done_bytes += size
-        print(f"  {min(i + BATCH, len(todo))}/{len(todo)} done, {failed} failed, {done_bytes} bytes", flush=True)
+                jobs.append((f, link, slot))
+            for size in pool.map(run_one, jobs):
+                if size is not None:
+                    done += 1
+                    done_bytes += size
+            print(f"  {min(i + BATCH, len(todo))}/{len(todo)} done, {failed} failed, {done_bytes} bytes", flush=True)
 finally:
     sql(RESTORE_LIMITS)
-if os.path.exists(tmp):
-    subprocess.run(["shred", "-u", tmp])
 os.rmdir(work)
 lap("copy" + (" with read-back" if READBACK else ""), start)
 
