@@ -299,3 +299,20 @@ The `jfeffect` Worker can't be reached before step 12, so its secrets are confir
   - Evidence (backend-move `migrations-check`, rehearsal copy): 53 ledger rows, `0052_retire_drive_archive_jobs` pending because the copy predates it, and the runner refused because that wasn't the approved queue.
   - `db-migrate.yml` can only be dispatched once it's on `main` (#1682).
 - **Release check:** `site-health` no longer asks for "the SHA shown in the Lovable editor"; `docs/PRODUCTION_RELEASE.md` now describes Cloudflare deploys and the runner.
+
+### Backend cutover under outage (2026-12-11, founder-approved)
+
+Lovable Cloud's database (Mini, 1 GB, disk near its 2 GB) stopped answering around 18:00 UTC: sign-in and data API 522, Lovable's SQL tool "database_unreachable", no restart option, no public incident. Jared chose the fallback: production onto the own project from the Dec 10 23:43 UTC export, accepting that later data is missing until merged.
+
+- 18:30 #1682 merged (maintenance mode, cutover tooling, two-step for admins, build without Lovable); deployed `33b1c13`.
+- 18:33 `wipe` of the rehearsal copy: 0 tables, logins, files left (files deleted through the Storage API, 28 s; DB 141 s).
+- 18:37 `preserve-link-key`: production Worker stored `LINK_SIGNING_KEY` (old service key); staging failed (Cloudflare 10215; behind Access, no users).
+- 18:39 maintenance on (503 page).
+- 18:39–18:57 `cutover` (new backend-move step): restore 990 s, 649/649 tables match the export (173,463 rows); 71 jobs created, 70 active (`forms-scheduled-send-worker` off), fresh `cron_hook_secret` / `payment_reminder_hook_secret` / `email_queue_service_role_key` in Vault; auth site URL jfeffect.com, sign-ups open (accounts are created server-side; open matches Lovable), send-email hook → `https://jfeffect.com/api/public/hooks/auth-email`, `SEND_EMAIL_HOOK_SECRET` written to the Worker in the same run.
+- 18:58 `db-migrate` applied `0052` on the new DB (53 → 54 ledger rows, nothing pending).
+- 18:59 #1684: deploys use the own project unless `SUPABASE_BACKEND=lovable` (GitHub variables can't be set from the session). Deploy `0a8b64d` built against `bxenedkkfefgfbenioei`; secrets inherited (`JF_MAINTENANCE` survived). Its health check failed only because curl didn't ask for HTML during maintenance; fixed (Accept: text/html).
+- 19:07 maintenance off: `/`, `/auth`, `/sw.js` 200; the browser bundle names only `bxenedkkfefgfbenioei.supabase.co`; Stripe webhook answers 401 to an unsigned request.
+- 19:11 `copy-files` from R2: 1,483/1,483 files, 12,442,233,594 bytes, read back, 0 failed, 795 s.
+- `resign-links`: 9 rows (2 files) re-pointed, 0 rows left naming the old host.
+
+Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since Dec 10 23:43 (resend any the copy lacks), merge of data written to the old database after the export once it answers (old DB stays untouched until Jared says otherwise; its jobs can no longer call the app because the Vault secrets changed).
