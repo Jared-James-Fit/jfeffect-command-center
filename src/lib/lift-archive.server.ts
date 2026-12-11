@@ -95,7 +95,8 @@ export async function archiveLiftVideoToDrive(videoId: string): Promise<{
     const folderId = await ensureDriveLiftFolder(supabaseAdmin, video.client_id);
     const fileName = video.video_storage_path.split("/").pop() ?? `lift-video-${video.id}.mp4`;
     const mimeType = video.file_type || bytes.type || "video/mp4";
-    const url = "https://connector-gateway.lovable.dev/google_drive/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink,thumbnailLink,mimeType,size";
+    // Drive went through Lovable's connector, which is gone (Dec 2026); backups go to R2.
+    const url: string = driveDisconnected();
     const metadata = { name: fileName, parents: [folderId], mimeType };
     const form = new FormData();
     form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
@@ -169,4 +170,8 @@ export async function runLiftArchiveTick(limit = 5): Promise<{
     results.push({ id: row.id, ok: r.ok, reason: r.reason });
   }
   return { picked: rows?.length ?? 0, archived, failed, results };
+}
+
+function driveDisconnected(): never {
+  throw new Error("Google Drive is no longer connected (Dec 2026).");
 }

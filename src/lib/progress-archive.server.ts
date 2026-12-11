@@ -126,8 +126,8 @@ export async function archiveProgressMediaToDrive(mediaId: string): Promise<{
     const folderId = await ensureDriveProgressFolder(supabaseAdmin, submission.client_id);
     const fileName = media.storage_path.split("/").pop() ?? `progress-${media.id}`;
     const mimeType = media.mime_type || bytes.type || "application/octet-stream";
-    const url =
-      "https://connector-gateway.lovable.dev/google_drive/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink,thumbnailLink,mimeType,size";
+    // Drive went through Lovable's connector, which is gone (Dec 2026); backups go to R2.
+    const url: string = driveDisconnected();
     const metadata = { name: fileName, parents: [folderId], mimeType };
     const form = new FormData();
     form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
@@ -195,4 +195,8 @@ export async function runProgressArchiveTick(limit = 5): Promise<{
     results.push({ id: row.id, ok: r.ok, reason: r.reason });
   }
   return { picked: rows?.length ?? 0, archived, failed, results };
+}
+
+function driveDisconnected(): never {
+  throw new Error("Google Drive is no longer connected (Dec 2026).");
 }

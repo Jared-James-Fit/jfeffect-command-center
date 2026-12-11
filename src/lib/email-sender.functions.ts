@@ -8,13 +8,6 @@ const TestInput = z.object({
   body: z.string().min(1).max(5000).default("This is a test email from the JF Effect command center."),
 });
 
-function b64url(s: string) {
-  return Buffer.from(s, "utf8")
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
 
 export const sendTestEmail = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -37,7 +30,6 @@ export const sendTestEmail = createServerFn({ method: "POST" })
     const subject = data.subject;
     const body = data.body;
 
-    const LOVABLE_API_KEY = process.env.LOVABLE_API_KEY;
     const updateStatus = async (status: string, result: string) => {
       await supabase
         .from("email_sender_settings")
@@ -58,37 +50,10 @@ export const sendTestEmail = createServerFn({ method: "POST" })
         return { ok: true, provider: "resend" };
       }
 
-      if (settings.provider === "gmail") {
-        const GMAIL_KEY = process.env.GOOGLE_MAIL_API_KEY;
-        if (!LOVABLE_API_KEY || !GMAIL_KEY) {
-          throw new Error("Gmail connector is not linked. Open Admin → Settings → Email Sender and click 'Connect Gmail'.");
-        }
-        const raw = [
-          `From: ${from}`,
-          `To: ${data.to}`,
-          `Reply-To: ${replyTo}`,
-          `Subject: ${subject}`,
-          `Content-Type: text/plain; charset="UTF-8"`,
-          ``,
-          body,
-        ].join("\r\n");
-        const res = await fetch("https://connector-gateway.lovable.dev/google_mail/gmail/v1/users/me/messages/send", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${LOVABLE_API_KEY}`,
-            "X-Connection-Api-Key": GMAIL_KEY,
-          },
-          body: JSON.stringify({ raw: b64url(raw) }),
-        });
-        const out = await res.text();
-        if (!res.ok) throw new Error(`Gmail send failed (${res.status}): ${out.slice(0, 400)}`);
-        await updateStatus("Connected · Gmail", "ok");
-        return { ok: true, provider: "gmail" };
-      }
+      
 
 
-      throw new Error(`Provider "${settings.provider}" is not wired yet. Use Gmail for now.`);
+      throw new Error("Email can't be sent: RESEND_API_KEY isn't set on the Worker.");
     } catch (e: any) {
       await updateStatus("Error", e?.message ?? String(e));
       throw e;
