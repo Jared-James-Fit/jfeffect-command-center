@@ -1,0 +1,39 @@
+name: Temporary check of a coach program save (read-only)
+on:
+  pull_request:
+    paths: ['.github/workflows/verify-coach-save-tmp.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Saves on the coach's programs since the fix (flags and counts only)
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          U: 37afb12e-8b02-4d9f-817a-aec383308d33
+          BLOCK: 836752ad-9ff0-4aee-bc9c-5822c9ba7cbe
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -A -F ' | ' -v ON_ERROR_STOP=0 -v u="$U" -v b="$BLOCK" <<'SQL'
+          begin read only;
+          select 'Matt block: rows, rows changed since fix, latest change', count(*), count(*) filter (where greatest(r.created_at, coalesce(r.updated_at, r.created_at)) > '2026-12-11 22:09+00'), max(greatest(r.created_at, coalesce(r.updated_at, r.created_at)))
+            from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = :'b';
+          select 'Matt block: null manual_override rows', count(*) filter (where r.manual_override is null)
+            from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = :'b';
+          select 'Matt block: weeks/days changed since fix', (select count(*) from public.pl_weeks where block_id = :'b' and updated_at > '2026-12-11 22:09+00'),
+                 (select count(*) from public.pl_days d join public.pl_weeks w on w.id = d.week_id where w.block_id = :'b' and greatest(d.created_at, coalesce(d.updated_at, d.created_at)) > '2026-12-11 22:09+00');
+          select 'Matt block itself updated since fix', updated_at > '2026-12-11 22:09+00', updated_at from public.pl_blocks where id = :'b';
+          select 'blocks for Matt (copies)', count(*), count(*) filter (where created_at > '2026-12-11 19:07+00') from public.pl_blocks where client_id = (select client_id from public.pl_blocks where id = :'b');
+          select 'coach blocks with saves since fix', count(distinct w.block_id), max(greatest(r.created_at, coalesce(r.updated_at, r.created_at)))
+            from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id join public.pl_blocks bl on bl.id = w.block_id
+           where bl.created_by = :'u' and greatest(r.created_at, coalesce(r.updated_at, r.created_at)) > '2026-12-11 22:09+00';
+          select 'coach schedule audit since fix', count(*) from public.pl_schedule_audit where created_at > '2026-12-11 22:09+00' and actor_id = :'u';
+          rollback;
+          SQL
