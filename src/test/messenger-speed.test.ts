@@ -6,7 +6,8 @@ const thread = readFileSync("src/components/message-thread.tsx", "utf8");
 const groupThread = readFileSync("src/components/group-message-thread.tsx", "utf8");
 const plusMenu = readFileSync("src/components/composer-plus-menu.tsx", "utf8");
 const sendMenu = readFileSync("src/components/chat-send-menu.tsx", "utf8");
-const messagesRoute = readFileSync("src/routes/_authenticated/admin/messages.tsx", "utf8");
+const messagesRoute = readFileSync("src/route-pages/_authenticated/admin/messages.tsx", "utf8");
+const messagesRouteFile = readFileSync("src/routes/_authenticated/admin/messages.tsx", "utf8");
 const communication = readFileSync("src/routes/_authenticated/admin/communication.tsx", "utf8");
 
 function deferred<T>() {
@@ -75,15 +76,32 @@ describe("upload progress store", () => {
 });
 
 describe("messenger composer", () => {
+  it("limits the group camera shortcut to signed-in writable media conversations", () => {
+    expect(groupThread).toContain("const canSendQuickPhoto = !!user && canPost && !textOnly && !memberPreview");
+    expect(groupThread).toContain("const emptyComposer = !body.trim() && !replySource && !attachments.length && !uploads.drafts.length");
+    expect(groupThread).toMatch(/canSendQuickPhoto && emptyComposer && \(\s*<ChatPhotoShortcut/);
+    expect(groupThread).toContain("if (!canSendQuickPhoto) return false");
+  });
+
+  it("queues only the confirmed group photo and leaves the pending text, files, and reply intact", () => {
+    const action = groupThread.slice(groupThread.indexOf("const sendQuickPhoto ="), groupThread.indexOf("const sendPreview ="));
+    expect(action).toMatch(/await confirmSend\("Photo"\)[\s\S]+uploads\.create\(file, upload\)[\s\S]+queueSend\("", \[\], \[photo\]\)/);
+    expect(action).not.toMatch(/uploads\.take|setBody|setReplySource|setAttachments/);
+  });
+
   it("does not block Send while media uploads", () => {
     for (const src of [thread, groupThread]) {
       expect(src).toContain("useDraftUploads");
       expect(src).toContain("uploads.take()");
       expect(src).toContain("uploads.drafts.length > 0 ?");
     }
-    // The 1:1 thread awaits uploads inside the send, behind an optimistic bubble.
-    expect(thread).toContain("await Promise.all(drafts.map((d) => d.done))");
-    expect(thread).toContain("local_upload_ids");
+    // Both threads render upload progress while the outbox retains the files for a retry.
+    for (const src of [thread, groupThread]) {
+      expect(src).toContain("useChatOutbox");
+      expect(src).toContain("await Promise.all(drafts.map((draft) => draft.retry()))");
+      expect(src).toContain("DraftUploadStatus");
+      expect(src).toContain("FailedMessageActions");
+    }
   });
 
   it("drops composer media when switching conversations", () => {
@@ -107,16 +125,21 @@ describe("messenger composer", () => {
 
 describe("messages first open", () => {
   it("redirects /admin/messages before render instead of from an effect", () => {
-    expect(messagesRoute).toContain("beforeLoad");
-    expect(messagesRoute).toContain("throw redirect(");
-    expect(messagesRoute).not.toContain("function MessagesRedirect");
+    expect(messagesRouteFile).toContain("beforeLoad");
+    expect(messagesRouteFile).toContain("throw redirect(");
+    expect(messagesRouteFile).not.toContain("function MessagesRedirect");
   });
 
   it("only bundles the Messages tab with the communication page", () => {
-    expect(communication).toContain('import { MessagesInbox } from "./messages";');
-    for (const mod of ["./broadcasts", "./membership.support", "./support-alerts", "./chat-gifs", "./chat-sounds", "./popups"]) {
+    const pages = "@/route-pages/_authenticated/admin";
+    expect(communication).toContain(`import { MessagesInbox } from "${pages}/messages";`);
+    for (const mod of ["@/components/support/support-messenger"]) {
       expect(communication).not.toContain(`from "${mod}"`);
       expect(communication).toContain(`import("${mod}")`);
+    }
+    // Popups and chat media moved to Settings: never bundled here.
+    for (const mod of ["membership.support", "support-alerts", "chat-gifs", "chat-sounds", "popups"].map((m) => `${pages}/${m}`)) {
+      expect(communication).not.toContain(`"${mod}"`);
     }
   });
 
@@ -143,13 +166,22 @@ describe("messenger stays current after the app resumes", () => {
     const groupPane = readFileSync("src/components/group-chats-pane.tsx", "utf8");
     for (const src of [messagesRoute, thread, groupThread, groupPane]) {
       expect(src).toContain("useResyncOnResume(");
-      expect(src).toContain(".subscribe(onRealtimeRejoin(");
+      expect(src).toContain("onRealtimeRejoin(");
     }
+  });
+
+  it("inbox list heals a dead or errored live channel instead of going quiet", () => {
+    // Errored/closed channel: rebuilt and resynced.
+    expect(messagesRoute).toContain('status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED"');
+    expect(messagesRoute).toContain("setChannelGen((g) => g + 1);");
+    // Silent dead socket: a 1-row check every 15s refreshes the list when it's behind.
+    expect(messagesRoute).toContain("const id = setInterval(check, 15_000);");
+    expect(messagesRoute).toContain('if (document.visibilityState !== "visible") return;');
   });
 
   it("re-checks lists on open instead of trusting a cache realtime wasn't updating", () => {
     const groupPane = readFileSync("src/components/group-chats-pane.tsx", "utf8");
-    expect(messagesRoute.match(/refetchOnMount: "always"/g)?.length).toBe(3);
+    expect(messagesRoute.match(/refetchOnMount: "always"/g)?.length).toBe(4); // states, staff state, last messages, members' Support chats
     expect(groupPane).toContain('refetchOnMount: "always"');
     expect(groupThread).toContain('refetchOnMount: "always"');
   });
@@ -163,12 +195,12 @@ describe("clearing deleted-message placeholders", () => {
 });
 
 describe("media replies and video playback", () => {
-  const viewer = readFileSync("src/components/media-viewer.tsx", "utf8");
+  const viewer = readFileSync("src/components/media-viewer-surface.tsx", "utf8");
   const tile = readFileSync("src/components/chat-video-tile.tsx", "utf8");
   const shared = readFileSync("src/components/chat-shared.tsx", "utf8");
 
   it("opens videos full screen and autoplays instead of an inline player", () => {
-    expect(tile).toContain('viewer.open(src, { kind: "video"');
+    expect(tile).toMatch(/viewer\.open\(url, \{\s*kind: "video"/);
     expect(viewer).toContain("autoPlay");
     expect(viewer).toContain("function VideoViewer");
     for (const src of [thread, shared]) {

@@ -289,7 +289,12 @@ export function ChatImageAttachment({
           });
         }
       }
-      viewer.open(fullSrc, { alt: att.name ?? "Image", previewSrc: rawSrc });
+      viewer.open(fullSrc, {
+        alt: att.name ?? "Image",
+        previewSrc: rawSrc,
+        // Save in the viewer: the very file it's showing
+        save: { kind: "image", path: att.storage_path ?? null, url: fullSrc, name: att.name ?? null, mime: att.mime ?? null },
+      });
     } finally {
       setOpeningViewer(false);
     }
@@ -330,6 +335,8 @@ export function ChatImageAttachment({
           alt={att.name ?? ""}
           loading="lazy"
           decoding="async"
+          // Holding a photo opens its reply actions; don't let iOS lift it into a drag instead.
+          draggable={false}
           className={cn(
             "absolute inset-0 h-full w-full object-cover transition-opacity",
             loaded ? "opacity-100" : "opacity-0",
@@ -362,7 +369,6 @@ export function ChatImageAttachment({
             });
             tryNextCandidate(httpCategory);
           }}
-          draggable={false}
         />
       )}
     </button>

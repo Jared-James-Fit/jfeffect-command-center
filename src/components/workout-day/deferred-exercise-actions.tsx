@@ -1,18 +1,81 @@
-import { lazy, Suspense, useState } from "react";
-import { ArrowLeftRight, History, Loader2, Play } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import { ArrowLeftRight, History, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { chunkFailureAction, lazyWithRetry, type ChunkFallbackContext } from "@/lib/lazy-chunk";
 
-const LazyExerciseHistorySheet = lazy(() => import("./deferred-exercise-history-sheet"));
-const LazyExerciseHowToSheet = lazy(() => import("./deferred-exercise-how-to-sheet"));
-const LazyQuickSwapButton = lazy(() =>
-  import("./QuickSwapButton").then((module) => ({ default: module.QuickSwapButton })),
+// A failed chunk fetch stays inside the action row as a small retry chip; it
+// never escalates to the full-page reload screen.
+function ActionChunkFallback(ctx: ChunkFallbackContext) {
+  const action = chunkFailureAction(ctx);
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="h-7 rounded-full px-2.5 text-xs"
+      onClick={action.run}
+    >
+      {ctx.failures >= 2 ? action.label : `Couldn\u2019t load \u00b7 ${action.label}`}
+    </Button>
+  );
+}
+
+const chunkOptions = { fallback: ActionChunkFallback };
+
+const LazyExerciseHistorySheet = lazyWithRetry(() => import("./deferred-exercise-history-sheet"), chunkOptions);
+const LazyQuickSwapButton = lazyWithRetry(
+  () => import("./QuickSwapButton").then((module) => ({ default: module.QuickSwapButton })),
+  chunkOptions,
 );
+
+let idlePreloadScheduled = false;
+
+/**
+ * Fetch the History sheet while the logger is idle so the first tap opens
+ * instantly instead of waiting on the network. Quick Swap is large, so it is
+ * only preloaded on touch-down. Runs once per page load. (How To is part of
+ * the logger itself: exercise-how-to.tsx.)
+ */
+export function useIdleActionPreload() {
+  useEffect(() => {
+    if (idlePreloadScheduled || typeof window === "undefined") return;
+    idlePreloadScheduled = true;
+    const run = () => void LazyExerciseHistorySheet.preload();
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
+      .requestIdleCallback;
+    if (typeof idle === "function") idle(run, { timeout: 4000 });
+    else window.setTimeout(run, 1500);
+  }, []);
+}
 
 function LoadingAction({ children }: { children: string }) {
   return (
     <Button size="sm" variant="outline" disabled className="h-7 rounded-full px-2.5 text-xs">
       <Loader2 className="mr-1 h-3 w-3 animate-spin" /> {children}
     </Button>
+  );
+}
+
+/**
+ * The History sheet opened from somewhere else (tapping the "Last time" chip):
+ * loads the sheet code only once it's asked for.
+ */
+export function DeferredExerciseHistorySheet(props: {
+  clientId: string;
+  exerciseId: string | null | undefined;
+  exerciseName: string;
+  displayUnit?: "kg" | "lb";
+  currentDayIndex?: number | null;
+  /** The workout it's opened from: left out of the list, its split marked. */
+  currentDayId?: string | null;
+  /** The viewer may fix a past day's sets in the sheet. */
+  editable?: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <LazyExerciseHistorySheet {...props} />
+    </Suspense>
   );
 }
 
@@ -23,15 +86,20 @@ export function DeferredExerciseHistoryButton({
   displayUnit,
   currentDayIndex,
   className,
+  editable,
 }: {
   clientId: string | null | undefined;
   exerciseId: string | null | undefined;
   exerciseName: string;
   displayUnit?: "kg" | "lb";
   currentDayIndex?: number | null;
+  /** The workout it's opened from: left out of the list, its split marked. */
+  currentDayId?: string | null;
   className?: string;
+  editable?: boolean;
 }) {
   const [requested, setRequested] = useState(false);
+  useIdleActionPreload();
   if (!clientId || (!exerciseId && !exerciseName)) return null;
 
   if (!requested) {
@@ -41,6 +109,7 @@ export function DeferredExerciseHistoryButton({
         variant="outline"
         className={className ?? "w-auto h-7 rounded-full px-2.5 text-xs"}
         onClick={() => setRequested(true)}
+        onPointerDown={() => void LazyExerciseHistorySheet.preload()}
       >
         <History className="mr-1 h-3 w-3" /> History
       </Button>
@@ -55,43 +124,27 @@ export function DeferredExerciseHistoryButton({
         exerciseName={exerciseName}
         displayUnit={displayUnit}
         currentDayIndex={currentDayIndex}
+        editable={editable}
         onClose={() => setRequested(false)}
       />
     </Suspense>
   );
 }
 
-export function DeferredExerciseHowToButton({
-  exerciseId,
-  fallbackName,
-  className,
-}: {
-  exerciseId: string | null;
-  fallbackName: string;
-  className?: string;
-}) {
-  const [requested, setRequested] = useState(false);
-
-  if (!requested) {
-    return (
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={() => setRequested(true)}
-        className={className ?? "h-7 rounded-full px-2.5 text-xs"}
-      >
-        <Play className="mr-1 h-3 w-3 fill-current" /> How&nbsp;To
-      </Button>
-    );
-  }
-
+/**
+ * The swap sheet opened from somewhere else (the exercise ⋯ menu): it lives
+ * outside the menu so closing the menu can't take the sheet with it, and the
+ * swap code only loads once it's asked for.
+ */
+export function DeferredQuickSwapSheet({
+  open,
+  onOpenChange,
+  ...props
+}: Parameters<typeof DeferredQuickSwapButton>[0] & { open: boolean; onOpenChange: (open: boolean) => void }) {
+  if (!open) return null;
   return (
-    <Suspense fallback={<LoadingAction>Loading guide…</LoadingAction>}>
-      <LazyExerciseHowToSheet
-        exerciseId={exerciseId}
-        fallbackName={fallbackName}
-        onClose={() => setRequested(false)}
-      />
+    <Suspense fallback={null}>
+      <LazyQuickSwapButton {...props} open hideTrigger onOpenChange={onOpenChange} />
     </Suspense>
   );
 }
@@ -100,6 +153,9 @@ export function DeferredQuickSwapButton(props: {
   rowId: string;
   exerciseId: string | null;
   exerciseName: string;
+  /** Sets already saved on this exercise today (they keep it; today's swap becomes an add). */
+  loggedSets?: number;
+  onAddInstead?: (exercise: { id: string; name: string; muscle_group: string | null; equipment: string | null; category: string | null }) => Promise<void>;
   muscleGroup?: string | null;
   category?: string | null;
   equipment?: string | null;
@@ -122,6 +178,7 @@ export function DeferredQuickSwapButton(props: {
         size="sm"
         variant="outline"
         onClick={() => setRequested(true)}
+        onPointerDown={() => void LazyQuickSwapButton.preload()}
         className="h-7 rounded-full px-2.5 text-xs"
         aria-label={`Quick swap ${props.exerciseName}`}
       >

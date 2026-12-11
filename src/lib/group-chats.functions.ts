@@ -4,6 +4,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /* ---------------- Create group ---------------- */
 const CreateGroupSchema = z.object({
+  request_id: z.string().uuid().optional(),
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(500).nullable().optional(),
   permission_mode: z.enum(["everyone", "admins_only", "read_only"]).default("everyone"),
@@ -14,31 +15,8 @@ export const createGroupChat = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => CreateGroupSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context as any;
-
-    const { data: group, error } = await supabase
-      .from("chat_groups")
-      .insert({
-        name: data.name,
-        description: data.description ?? null,
-        permission_mode: data.permission_mode,
-        created_by: userId,
-      })
-      .select()
-      .single();
-    if (error) throw new Error(error.message);
-
-    // Add creator as admin + the selected members
-    const memberRows = [
-      { group_id: group.id, user_id: userId, role: "admin", added_by: userId },
-      ...data.member_user_ids
-        .filter((u) => u !== userId)
-        .map((u) => ({ group_id: group.id, user_id: u, role: "member" as const, added_by: userId })),
-    ];
-    const { error: mErr } = await supabase.from("chat_group_members").insert(memberRows);
-    if (mErr) throw new Error(mErr.message);
-
-    return { group_id: group.id };
+    const { createStaffGroup } = await import("./create-staff-group.server");
+    return createStaffGroup(context.supabase, context.userId, data);
   });
 
 /* ---------------- Manage group ---------------- */
@@ -114,9 +92,24 @@ export const deleteGroupChats = createServerFn({ method: "POST" })
     const isAdmin = (roles ?? []).some((r: any) => r.role === "admin");
     if (!isAdmin) throw new Error("Only admins can delete group chats");
 
-    const { error } = await supabase.from("chat_groups").delete().in("id", data.group_ids);
-    if (error) throw new Error(error.message);
-    return { deleted: data.group_ids.length };
+    // Chats are never deleted (the database refuses it too, chat_groups_guard_chat_delete):
+    // a group with any messages is archived (hidden from every list, messages kept);
+    // only an empty one is deleted.
+    const { data: withMessages, error: mErr } = await supabase
+      .from("group_messages").select("group_id").in("group_id", data.group_ids);
+    if (mErr) throw new Error(mErr.message);
+    const keep = [...new Set(((withMessages ?? []) as { group_id: string }[]).map((m) => m.group_id))];
+    const empty = data.group_ids.filter((id) => !keep.includes(id));
+    if (keep.length) {
+      const { error } = await supabase.from("chat_groups")
+        .update({ archived: true, updated_at: new Date().toISOString() }).in("id", keep);
+      if (error) throw new Error(error.message);
+    }
+    if (empty.length) {
+      const { error } = await supabase.from("chat_groups").delete().in("id", empty);
+      if (error) throw new Error(error.message);
+    }
+    return { deleted: empty.length, archived: keep.length };
   });
 
 /* ---------------- Mass message ---------------- */

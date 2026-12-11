@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
 import { useAuth } from "@/lib/auth";
-import { getMySetupStatus, updateMyMemberProfile } from "@/lib/member-setup.functions";
+import { updateMyMemberProfile } from "@/lib/member-setup.functions";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,16 @@ import { ProfilePictureCapture } from "@/components/profile-picture-capture";
 import { toast } from "sonner";
 import { CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { applyWeightUnitChoice, weightUnitSetupQuery } from "@/lib/weight-unit-pref";
+import type { WeightUnit } from "@/lib/weight-lifted";
+
+// Asked on the last step instead of a separate "Pounds or kilograms?" popup
+// right after setup (the answer stamps weight_unit_confirmed_at, which is what
+// keeps WeightUnitPrompt away).
+const UNIT_CHOICES: { unit: WeightUnit; label: string }[] = [
+  { unit: "lb", label: "Pounds (lb)" },
+  { unit: "kg", label: "Kilograms (kg)" },
+];
 
 const GOAL_OPTIONS = [
   "Get stronger",
@@ -33,10 +44,13 @@ const EXPERIENCE_OPTIONS = [
   { value: "advanced", label: "Advanced", hint: "5+ yrs" },
 ] as const;
 
-type Step = "photo" | "contact" | "basics" | "goals" | "schedule";
-const STEPS: Step[] = ["photo", "contact", "basics", "goals", "schedule"];
+type Step = SetupStep;
 
 import { WEEK_DAYS, SHORT_DAY } from "@/lib/training-schedule";
+import { isFreeAccount, openSetupSteps, type SetupStep } from "@/lib/member-setup-steps";
+import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
+import { useMemberSetupStatus } from "@/lib/use-member-setup-status";
+import { useServiceTier } from "@/lib/service-tier";
 
 export function MemberSetupWizard({
   open,
@@ -46,13 +60,27 @@ export function MemberSetupWizard({
   onClose: () => void;
 }) {
   const { user } = useAuth();
+  const { isImpersonating: preview } = useClientImpersonation();
+  const portalUserId = usePortalUserId();
   const qc = useQueryClient();
-  const fetchStatus = useServerFn(getMySetupStatus);
+  const { clientId } = useServiceTier();
   const update = useServerFn(updateMyMemberProfile);
-  const { data } = useQuery({ queryKey: ["m-setup-status"], queryFn: () => fetchStatus(), enabled: open });
+  const { data, isPending, isError } = useMemberSetupStatus(open);
   const m = data?.member as any;
+  const { data: unitRow } = useQuery({
+    ...weightUnitSetupQuery(portalUserId),
+    enabled: open && !!portalUserId,
+    staleTime: 5 * 60_000,
+  });
+  // never chosen: the last step asks, so no second popup follows setup
+  const unitNeeded = !!unitRow && !unitRow.weight_unit_confirmed_at;
 
-  const [step, setStep] = useState<Step>("photo");
+  // a free account is asked two things (goal + experience, then days); the paid membership all five
+  const free = isFreeAccount(m);
+  // only what's still open: never re-asks the goal and experience their application gave
+  const STEPS = openSetupSteps(m);
+  const [picked, setStep] = useState<Step | null>(null);
+  const step: Step = picked && STEPS.includes(picked) ? picked : STEPS[0];
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<any>({});
 
@@ -101,12 +129,13 @@ export function MemberSetupWizard({
       const missing: string[] = [];
       if (goalsTags.length === 0 && !goalsText) missing.push("a goal");
       if (!v("experience_level")) missing.push("lifting experience");
-      if (!v("training_background")) missing.push("training background");
+      if (!free && !v("training_background")) missing.push("training background");
       return { ok: missing.length === 0, missing };
     })(),
     schedule: (() => {
       const missing: string[] = [];
       if (trainingDays.length === 0) missing.push("at least one training day");
+      if (unitNeeded && !form.weight_unit) missing.push("pounds or kilograms");
       return { ok: missing.length === 0, missing };
     })(),
   };
@@ -114,6 +143,7 @@ export function MemberSetupWizard({
   const missingLabel = stepValidation[step].missing.join(", ");
 
   const saveStep = async (next?: Step) => {
+    if (preview) { if (next) setStep(next); else onClose(); return; }
     if (!stepValidation[step].ok) {
       toast.error(`Please fill: ${stepValidation[step].missing.join(", ")}`);
       return;
@@ -143,10 +173,23 @@ export function MemberSetupWizard({
           patch.committed_training_frequency = form.committed_training_days.length;
         }
       }
+      if (step === "schedule" && unitNeeded && form.weight_unit && unitRow && user?.id) {
+        await applyWeightUnitChoice(qc, user.id, unitRow, form.weight_unit as WeightUnit);
+      }
       if (Object.keys(patch).length) {
         const r = await update({ data: patch });
         await qc.invalidateQueries({ queryKey: ["m-setup-status"] });
+        void qc.invalidateQueries({ queryKey: ["goals-service-scope", clientId] });
+        void qc.invalidateQueries({ queryKey: ["account-setup-prefill", clientId] });
+        void qc.invalidateQueries({ queryKey: ["setup-banner-client"] });
         await qc.invalidateQueries({ queryKey: ["current-member-access"] });
+        if (patch.committed_training_days) {
+          // the days are the committed schedule now: the Workouts card, calendar and plan picker re-read them
+          for (const key of ["my-client", "my-client-schedule", "my-client-schedule-gate", "client-training-schedule", "my-committed-days"]) {
+            void qc.invalidateQueries({ queryKey: [key] });
+          }
+          invalidateScheduleQueries(qc, { clientId: clientId ?? null });
+        }
         if (next === undefined) {
           if (r.setupComplete) {
             toast.success("Setup complete! Welcome.");
@@ -170,18 +213,22 @@ export function MemberSetupWizard({
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Finish setting up your membership</DialogTitle>
+          <DialogTitle>{free ? "Set up your training" : "Finish setting up your membership"}</DialogTitle>
           <DialogDescription>
-            We need a few details before you get full access — same as our coaching clients.
+            {free
+              ? "Two quick questions so the plans you see fit you."
+              : "We need a few details before you get full access — same as our coaching clients."}
           </DialogDescription>
         </DialogHeader>
+        {preview && <p className="text-xs text-muted-foreground">Client preview · nothing is saved.</p>}
+        {isPending || isError ? <p className="text-sm text-muted-foreground">{isError ? "Could not load client setup." : "Loading setup…"}</p> : <>
         <Progress value={progress} className="h-1.5" />
         <div className="mt-2 text-xs text-muted-foreground">Step {stepIdx + 1} of {STEPS.length}</div>
 
         {step === "photo" && (
           <div className="space-y-3">
             <Label>Profile picture <span className="text-destructive">*</span></Label>
-            {user?.id && (
+            {preview ? <div className="rounded-lg border p-4 text-sm text-muted-foreground">{value("avatar_url") ? "Photo on file" : "Client takes or uploads their profile picture here."}</div> : user?.id && (
               <ProfilePictureCapture
                 userId={user.id}
                 currentUrl={value("avatar_url") || null}
@@ -266,7 +313,7 @@ export function MemberSetupWizard({
         )}
 
         {step === "goals" && (
-          <GoalsStep form={form} setForm={setForm} member={m} />
+          <GoalsStep form={form} setForm={setForm} member={m} backgroundOptional={free} />
         )}
 
         {step === "schedule" && (
@@ -276,7 +323,7 @@ export function MemberSetupWizard({
                 Which days will you train? <span className="text-destructive">*</span>
               </Label>
               <p className="mt-1 text-xs text-muted-foreground">
-                Pick the days you commit to training each week. We use this to build your workout library and schedule. You can update it anytime in Account Settings.
+                Pick the days you commit to training each week. Your program's workouts go on these days. Change them any time from Workouts.
               </p>
             </div>
             <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
@@ -286,6 +333,8 @@ export function MemberSetupWizard({
                   <button
                     key={d}
                     type="button"
+                    aria-pressed={on}
+                    aria-label={d}
                     onClick={() => {
                       const cur = trainingDays;
                       const next = on ? cur.filter((x) => x !== d) : [...cur, d];
@@ -306,6 +355,33 @@ export function MemberSetupWizard({
             <p className="text-xs text-muted-foreground">
               Selected: <span className="font-semibold text-foreground">{trainingDays.length}</span> day{trainingDays.length === 1 ? "" : "s"} per week
             </p>
+            {unitNeeded && (
+              <div className="space-y-2 pt-2">
+                <Label>
+                  Do you lift in pounds or kilograms? <span className="text-destructive">*</span>
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {UNIT_CHOICES.map((c) => {
+                    const on = form.weight_unit === c.unit;
+                    return (
+                      <button
+                        key={c.unit}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => set("weight_unit", c.unit)}
+                        className={cn(
+                          "h-11 rounded-lg border text-sm font-medium transition",
+                          on ? "border-foreground bg-secondary text-foreground" : "border-border hover:bg-secondary",
+                        )}
+                      >
+                        {c.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">Workouts, PRs and bodyweight use it. Change it any time in Account.</p>
+              </div>
+            )}
           </div>
         )}
 
@@ -326,16 +402,17 @@ export function MemberSetupWizard({
           </Button>
           <div className="flex gap-2">
             {stepIdx < STEPS.length - 1 ? (
-              <Button disabled={busy || !canAdvance} onClick={() => saveStep(STEPS[stepIdx + 1])}>
-                Save & continue
+              <Button disabled={busy || (!preview && !canAdvance)} onClick={() => saveStep(STEPS[stepIdx + 1])}>
+                {preview ? "Next" : "Save & continue"}
               </Button>
             ) : (
-              <Button disabled={busy || !canAdvance} onClick={() => saveStep()}>
-                <CheckCircle2 className="mr-2 h-4 w-4" /> Finish setup
+              <Button disabled={busy || (!preview && !canAdvance)} onClick={() => saveStep()}>
+                <CheckCircle2 className="mr-2 h-4 w-4" /> {preview ? "Close preview" : "Finish setup"}
               </Button>
             )}
           </div>
         </DialogFooter>
+        </>}
       </DialogContent>
     </Dialog>
   );
@@ -345,10 +422,13 @@ function GoalsStep({
   form,
   setForm,
   member,
+  backgroundOptional = false,
 }: {
   form: any;
   setForm: (updater: any) => void;
   member: any;
+  /** a free account: the experience level is enough */
+  backgroundOptional?: boolean;
 }) {
   const selected: string[] = form.goals_tags ?? member?.goals_tags ?? [];
   const level: string = form.experience_level ?? member?.experience_level ?? "";
@@ -429,7 +509,10 @@ function GoalsStep({
       </div>
 
       <div>
-        <Label>Training background <span className="text-destructive">*</span></Label>
+        <Label>
+          Training background{" "}
+          {backgroundOptional ? <span className="font-normal text-muted-foreground">(optional)</span> : <span className="text-destructive">*</span>}
+        </Label>
         <Textarea
           rows={3}
           className="mt-2"

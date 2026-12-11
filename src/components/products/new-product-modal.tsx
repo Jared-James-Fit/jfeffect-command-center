@@ -4,18 +4,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Plus,
-  X,
   ImagePlus,
   Loader2,
   ChevronDown,
   ChevronRight,
   GripVertical,
   Trash2,
-  Sparkles,
+  CheckCircle2,
   Info,
 } from "lucide-react";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -56,7 +56,6 @@ const FIELD_LABELS: Record<string, string> = {
   fixedPaymentCount: "Number of payments",
   serviceDuration: "Access duration",
   sessionsIncluded: "Sessions included",
-  agreementTemplateId: "Agreement template",
   startDate: "Start date",
 };
 
@@ -239,11 +238,6 @@ type FormState = {
   sessionDelivery: SessionDelivery;
   accessPreset: AccessPreset;
 
-  // agreement
-  agreementRequired: boolean;
-  agreementTemplateId: string | null;
-  agreementBeforeService: boolean;
-
   // selling
   selfPurchase: boolean;
   allowPromotionCodes: boolean;
@@ -286,9 +280,6 @@ function initialForm(defaultWorkspace: "coaching" | "membership"): FormState {
     sessionExpiryDays: "",
     sessionDelivery: "first_payment",
     accessPreset: defaultAccessPreset(category),
-    agreementRequired: false,
-    agreementTemplateId: null,
-    agreementBeforeService: false,
     selfPurchase: true,
     allowPromotionCodes: true,
     // Coach-controlled by default: clients cannot cancel themselves unless
@@ -397,8 +388,6 @@ function validate(f: FormState): FieldErrors {
   }
   if (f.startRule === "specific_date" && !/^\d{4}-\d{2}-\d{2}$/.test(f.startDate))
     errs.startDate = "Pick the start date";
-  if (f.agreementRequired && !f.agreementTemplateId)
-    errs.agreementTemplateId = "Pick an agreement template";
   return errs;
 }
 
@@ -409,7 +398,6 @@ function validate(f: FormState): FieldErrors {
 export type NewProductModalProps = {
   open: boolean;
   defaultWorkspace?: "coaching" | "membership";
-  agreementTemplates?: { id: string; name: string }[];
   onClose: () => void;
   onCreated?: (result: { id?: string; paymentLinkUrl?: string | null }) => void;
 };
@@ -417,7 +405,6 @@ export type NewProductModalProps = {
 export default function NewProductModal({
   open,
   defaultWorkspace = "coaching",
-  agreementTemplates = [],
   onClose,
   onCreated,
 }: NewProductModalProps) {
@@ -616,17 +603,13 @@ export default function NewProductModal({
         termLength,
         termUnit,
         includedFeatures: included,
-        agreementRequired: form.agreementRequired,
-        agreementTemplateId: form.agreementRequired
-          ? form.agreementTemplateId
-          : null,
-        agreementBeforeService: form.agreementRequired,
         status: form.status,
         notes: notesFinal,
         imagePath: imagePath ?? null,
         stripePriceId: null,
         checkoutMode,
         billingFrequency,
+        paymentCount: form.paymentType === "recurring" && form.subscriptionDuration === "fixed_payments" ? Number(form.fixedPaymentCount) : null,
         billingInterval: billingFrequency ? toStripeRecurring(billingFrequency).interval : null,
         accessLevel: accessPresetToLevel(form.accessPreset),
         generateStripeLink: generateStripe,
@@ -683,26 +666,19 @@ export default function NewProductModal({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !submitting && onClose()}>
       <DialogContent
+        showBackButton={false}
         className="max-w-[1080px] w-[95vw] p-0 gap-0 max-h-[95vh] flex flex-col overflow-hidden"
       >
         {/* Sticky header */}
-        {/* Left space (pl-24) reserved for the Dialog's auto "Back" pill */}
-        <div className="flex items-center gap-3 border-b border-border pl-24 pr-4 py-3 sm:pr-5 min-h-[3.5rem] sticky top-0 bg-background z-10">
+        <header className="sticky top-0 z-10 flex min-h-[3.5rem] shrink-0 items-center gap-3 border-b border-border bg-background px-4 py-3 sm:px-5">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base sm:text-lg font-bold leading-tight">Add Product</h2>
+            <DialogTitle className="text-base font-bold leading-tight sm:text-lg">Add Product</DialogTitle>
             <p className="text-[11px] sm:text-xs text-muted-foreground truncate">
               Create the offer, pricing, and checkout in one step.
             </p>
           </div>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={() => !submitting && onClose()}
-            className="shrink-0 rounded-md p-2 hover:bg-muted"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+          <HeaderAction action="close" iconOnly disabled={submitting} onClick={onClose} />
+        </header>
 
         <div className="grid md:grid-cols-[minmax(0,1fr)_300px] flex-1 overflow-hidden">
           {/* Scrolling form column */}
@@ -713,6 +689,17 @@ export default function NewProductModal({
             }}
             className="overflow-y-auto p-4 sm:p-5 space-y-5"
           >
+            {defaultWorkspace === "coaching" && <div className="rounded-lg border p-3 space-y-2">
+              <div className="text-sm font-semibold">Personal training · $40/session before tax</div>
+              <div className="flex flex-wrap gap-2">
+                {([["Single session",1,1,"weekly"],["16 · paid in full",16,1,"weekly"],["16 · 2 × $320 biweekly",16,2,"biweekly"],["16 · 4 × $160 weekly",16,4,"weekly"]] as const).map(([label,sessions,count,interval]) => (
+                  <Button key={label} type="button" size="sm" variant="outline" disabled={submitting} onClick={() => {
+                    setForm({...initialForm("coaching"), category: "In-Person Training", name: sessions === 1 ? "Personal Training — Single Session" : `Personal Training — 16 Sessions · ${count === 1 ? "Paid in Full" : count + " Payments"}`, description: `${sessions} personal training session${sessions === 1 ? "" : "s"} at $40 CAD per session before tax.`, priceText: String(sessions * 40 / count), paymentType: count === 1 ? "one_time" : "recurring", billingInterval: interval, subscriptionDuration: count === 1 ? "until_cancelled" : "fixed_payments", fixedPaymentCount: String(count), serviceDurationValue: sessions === 1 ? "1" : "4", serviceDurationUnit: "weeks", sessionsIncluded: String(sessions), sessionDelivery: count === 1 ? "first_payment" : "per_installment", accessPreset: "in_person_coaching", startRule: "on_first_payment", status: "Active", visibleOnSalesPage: false});
+                    setTouched({}); submittedOnce.current = false;
+                  }}>{label}</Button>
+                ))}
+              </div>
+            </div>}
             {/* 1. Product */}
             <Section title="Product">
               <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_112px]">
@@ -822,7 +809,7 @@ export default function NewProductModal({
                 {form.paymentType !== "free" && (
                   <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3">
                     <div>
-                      <Label>Price <Req /></Label>
+                      <Label>Price <Req /> <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
                       <Input
                         ref={registerField("price") as any}
                         type="number"
@@ -1028,51 +1015,6 @@ export default function NewProductModal({
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       Controls what the client can access after purchase.
                     </p>
-                  </div>
-
-                  <div className="rounded-md border border-border px-3 py-2">
-                    <label className="flex items-center gap-3 cursor-pointer">
-                      <Switch
-                        checked={form.agreementRequired}
-                        onCheckedChange={(v) => set("agreementRequired", v)}
-                      />
-                      <span className="text-sm">Require agreement before access</span>
-                    </label>
-                    {form.agreementRequired && (
-                      <div className="mt-3 space-y-2">
-                        <div>
-                          <Label className="text-xs">Agreement template <Req /></Label>
-                          <Select
-                            value={form.agreementTemplateId ?? ""}
-                            onValueChange={(v) => set("agreementTemplateId", v || null)}
-                          >
-                            <SelectTrigger
-                              ref={registerField("agreementTemplateId") as any}
-                              className={showErr("agreementTemplateId") ? "border-destructive" : ""}
-                            >
-                              <SelectValue placeholder="Pick a template" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {agreementTemplates.map((t) => (
-                                <SelectItem key={t.id} value={t.id}>
-                                  {t.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          {showErr("agreementTemplateId") && (
-                            <FieldError msg={errors.agreementTemplateId!} />
-                          )}
-                        </div>
-                        <label className="flex items-center gap-3 cursor-pointer">
-                          <Switch
-                            checked={form.agreementBeforeService}
-                            onCheckedChange={(v) => set("agreementBeforeService", v)}
-                          />
-                          <span className="text-xs">Must be signed before service starts</span>
-                        </label>
-                      </div>
-                    )}
                   </div>
                 </div>
               </Section>
@@ -1342,7 +1284,7 @@ export default function NewProductModal({
             type="button"
             onClick={handleSave}
             disabled={submitting}
-            className="bg-gradient-primary font-bold uppercase tracking-wide"
+            className="bg-primary font-semibold"
           >
             {submitting ? (
               <>
@@ -1519,7 +1461,6 @@ function SummaryContent({
         {form.paymentType !== "free" && form.allowPromotionCodes && (
           <div>Promotion codes enabled</div>
         )}
-        {form.agreementRequired && <div>Agreement required</div>}
         <div>
           Workspace:{" "}
           <span className="capitalize text-foreground">{form.workspace}</span>
@@ -1533,7 +1474,7 @@ function SummaryContent({
       ) : (
         form.name && (
           <div className="mt-3 flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-2 text-[11px] text-emerald-700">
-            <Sparkles className="h-3 w-3" /> Ready to create.
+            <CheckCircle2 className="h-3 w-3" /> Ready to create.
           </div>
         )
       )}

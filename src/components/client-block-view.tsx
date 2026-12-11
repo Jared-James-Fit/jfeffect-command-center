@@ -13,13 +13,16 @@ import { cn } from "@/lib/utils";
 import { getBlockTree, durationRange } from "@/lib/pl-programs";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  effectiveRestSeconds, resolveCategory,
-  deriveWeeklyPurposeLabelByRowId, purposeLabelBadgeClass,
+  effectiveRestSeconds,
+  deriveWeeklyPurposeLabelByRowId,
 } from "@/lib/exercise-metadata";
 import { weekDisplayRange, isCurrentWeek, formatWeekRange } from "@/lib/block-dates";
 import { isWeekLocked, dayScheduledDate, cleanDayTitle } from "@/lib/workout-today";
 import { localStartOfToday, parseLocalDate } from "@/lib/today";
 import { ScheduleHistoryDrawer } from "@/components/schedule/ScheduleHistoryDrawer";
+import { STYLE_LABEL, type ProgramRoadmap } from "@/lib/training-roadmap";
+import { weekPriorities } from "@/lib/block-priorities";
+import { phoneLayoutNow } from "@/lib/portrait-only";
 
 /* ──────────────────────────────────────────────────────────────────────────
    ClientBlockView
@@ -85,7 +88,10 @@ export function ClientBlockView({
   selectedDayId,
   onDayChange,
   mode = "client",
+  roadmap = null,
 }: {
+  /** Block purpose + weekly focus (coach's words, else Cleo's). */
+  roadmap?: ProgramRoadmap | null;
   block: any;
   /** Full list of visible blocks (current + next + previous). Optional for back-compat. */
   blocks?: any[];
@@ -205,6 +211,14 @@ export function ClientBlockView({
   const weekIsCurrent = isCurrentWeek(weekRange);
   const weekLocked = mode === "client" && resolvedWeek ? isWeekLocked(block, resolvedWeek) : false;
 
+  // What this block is for and what the selected week focuses on.
+  const blockRoadmap = blockId ? roadmap?.byBlock[blockId] ?? null : null;
+  const weekRoadmap = blockRoadmap?.weeks.find((w) => w.id === resolvedWeek?.id) ?? null;
+  const roadmapWeekById = useMemo(
+    () => new Map((blockRoadmap?.weeks ?? []).map((w) => [w.id, w])),
+    [blockRoadmap],
+  );
+
   // Days for the selected week.
   const days = useMemo(() => {
     if (!resolvedWeek) return [] as any[];
@@ -268,37 +282,21 @@ export function ClientBlockView({
     [days, rowsByDay, block, resolvedWeek],
   );
 
-  // Weekly priority summary — collects non-Assistance labelled rows across
-  // every day in the current week and groups by (movement family, label).
-  const weeklyPriorities = useMemo(() => {
-    const RANK: Record<string, number> = { Primary: 0, Secondary: 1, Tertiary: 2, Quaternary: 3 };
-    const FAMILY_LABEL: Record<string, string> = {
-      squat: "Squat", bench: "Bench", deadlift: "Deadlift",
-      upper: "Upper", lower: "Lower", other: "Other",
-    };
-    const items: Array<{ key: string; label: string; family: string; dayId: string; dayName: string; rank: number }> = [];
-    for (const d of days) {
-      const rows = (rowsByDay.get(d.id) ?? []).slice().sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-      if (!rows.length) continue;
-      const dd = dayDate(d);
-      const dayName = dd ? format(dd, "EEEE") : `Day ${d.day_index}`;
-      rows.forEach((r: any) => {
-        const label = weeklyPurposeLabelById.get(r.id) ?? "Assistance";
-        if (!label || label === "Assistance") return;
-        const family = (r.movement_family as string | null) ?? r.exercises?.competition_lift_type ?? "other";
-        items.push({
-          key: `${family}|${label}|${d.id}`,
-          label,
-          family: FAMILY_LABEL[family] ?? "Other",
-          dayId: d.id,
-          dayName,
-          rank: RANK[label] ?? 99,
-        });
-      });
-    }
-    items.sort((a, b) => a.rank - b.rank || a.family.localeCompare(b.family));
-    return items;
-  }, [days, rowsByDay, block, resolvedWeek, weeklyPurposeLabelById]);
+  // The week's priorities, one line per training day (weekPriorities in
+  // block-priorities.ts): the ranked lifts only, back-offs folded into their top
+  // set, nothing twice.
+  const weeklyPriorities = useMemo(
+    () => weekPriorities(
+      days.map((d: any) => ({
+        id: d.id,
+        date: dayDate(d),
+        dayIndex: d.day_index ?? null,
+        rows: (rowsByDay.get(d.id) ?? []) as any[],
+      })),
+      (row: any) => weeklyPurposeLabelById.get(row.id) ?? "Assistance",
+    ),
+    [days, rowsByDay, block, resolvedWeek, weeklyPurposeLabelById],
+  );
 
   // ── Selected day (URL-persisted via parent). Falls back to today, then the
   // first not-yet-completed day, then index 0. Invalid IDs fall back safely. ──
@@ -340,7 +338,7 @@ export function ClientBlockView({
     const d = days[activeDayIdx];
     if (!d) return;
     const el = document.getElementById(`cbv-day-${d.id}`);
-    if (el && carouselRef.current && window.innerWidth < 768) {
+    if (el && carouselRef.current && phoneLayoutNow()) {
       el.scrollIntoView({ behavior: "auto", inline: "start", block: "nearest" });
     }
     // Keep the selected day chip fully visible — never let it sit clipped
@@ -358,7 +356,7 @@ export function ClientBlockView({
     if (typeof window === "undefined") return;
     const root = carouselRef.current;
     if (!root || !days.length) return;
-    if (window.innerWidth >= 768) return; // desktop scrolls horizontally too but no chip sync needed
+    if (!phoneLayoutNow()) return; // desktop scrolls horizontally too but no chip sync needed
     const io = new IntersectionObserver(
       (entries) => {
         const visible = entries
@@ -444,10 +442,8 @@ export function ClientBlockView({
           the user has clicked into a previous block. Also gives a
           one-tap way to jump back to today's block. */}
       {block && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2">
-          <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-            Now viewing
-          </span>
+        <div className="rounded-lg border border-border bg-secondary/40 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-sm font-bold">
             {block.name ?? "Block"}
           </span>
@@ -460,7 +456,7 @@ export function ClientBlockView({
             <Badge variant="outline" className="h-5 border-emerald-500/40 px-1.5 text-[9px] font-bold text-emerald-500">Done</Badge>
           )}
           {blockStatus === "current" && (
-            <Badge className="h-5 border-primary/40 bg-primary/15 px-1.5 text-[9px] font-bold text-primary hover:bg-primary/20">Current</Badge>
+            <Badge className="h-5 border-border bg-secondary px-1.5 text-[9px] font-bold text-foreground hover:bg-secondary">Current</Badge>
           )}
           {blockStatus === "upcoming" && (
             <Badge variant="outline" className="h-5 border-amber-500/40 px-1.5 text-[9px] font-bold text-amber-500">Upcoming</Badge>
@@ -480,16 +476,23 @@ export function ClientBlockView({
             );
           })()}
         </div>
-      )}
-
-      {/* Helper hint above the block picker — makes it obvious that
-          the cards are tappable and horizontally scrollable. */}
-      {orderedBlocks.length > 1 && (
-        <div className="flex items-center justify-between px-0.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-          <span>Tap a block to switch</span>
-          <span className="hidden sm:inline">{orderedBlocks.length} blocks · swipe →</span>
+        {(blockRoadmap?.label || blockRoadmap?.purpose) && (
+          <div className="mt-1.5 border-t border-border/60 pt-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold text-muted-foreground">
+              {blockRoadmap.label && <span className="text-foreground/80">{blockRoadmap.label}</span>}
+              {blockRoadmap.style && STYLE_LABEL[blockRoadmap.style] && <span>{STYLE_LABEL[blockRoadmap.style]}</span>}
+              <span className="font-semibold normal-case tracking-normal">
+                {blockRoadmap.weekCount} week{blockRoadmap.weekCount === 1 ? "" : "s"}
+              </span>
+            </div>
+            {blockRoadmap.purpose && (
+              <p className="mt-0.5 text-xs leading-snug text-foreground/80">{blockRoadmap.purpose}</p>
+            )}
+          </div>
+        )}
         </div>
       )}
+
 
       {/* Block selector — current + next + previously assigned blocks.
           Always rendered when we have any blocks so clients can discover
@@ -523,43 +526,49 @@ export function ClientBlockView({
                 className={cn(
                   "snap-start shrink-0 min-w-[11rem] max-w-[18rem] cursor-pointer rounded-lg border-2 px-3 py-2 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:translate-y-0",
                   isSel
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-card text-foreground/85 hover:border-primary/50 hover:bg-secondary/60",
+                    ? "border-foreground bg-foreground text-background"
+                    : "border-border bg-card text-foreground/85 hover:border-foreground/40 hover:bg-secondary/60",
                 )}
                 aria-pressed={isSel}
                 aria-label={`${b.name ?? "Block"} — ${statusLabel}`}
               >
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate text-xs font-black uppercase tracking-wider">
+                  <span className="truncate text-xs font-bold">
                     {b.name ?? `Block`}
                   </span>
                   {st === "current" && (
                     <Badge className={cn("h-4 shrink-0 px-1 text-[9px] font-bold",
-                      isSel ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary/15 text-primary")}>
+                      isSel ? "bg-background/20 text-background" : "bg-secondary text-foreground")}>
                       Current
                     </Badge>
                   )}
                   {st === "upcoming" && (
                     <Badge variant="outline" className={cn("h-4 shrink-0 px-1 text-[9px] font-bold",
-                      isSel ? "border-primary-foreground/40 text-primary-foreground" : "border-amber-500/40 text-amber-500")}>
+                      isSel ? "border-background/40 text-background" : "border-amber-500/40 text-amber-500")}>
                       Next
                     </Badge>
                   )}
                   {st === "completed" && (
                     <Badge variant="outline" className={cn("h-4 shrink-0 px-1 text-[9px] font-bold",
-                      isSel ? "border-primary-foreground/40 text-primary-foreground" : "border-emerald-500/40 text-emerald-500")}>
+                      isSel ? "border-background/40 text-background" : "border-emerald-500/40 text-emerald-500")}>
                       Done
                     </Badge>
                   )}
                 </div>
+                {roadmap?.byBlock[b.id]?.label && (
+                  <div className={cn("mt-0.5 truncate text-[10px] font-semibold",
+                    isSel ? "text-background/90" : "text-foreground/80")}>
+                    {roadmap.byBlock[b.id].label}
+                  </div>
+                )}
                 <div className={cn("mt-0.5 text-[10px]",
-                  isSel ? "text-primary-foreground/80" : "text-foreground/65")}>
+                  isSel ? "text-background/80" : "text-foreground/65")}>
                   {range ?? "Dates pending"}
                   {weekCount ? ` · ${weekCount} wk${weekCount === 1 ? "" : "s"}` : null}
                 </div>
                 {st === "upcoming" && !isBlockAvailable(b, today) && (
                   <div className={cn("mt-0.5 text-[10px] font-semibold",
-                    isSel ? "text-primary-foreground/85" : "text-amber-600")}>
+                    isSel ? "text-background/85" : "text-amber-600")}>
                     Preview · not available yet
                   </div>
                 )}
@@ -593,6 +602,9 @@ export function ClientBlockView({
               const isSel = w.id === resolvedWeek?.id;
               const stats = weekStats.get(w.id) ?? { total: 0, done: 0 };
               const allDone = stats.total > 0 && stats.done === stats.total;
+              const rw = roadmapWeekById.get(w.id);
+              const past = !isCur && !!r && r.end < today;
+              const upcoming = !isCur && !!r && r.start > today;
               return (
                 <button
                   key={w.id}
@@ -602,21 +614,24 @@ export function ClientBlockView({
                   className={cn(
                     "snap-start shrink-0 rounded-md border px-3 py-1.5 text-left transition-colors",
                     isSel
-                      ? "border-primary bg-primary text-primary-foreground"
+                      ? "border-foreground bg-foreground text-background"
                       : "border-border bg-card text-foreground/80 hover:bg-secondary/60",
+                    !isSel && isCur && "border-foreground/40",
+                    !isSel && past && "bg-secondary/40 text-foreground/55",
+                    !isSel && upcoming && "border-dashed",
                   )}
                   aria-pressed={isSel}
-                  aria-label={`Week ${w.week_index}${isCur ? " — current" : ""}`}
+                  aria-label={`Week ${w.week_index}${rw?.label ? `, ${rw.label}` : ""}${isCur ? " — current" : past ? " — done" : upcoming ? " — upcoming" : ""}`}
                 >
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-black uppercase tracking-wider">W{w.week_index}</span>
+                    <span className="text-xs font-bold">W{w.week_index}</span>
                     {isCur && (
-                      <Crosshair className={cn("h-3 w-3", isSel ? "" : "text-primary")} />
+                      <Crosshair className={cn("h-3 w-3", isSel ? "" : "text-foreground")} />
                     )}
                     {allDone && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
                   </div>
                   {stats.total > 0 && (
-                    <div className={cn("mt-0.5 text-[9px] font-semibold tabular-nums", isSel ? "text-primary-foreground/80" : "text-foreground/55")}>
+                    <div className={cn("mt-0.5 text-[9px] font-semibold tabular-nums", isSel ? "text-background/80" : "text-foreground/55")}>
                       {stats.done}/{stats.total}
                     </div>
                   )}
@@ -640,7 +655,7 @@ export function ClientBlockView({
             <span>{formatWeekRange(weekRange.start, weekRange.end)} · {days.length} day{days.length === 1 ? "" : "s"}</span>
           )}
           {weekIsCurrent ? (
-            <Badge className="h-5 border-primary/40 bg-primary/15 px-1.5 text-[9px] font-bold text-primary hover:bg-primary/20">
+            <Badge className="h-5 border-border bg-secondary px-1.5 text-[9px] font-bold text-foreground hover:bg-secondary">
               <Crosshair className="mr-1 h-2.5 w-2.5" />Current
             </Badge>
           ) : (
@@ -658,7 +673,7 @@ export function ClientBlockView({
               size="sm" variant="outline"
               className="h-6 px-2 text-[11px]"
               onClick={() => setHistoryOpen(true)}
-              aria-label="Schedule history"
+              aria-label="Schedule changes"
             >
               <History className="mr-1 h-3 w-3" /> History
             </Button>
@@ -692,20 +707,20 @@ export function ClientBlockView({
                   className={cn(
                     "snap-start shrink-0 rounded-lg border px-2.5 py-1 text-left text-[11px] font-semibold leading-tight min-h-[44px] min-w-[64px]",
                     isSel
-                      ? "border-primary bg-primary text-primary-foreground"
+                      ? "border-foreground bg-foreground text-background"
                       : "border-border bg-card text-foreground/85",
-                    isToday && !isSel && "ring-1 ring-primary/40",
+                    isToday && !isSel && "ring-1 ring-foreground/30",
                   )}
                   aria-pressed={isSel}
                   aria-label={`Day ${d.day_index}${dd ? `, ${format(dd, "EEEE, MMMM d")}` : ""}${done ? ", completed" : started ? ", in progress" : ""}`}
                 >
                   <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="font-black uppercase tracking-wide">Day {d.day_index}</span>
+                    <span className="font-bold">Day {d.day_index}</span>
                     {done && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
                     {started && !done && <span className="text-[9px] text-amber-500">●</span>}
                   </div>
                   <div className={cn("mt-0.5 text-[10px] font-medium whitespace-nowrap",
-                    isSel ? "text-primary-foreground/80" : "text-foreground/60")}>
+                    isSel ? "text-background/80" : "text-foreground/60")}>
                     {dd ? format(dd, "EEE · MMM d") : "—"}
                   </div>
                 </button>
@@ -715,22 +730,33 @@ export function ClientBlockView({
         )}
       </div>
 
-      {weeklyPriorities.length > 0 && (
+      {(weeklyPriorities.length > 0 || weekRoadmap?.label || weekRoadmap?.focus) && (
         <Card className="p-3">
-          <div className="mb-1.5 text-[11px] font-black uppercase tracking-wide text-foreground/70">
-            Week {resolvedWeek?.week_index} Priorities
+          <div className="mb-1.5 text-[11px] font-bold text-foreground/70">
+            Week {resolvedWeek?.week_index}
+            {weekRoadmap?.label ? ` · ${weekRoadmap.label}` : weeklyPriorities.length > 0 ? " Priorities" : ""}
           </div>
-          <ul className="grid gap-0.5">
+          {weekRoadmap?.focus && (
+            <p className={cn("text-xs leading-snug text-foreground/85", weeklyPriorities.length > 0 && "mb-2")}>
+              {weekRoadmap.focus}
+            </p>
+          )}
+          {weeklyPriorities.length > 0 && weekRoadmap?.label && (
+            <div className="mb-1 text-[10px] font-bold text-muted-foreground">Priorities</div>
+          )}
+          {weeklyPriorities.length > 0 && (
+          <>
+          <ul className="grid gap-0.5" data-week-priorities>
             {weeklyPriorities.map((p) => {
-              const line = `${p.label} ${p.family} — ${p.dayName}`;
               const inner = (
-                <span className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-[12px] hover:bg-muted">
-                  <span className="truncate font-semibold">{line}</span>
+                <span className="flex items-baseline gap-2 rounded px-1.5 py-1 text-[12px] hover:bg-muted">
+                  <span className="w-8 shrink-0 text-muted-foreground">{p.dayLabel}</span>
+                  <span className="min-w-0 flex-1 line-clamp-2 font-semibold">{p.items.join(" · ")}</span>
                 </span>
               );
               if (mode === "client") {
                 return (
-                  <li key={p.key}>
+                  <li key={p.dayId}>
                     <Link to="/portal/workouts/$dayId" params={{ dayId: p.dayId }} search={{}}>
                       {inner}
                     </Link>
@@ -738,7 +764,7 @@ export function ClientBlockView({
                 );
               }
               return (
-                <li key={p.key}>
+                <li key={p.dayId}>
                   <button
                     type="button"
                     className="w-full text-left"
@@ -753,17 +779,8 @@ export function ClientBlockView({
               );
             })}
           </ul>
-          <details className="mt-2 rounded border border-border/60 bg-background/60 px-2 py-1 text-[11px] text-muted-foreground">
-            <summary className="cursor-pointer select-none font-semibold text-foreground/70">
-              Priority legend
-            </summary>
-            <ul className="mt-1 grid gap-0.5 pl-2">
-              <li><span className="font-semibold text-foreground">Primary</span> — highest-priority exposure</li>
-              <li><span className="font-semibold text-foreground">Secondary</span> — second-priority exposure</li>
-              <li><span className="font-semibold text-foreground">Tertiary</span> — third-priority exposure</li>
-              <li><span className="font-semibold text-foreground">Quaternary</span> — fourth-priority exposure</li>
-            </ul>
-          </details>
+          </>
+          )}
         </Card>
       )}
 
@@ -827,7 +844,7 @@ export function ClientBlockView({
                   params={{ dayId: d.id }}
                   className={cn("block", disabled && "pointer-events-none opacity-60")}
                   aria-disabled={disabled || undefined} search={{}}>
-                  <Button size="sm" variant={variant as any} className="w-full font-bold uppercase tracking-wide">
+                  <Button size="sm" variant={variant as any} className="w-full font-semibold">
                     <Icon className="mr-1.5 h-3.5 w-3.5" /> {label}
                   </Button>
                 </Link>
@@ -845,7 +862,7 @@ export function ClientBlockView({
                   "w-[calc(100vw-3rem)] max-w-[380px] shrink-0",
                   // Desktop/tablet grid cards fill their column instead of forcing horizontal overflow.
                   "md:w-full md:max-w-none md:shrink md:snap-none",
-                  isToday && !done && blockStatus === "current" && "border-primary ring-2 ring-primary/40",
+                  isToday && !done && blockStatus === "current" && "border-foreground/40 ring-1 ring-foreground/20",
                 )}
               >
                 {/* Sticky day header inside the column */}
@@ -853,11 +870,11 @@ export function ClientBlockView({
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
                     <div className="min-w-0">
                       <div className="flex min-w-0 items-center gap-2">
-                        <h3 className="min-w-0 break-words text-sm font-black uppercase tracking-wide">
+                        <h3 className="min-w-0 break-words text-sm font-semibold">
                           {cleanDayTitle(d.title, d.day_index)}
                         </h3>
                         {isToday && !done && blockStatus === "current" && (
-                          <Badge className="h-4 shrink-0 whitespace-nowrap border-primary/40 bg-primary/15 px-1 text-[9px] font-bold text-primary hover:bg-primary/20">
+                          <Badge className="h-4 shrink-0 whitespace-nowrap border-border bg-secondary px-1 text-[9px] font-bold text-foreground hover:bg-secondary">
                             Today
                           </Badge>
                         )}
@@ -908,7 +925,6 @@ export function ClientBlockView({
                     const name = r.exercises?.name ?? r.exercise_name_override ?? "Exercise";
                     const meta = r.exercises ?? null;
                     const rest = effectiveRestSeconds(r, meta);
-                    const cat = resolveCategory(meta);
                     const isComp = !!meta?.is_competition_lift;
                     const reps = r.reps_text ?? "—";
                     const sets = r.sets ?? "—";
@@ -920,29 +936,32 @@ export function ClientBlockView({
                     return (
                       <div key={r.id ?? i} className={cn(
                         "min-w-0 rounded-md border bg-background/40 p-2",
-                        isComp ? "border-primary/40" : "border-border",
+                        isComp ? "border-foreground/25" : "border-border",
                       )}>
                         <div className="grid grid-cols-1 gap-2">
                           <div className="min-w-0">
                             <div className="break-words text-[13px] font-bold leading-snug">{name}</div>
-                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-semibold uppercase tracking-wide text-foreground/70">
-                              {purpose[i] && (
-                                <span className={cn("break-words rounded border px-1 py-0", purposeLabelBadgeClass(purpose[i]))}>{purpose[i]}</span>
+                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-semibold text-foreground/70">
+                              {/* a role only when it says something (the builder's rule): never "Assistance" on every accessory */}
+                              {purpose[i] && purpose[i] !== "Assistance" && (
+                                <span className="break-words rounded border border-border px-1 py-0 text-muted-foreground">{purpose[i]}</span>
                               )}
-                              {isComp && <span className="shrink-0 rounded bg-primary/15 px-1 text-primary">Comp</span>}
-                              <span className="break-words text-foreground/50">· {cat}</span>
+                              {/* the role says what it's for; a category beside it only repeated or contradicted it ("Primary · assistance") */}
+                              {isComp && <span className="shrink-0 rounded bg-secondary px-1 text-foreground">Comp</span>}
                             </div>
                           </div>
                         </div>
-                        <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] tabular-nums sm:grid-cols-3">
-                          <div className="min-w-0"><span className="text-foreground/60">Sets</span> <span className="font-bold break-words">{sets}</span></div>
-                          <div className="min-w-0"><span className="text-foreground/60">Reps</span> <span className="font-bold break-words">{reps}</span></div>
-                          <div className="min-w-0"><span className="text-foreground/60">Rest</span> <span className="font-bold break-words">{fmtRest(rest)}</span></div>
-                          {(rpe != null && rpe !== "") && <div className="min-w-0"><span className="text-foreground/60">RPE</span> <span className="font-bold break-words">{rpe}</span></div>}
-                          {(rir != null && rir !== "") && <div className="min-w-0"><span className="text-foreground/60">RIR</span> <span className="font-bold break-words">{rir}</span></div>}
-                          {(loadVal != null) && <div className="min-w-0"><span className="text-foreground/60">Load</span> <span className="font-bold break-words">{loadVal}{loadUnit}</span></div>}
-                          {(pct != null && pct !== "") && <div className="min-w-0"><span className="text-foreground/60">%</span> <span className="font-bold break-words">{pct}%</span></div>}
-                          {r.tempo && <div className="col-span-2 min-w-0 sm:col-span-3"><span className="text-foreground/60">Tempo</span> <span className="font-bold break-words">{r.tempo}</span></div>}
+                        {/* the prescription in one line, as the builder writes it: "4 × 5 · RPE 7 · rest 3 min" */}
+                        <div className="mt-1 text-[12px] tabular-nums text-foreground/80" data-row-prescription>
+                          {[
+                            `${sets} × ${reps}`,
+                            rpe != null && rpe !== "" ? `RPE ${rpe}` : null,
+                            rir != null && rir !== "" ? `RIR ${rir}` : null,
+                            loadVal != null ? `${loadVal} ${loadUnit}` : null,
+                            pct != null && pct !== "" ? `${pct}%` : null,
+                            r.tempo ? `tempo ${r.tempo}` : null,
+                            `rest ${fmtRest(rest)}`,
+                          ].filter(Boolean).join(" · ")}
                         </div>
                       </div>
                     );

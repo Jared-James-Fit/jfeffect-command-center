@@ -8,10 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { toast } from "sonner";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/member-setup")({
   validateSearch: z.object({ token: z.string().optional() }),
-  head: () => ({ meta: [{ title: "Set up your account — JF Effect" }] }),
+  head: () => publicPageHead({
+    label: "Set Up Membership",
+    shareTitle: "Set up your JF Effect membership",
+    description: "Set a password to finish setting up your JF Effect membership.",
+  }),
   component: MemberSetupPage,
 });
 
@@ -27,7 +32,7 @@ function MemberSetupPage() {
     return (
       <main className="grid min-h-screen place-items-center p-6 text-center">
         <div className="max-w-sm">
-          <h1 className="text-xl font-black">Setup link missing</h1>
+          <h1 className="text-xl font-bold">Setup link missing</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             This setup link is incomplete. Ask the admin for a new one.
           </p>
@@ -39,6 +44,7 @@ function MemberSetupPage() {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password) return toast.error("Please enter a password");
+    if (password.length < 8) return toast.error("Use at least 8 characters");
     if (password !== confirm) return toast.error("Passwords don't match");
     setBusy(true);
     try {
@@ -46,7 +52,7 @@ function MemberSetupPage() {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       toast.success("Welcome!");
-      navigate({ to: "/m", replace: true });
+      navigate({ to: "/portal", replace: true });
     } catch (e: any) {
       toast.error(e?.message ?? "Setup failed");
     } finally {
@@ -59,9 +65,9 @@ function MemberSetupPage() {
       <div className="w-full max-w-sm">
         <div className="mb-6 flex items-center justify-center gap-3">
           <img src="/logo.png" alt="JF Effect" className="h-10 w-10 rounded-xl" />
-          <span className="text-base font-black tracking-tight">JF EFFECT</span>
+          <span className="text-base font-bold tracking-tight">JF EFFECT</span>
         </div>
-        <h1 className="text-balance text-center text-xl font-black">Set your password</h1>
+        <h1 className="text-balance text-center text-xl font-bold">Set your password</h1>
         <p className="mt-1 text-center text-sm text-muted-foreground">
           Create a password to access your membership.
         </p>

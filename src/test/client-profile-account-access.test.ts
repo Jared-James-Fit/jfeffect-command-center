@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { describeAccountAccess } from "@/lib/client-account-access";
 
-const SHELL = readFileSync("src/routes/_authenticated/admin/clients.$id.tsx", "utf8");
+const SHELL = readFileSync("src/route-pages/_authenticated/admin/clients.$id.tsx", "utf8");
 
 describe("client profile shell cleanup", () => {
   it("no longer renders the duplicate Actions grid", () => {
@@ -14,33 +14,51 @@ describe("client profile shell cleanup", () => {
     expect(SHELL).not.toContain("<SetupStatusBanner");
     expect(SHELL).not.toContain("Mark setup complete");
     expect(SHELL).toContain("Email reset link");
-    expect(SHELL).toContain("Text setup link");
+    expect(SHELL).toContain("Email setup link");
+    expect(SHELL).toContain("Copy setup link");
+    // Texts are off (Dec 2026): no text buttons for setup or reset links.
+    expect(SHELL).not.toContain("Text setup link");
+    expect(SHELL).not.toContain("Text reset link");
     expect(SHELL).toContain("Copy reset link");
   });
 
   it("renders the workspace nav exactly once, directly inside Tabs", () => {
-    expect(SHELL.match(/<SectionNav/g)?.length).toBe(1);
+    expect(SHELL.match(/<ClientWorkspaceTabs/g)?.length).toBe(1);
     const tabsIdx = SHELL.indexOf("<Tabs value={tab");
-    const navIdx = SHELL.indexOf("<SectionNav");
+    const navIdx = SHELL.indexOf("<ClientWorkspaceTabs");
+    expect(navIdx).toBeGreaterThan(tabsIdx);
     expect(SHELL.slice(tabsIdx, navIdx)).not.toContain("<Card");
   });
 
-  it("keeps header actions (Message, POV, More) and Assign Program in Training", () => {
+  it("keeps header actions (Message, POV, More) and one Training tab (program, schedule, setup, notes)", () => {
     expect(SHELL).toContain("EmbeddedIdentityHeader");
     expect(SHELL).toContain("POV");
     expect(SHELL).toContain("moreMenu");
-    expect(SHELL).toContain("<TrainingProgramHub");
+    expect(SHELL).toContain("<ClientTrainingTab");
+    expect(SHELL).not.toMatch(/<TrainingPhasesPanel|<ImportantDatesPanel|<AssignedProgramsCard|<TrainingProgramHub/);
   });
 
-  it("surfaces Account & Access inside Summary without duplicating last sign-in", () => {
-    const cardIdx = SHELL.indexOf("Account &amp; Access");
+  it("puts login problems and missing fields in Summary's one Missing list, without duplicating last sign-in", () => {
+    const cardIdx = SHELL.indexOf('data-testid="client-missing-card"');
     expect(cardIdx).toBeGreaterThan(-1);
-    const card = SHELL.slice(cardIdx, cardIdx + 1600);
+    const card = SHELL.slice(cardIdx, cardIdx + 3200);
+    expect(card).toContain('data-testid="account-access-card"');
     expect(card).toContain("Account created");
     expect(card).toContain("Invite status");
     expect(card).toContain("Manage access");
+    expect(card).toContain("{missing.map((m) => (");
     expect(card).not.toContain("Last signed in");
+    // shown only when something is missing
+    expect(SHELL).toContain("{(missing.length > 0 || loginIssue) && (");
     expect(SHELL).toContain("<AppActivityCard");
+  });
+
+  it("Summary doesn't repeat the header: no identity card, quick-action grid or Personal Snapshot", () => {
+    const summary = SHELL.slice(SHELL.indexOf("function ClientOverviewSnapshot("), SHELL.indexOf("function FoldedSection("));
+    expect(summary).not.toContain("Open Client POV");
+    expect(summary).not.toContain("Manage Schedule");
+    expect(summary).not.toContain("Personal Snapshot");
+    expect(summary).not.toContain("Add phase");
   });
 });
 

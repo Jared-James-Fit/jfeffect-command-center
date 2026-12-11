@@ -1,44 +1,182 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useServerFn } from "@tanstack/react-start";
+import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
-import { Badge } from "@/components/ui/badge";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
 import { useAuth } from "@/lib/auth";
+import { useServiceTier, useEntitlement } from "@/lib/service-tier";
 import { PageHeader } from "@/components/app-shell";
+import { PageBodySkeleton } from "@/components/route-pending";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ShieldAlert, CreditCard, Settings, Trash2, CheckCircle2, AlertTriangle, Clock, Briefcase, Calendar } from "lucide-react";
-import { isBasicInfoComplete, isIntakeLiftsComplete } from "@/lib/basic-info";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import {
+  AlertTriangle,
+  Bell,
+  CheckCircle2,
+  ChevronRight,
+  Camera,
+  CreditCard,
+  FileSignature,
+  FolderOpen,
+  HeartPulse,
+  Image as ImageIcon,
+  KeyRound,
+  Link2,
+  Scale,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Coins,
+  Target,
+  PauseCircle,
+  Trophy,
+  User,
+  Watch,
+  SlidersHorizontal,
+  Layers,
+  Briefcase,
+} from "lucide-react";
+import { AppearanceSection } from "@/components/appearance-section";
+import { CompleteProfileCard, LifestyleForm, lifestyleSummary, useLifestyle } from "@/components/client-context/lifestyle-questions";
+import { EquipmentManager, equipmentSummaryLine } from "@/components/equipment/equipment-manager";
+import { EquipmentSetupTips } from "@/components/equipment/setup-tips";
+import { useAthleteEquipment } from "@/lib/equipment/equipment-queries";
+import { AiCreditsPanel, useAiCredits } from "@/components/ai-credits/ai-credits";
+import { chipLabel } from "@/lib/ai-credits/packs";
+import { isBasicInfoComplete } from "@/lib/basic-info";
 import { isNative } from "@/platform";
+import { healthStoreProvider } from "@/platform/health";
 import { toast } from "sonner";
-import { createCustomerPortalSession } from "@/lib/stripe-checkout.functions";
-import { ProfilePictureCapture } from "@/components/profile-picture-capture";
+import { cn } from "@/lib/utils";
+import { DeactivateAccountPanel, DeleteAccountPanel, useLifecycleStatus } from "@/components/account/account-lifecycle";
+import { CrewGuidelinesRow } from "@/components/community/crew-rules-sheet";
+import { UsageAnalyticsPanel } from "@/components/privacy/usage-analytics-panel";
+import { AccountHeadshotSection, headshotSummary, useMyHeadshot } from "@/components/headshots/headshot-ui";
 import { SocialHandlesEditor } from "@/components/social-handles-editor";
-import { SOCIAL_FIELDS } from "@/lib/social-handles";
+import { SOCIAL_FIELDS, SOCIAL_PLATFORMS } from "@/lib/social-handles";
 import { BasicInfoForm } from "@/components/basic-info-form";
 import { ChangePasswordCard } from "@/components/change-password-card";
 import { TrainingScheduleCard } from "@/components/training-schedule-card";
+import { WEEK_DAYS, SHORT_DAY, type WeekDay } from "@/lib/training-schedule";
 import { useAutosave } from "@/hooks/use-autosave";
 import { SavedIndicator } from "@/components/saved-indicator";
 import { ClientLegalSafety } from "@/components/legal/client-legal-safety";
-import { InstallAppCard } from "@/components/portal/install-app-card";
+import { AgreementAccountCard } from "@/components/coaching-agreement/agreement-account-card";
+import { useCoachingAgreement } from "@/components/coaching-agreement/agreement-context";
+import { MemberAgreementCard, membershipAgreementStatus, useMembershipAgreement } from "@/components/member/member-agreement";
+import { InstallAppDialog } from "@/components/portal/install-app-dialog";
+import { usePwaInstall } from "@/hooks/use-pwa-install";
+import { WearablesCard, connectableProviders, useWearableOverview } from "@/components/portal/wearables-card";
 import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { PushNotificationCard } from "@/components/push/push-notification-card";
+import { WeightUnitCard } from "@/components/portal/weight-unit-card";
+import { MyHealthSection, myHealthSummary, useMyHealthItems } from "@/components/health/my-health-section";
+import { CompetitionProfileEditor, profileSummary, useCompetes, useCompetitionProfile } from "@/components/athlete/competition-profile";
+import { UserAvatar } from "@/components/user-avatar";
+import { billingDay } from "@/lib/date-range";
+import { useMyBilling } from "@/components/billing/use-my-billing";
+import { UpdateCardButton } from "@/components/billing/my-purchases-view";
+import type { MySummary } from "@/lib/my-purchases";
+import { HelpTutorialsHub } from "@/components/tutorials/tutorials";
+import { LifeBuoy } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/portal/account")({
   component: AccountPage,
 });
 
-const PROFILE_FIELDS = ["first_name", "last_name", "preferred_name", "phone", "address", "city", "province", "postal_code", "country", "timezone", "date_of_birth", "height_cm", "preferred_height_unit", "emergency_contact_name", "emergency_contact_phone", ...SOCIAL_FIELDS] as const;
+const PROFILE_FIELDS = ["first_name", "last_name", "preferred_name", "phone", "address", "city", "province", "postal_code", "country", "timezone", "date_of_birth", "sex", "height_cm", "preferred_height_unit", "emergency_contact_name", "emergency_contact_phone", ...SOCIAL_FIELDS] as const;
+
+/**
+ * The page's sections, each a row that opens in place. A link that names one
+ * (`/portal/account#legal`, the old section anchors) opens it.
+ */
+type SectionId =
+  | "units"
+  | "equipment"
+  | "notifications"
+  | "coaching-agreement"
+  | "health"
+  | "work"
+  | "competition"
+  | "basic-information"
+  | "profile-picture"
+  | "social-media"
+  | "devices"
+  | "password"
+  | "legal"
+  | "billing"
+  | "ai-credits"
+  | "help"
+  | "deactivate";
+
+const SECTION_ALIASES: Record<string, SectionId> = {
+  units: "units",
+  "training-schedule": "units",
+  schedule: "units",
+  notifications: "notifications",
+  equipment: "equipment",
+  setups: "equipment",
+  "equipment-setups": "equipment",
+  "coaching-agreement": "coaching-agreement",
+  agreement: "coaching-agreement",
+  health: "health",
+  injuries: "health",
+  work: "work",
+  lifestyle: "work",
+  "work-lifestyle": "work",
+  competition: "competition",
+  "weight-class": "competition",
+  medications: "health",
+  "basic-information": "basic-information",
+  basic: "basic-information",
+  "profile-picture": "profile-picture",
+  photo: "profile-picture",
+  "account-headshot": "profile-picture",
+  headshot: "profile-picture",
+  "social-media": "social-media",
+  social: "social-media",
+  devices: "devices",
+  password: "password",
+  legal: "legal",
+  help: "help",
+  tutorials: "help",
+  "help-tutorials": "help",
+  "legal-safety": "legal",
+  privacy: "legal",
+  billing: "billing",
+  "ai-credits": "ai-credits",
+  credits: "ai-credits",
+  ai: "ai-credits",
+  // Delete lives in Privacy & data (Apple and Google ask for it in the app)
+  "delete-account": "legal",
+  delete: "legal",
+  "privacy-data": "legal",
+  // the Crew community guidelines live in Privacy & data (agreed to with the Terms at sign-up)
+  "community-guidelines": "legal",
+  guidelines: "legal",
+  deactivate: "deactivate",
+  "deactivate-account": "deactivate",
+};
+
+function accountSectionFromHash(hash: string | null | undefined): SectionId | null {
+  const key = String(hash ?? "").replace(/^#/, "").trim().toLowerCase();
+  return SECTION_ALIASES[key] ?? null;
+}
 
 function AccountPage() {
   const portalUserId = usePortalUserId();
   const { isImpersonating } = useClientImpersonation();
   const { user } = useAuth();
+  const { tier, loading: tierLoading } = useServiceTier();
+  const goalsOn = useEntitlement("goals_setup");
   const qc = useQueryClient();
   const [form, setForm] = useState<any>(null);
+  const [open, setOpen] = useState<string[]>([]);
+  const aiCredits = useAiCredits();
+  const { data: headshot } = useMyHeadshot(tier === "coaching");
 
   const { data: client } = useQuery({
     queryKey: ["my-client-account", portalUserId],
@@ -50,14 +188,33 @@ function AccountPage() {
     },
   });
 
+  // Equipment & setups: everyone who trains (the summary on its row).
+  const { data: equipmentData } = useAthleteEquipment(client?.id ?? null);
+  const equipmentSummary = equipmentSummaryLine(equipmentData);
+  const [equipmentGuide, setEquipmentGuide] = useState(false);
+
+  // Health & injuries: a coaching client's (their coach plans around it).
+  const { data: healthItems = [] } = useMyHealthItems(goalsOn ? client?.id : null, isImpersonating);
+  // Work & lifestyle: a coaching client's (their coach fits the plan around their day)
+  const { data: lifestyleData } = useLifestyle(goalsOn ? client?.id : null);
+  // the classes they compete in: only for someone who competes (a meet prep, a powerlifting goal, anything on file)
+  const competes = useCompetes(client?.id);
+  const { data: competition } = useCompetitionProfile(competes ? client?.id : null);
+
+  // Fill the form once per account: a refetch (after a save, or coming back
+  // to the app) must never overwrite what's being typed.
+  const hydratedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!client) return;
+    if (!client || hydratedIdRef.current === client.id) return;
+    hydratedIdRef.current = client.id;
     const [first, ...rest] = (client.full_name ?? "").split(" ");
     setForm({
       ...client,
       first_name: client.first_name ?? first ?? "",
       last_name: client.last_name ?? rest.join(" ") ?? "",
     });
+    // the coach asked them to review their details: open them
+    if (client.info_update_requested) setOpen((cur) => (cur.includes("basic-information") ? cur : [...cur, "basic-information"]));
   }, [client]);
 
   const set = (k: string, v: any) => setForm({ ...(form ?? {}), [k]: v });
@@ -89,6 +246,20 @@ function AccountPage() {
     },
     staleTime: 10 * 60_000,
   });
+
+  // What the rows say about themselves (their summaries), from reads the sections share.
+  const agreement = useCoachingAgreement();
+  const { data: memberAgreement } = useMembershipAgreement();
+  const wearablesQ = useWearableOverview();
+  const wearables = wearablesQ.data;
+  // Coaching clients' billing, from the same read as My Purchases (members' is the Membership page).
+  const billing = useMyBilling(tier === "coaching" && !isNative() ? client?.id : undefined);
+  const billingRow = accountBillingSummary(billing.view?.mine.summary ?? null, billing.view?.money);
+  const lifecycle = useLifecycleStatus();
+  const deactivatesOn = lifecycle.data?.deactivation?.state === "scheduled" ? lifecycle.data.deactivation.at : null;
+  const deactivateSummary = deactivatesOn
+    ? { text: `On ${billingDay(String(deactivatesOn).slice(0, 10))}`, warn: true }
+    : null;
 
   const buildPatch = (current: any) => {
     const updatedFields = PROFILE_FIELDS.filter((f) => current[f] !== client?.[f]);
@@ -125,6 +296,8 @@ function AccountPage() {
       timezone_confirmed_at:
         current.timezone !== client?.timezone ? new Date().toISOString() : client?.timezone_confirmed_at,
     };
+    // Only write sex when it has an answer, so autosave never erases one.
+    if (current.sex) patch.sex = current.sex;
     return patch;
   };
 
@@ -150,8 +323,33 @@ function AccountPage() {
     },
   });
 
+  /** Open a section (leaving any other open one as it is) and bring it into view. */
+  const openSection = useCallback((id: SectionId) => {
+    setOpen((cur) => (cur.includes(id) ? cur : [...cur, id]));
+    window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }, []);
+
+  // A link to a section (`#legal` from a legal notice, or an old anchor) opens it.
+  const hash = useRouterState({ select: (s) => s.location.hash });
+  const ready = !!form && !tierLoading;
+  useEffect(() => {
+    if (!ready) return;
+    const id = accountSectionFromHash(hash);
+    if (id) openSection(id);
+  }, [hash, ready, openSection]);
+
   if (!user) return <div className="p-10 text-muted-foreground">Sign in to manage your account.</div>;
-  if (!form) return <div className="p-10 text-muted-foreground">Loading…</div>;
+  if (!form || tierLoading) {
+    // members and coaching clients see different sections: wait for the tier, never guess
+    return (
+      <>
+        <PageHeader title="Account Settings" />
+        <PageBodySkeleton />
+      </>
+    );
+  }
 
   // Manual save button (rare — used if you change everything and want immediate confirmation).
   const flushNow = async () => {
@@ -168,494 +366,657 @@ function AccountPage() {
     }
   };
 
-  const updatePicture = async (path: string) => {
-    const { error } = await supabase
-      .from("clients")
-      .update({
-        profile_picture_url: path,
-        profile_picture_updated_at: new Date().toISOString(),
-        profile_picture_updated_by: "client",
-        profile_picture_source: "camera",
-        profile_picture_needs_update: false,
-        profile_picture_needs_update_at: null,
-        profile_picture_needs_update_reason: null,
-      })
-      .eq("id", form.id);
-    if (error) return toast.error(error.message);
-    qc.invalidateQueries({ queryKey: ["my-client-account"] });
-    qc.invalidateQueries({ queryKey: ["my-client-picture-gate"] });
-    qc.invalidateQueries({ queryKey: ["my-client"] });
-    setForm({ ...form, profile_picture_url: path });
-  };
+  // ── Row summaries ──
+  // a member's profile asks only what member setup asks (no coach intake)
+  const coachingIntake = tier !== "self_serve";
+  const missing = profileMissing(client, goalsStatus, goalsOn, coachingIntake, !!headshot?.outstanding);
+  const basicMissing = missing.filter((m) => m.section === "basic-information").length;
+  const unitsOk = !!client?.weight_unit_confirmed_at;
+  const scheduleOk = !!client?.training_schedule_completed;
+  const days = committedShortDays(client);
+  const unitsSummary: Summary = !unitsOk
+    ? { text: "Pick lb or kg", warn: true }
+    : !scheduleOk || days.length === 0
+      ? { text: "Set your training days", warn: true }
+      : { text: `${client?.preferred_weight_unit === "kg" ? "kg" : "lb"} · ${days.length} day${days.length === 1 ? "" : "s"} a week` };
+  // the account headshot is a coaching client's (a member's Crew picture is their own business, in Crew)
+  const headshotOn = tier === "coaching";
+  const photoSummary: Summary = headshotSummary(headshot) as Summary;
+  // only the handles they've filled in
+  const socialValues = SOCIAL_PLATFORMS.map((p) => String(form[p.field] ?? "").trim()).filter(Boolean);
+
+  const coachingRows = tier === "coaching" ? coachingSetupRows(client, assignedCoach ?? null) : [];
+  const coachState = agreement.state?.applicable ? agreement.state.state?.state ?? null : null;
+  const memberStatus = membershipAgreementStatus(memberAgreement);
+  const agreementSummary: Summary =
+    coachState === "signed"
+      ? { text: "Signed" }
+      : coachState === "needs_signature"
+        ? { text: "Action required", warn: true }
+        : coachState === "exempt"
+          ? { text: "On file" }
+          : memberStatus
+            ? { text: memberStatus.label, warn: memberStatus.needsYou }
+            : coachingRows.length
+              ? { text: String(client?.coaching_package ?? client?.coaching_type ?? "") }
+              : null;
+  const hasAgreement = !!coachState || !!memberStatus;
+  const coachingTitle =
+    coachingRows.length && hasAgreement
+      ? "Coaching & agreement"
+      : coachingRows.length
+        ? "Coaching"
+        : tier === "self_serve"
+          ? "Membership agreement"
+          : "Coaching agreement";
+
+  // Devices: only where something can actually connect (or already has).
+  const wearablesActive = (wearables?.connections ?? []).filter((c) => c.status !== "disconnected");
+  const canConnectHere = !!wearables && wearables.isOwner && connectableProviders(wearables).length > 0;
+  // in the phone app the row stays even when the read fails (the section says so, never a silent gap)
+  const showDevices =
+    wearablesActive.length > 0 || canConnectHere || (!!healthStoreProvider() && (wearablesQ.isError || !!wearables?.isOwner));
+  const devicesSummary: Summary = wearablesActive.length
+    ? { text: wearablesActive.map((c) => providerLabel(c.provider)).join(", ") }
+    : { text: "Not connected" };
+
+  const native = isNative();
+  const displayName =
+    [form.first_name, form.last_name].filter(Boolean).join(" ").trim() || form.full_name || "Your account";
+  const email = form.email ?? (portalUserId === user.id ? user.email : "") ?? "";
 
   return (
     <>
-      <PageHeader
-        title="Account Settings"
-        subtitle="Manage your contact info, profile picture, and password."
-        actions={<SavedIndicator state={saveState} />}
-      />
-      <div className="grid gap-5 px-4 py-4 md:gap-6 md:p-8 md:grid-cols-3">
-        {/* Sticky quick-jump navigation so clients can find any section
-            fast on mobile without scrolling through the whole page. */}
-        <div className="md:col-span-3 sticky top-14 z-20 -mx-4 md:-mx-8 md:top-20">
-          <div className="border-y border-border bg-background/95 px-4 py-2 backdrop-blur md:px-8">
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {[
-                { id: "basic-information", label: "Basic Info" },
-                { id: "profile-picture", label: "Photo" },
-                { id: "training-schedule", label: "Schedule" },
-                { id: "goals-setup", label: "Goals" },
-                { id: "password", label: "Password" },
-                { id: "notifications", label: "Notifications" },
-                { id: "install-app", label: "Install App" },
-                { id: "legal-safety", label: "Legal" },
-                { id: "billing", label: "Billing" },
-                { id: "delete-account", label: "Delete" },
-              ].map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => {
-                    const el = document.getElementById(s.id);
-                    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }}
-                  className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-secondary"
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
+      <PageHeader title="Account Settings" actions={<SavedIndicator state={saveState} />} actionsInline />
+      <div className="w-full max-w-2xl space-y-4 px-4 pb-[max(6rem,env(safe-area-inset-bottom))] pt-4 md:px-5 xl:px-6">
+        {/* Who this is: photo (a tap opens it big; the camera badge, or a tap while there's none, opens the photo section), name, email. */}
+        <div className="flex items-center gap-3 px-1">
+          <div className="relative shrink-0">
+            {form.profile_picture_url || !headshotOn ? (
+              <UserAvatar src={form.profile_picture_url} name={displayName} size={56} />
+            ) : (
+              <button
+                type="button"
+                onClick={() => openSection("profile-picture")}
+                aria-label="Add your account headshot"
+                className="block rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <UserAvatar src={null} name={displayName} size={56} expandable={false} />
+              </button>
+            )}
+            {headshotOn && <button
+              type="button"
+              onClick={() => openSection("profile-picture")}
+              data-account-photo-change
+              aria-label={form.profile_picture_url ? "Update your account headshot" : "Add your account headshot"}
+              className="absolute -bottom-1 -right-1 grid h-6 w-6 place-items-center rounded-full border-2 border-background bg-foreground text-background after:absolute after:-inset-2.5 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+            >
+              <Camera className="h-3 w-3" />
+            </button>}
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-lg font-semibold leading-tight">{displayName}</div>
+            {email && <div className="truncate text-sm text-muted-foreground">{email}</div>}
           </div>
         </div>
 
-        {/* ── Profile Status ── */}
-        <div className="md:col-span-3">
-          <ProfileStatusCard
-            client={client}
-            goalsStatus={goalsStatus}
-            infoUpdateRequested={!!form?.info_update_requested}
-          />
-        </div>
+        {/* ── Only while something's missing, or the coach asked for a review ── */}
+        <ProfileStatusCard missing={missing} onOpen={openSection} />
+
+        {/* Work & lifestyle: the next missing answer, right here (coaching clients only; gone once complete) */}
+        {goalsOn && client?.id && (
+          <SectionErrorBoundary label="Complete your profile">
+            <CompleteProfileCard clientId={client.id} preview={isImpersonating} />
+          </SectionErrorBoundary>
+        )}
 
         {form.info_update_requested && (
-          <Card className="border-warning/40 bg-warning/10 p-4 md:col-span-3">
-            <div className="flex items-start gap-3">
-              <ShieldAlert className="h-5 w-5 text-warning" />
-              <div>
-                <div className="font-bold">Your coach asked you to review your account info</div>
-                <div className="text-xs text-muted-foreground">Please double-check the fields below and hit Save to confirm.</div>
+          <Card className="border-warning/40 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <ShieldAlert className="h-5 w-5 shrink-0 text-warning" />
+                <div className="min-w-0">
+                  <div className="text-base font-semibold">Your coach asked you to review your account info</div>
+                  <div className="text-xs text-muted-foreground">Fix anything that's out of date below, then confirm.</div>
+                </div>
               </div>
-            </div>
-          </Card>
-        )}
-
-        <SectionErrorBoundary label="Basic Information" className="md:col-span-2">
-          <Card id="basic-information" className="border-border bg-card p-6 md:col-span-2 space-y-4 scroll-mt-24">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Basic Information</h3>
-              <SavedIndicator state={saveState} />
-            </div>
-            <BasicInfoForm
-              values={form}
-              onChange={(p) => setForm({ ...form, ...p })}
-              emailReadOnly={form.email ?? (portalUserId === user.id ? user.email : "") ?? ""}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Saves automatically. Last updated:{" "}
-              {form.info_last_updated_at ? new Date(form.info_last_updated_at).toLocaleString() : "—"}{" "}
-              {form.info_last_updated_by ? `by ${form.info_last_updated_by}` : ""}
-            </p>
-          </Card>
-        </SectionErrorBoundary>
-
-        <SectionErrorBoundary label="Profile Picture">
-          <Card id="profile-picture" className="border-border bg-card p-6 space-y-3 scroll-mt-32">
-            <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Profile Picture</h3>
-            <ProfilePictureCapture
-              mode="client"
-              userId={portalUserId ?? user.id}
-              currentUrl={form.profile_picture_url}
-              onUploaded={updatePicture}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Use a clear, real-time headshot. Replacement only — you can't leave this blank.
-              Last updated: {form.profile_picture_updated_at ? new Date(form.profile_picture_updated_at).toLocaleString() : "—"}
-            </p>
-          </Card>
-        </SectionErrorBoundary>
-
-        <SectionErrorBoundary label="Social Media" className="md:col-span-3">
-          <Card className="border-border bg-card p-6 md:col-span-3 space-y-4">
-            <div>
-              <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Social Media (optional)</h3>
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Add just your username/handle — no full URLs needed. Leave any field blank to skip.
-              </p>
-            </div>
-            <SocialHandlesEditor values={form} onChange={(k, v) => set(k, v)} />
-          </Card>
-        </SectionErrorBoundary>
-
-        <div id="password" className="md:col-span-3 scroll-mt-32">
-          <SectionErrorBoundary label="Change Password">
-            <ChangePasswordCard />
-          </SectionErrorBoundary>
-        </div>
-
-        <div id="training-schedule" className="md:col-span-3 scroll-mt-32">
-          <SectionErrorBoundary label="Training Schedule">
-            <TrainingScheduleCard client={client as any} editable />
-          </SectionErrorBoundary>
-        </div>
-
-        {/* Goals & Training Setup — links to the dedicated goals-setup page */}
-        <div id="goals-setup" className="md:col-span-3 scroll-mt-32">
-          <Card className="border-border bg-card p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Goals &amp; Training Setup</h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Your training goals, experience level, equipment, nutrition preferences, and coaching setup.
-                </p>
-              </div>
-              {client && (
-                <GoalsSetupStatusBadge clientId={(client as any).id} />
-              )}
-            </div>
-            <Link to="/portal/goals-setup">
-              <Button className="w-full sm:w-auto" size="lg">
-                View &amp; Update Profile &amp; Goals
+              <Button className="h-10 shrink-0" onClick={() => void flushNow()}>
+                <CheckCircle2 className="mr-1.5 h-4 w-4" />Everything's correct
               </Button>
-            </Link>
-          </Card>
-        </div>
-
-        {/* ── Coaching Setup (read-only) ── */}
-        {client && (client.assigned_coach_id || client.coaching_type || client.coaching_package || client.start_date || client.status) && (
-          <div className="md:col-span-3">
-            <CoachingSetupSection client={client as any} coach={assignedCoach ?? null} />
-          </div>
-        )}
-
-        {/* Legal status/consents come from the signed-in session, so in coach
-            "View as client" they'd be the coach's, not the client's. */}
-        {!isImpersonating && (
-          <div id="legal-safety" className="md:col-span-3 scroll-mt-32">
-            <SectionErrorBoundary label="Legal & Safety">
-              <ClientLegalSafety />
-            </SectionErrorBoundary>
-          </div>
-        )}
-
-        <div id="install-app" className="md:col-span-3 scroll-mt-32">
-          <SectionErrorBoundary label="Install App">
-            <InstallAppCard />
-          </SectionErrorBoundary>
-        </div>
-
-        <div id="notifications" className="md:col-span-3 scroll-mt-32">
-          <SectionErrorBoundary label="Push Notifications">
-            <PushNotificationCard />
-          </SectionErrorBoundary>
-        </div>
-
-        {/* ── Billing & Subscription — hidden on native (purchases not available in Android app) ── */}
-        {!isNative() && (
-          <div id="billing" className="md:col-span-3 scroll-mt-32">
-            <SectionErrorBoundary label="Billing & Subscription">
-              <BillingSection clientId={client?.id} />
-            </SectionErrorBoundary>
-          </div>
-        )}
-
-        {/* ── Delete Account — required by Google Play and Apple App Store policies ── */}
-        <div id="delete-account" className="md:col-span-3 scroll-mt-32">
-          <Card className="border-destructive/30 bg-card p-6 space-y-3">
-            <div className="flex items-center gap-2">
-              <Trash2 className="h-4 w-4 text-destructive" />
-              <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Delete Account</h3>
             </div>
-            <p className="text-sm text-muted-foreground">
-              Permanently delete your JF Effect account and all associated data. This action cannot be undone.
-            </p>
-            <Button variant="destructive" size="sm" asChild>
-              <a href="/account-deletion">Delete my account</a>
-            </Button>
           </Card>
-        </div>
+        )}
+
+        {/* Light / Dark / System, the one place appearance is chosen: a pick applies and saves at once */}
+        <Card className="p-4"><AppearanceSection /></Card>
+
+        <Accordion type="multiple" value={open} onValueChange={setOpen} className="space-y-4">
+          {/* Training: what people change most */}
+          <SettingsGroup>
+            <SettingsSection id="units" icon={Scale} title="Units & training days" summary={unitsSummary}>
+              <div className="space-y-5">
+                <SectionErrorBoundary label="Weight units">
+                  <WeightUnitCard
+                    key={`${form.id}:${client?.preferred_weight_unit}:${client?.weight_unit_confirmed_at ?? ""}`}
+                    clientId={form.id}
+                    value={client?.preferred_weight_unit}
+                    confirmed={!!client?.weight_unit_confirmed_at}
+                  />
+                </SectionErrorBoundary>
+                <SectionErrorBoundary label="Training Schedule">
+                  <TrainingDaysBlock client={client as any} />
+                </SectionErrorBoundary>
+              </div>
+            </SettingsSection>
+
+            {client?.id && (
+              <SettingsSection id="equipment" icon={SlidersHorizontal} title="Equipment & setups" summary={equipmentSummary ? { text: equipmentSummary } : null}>
+                <SectionErrorBoundary label="Equipment & setups">
+                  <EquipmentManager clientId={client.id} coachView={isImpersonating} onShowGuide={() => setEquipmentGuide(true)} />
+                </SectionErrorBoundary>
+                {equipmentGuide && <EquipmentSetupTips onClose={() => setEquipmentGuide(false)} unit={client?.preferred_weight_unit === "kg" ? "kg" : "lb"} />}
+              </SettingsSection>
+            )}
+
+            {/* Documents: their own files and what their coach shared with them (its own page). */}
+            <SettingsLink to="/portal/documents" icon={FolderOpen} title="Documents" />
+
+            <SettingsSection id="notifications" icon={Bell} title="Notifications, sounds & haptics">
+              <SectionErrorBoundary label="Push Notifications">
+                <PushNotificationCard bare />
+              </SectionErrorBoundary>
+            </SettingsSection>
+
+            {/* Goals & Setup is the coach's onboarding: its own page, a coaching client's only. */}
+            {goalsOn && client && (
+              <SettingsLink
+                to="/portal/goals-setup"
+                icon={Target}
+                title="Goals & setup"
+                summary={goalsSummary(goalsStatus)}
+              />
+            )}
+
+            {/* Work & lifestyle: what their coach fits training, recovery and meals around; each answer saves at once. */}
+            {goalsOn && client && (
+              <SettingsSection id="work" icon={Briefcase} title="Work & lifestyle" summary={lifestyleSummary(lifestyleData?.lifestyle)}>
+                <SectionErrorBoundary label="Work & lifestyle">
+                  <LifestyleForm clientId={client.id} preview={isImpersonating} />
+                </SectionErrorBoundary>
+              </SettingsSection>
+            )}
+
+            {/* Health & injuries: what their coach plans training, nutrition and supplements around. */}
+            {goalsOn && client && (
+              <SettingsSection
+                id="health"
+                icon={HeartPulse}
+                title="Health & injuries"
+                summary={myHealthSummary(healthItems) ? { text: myHealthSummary(healthItems)! } : { text: "Nothing on file" }}
+              >
+                <SectionErrorBoundary label="Health & injuries">
+                  <MyHealthSection clientId={client.id} preview={isImpersonating} />
+                </SectionErrorBoundary>
+              </SettingsSection>
+            )}
+
+            {/* Competition: the weight class and age classes their powerlifting forms start from. */}
+            {competes && client && (
+              <SettingsSection
+                id="competition"
+                icon={Trophy}
+                title="Competition"
+                summary={{ text: profileSummary(competition) ?? "Not set" }}
+              >
+                <SectionErrorBoundary label="Competition">
+                  <CompetitionProfileEditor clientId={client.id} as="client" preview={isImpersonating} />
+                </SectionErrorBoundary>
+              </SettingsSection>
+            )}
+
+            {/* Coaching Agreement: status, sign if needed, and the signed copy to view any time.
+                Read-only for a coach in "View as client". */}
+            {(coachingRows.length > 0 || hasAgreement) && (
+              <SettingsSection id="coaching-agreement" icon={FileSignature} title={coachingTitle} summary={agreementSummary}>
+                <div className="space-y-5">
+                  {coachingRows.length > 0 && <CoachingSetupRows rows={coachingRows} />}
+                  <SectionErrorBoundary label="Coaching Agreement">
+                    <AgreementAccountCard bare />
+                    {/* a JF member's agreement (the coaching one never applies to them) */}
+                    <MemberAgreementCard />
+                  </SectionErrorBoundary>
+                </div>
+              </SettingsSection>
+            )}
+          </SettingsGroup>
+
+          {/* Profile */}
+          <SettingsGroup>
+            <SettingsSection
+              id="basic-information"
+              icon={User}
+              title="Personal details"
+              summary={basicMissing ? { text: `${basicMissing} to finish`, warn: true } : null}
+            >
+              <SectionErrorBoundary label="Basic Information">
+                <BasicInfoForm
+                  values={form}
+                  onChange={(p) => setForm({ ...form, ...p })}
+                  emailReadOnly={email}
+                />
+                <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                  <span>
+                    Saves automatically
+                    {form.info_last_updated_at ? ` · Updated ${format(new Date(form.info_last_updated_at), "MMM d")}` : ""}
+                    {form.info_last_updated_by && form.info_last_updated_by !== "client" ? ` by ${form.info_last_updated_by}` : ""}
+                  </span>
+                  <SavedIndicator state={saveState} />
+                </p>
+              </SectionErrorBoundary>
+            </SettingsSection>
+
+            {headshotOn && (
+              <SettingsSection id="profile-picture" icon={ImageIcon} title="Account headshot" summary={photoSummary}>
+                <SectionErrorBoundary label="Account headshot">
+                  <AccountHeadshotSection />
+                </SectionErrorBoundary>
+              </SettingsSection>
+            )}
+
+            <SettingsSection
+              id="social-media"
+              icon={Link2}
+              title="Social links"
+              summary={socialValues.length ? { text: socialValues.join(" · ") } : null}
+            >
+              <SectionErrorBoundary label="Social Media">
+                <p className="mb-3 text-[11px] text-muted-foreground">Just your username, no full links. All optional.</p>
+                <SocialHandlesEditor values={form} onChange={(k, v) => set(k, v)} />
+              </SectionErrorBoundary>
+            </SettingsSection>
+
+            {showDevices && (
+              <SettingsSection id="devices" icon={Watch} title="Devices & recovery" summary={devicesSummary}>
+                <SectionErrorBoundary label="Devices">
+                  <WearablesCard bare />
+                </SectionErrorBoundary>
+              </SettingsSection>
+            )}
+          </SettingsGroup>
+
+          {/* Account */}
+          <SettingsGroup>
+            {/* Help & Tutorials: replay a tutorial, finish setup, search help, ask Cleo (support chat links here) */}
+            <SettingsSection id="help" icon={LifeBuoy} title="Help & Tutorials">
+              <SectionErrorBoundary label="Help & Tutorials">
+                <HelpTutorialsHub />
+              </SectionErrorBoundary>
+            </SettingsSection>
+
+            {!native && <InstallAppRow />}
+
+            <SettingsSection id="password" icon={KeyRound} title="Password">
+              <SectionErrorBoundary label="Change Password">
+                <ChangePasswordCard bare />
+              </SectionErrorBoundary>
+            </SettingsSection>
+
+            {/* Privacy & data: the legal documents and consents, then Delete my
+                account (Apple and Google ask for it in the app). Legal status
+                comes from the signed-in session, so in coach "View as client"
+                it'd be the coach's, not the client's: left out there. */}
+            <SettingsSection id="legal" icon={ShieldCheck} title="Privacy & data">
+              <SectionErrorBoundary label="Legal & Safety">
+                <ClientLegalSafety bare />
+              </SectionErrorBoundary>
+              {/* the Crew community guidelines, any time (agreed to with the Terms, never asked mid-comment) */}
+              <div className={cn(!isImpersonating && "mt-3")}>
+                <CrewGuidelinesRow />
+              </div>
+              {!isImpersonating && (
+                <div className="mt-5 border-t border-border pt-5">
+                  <SectionErrorBoundary label="Usage analytics">
+                    <UsageAnalyticsPanel />
+                  </SectionErrorBoundary>
+                </div>
+              )}
+              <div className={cn(!isImpersonating && "mt-5 border-t border-border pt-5")} id="delete-account">
+                <DeleteAccountPanel />
+              </div>
+            </SettingsSection>
+
+            {/* ── Your plan: Free, a membership or coaching, one account (Manage plan, /portal/plan);
+                 not in the iPhone app, which opens no plan or billing page (native-purchases.ts) ── */}
+            {!tierLoading && tier && !native && (
+              <SettingsLink
+                to="/portal/plan"
+                icon={Layers}
+                title="Your plan"
+                summary={{ text: tier === "self_serve" ? "Free" : String(client?.coaching_package || "Coaching") }}
+              />
+            )}
+
+            {/* ── Credits (ai_credits): the month's free ones and any bought (never for staff, who are unlimited); in the iPhone app a member's free ones only (option B, the server decides) ── */}
+            {aiCredits.data && !aiCredits.data.unlimited && (
+              <SettingsSection
+                id="ai-credits"
+                icon={Coins}
+                title="Credits"
+                summary={{ text: chipLabel(aiCredits.data) ?? "", warn: (aiCredits.data.left ?? 0) <= 0 }}
+              >
+                <SectionErrorBoundary label="Credits">
+                  <AiCreditsPanel state={aiCredits.data} />
+                </SectionErrorBoundary>
+              </SettingsSection>
+            )}
+
+            {/* ── Billing & Subscription — hidden on native (purchases not available in Android app) ── */}
+            {!native && tier === "coaching" && (
+              <SettingsSection
+                id="billing"
+                icon={CreditCard}
+                title="Billing"
+                summary={billingRow}
+              >
+                <SectionErrorBoundary label="Billing & Subscription">
+                  <AccountBilling view={billing.view} loading={billing.isLoading} />
+                </SectionErrorBoundary>
+              </SettingsSection>
+            )}
+
+            {/* ── Deactivate: a break, nothing deleted (the easy one to find; Delete is in Privacy & data) ── */}
+            <SettingsSection id="deactivate" icon={PauseCircle} title="Deactivate account" summary={deactivateSummary}>
+              <SectionErrorBoundary label="Deactivate account">
+                <DeactivateAccountPanel />
+              </SectionErrorBoundary>
+            </SettingsSection>
+          </SettingsGroup>
+        </Accordion>
       </div>
     </>
   );
 
 }
 
-function ProfileStatusCard({
-  client,
-  goalsStatus,
-  infoUpdateRequested,
-}: {
-  client: any;
-  goalsStatus: { completed_at: string | null; main_goal: string | null } | null | undefined;
-  infoUpdateRequested: boolean;
-}) {
-  if (!client) return null;
+type Summary = { text: string; warn?: boolean } | null;
 
-  const basicOk = isBasicInfoComplete(client);
-  const goalsOk = !!(goalsStatus?.completed_at || goalsStatus?.main_goal);
+/** One group of rows, like an iOS Settings group: a card with hairlines between rows. */
+function SettingsGroup({ children }: { children: ReactNode }) {
+  return <Card className="overflow-hidden p-0 [&>*+*]:border-t [&>*+*]:border-border">{children}</Card>;
+}
 
-  let status: "complete" | "missing" | "review";
-  if (infoUpdateRequested) {
-    status = "review";
-  } else if (!basicOk || !goalsOk) {
-    status = "missing";
-  } else {
-    status = "complete";
-  }
+const rowClass =
+  "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 active:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-  // Build a granular, plain-English list of every missing field so the
-  // client sees exactly what to fix instead of a vague "Information Missing".
-  const isFilled = (v: any) => v !== null && v !== undefined && String(v).trim() !== "";
-  const isPositive = (v: any) => Number(v) > 0;
-
-  type MissingItem = { key: string; label: string; section: "basic" | "lifts" | "goals" };
-  const missing: MissingItem[] = [];
-
-  if (!isFilled(client.first_name)) missing.push({ key: "first_name", label: "First name", section: "basic" });
-  if (!isFilled(client.last_name)) missing.push({ key: "last_name", label: "Last name", section: "basic" });
-  if (!isFilled(client.phone)) missing.push({ key: "phone", label: "Phone number", section: "basic" });
-  if (!isFilled(client.date_of_birth)) missing.push({ key: "date_of_birth", label: "Date of birth", section: "basic" });
-  if (!isFilled(client.height_cm)) missing.push({ key: "height_cm", label: "Height", section: "basic" });
-  if (!isFilled(client.address)) missing.push({ key: "address", label: "Street address", section: "basic" });
-  if (!isFilled(client.city)) missing.push({ key: "city", label: "City", section: "basic" });
-  if (!isFilled(client.country)) missing.push({ key: "country", label: "Country", section: "basic" });
-  if (!isFilled(client.timezone)) missing.push({ key: "timezone", label: "Timezone", section: "basic" });
-  if (!isFilled(client.emergency_contact_name)) missing.push({ key: "ec_name", label: "Emergency contact name", section: "basic" });
-  if (!isFilled(client.emergency_contact_phone)) missing.push({ key: "ec_phone", label: "Emergency contact phone", section: "basic" });
-
-  if (!isIntakeLiftsComplete(client)) {
-    if (client.intake_lifts_known === false) {
-      if (!isPositive(client.intake_squat_5rm)) missing.push({ key: "sq5", label: "Squat × 5 max", section: "lifts" });
-      if (!isPositive(client.intake_bench_5rm)) missing.push({ key: "bn5", label: "Bench × 5 max", section: "lifts" });
-      if (!isPositive(client.intake_deadlift_5rm)) missing.push({ key: "dl5", label: "Deadlift × 5 max", section: "lifts" });
-    } else {
-      if (client.intake_lift_unit !== "kg" && client.intake_lift_unit !== "lb") {
-        missing.push({ key: "unit", label: "Lift units (lb or kg)", section: "lifts" });
-      }
-      if (!isPositive(client.intake_squat_1rm)) missing.push({ key: "sq1", label: "Squat 1-rep max", section: "lifts" });
-      if (!isPositive(client.intake_bench_1rm)) missing.push({ key: "bn1", label: "Bench 1-rep max", section: "lifts" });
-      if (!isPositive(client.intake_deadlift_1rm)) missing.push({ key: "dl1", label: "Deadlift 1-rep max", section: "lifts" });
-    }
-  }
-
-  if (!goalsOk) missing.push({ key: "goals", label: "Goals & Training setup", section: "goals" });
-
-  const hasBasic = missing.some((m) => m.section === "basic" || m.section === "lifts");
-  const hasGoals = missing.some((m) => m.section === "goals");
-
-  const jumpTo = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
+function RowLabel({ icon: Icon, title, summary, destructive }: { icon: ComponentType<{ className?: string }>; title: string; summary?: Summary; destructive?: boolean }) {
   return (
-    <Card className={[
-      "p-5 space-y-4",
-      status === "complete" ? "border-emerald-500/30 bg-emerald-500/5" :
-      status === "review" ? "border-amber-500/40 bg-amber-500/10" :
-      "border-amber-500/40 bg-amber-500/10",
-    ].join(" ")}>
-      <div className="flex items-start gap-3">
-        {status === "complete" && <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-500 mt-0.5" />}
-        {status === "review" && <Clock className="h-6 w-6 shrink-0 text-amber-500 mt-0.5" />}
-        {status === "missing" && <AlertTriangle className="h-6 w-6 shrink-0 text-amber-500 mt-0.5" />}
-        <div className="flex-1 min-w-0">
-          <div className="font-bold text-base">
-            {status === "complete" && "Profile complete — you're all set."}
-            {status === "review" && "Coach asked you to review your info"}
-            {status === "missing" && (
-              missing.length === 1
-                ? "1 thing to finish on your profile"
-                : `${missing.length} things to finish on your profile`
-            )}
-          </div>
-          {status === "missing" && (
-            <p className="text-xs text-muted-foreground mt-1">
-              Tap any item below to jump straight to the field that needs to be filled in.
-            </p>
-          )}
-          {status === "review" && (
-            <p className="text-xs text-muted-foreground mt-1">
-              Double-check your details below — autosave will confirm them for your coach.
-            </p>
-          )}
-        </div>
-        {status !== "complete" && (
-          <Badge
-            variant="outline"
-            className="border-amber-500/40 text-amber-600 dark:text-amber-400 shrink-0"
-          >
-            Action needed
-          </Badge>
+    <span className="flex min-w-0 flex-1 items-center gap-3">
+      <Icon className={cn("h-5 w-5 shrink-0", destructive ? "text-destructive" : "text-muted-foreground")} aria-hidden />
+      <span className={cn("shrink-0 text-[15px] font-medium", destructive && "text-destructive")}>{title}</span>
+      {summary?.text ? (
+        <span className={cn("ml-auto min-w-0 truncate text-right text-[13px]", summary.warn ? "font-medium text-warning" : "text-muted-foreground")}>
+          {summary.text}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** A row that opens its section in place (collapsed until tapped). */
+function SettingsSection({
+  id,
+  icon,
+  title,
+  summary,
+  destructive,
+  children,
+}: {
+  id: SectionId;
+  icon: ComponentType<{ className?: string }>;
+  title: string;
+  summary?: Summary;
+  destructive?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <AccordionItem value={id} id={id} className="scroll-mt-28 border-b-0">
+      <AccordionTrigger className={cn(rowClass, "font-normal hover:no-underline")}>
+        <RowLabel icon={icon} title={title} summary={summary} destructive={destructive} />
+      </AccordionTrigger>
+      <AccordionContent className="px-4 pb-5 pt-1">{children}</AccordionContent>
+    </AccordionItem>
+  );
+}
+
+/** A row that goes to its own page. */
+function SettingsLink({ to, icon, title, summary }: { to: string; icon: ComponentType<{ className?: string }>; title: string; summary?: Summary }) {
+  return (
+    <Link to={to as any} className={rowClass}>
+      <RowLabel icon={icon} title={title} summary={summary} />
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+    </Link>
+  );
+}
+
+/** Install the app: a row that opens the install steps (on the web only; the phone app is installed). */
+function InstallAppRow() {
+  const [open, setOpen] = useState(false);
+  const info = usePwaInstall();
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={rowClass}>
+        <RowLabel icon={Smartphone} title="Install the app" summary={info.isStandalone ? { text: "Installed" } : null} />
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+      </button>
+      <InstallAppDialog open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
+/** The training days inside "Units & training days": the days, then Change opens the same editor (and the same save). */
+function TrainingDaysBlock({ client }: { client: any }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  if (!client) return null;
+  const isSet = committedShortDays(client).length > 0 && !!client.training_schedule_completed;
+  return (
+    <div className="space-y-2">
+      <div className="flex min-h-9 items-center justify-between gap-2">
+        <div className="text-sm font-medium">Training days</div>
+        {!editing && (
+          <Button size="sm" variant={isSet ? "outline" : "default"} className="h-9" onClick={() => setEditing(true)}>
+            {isSet ? "Change" : "Set your days"}
+          </Button>
         )}
       </div>
+      <TrainingScheduleCard
+        key={editing ? "edit" : "view"}
+        client={client}
+        editable
+        embedded
+        defaultEditing={editing}
+        onDone={() => {
+          setEditing(false);
+          qc.invalidateQueries({ queryKey: ["my-client-account"] });
+        }}
+      />
+    </div>
+  );
+}
 
-      {status === "missing" && missing.length > 0 && (
-        <>
-          <ul className="flex flex-wrap gap-1.5">
-            {missing.map((m) => (
-              <li key={m.key}>
-                <button
-                  type="button"
-                  onClick={() => jumpTo(m.section === "goals" ? "" : "basic-information")}
-                  className="rounded-full border border-amber-500/40 bg-background/60 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 transition"
-                >
-                  {m.label}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {hasBasic && (
-              <Button
-                size="sm"
-                onClick={() => jumpTo("basic-information")}
-                className="bg-amber-500 hover:bg-amber-600 text-white"
-              >
-                Fix basic info
-              </Button>
+function committedShortDays(client: any): string[] {
+  return ((client?.committed_training_days ?? []) as string[])
+    .filter((d): d is WeekDay => (WEEK_DAYS as readonly string[]).includes(d))
+    .slice()
+    .sort((a, b) => WEEK_DAYS.indexOf(a) - WEEK_DAYS.indexOf(b))
+    .map((d) => SHORT_DAY[d]);
+}
+
+function providerLabel(id: string): string {
+  const names: Record<string, string> = { oura: "Oura", apple_health: "Apple Health", health_connect: "Health Connect" };
+  return names[id] ?? id;
+}
+
+type MissingItem = { key: string; label: string; section: SectionId | "goals" };
+
+/**
+ * Every missing field in plain English, so the client sees exactly what to fix
+ * instead of a vague "Information Missing". Goals & Setup only for a coaching
+ * client (it's the coach's onboarding).
+ */
+/**
+ * What's left to fill in. A coaching client's profile is their coach's intake
+ * (identity, contact, height, address, emergency contact, a photo); a JF member
+ * (self-serve) is asked only what their own setup asks, the unit and their
+ * training days: the rest stays in Account for them to add, never "to finish".
+ */
+function profileMissing(
+  client: any,
+  goalsStatus: { completed_at: string | null; main_goal: string | null } | null | undefined,
+  goalsOn: boolean,
+  coachingIntake = true,
+  headshotNeeded = false,
+): MissingItem[] {
+  if (!client) return [];
+  const goalsOk = !!(goalsStatus?.completed_at || goalsStatus?.main_goal);
+  const unitsOk = !!client.weight_unit_confirmed_at;
+  const scheduleOk = !!client.training_schedule_completed;
+  const isFilled = (v: any) => v !== null && v !== undefined && String(v).trim() !== "";
+  const missing: MissingItem[] = [];
+  const basic = "basic-information" as const;
+
+  if (!coachingIntake) {
+    if (!unitsOk) missing.push({ key: "units", label: "Weight units (lb or kg)", section: "units" });
+    if (!scheduleOk) missing.push({ key: "schedule", label: "Training schedule", section: "units" });
+    return missing;
+  }
+
+  if (!isFilled(client.first_name)) missing.push({ key: "first_name", label: "First name", section: basic });
+  if (!isFilled(client.last_name)) missing.push({ key: "last_name", label: "Last name", section: basic });
+  if (!isFilled(client.phone)) missing.push({ key: "phone", label: "Phone number", section: basic });
+  if (!isFilled(client.date_of_birth)) missing.push({ key: "date_of_birth", label: "Date of birth", section: basic });
+  if (!isFilled(client.height_cm)) missing.push({ key: "height_cm", label: "Height", section: basic });
+  if (!isFilled(client.address)) missing.push({ key: "address", label: "Street address", section: basic });
+  if (!isFilled(client.city)) missing.push({ key: "city", label: "City", section: basic });
+  if (!isFilled(client.country)) missing.push({ key: "country", label: "Country", section: basic });
+  if (!isFilled(client.timezone)) missing.push({ key: "timezone", label: "Timezone", section: basic });
+  if (!isFilled(client.emergency_contact_name)) missing.push({ key: "ec_name", label: "Emergency contact name", section: basic });
+  if (!isFilled(client.emergency_contact_phone)) missing.push({ key: "ec_phone", label: "Emergency contact phone", section: basic });
+  // anything else isBasicInfoComplete checks still reads as "basic info"
+  if (!isBasicInfoComplete(client) && !missing.some((m) => m.section === basic)) {
+    missing.push({ key: "basic", label: "Basic info", section: basic });
+  }
+
+  if (headshotNeeded) missing.push({ key: "photo", label: "Account headshot", section: "profile-picture" });
+  if (!unitsOk) missing.push({ key: "units", label: "Weight units (lb or kg)", section: "units" });
+  if (!scheduleOk) missing.push({ key: "schedule", label: "Training schedule", section: "units" });
+  if (goalsOn && !goalsOk) missing.push({ key: "goals", label: "Goals & Training setup", section: "goals" });
+  return missing;
+}
+
+/**
+ * What's still missing from the profile, each item a tap that opens its
+ * section. Nothing once it's complete (no standing "all set" banner), and never
+ * the coach's review request: that has its own card with "Everything's correct".
+ */
+function ProfileStatusCard({ missing, onOpen }: { missing: MissingItem[]; onOpen: (id: SectionId) => void }) {
+  if (missing.length === 0) return null;
+
+  const chipClass = "inline-flex min-h-9 items-center rounded-full border border-border bg-card px-3 text-xs font-semibold text-foreground transition hover:bg-muted";
+
+  return (
+    <Card className="space-y-3 border-warning/40 p-4">
+      <div className="flex items-center gap-3">
+        <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
+        <div className="min-w-0 flex-1 text-base font-semibold">
+          {missing.length === 1 ? "1 thing to finish on your profile" : `${missing.length} things to finish on your profile`}
+        </div>
+      </div>
+      <ul className="flex flex-wrap gap-1.5">
+        {missing.map((m) => (
+          <li key={m.key}>
+            {m.section === "goals" ? (
+              <Link to="/portal/goals-setup" className={chipClass}>{m.label}</Link>
+            ) : (
+              <button type="button" onClick={() => onOpen(m.section as SectionId)} className={chipClass}>
+                {m.label}
+              </button>
             )}
-            {hasGoals && (
-              <Link to="/portal/goals-setup">
-                <Button size="sm" variant="outline" className="border-amber-500/40 text-amber-700 dark:text-amber-300">
-                  Complete Goals & Training
-                </Button>
-              </Link>
-            )}
-          </div>
-        </>
-      )}
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }
 
-function CoachingSetupSection({ client, coach }: { client: any; coach: any }) {
-  const rows: { label: string; value: string | null | undefined }[] = [
+function goalsSummary(data: { completed_at: string | null; main_goal: string | null } | null | undefined): Summary {
+  if (data?.completed_at) return { text: "Complete" };
+  if (data?.main_goal) return { text: "In progress", warn: true };
+  return { text: "Not started", warn: true };
+}
+
+function coachingSetupRows(client: any, coach: any): { label: string; value: string }[] {
+  if (!client) return [];
+  return [
     { label: "Assigned coach", value: coach?.full_name ?? (client.assigned_coach_id ? "—" : null) },
     { label: "Coaching type", value: client.coaching_type },
     { label: "Current service", value: client.coaching_package },
     { label: "Start date", value: client.start_date ? new Date(client.start_date).toLocaleDateString() : null },
     { label: "Coaching status", value: client.status },
-  ].filter((r) => r.value);
+  ].filter((r): r is { label: string; value: string } => !!r.value);
+}
 
-  if (rows.length === 0) return null;
-
+/** Coaching setup (read-only: the coach manages it). */
+function CoachingSetupRows({ rows }: { rows: { label: string; value: string }[] }) {
   return (
-    <Card className="p-6 space-y-4">
-      <div className="flex items-center gap-2">
-        <Briefcase className="h-4 w-4 text-muted-foreground" />
-        <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Coaching Setup</h3>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
         {rows.map(({ label, value }) => (
-          <div key={label}>
-            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
-            <div className="mt-0.5 text-sm font-medium">{value}</div>
+          <div key={label} className="min-w-0">
+            <div className="text-xs text-muted-foreground">{label}</div>
+            <div className="mt-0.5 truncate text-sm font-medium">{value}</div>
           </div>
         ))}
       </div>
-      <p className="text-[11px] text-muted-foreground">
-        Coaching information is managed by your coach. Contact us if anything looks incorrect.
-      </p>
-    </Card>
+      <p className="text-[11px] text-muted-foreground">Your coach manages these. Contact us if anything looks wrong.</p>
+    </div>
   );
 }
 
-function BillingSection({ clientId }: { clientId?: string }) {
-  const portalFn = useServerFn(createCustomerPortalSession);
-  const [loading, setLoading] = useState(false);
+/** Billing's row in a word: what's owed, or that nothing is. */
+function accountBillingSummary(s: MySummary | null, money?: (c: number) => string): { text: string; warn?: boolean } | null {
+  if (!s || !money || s.state === "nothing") return null;
+  if (s.state === "action") return { text: "Needs you", warn: true };
+  if (s.outstandingCents > 0) return { text: `${money(s.outstandingCents)} left` };
+  return { text: "All paid up" };
+}
 
-  const { data: primaryPurchase } = useQuery({
-    queryKey: ["billing-section-purchase", clientId],
-    enabled: !!clientId,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("purchase_records")
-        .select("offer_name, payment_status, payment_structure, payment_frequency, term_end_date, stripe_customer_id, is_recurring")
-        .eq("client_id", clientId!)
-        .not("payment_status", "in", "(\"Cancelled\",\"Expired\",\"Refunded\")")
-        .order("purchased_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return data;
-    },
-  });
-
-  const openPortal = async () => {
-    setLoading(true);
-    try {
-      const { url } = await portalFn({ data: { origin: window.location.origin } });
-      window.open(url, "_blank", "noopener,noreferrer");
-    } catch (e: any) {
-      toast.error(e?.message ?? "Could not open billing portal");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fmtDate = (d: any) => d ? new Date(d).toLocaleDateString() : "—";
-
+/** Account's Billing: the line My Purchases leads with, a way there, and Stripe's card page when they pay by card. */
+function AccountBilling({ view, loading }: { view: ReturnType<typeof useMyBilling>["view"]; loading: boolean }) {
+  if (loading) return <div className="h-16 jf-skeleton rounded-lg bg-muted" aria-busy="true" />;
+  const s = view?.mine.summary;
+  const money = view?.money;
+  const byCard = !!view?.sales.some((x: any) => x.stripe_customer_id || x.stripe_subscription_id);
   return (
-    <Card className="border-border bg-card p-6 space-y-4">
-      <div className="flex items-center gap-2">
-        <CreditCard className="h-4 w-4 text-primary" />
-        <h2 className="text-xs uppercase tracking-widest text-muted-foreground">Billing &amp; Subscription</h2>
-      </div>
-      {primaryPurchase ? (
-        <>
-          <div className="space-y-1 text-sm">
-            <div className="font-semibold">{primaryPurchase.offer_name}</div>
+    <div className="space-y-3">
+      {s && money && s.state !== "nothing" ? (
+        <div className="space-y-0.5 text-sm">
+          <div className="font-semibold">{s.outstandingCents > 0 ? `${money(s.outstandingCents)} left to pay` : "All paid up"}</div>
+          {s.next && (
             <div className="text-muted-foreground">
-              {primaryPurchase.payment_frequency ?? primaryPurchase.payment_structure ?? ""}
+              {s.next.recurring ? "Next charge" : "Next payment"} {money(s.next.cents)} · {billingDay(s.next.date, { weekday: true })}{s.next.auto ? " · automatic" : ""}
             </div>
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-[10px] uppercase tracking-wider rounded-full border border-border px-2 py-0.5">{primaryPurchase.payment_status}</span>
-              {primaryPurchase.is_recurring && primaryPurchase.term_end_date && (
-                <span className="text-xs text-muted-foreground">Next billing: {fmtDate(primaryPurchase.term_end_date)}</span>
-              )}
-            </div>
-          </div>
-          {primaryPurchase.stripe_customer_id && (
-            <Button size="sm" variant="outline" onClick={openPortal} disabled={loading} className="gap-2">
-              <Settings className="h-4 w-4" />{loading ? "Opening..." : "Manage Billing"}
-            </Button>
           )}
-          <p className="text-xs text-muted-foreground/70">Manage Billing opens the Stripe portal where you can update your payment method, view invoices, and manage your subscription.</p>
-        </>
+        </div>
       ) : (
-        <p className="text-sm text-muted-foreground">No active billing found. Purchase a coaching plan to see billing details here.</p>
+        <p className="text-sm text-muted-foreground">No purchases yet.</p>
       )}
-    </Card>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline" className="h-10">
+          <Link to="/portal/purchases">My purchases and receipts</Link>
+        </Button>
+        {byCard && <UpdateCardButton label="Manage card" variant="outline" />}
+      </div>
+    </div>
   );
-}
-
-/** Lightweight badge showing goals setup completion status — loads only when the Goals card is visible */
-function GoalsSetupStatusBadge({ clientId }: { clientId: string }) {
-  const { data } = useQuery({
-    queryKey: ["client-goals-setup-status", clientId],
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("client_goals_setup")
-        .select("completed_at, main_goal")
-        .eq("client_id", clientId)
-        .maybeSingle();
-      return data;
-    },
-    staleTime: 5 * 60_000,
-  });
-
-  if (!data) return <Badge variant="outline" className="text-xs text-amber-500 border-amber-500/30">Not started</Badge>;
-  if (data.completed_at) return <Badge variant="outline" className="text-xs text-emerald-500 border-emerald-500/30">Complete</Badge>;
-  if (data.main_goal) return <Badge variant="outline" className="text-xs text-amber-500 border-amber-500/30">In progress</Badge>;
-  return <Badge variant="outline" className="text-xs text-muted-foreground">Not started</Badge>;
 }

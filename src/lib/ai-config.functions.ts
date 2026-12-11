@@ -5,6 +5,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { buildVoicePrompt } from "@/lib/coach-voice";
+import { loadCoachVoice } from "@/lib/coach-voice.functions";
+import { assertAdminView } from "@/lib/permissions.server";
 
 async function admin(): Promise<any> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -24,7 +27,7 @@ async function requireAdmin(supabase: any, userId: string) {
 export const getGlobalAiConfig = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await requireAdmin(context.supabase, context.userId);
+    await assertAdminView(context as any);
     const sb = await admin();
     const { data } = await sb.from("global_ai_config").select("*").limit(1).maybeSingle();
     return data;
@@ -71,7 +74,7 @@ export const getFormAiConfig = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => FormConfigGetInput.parse(d))
   .handler(async ({ data, context }) => {
-    await requireAdmin(context.supabase, context.userId);
+    await assertAdminView(context as any);
     const sb = await admin();
     const { data: row } = await sb
       .from("form_ai_configs")
@@ -154,6 +157,7 @@ export const runAiPlayground = createServerFn({ method: "POST" })
       "Reply ONLY in the structured JSON schema requested. Never fabricate medical advice.",
       globalCfg?.brand_voice && `BRAND VOICE: ${globalCfg.brand_voice}`,
       globalCfg?.tone && `TONE: ${globalCfg.tone}`,
+      `CLIENT_RESPONSE VOICE (applies to client_response only):\n${buildVoicePrompt(await loadCoachVoice(sb))}`,
       globalCfg?.safety_rules && `SAFETY RULES: ${globalCfg.safety_rules}`,
       formCfg?.instructions && `FORM INSTRUCTIONS: ${formCfg.instructions}`,
       data.submissionInstruction &&
@@ -163,10 +167,12 @@ export const runAiPlayground = createServerFn({ method: "POST" })
       .filter(Boolean)
       .join("\n\n");
 
-    const { createLovableAiGateway, DEFAULT_AI_MODEL } = await import("@/lib/ai-gateway.server");
+    const { createOpenAiProvider, DEFAULT_AI_MODEL } = await import("@/lib/ai-gateway.server");
+    const { toOpenAiModelId } = await import("@/lib/ai/openai-model");
     const { generateText } = await import("ai");
-    const gateway = createLovableAiGateway();
-    const modelId = formCfg?.model || globalCfg?.default_model || DEFAULT_AI_MODEL;
+    const openai = createOpenAiProvider();
+    // a stored Gemini/Claude name (from the Lovable gateway days) runs on OpenAI's stand-in
+    const modelId = toOpenAiModelId(formCfg?.model || globalCfg?.default_model || DEFAULT_AI_MODEL);
 
     const jsonInstruction = [
       "",
@@ -179,7 +185,7 @@ export const runAiPlayground = createServerFn({ method: "POST" })
     ].join("\n");
 
     const result = await generateText({
-      model: gateway(modelId),
+      model: openai(modelId),
       system: systemPrompt + jsonInstruction,
       prompt:
         "Sample submission to analyse:\n\n" + data.sampleAnswers + "\n\nProduce the structured analysis and a client-facing response.",

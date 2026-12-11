@@ -9,16 +9,18 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, Save, Sparkles, FlaskConical } from "lucide-react";
+import { Loader2, Save, MessageSquareQuote, FlaskConical } from "lucide-react";
 import {
   getGlobalAiConfig, updateGlobalAiConfig, getFormAiConfig, upsertFormAiConfig, runAiPlayground,
 } from "@/lib/ai-config.functions";
 import { listForms } from "@/lib/native-forms";
 
+// AI runs on OpenAI only (Dec 2026): the Gemini values stay so saved settings still show, and run
+// on OpenAI's stand-in model (toOpenAiModelId, src/lib/ai/openai-model.ts).
 const MODEL_OPTIONS = [
-  { value: "google/gemini-3-flash-preview", label: "Gemini 3 Flash (default)" },
-  { value: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash" },
-  { value: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+  { value: "google/gemini-3-flash-preview", label: "Default (GPT-5 Mini; was Gemini 3 Flash)" },
+  { value: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash (now runs on GPT-5 Mini)" },
+  { value: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro (now runs on GPT-5 Mini)" },
   { value: "openai/gpt-5-mini", label: "GPT-5 Mini" },
   { value: "openai/gpt-5", label: "GPT-5" },
 ];
@@ -79,7 +81,7 @@ function GlobalConfigPanel() {
   if (isLoading || !form) return <div className="text-sm text-muted-foreground">Loading…</div>;
   return (
     <Card className="p-5 space-y-4 max-w-3xl">
-      <h3 className="text-base font-bold flex items-center gap-1.5"><Sparkles className="h-4 w-4 text-primary" /> Global brand voice</h3>
+      <h3 className="text-base font-bold flex items-center gap-1.5"><MessageSquareQuote className="h-4 w-4 text-muted-foreground" /> Global brand voice</h3>
       <Field label="Brand voice">
         <Textarea value={form.brand_voice ?? ""} onChange={(e) => setForm({ ...form, brand_voice: e.target.value })} className="min-h-[80px]" />
       </Field>
@@ -314,7 +316,7 @@ function PlaygroundPanel() {
         <Textarea value={sample} onChange={(e) => setSample(e.target.value)} className="min-h-[180px] font-mono text-xs" />
       </Field>
       <Button onClick={go} disabled={busy}>
-        {busy ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Run test
+        {busy ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5 mr-1" />} Run test
       </Button>
       {output && (
         <div className="space-y-3 pt-2 border-t border-border">

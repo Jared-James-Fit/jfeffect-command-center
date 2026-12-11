@@ -1,12 +1,20 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import type { User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
-import { DashboardSplash } from "@/components/dashboard-splash";
+import { actorSupabase as supabase } from "@/integrations/supabase/client";
+import { getCoachPovBoot, isCoachPovGrant, coachPovUser } from "@/lib/pov/coach-pov-browser";
+import { useAuth } from "@/lib/auth";
+import { readStoredSession } from "@/lib/session-hint";
+import { FullPageLoader } from "@/components/full-page-loader";
+import { SignedInAppContext } from "@/components/route-pending";
 import { NavigationProgress } from "@/components/navigation-progress";
 import { ClientProfileOverlayMount } from "@/components/clients/profile/client-profile-overlay";
 import { MemberProfileOverlayMount } from "@/components/members/member-profile-overlay";
-import { ThemeAnnouncementGate } from "@/components/whats-new/theme-announcement";
 import { ThemeAccountSync } from "@/lib/theme-account-sync";
+import { CoachingAgreementProvider } from "@/components/coaching-agreement/agreement-provider";
+import { AccountLifecycleGate } from "@/components/account/account-lifecycle";
+import { SetVideoResume } from "@/lib/set-videos/resume";
+import { StaffMfaGate } from "@/components/two-step/staff-mfa-gate";
+import { MembershipReminderGate } from "@/components/legal/membership-reminder";
 
 // Module-level warm session: once the guard has validated a user this app
 // lifetime, in-app revalidations (router.invalidate after mutations, error
@@ -41,9 +49,29 @@ function isTerminalRefreshError(error: unknown): boolean {
   );
 }
 
+// A tab switch must not wait on Supabase: this runs before every navigation,
+// and when getSession stalls (a token refresh on a weak signal, the auth lock
+// held by another read) past the router's pendingMs, the whole app swapped to
+// the full-screen splash between two pages. Already validated this app
+// lifetime, same person, token good for a while yet: go straight through.
+// Sign-out removes the stored session, so it still lands on /auth below.
+const FAST_PASS_MARGIN_MS = 60_000;
+
+function warmUserStillSignedIn(): User | null {
+  if (!warmUser) return null;
+  const stored = readStoredSession();
+  if (!stored || stored.userId !== warmUser.id) return null;
+  if (stored.expiresAt !== null && stored.expiresAt - Date.now() < FAST_PASS_MARGIN_MS) return null;
+  return warmUser;
+}
+
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async ({ location }) => {
+    const coachBoot=getCoachPovBoot();
+    if (isCoachPovGrant(coachBoot)) return {user:coachPovUser(coachBoot)};
+    const fast = warmUserStillSignedIn();
+    if (fast) return { user: fast };
     // Resilient session read for PWA cold launches on flaky networks.
     // A transient failure here (offline moment, slow Supabase response on
     // resume) was bubbling up as the router's default error fallback —
@@ -131,19 +159,41 @@ export const Route = createFileRoute("/_authenticated")({
     warmUser = session.user;
     return { user: session.user };
   },
-  pendingComponent: () => <DashboardSplash />,
+  pendingComponent: () => <FullPageLoader />,
   component: AuthenticatedLayout,
 });
 
 function AuthenticatedLayout() {
+  const {coachPov}=useAuth();
   return (
-    <>
-      <NavigationProgress />
-      <Outlet />
-      <ClientProfileOverlayMount />
-      <MemberProfileOverlayMount />
-      <ThemeAnnouncementGate />
-      <ThemeAccountSync />
-    </>
+    // Two-step sign-in first (the admin and finance logins, and anyone with an authenticator):
+    // nothing behind it renders until the session has had its code.
+    <StaffMfaGate>
+      {coachPov ? (
+        // The outer AuthProvider verifies the administrator's delegated grant.
+        // The target has no auth session; never run its account lifecycle or writes.
+        <CoachingAgreementProvider>
+          <NavigationProgress />
+          <SignedInAppContext.Provider value><Outlet /></SignedInAppContext.Provider>
+          <ClientProfileOverlayMount />
+          <MemberProfileOverlayMount />
+        </CoachingAgreementProvider>
+      ) : (
+      <AccountLifecycleGate>
+        <CoachingAgreementProvider>
+          <MembershipReminderGate>
+            <NavigationProgress />
+            <SignedInAppContext.Provider value>
+              <Outlet />
+            </SignedInAppContext.Provider>
+            <ClientProfileOverlayMount />
+            <MemberProfileOverlayMount />
+          </MembershipReminderGate>
+          <ThemeAccountSync />
+          <SetVideoResume />
+        </CoachingAgreementProvider>
+      </AccountLifecycleGate>
+      )}
+    </StaffMfaGate>
   );
 }

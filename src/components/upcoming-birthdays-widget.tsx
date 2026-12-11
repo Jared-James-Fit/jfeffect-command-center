@@ -30,8 +30,10 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { prefilledBirthdayMessage } from "@/lib/birthday-templates";
+import { sendMessage } from "@/lib/messages";
 import { cn } from "@/lib/utils";
 import { todayLocalISO } from "@/lib/today";
+import { listenChannel } from "@/lib/realtime-channel";
 
 type Status = "today" | "overdue" | "upcoming" | "wished";
 
@@ -57,7 +59,8 @@ function computeBirthdayInfo(dob: string, ref: Date = new Date()) {
 
 const UPCOMING_DAYS_DEFAULT = 30;
 
-export function UpcomingBirthdaysWidget({ windowDays = UPCOMING_DAYS_DEFAULT }: { windowDays?: number } = {}) {
+/** `hideWhenEmpty`: nothing at all (not an empty card) when nobody's birthday is near. */
+export function UpcomingBirthdaysWidget({ windowDays = UPCOMING_DAYS_DEFAULT, hideWhenEmpty = false }: { windowDays?: number; hideWhenEmpty?: boolean } = {}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [editorClientId, setEditorClientId] = useState<string | null>(null);
@@ -113,8 +116,7 @@ export function UpcomingBirthdaysWidget({ windowDays = UPCOMING_DAYS_DEFAULT }: 
 
   // Live sync: flip the "Seen" state as soon as the client opens their card.
   useEffect(() => {
-    const channel = supabase
-      .channel("birthday-card-views-live")
+    const channel = listenChannel("birthday-card-views-live")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "client_birthday_card_views" },
@@ -242,10 +244,11 @@ export function UpcomingBirthdaysWidget({ windowDays = UPCOMING_DAYS_DEFAULT }: 
   const editorRow = rows.find((r) => r.id === editorClientId) ?? null;
   const previewRow = rows.find((r) => r.id === previewClientId) ?? null;
 
+  if (hideWhenEmpty && rows.length === 0) return null;
   return (
     <Card className="border-border bg-card p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-widest text-muted-foreground">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
           <Cake className="h-4 w-4" /> Upcoming Birthdays
         </h2>
         <span className="text-xs text-muted-foreground">
@@ -286,7 +289,6 @@ export function UpcomingBirthdaysWidget({ windowDays = UPCOMING_DAYS_DEFAULT }: 
                       src={r.profile_picture_url}
                       name={name}
                       size={44}
-                      ring
                       expandable={false}
                     />
                     <div className="min-w-0">
@@ -466,14 +468,9 @@ function SendBirthdayMessageDialog({
     setSending(true);
     try {
       const { data: u } = await supabase.auth.getUser();
-      const { error } = await supabase.from("messages").insert({
-        client_id: clientId,
-        sender_id: u.user?.id ?? null,
-        sender_role: "admin",
-        body: body.trim(),
-        message_type: "General",
-      });
-      if (error) throw error;
+      if (!u.user?.id) throw new Error("Sign in again to send");
+      // The normal send path, so they get the push like any coach message.
+      await sendMessage({ clientId, senderId: u.user.id, senderRole: "admin", body: body.trim(), messageType: "General" });
       toast.success(`Birthday message sent to ${firstName || clientName || "client"}`);
       onSent?.();
       onOpenChange(false);

@@ -1,28 +1,93 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import { DashboardSplash } from "@/components/dashboard-splash";
+import { FullPageLoader } from "@/components/full-page-loader";
 import { useClientImpersonation } from "@/lib/client-impersonation";
-import { getLastRoute } from "@/lib/route-persistence";
+import { CLIENT_VIEW_HOME, cachedLaunchTarget, launchTarget } from "@/lib/launch-home";
 import { getViewMode } from "@/lib/view-mode";
 import { supabase } from "@/integrations/supabase/client";
+import { hasPersistedAuthSession } from "@/lib/session-hint";
+import { publicPageHead } from "@/lib/share-meta";
+import { LandingPage } from "@/components/landing/landing-page";
+import { currentLaunchMode, installedApp } from "@/lib/landing-launch";
+import { getPublicPackages, getPublicProgramCount } from "@/lib/coaching-packages/packages.functions";
 
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [
-      { title: "JF Effect — Private Coaching & Training System" },
-      { name: "description", content: "Structured training, nutrition, progress tracking, and private coaching for men who are done starting over." },
-      { property: "og:title", content: "JF Effect — Private Coaching & Training System" },
-      { property: "og:description", content: "Structured training, nutrition, progress tracking, and private coaching for men who are done starting over." },
-    ],
+  // The installed app, signed out: straight to sign-in (it never shows the
+  // landing page). Everyone else signed out gets jfeffect.com's front door;
+  // anyone with a saved session keeps the launch flow below, which opens Crew
+  // (or the workout they were in the middle of). landing-launch.ts.
+  beforeLoad: () => {
+    if (typeof window !== "undefined" && !hasPersistedAuthSession() && installedApp()) {
+      throw redirect({ to: "/auth", replace: true });
+    }
+  },
+  // The coaching packages and the live program count, never awaited: the launch splash and
+  // the page don't wait on them (they stream in, and the page reads as it should if they fail).
+  loader: () => ({ packages: getPublicPackages(), programs: getPublicProgramCount() }),
+  staleTime: 5 * 60_000,
+  head: () => publicPageHead({
+    path: "/",
+    label: "Free Training App",
+    shareTitle: "JF Effect Training App",
+    description: "Log workouts and nutrition with the free JF Effect app. Apply for paid 1:1 online coaching with Team Canada powerlifter Jared McIntyre.",
   }),
-  component: IndexRedirect,
+  component: IndexPage,
 });
 
+/**
+ * The server renders both the landing page and the launch splash; a head
+ * script (LAUNCH_BOOT_SCRIPT, __root.tsx) has already shown the right one
+ * before the first paint, so this only starts the launch for the app.
+ */
+function IndexPage() {
+  const { packages, programs } = Route.useLoaderData();
+  const [mode, setMode] = useState<"unknown" | "app" | "landing">("unknown");
+  useEffect(() => {
+    const m = currentLaunchMode();
+    // a client-side visit to "/" never ran the head script
+    if (m === "app") document.documentElement.setAttribute("data-launch", "app");
+    else document.documentElement.removeAttribute("data-launch");
+    setMode(m);
+  }, []);
+  return (
+    <>
+      {mode !== "app" && (
+        <div data-landing>
+          <LandingPage packages={packages} programs={programs} />
+        </div>
+      )}
+      {mode !== "landing" && (
+        <div data-launch-splash>
+          <FullPageLoader />
+          {mode === "app" && <IndexRedirect />}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * App launch ("/", the installed app's start page): a fresh launch opens Crew,
+ * or the workout they were in the middle of (launch-home.ts). Switching apps
+ * never comes through here. When this device already knows the account's role
+ * it goes there at once, so the page loads while sign-in finishes (the
+ * signed-in area still checks the session and sends a stale one to /auth);
+ * otherwise it waits for auth below.
+ */
 function IndexRedirect() {
-  const { user, role, loading } = useAuth();
+  const { user, role, viewOnly, loading } = useAuth();
   const navigate = useNavigate();
   const { isImpersonating } = useClientImpersonation();
+  const launched = useRef(false);
+
+  useEffect(() => {
+    const target = cachedLaunchTarget();
+    if (!target || launched.current) return;
+    launched.current = true;
+    navigate({ href: target, replace: true });
+  }, [navigate]);
+
   // Give the impersonation provider one tick to hydrate from sessionStorage
   // before we redirect — otherwise admins in active Client POV get bounced
   // to /admin on every cold launch / SW navigate-fallback that lands them
@@ -34,12 +99,13 @@ function IndexRedirect() {
   }, []);
 
   useEffect(() => {
-    if (loading || !hydrated) return;
+    if (loading || !hydrated || launched.current) return;
+    launched.current = true;
     if (user && role) {
       // Respect active Client POV: admins/coaches impersonating a client
-      // must land in /portal, not their own admin dashboard.
+      // land where the client's app opens (Crew), not their own dashboard.
       if (isImpersonating && (role === "admin" || role === "coach")) {
-        navigate({ to: "/portal", replace: true });
+        navigate({ to: CLIENT_VIEW_HOME, replace: true });
         return;
       }
 
@@ -53,49 +119,21 @@ function IndexRedirect() {
         // on another account on this device.
         if (savedView === "client") {
           void supabase.from("clients").select("id").eq("user_id", user.id).maybeSingle().then(({ data }) => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            if (data?.id) navigate({ to: "/portal/workouts" as any, replace: true });
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            else navigate({ to: "/admin" as any, replace: true });
+            // their client side's Crew (or the workout they were logging)
+            if (data?.id) navigate({ href: launchTarget(user.id, role, "client"), replace: true });
+            else navigate({ href: launchTarget(user.id, role), replace: true });
           });
           return;
         }
       }
 
-      // Attempt to restore the user's last meaningful route (set by
-      // RouteTracker on every navigation). Validate against the current role
-      // so a user can never be sent into an area they're not permitted to
-      // access, and so that switching accounts always lands at the correct
-      // dashboard.
-      if (user.id) {
-        const saved = getLastRoute(user.id);
-        if (saved) {
-          const isPortal = saved.startsWith("/portal");
-          const isMember = saved === "/m" || saved.startsWith("/m/");
-          const isAdmin  = saved === "/admin" || saved.startsWith("/admin/");
-
-          const roleMatch =
-            (isPortal && (role === "client" || role === "admin" || role === "coach")) ||
-            (isMember && (role === "member"  || role === "admin" || role === "coach")) ||
-            (isAdmin  && (role === "admin"   || role === "coach"));
-
-          if (roleMatch) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            navigate({ to: saved as any, replace: true });
-            return;
-          }
-        }
-      }
-
-      const dest =
-        role === "client" ? "/portal"
-        : role === "member" ? "/m"
-        : "/admin";
-      navigate({ to: dest, replace: true });
+      // Crew (or the workout they were in the middle of). The finance login
+      // starts at its desk, Taxes & Books (/finance redirects there).
+      navigate({ href: viewOnly ? "/finance" : launchTarget(user.id, role), replace: true });
     } else {
       navigate({ to: "/auth", replace: true });
     }
-  }, [user, role, loading, navigate, isImpersonating, hydrated]);
+  }, [user, role, viewOnly, loading, navigate, isImpersonating, hydrated]);
 
-  return <DashboardSplash />;
+  return null;
 }

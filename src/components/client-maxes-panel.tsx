@@ -17,6 +17,10 @@ import {
   type ClientMaxRow, type MaxSource, type RoundingMode,
 } from "@/lib/pl-maxes";
 import { cn } from "@/lib/utils";
+import { useClientWeightUnit } from "@/hooks/use-client-weight-unit";
+import { MeetBestsRow } from "@/components/openipf/meet-bests";
+import { MaxHistory, StrengthReference } from "@/components/strength-intel/strength-reference";
+import { checkMaxChange, keepBlocksOnOld, MaxChangeQuestion, type MaxChangeCheck } from "@/components/strength-intel/max-change-guard";
 
 const COMMON_LIFTS = [
   "Competition Squat", "Competition Bench Press", "Competition Deadlift",
@@ -24,8 +28,10 @@ const COMMON_LIFTS = [
   "Front Squat", "Tempo Squat", "Deficit Deadlift", "Overhead Press",
 ];
 
-export function ClientMaxesPanel({ clientId }: { clientId: string }) {
+/** `embedded`: inside the Training tab's Maxes sheet (the sheet has the title). */
+export function ClientMaxesPanel({ clientId, embedded = false }: { clientId: string; embedded?: boolean }) {
   const qc = useQueryClient();
+  const { unit: clientUnit } = useClientWeightUnit(clientId);
   const [editing, setEditing] = useState<Partial<ClientMaxRow> | null>(null);
 
   const { data: maxes = [], isLoading } = useQuery({
@@ -41,38 +47,66 @@ export function ClientMaxesPanel({ clientId }: { clientId: string }) {
   const openNew = () => setEditing({
     client_id: clientId,
     lift: "",
-    unit: "kg",
+    unit: clientUnit,
     source: "tested",
     active: true,
     rounding_mode: "nearest",
-    rounding_step: 2.5,
+    rounding_step: defaultRoundingStep(clientUnit),
     manual_override: false,
   });
 
-  const remove = async (id: string) => {
-    if (!confirm("Delete this max?")) return;
+  // deleting a max a running block reads asks what that block should do first (max-change-guard)
+  const [removing, setRemoving] = useState<{ id: string; check: MaxChangeCheck } | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const doRemove = async (id: string, keep: MaxChangeCheck | null) => {
+    setRemoveBusy(true);
     try {
+      if (keep) await keepBlocksOnOld(clientId, keep);
       await deleteClientMax(id);
+      setRemoving(null);
       qc.invalidateQueries({ queryKey: ["pl-client-maxes", clientId] });
     } catch (e: any) {
       toast.error(e?.message ?? "Failed");
+    } finally {
+      setRemoveBusy(false);
     }
   };
+  const remove = async (id: string) => {
+    const check = await checkMaxChange(clientId, { next: null, removeId: id }, clientUnit);
+    if (check) { setRemoving({ id, check }); return; }
+    if (!confirm("Delete this max?")) return;
+    await doRemove(id, null);
+  };
 
+  const Wrapper = embedded ? "div" : Card;
   return (
-    <Card className="border-border bg-card p-6 md:col-span-3">
+    <Wrapper className={embedded ? "" : "border-border bg-card p-6 md:col-span-3"}>
       <div className="mb-4 flex items-center justify-between gap-2">
-        <div>
-          <h3 className="flex items-center gap-2 text-lg font-bold">
-            <Dumbbell className="h-4 w-4" /> Exercise Maxes
-          </h3>
-          <p className="text-xs text-muted-foreground">
-            1RM &amp; training maxes used by the Program Builder for % calculations.
-          </p>
-        </div>
-        <Button size="sm" onClick={openNew}>
+        {embedded ? (
+          <p className="text-xs text-muted-foreground">The program builder works out % loads from these.</p>
+        ) : (
+          <div>
+            <h3 className="flex items-center gap-2 text-lg font-bold">
+              <Dumbbell className="h-4 w-4" /> Exercise Maxes
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              1RM &amp; training maxes used by the Program Builder for % calculations.
+            </p>
+          </div>
+        )}
+        <Button size="sm" className="shrink-0" onClick={openNew}>
           <Plus className="mr-1 h-4 w-4" /> Add max
         </Button>
+      </div>
+
+      {/* their best meet lifts (OpenIPF's or entered), one tap from being their 1RMs */}
+      <div className="mb-4 empty:hidden">
+        <MeetBestsRow clientId={clientId} />
+      </div>
+
+      {/* the strength read beside the coach's numbers: what a % of Est. 1RM reads, and pinning it */}
+      <div className="mb-4 empty:hidden">
+        <StrengthReference clientId={clientId} />
       </div>
 
       {isLoading ? (
@@ -97,6 +131,10 @@ export function ClientMaxesPanel({ clientId }: { clientId: string }) {
         </div>
       )}
 
+      <div className="mt-4 empty:hidden">
+        <MaxHistory clientId={clientId} />
+      </div>
+
       <MaxEditorDialog
         clientId={clientId}
         value={editing}
@@ -104,7 +142,15 @@ export function ClientMaxesPanel({ clientId }: { clientId: string }) {
         onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); qc.invalidateQueries({ queryKey: ["pl-client-maxes", clientId] }); }}
       />
-    </Card>
+      <MaxChangeQuestion
+        check={removing?.check ?? null}
+        removing
+        busy={removeBusy}
+        onUseNew={() => removing && void doRemove(removing.id, null)}
+        onKeepOld={() => removing && void doRemove(removing.id, removing.check)}
+        onCancel={() => setRemoving(null)}
+      />
+    </Wrapper>
   );
 }
 
@@ -171,30 +217,36 @@ export function MaxEditorDialog({
 }) {
   const [form, setForm] = useState<Partial<ClientMaxRow>>({});
   const [saving, setSaving] = useState(false);
+  const [moved, setMoved] = useState<MaxChangeCheck | null>(null);
+  const { unit: clientUnit } = useClientWeightUnit(clientId);
 
   // Reset form whenever a new value is opened.
-  useEffect(() => { if (value) setForm(value); }, [value]);
+  useEffect(() => { if (value) { setForm(value); setMoved(null); } }, [value]);
 
   if (!value) return null;
   const isEdit = !!form.id;
 
   const set = (patch: Partial<ClientMaxRow>) => setForm((f) => ({ ...f, ...patch }));
 
-  const save = async () => {
-    if (!form.lift || !form.lift.trim()) { toast.error("Lift name is required"); return; }
+  const payloadOf = () => ({
+    ...form,
+    client_id: clientId,
+    lift: (form.lift ?? "").trim(),
+    unit: (form.unit as "kg" | "lb") ?? clientUnit,
+    rounding_mode: (form.rounding_mode as RoundingMode) ?? "nearest",
+    rounding_step: form.rounding_step ?? defaultRoundingStep((form.unit as "kg" | "lb") ?? clientUnit),
+    source: (form.source as MaxSource) ?? "manual",
+    active: form.active ?? true,
+    manual_override: form.manual_override ?? false,
+  });
+
+  // keep: copy the old numbers onto each running block that reads them first
+  const write = async (keep: MaxChangeCheck | null) => {
     setSaving(true);
     try {
-      await upsertClientMax({
-        ...form,
-        client_id: clientId,
-        lift: form.lift.trim(),
-        unit: (form.unit as "kg" | "lb") ?? "kg",
-        rounding_mode: (form.rounding_mode as RoundingMode) ?? "nearest",
-        rounding_step: form.rounding_step ?? defaultRoundingStep((form.unit as "kg" | "lb") ?? "kg"),
-        source: (form.source as MaxSource) ?? "manual",
-        active: form.active ?? true,
-        manual_override: form.manual_override ?? false,
-      });
+      if (keep) await keepBlocksOnOld(clientId, keep);
+      await upsertClientMax(payloadOf());
+      setMoved(null);
       onSaved();
     } catch (e: any) {
       toast.error(e?.message ?? "Failed to save");
@@ -203,7 +255,22 @@ export function MaxEditorDialog({
     }
   };
 
+  const save = async () => {
+    if (!form.lift || !form.lift.trim()) { toast.error("Lift name is required"); return; }
+    setSaving(true);
+    // a running block that reads this max isn't moved without asking (max-change.ts)
+    const check = await checkMaxChange(clientId, { next: payloadOf() }, clientUnit);
+    setSaving(false);
+    if (check) { setMoved(check); return; }
+    await write(null);
+  };
+
   const others = existing.filter((m) => m.id !== form.id);
+  const unit = (form.unit as "kg" | "lb") ?? clientUnit;
+  const mismatch = unit !== clientUnit && form.one_rm != null && Number(form.one_rm) > 0;
+  const converted = mismatch
+    ? Math.round(Number(form.one_rm) * (unit === "kg" ? 2.2046226 : 1 / 2.2046226) * 10) / 10
+    : null;
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -230,7 +297,7 @@ export function MaxEditorDialog({
 
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <Label>1RM</Label>
+              <Label>1RM ({unit})</Label>
               <Input
                 inputMode="decimal"
                 value={form.one_rm ?? ""}
@@ -238,7 +305,7 @@ export function MaxEditorDialog({
               />
             </div>
             <div>
-              <Label>Training Max</Label>
+              <Label>Training Max ({unit})</Label>
               <Input
                 inputMode="decimal"
                 value={form.training_max ?? ""}
@@ -246,7 +313,7 @@ export function MaxEditorDialog({
               />
             </div>
             <div>
-              <Label>Est. 1RM</Label>
+              <Label>Est. 1RM ({unit})</Label>
               <Input
                 inputMode="decimal"
                 value={form.estimated_1rm ?? ""}
@@ -255,10 +322,16 @@ export function MaxEditorDialog({
             </div>
           </div>
 
+          {mismatch && (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-800 dark:text-amber-200">
+              This client logs in <b>{clientUnit}</b>. {form.one_rm} {unit} = <b>{converted} {clientUnit}</b>. If you meant {form.one_rm} {clientUnit}, switch the unit below.
+            </p>
+          )}
+
           <div className="grid grid-cols-3 gap-2">
             <div>
               <Label>Unit</Label>
-              <Select value={form.unit ?? "kg"} onValueChange={(v) => set({ unit: v as "kg" | "lb", rounding_step: defaultRoundingStep(v as "kg" | "lb") })}>
+              <Select value={unit} onValueChange={(v) => set({ unit: v as "kg" | "lb", rounding_step: defaultRoundingStep(v as "kg" | "lb") })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="kg">kg</SelectItem>
@@ -296,11 +369,11 @@ export function MaxEditorDialog({
               </Select>
             </div>
             <div>
-              <Label>Round to step ({form.unit ?? "kg"})</Label>
+              <Label>Round to step ({unit})</Label>
               <Input
                 inputMode="decimal"
                 value={form.rounding_step ?? ""}
-                placeholder={String(defaultRoundingStep((form.unit as "kg" | "lb") ?? "kg"))}
+                placeholder={String(defaultRoundingStep(unit))}
                 onChange={(e) => set({ rounding_step: e.target.value ? Number(e.target.value) : null })}
               />
             </div>
@@ -370,6 +443,14 @@ export function MaxEditorDialog({
             {saving ? "Saving…" : isEdit ? "Save" : "Add max"}
           </Button>
         </DialogFooter>
+        {/* inside the editor's content, so a tap on it is never a tap outside the editor */}
+        <MaxChangeQuestion
+          check={moved}
+          busy={saving}
+          onUseNew={() => void write(null)}
+          onKeepOld={() => void write(moved)}
+          onCancel={() => setMoved(null)}
+        />
       </DialogContent>
     </Dialog>
   );

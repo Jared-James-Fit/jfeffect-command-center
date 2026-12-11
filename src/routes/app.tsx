@@ -5,19 +5,16 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Smartphone, LogIn, Download, Loader2 } from "lucide-react";
 import { isStandalone, isNative } from "@/platform";
+import { cachedLaunchTarget } from "@/lib/launch-home";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/app")({
-  head: () => ({
-    meta: [
-      { title: "Open JF Effect" },
-      {
-        name: "description",
-        content: "Open the JF Effect app — sign in to continue your training, nutrition, and coaching.",
-      },
-      { name: "robots", content: "noindex" },
-      { property: "og:title", content: "Open JF Effect" },
-      { property: "og:description", content: "Open the JF Effect app." },
-    ],
+  head: () => publicPageHead({
+    path: "/app",
+    label: "Open App",
+    shareTitle: "Open JF Effect",
+    description: "Open JF Effect on this device to sign in or continue training.",
+    extraMeta: [{ name: "robots", content: "noindex" }],
   }),
   component: AppEntry,
 });
@@ -28,30 +25,20 @@ function AppEntry() {
   const native = isNative();
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function route() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (cancelled) return;
-      if (!session?.user) {
-        setState("guest");
-        return;
-      }
-      // Resolve role → destination.
-      const { data: roleRows } = await supabase
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", session.user.id);
-      if (cancelled) return;
-      const roles = (roleRows ?? []).map((r: any) => r.role as string);
-      const dest =
-        roles.includes("admin") ? "/admin"
-        : roles.includes("coach") ? "/coach"
-        : "/m/welcome";
-      navigate({ to: dest, replace: true });
+    // Signed in: the same place as any app launch (Crew, or the workout
+    // they were in the middle of; "/" sorts out View as client and dual
+    // accounts). This used to send clients to the membership welcome page.
+    const target = cachedLaunchTarget();
+    if (target) {
+      navigate({ href: target, replace: true });
+      return;
     }
-
-    void route();
+    let cancelled = false;
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled) return;
+      if (session?.user) navigate({ to: "/", replace: true });
+      else setState("guest");
+    });
     return () => { cancelled = true; };
   }, [navigate]);
 
@@ -76,9 +63,7 @@ function AppEntry() {
             Open JF Effect
           </h1>
           <p className="text-sm text-muted-foreground">
-            {native
-              ? "An existing JF Effect account is required."
-              : "Sign in to continue your training, check-ins, and coaching chat."}
+            Sign in, or make a free account to start training.
           </p>
         </header>
 
@@ -89,12 +74,10 @@ function AppEntry() {
               Sign in
             </Link>
           </Button>
-          {/* Membership purchase is web-only — not available inside the Android app */}
-          {!native && (
-            <Button asChild variant="outline" className="w-full" size="lg">
-              <Link to="/membership">Become a member</Link>
-            </Button>
-          )}
+          {/* Free to join, so it's offered inside the app too (no purchase). */}
+          <Button asChild variant="outline" className="w-full" size="lg">
+            <Link to="/join">Apply to join free</Link>
+          </Button>
         </Card>
 
         {!installed && (

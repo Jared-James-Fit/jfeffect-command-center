@@ -2,8 +2,6 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-const GATEWAY_URL = "https://connector-gateway.lovable.dev/google_calendar/calendar/v3";
-
 async function ensureCoachOrAdmin(supabase: any, userId: string) {
   const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", userId);
   const isAdmin = (roles ?? []).some((r: any) => r.role === "admin");
@@ -30,16 +28,16 @@ export const createMeetLink = createServerFn({ method: "POST" })
     const { supabase, userId } = context as any;
     await ensureCoachOrAdmin(supabase, userId);
 
-    const lovableKey = process.env.LOVABLE_API_KEY;
-    const calendarKey = process.env.GOOGLE_CALENDAR_API_KEY;
-    if (!lovableKey) throw new Error("LOVABLE_API_KEY missing");
-    if (!calendarKey) throw new Error("Google Calendar is not connected.");
+    // The workspace Google: the owner's own sign-in when there is one, else the Lovable connector.
+    const { calendarAccess } = await import("@/lib/google-cal.server");
+    const access = await calendarAccess();
+    if (!access) throw new Error("Google Calendar is not connected.");
 
     const startsAt = new Date(Date.now() + 60_000);
     const endsAt = new Date(startsAt.getTime() + (data.durationMinutes ?? 30) * 60_000);
     const requestId = (globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}-${Math.random()}`);
 
-    const url = `${GATEWAY_URL}/calendars/primary/events?conferenceDataVersion=1&sendUpdates=none`;
+    const url = `${access.base}/calendars/primary/events?conferenceDataVersion=1&sendUpdates=none`;
     const body = {
       summary: data.summary?.trim() || "Quick Google Meet",
       description: "Generated from chat.",
@@ -57,11 +55,7 @@ export const createMeetLink = createServerFn({ method: "POST" })
 
     const res = await fetch(url, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${lovableKey}`,
-        "X-Connection-Api-Key": calendarKey,
-        "Content-Type": "application/json",
-      },
+      headers: access.headers({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
     });
     const out: any = await res.json().catch(() => ({}));

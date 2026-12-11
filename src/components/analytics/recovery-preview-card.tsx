@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { TrendingUp, TrendingDown, Minus, Sparkles } from "lucide-react";
+import { Activity, CalendarCheck, ChevronRight, Gauge, HeartPulse, Moon, ShieldPlus, TrendingUp, type LucideIcon } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import {
   Sheet,
@@ -14,10 +14,11 @@ import { InfoTip } from "@/components/analytics/info-tip";
 import { fetchRecoveryScoreSeries, type SleepBucket } from "@/lib/analytics/recovery-score";
 import {
   buildReadinessBreakdown,
-  buildPersonalInsights,
+  readinessAge,
   type FactorDetail,
   type FactorKey,
   type FactorStatus,
+  type ReadinessBreakdown,
   type SleepSample,
 } from "@/lib/analytics/readiness-factors";
 import { pickCurrentBlock } from "@/lib/block-dates";
@@ -35,9 +36,15 @@ interface Props {
   clientId: string;
   /** Deep link into full Training Analytics (kept for compatibility). */
   analyticsTo: string;
+  /** Nothing until there's a score: no "finish a few workouts to unlock it" card on the athlete's own Workouts. */
+  hideWhenEmpty?: boolean;
+  /** A row inside another card (Workouts groups it with the month): no card of its own. */
+  bare?: boolean;
+  /** The Workouts dashboard: only when there's something to watch (a lower tier or a limiter), else nothing. */
+  onlyWhenNews?: boolean;
 }
 
-type Tier = "Ready" | "Good" | "Take It Easy" | "Low";
+type Tier = "Ready" | "Good" | "Take it easier" | "Low";
 
 function tierFor(score: number): {
   label: Tier;
@@ -58,7 +65,7 @@ function tierFor(score: number): {
     ringSoftClass: "text-emerald-500/12",
   };
   if (score >= 50) return {
-    label: "Take It Easy",
+    label: "Take it easier",
     labelClass: "text-amber-600 dark:text-amber-400",
     ringClass: "text-amber-500",
     ringSoftClass: "text-amber-500/12",
@@ -92,23 +99,7 @@ const statusColor: Record<FactorStatus, { ring: string; soft: string; text: stri
   },
 };
 
-function rollingTrend(scores: number[]) {
-  const valid = scores.filter((n) => Number.isFinite(n));
-  if (valid.length < 6) return { label: null as null | "Improving" | "Stable" | "Dropping", diff: 0 };
-  const r = valid.slice(-3).reduce((s, n) => s + n, 0) / 3;
-  const p = valid.slice(-6, -3).reduce((s, n) => s + n, 0) / 3;
-  const diff = r - p;
-  if (diff >= 3) return { label: "Improving" as const, diff };
-  if (diff <= -3) return { label: "Dropping" as const, diff };
-  return { label: "Stable" as const, diff };
-}
-
-function avg(nums: number[]): number | null {
-  if (!nums.length) return null;
-  return Math.round(nums.reduce((s, n) => s + n, 0) / nums.length);
-}
-
-export function RecoveryPreviewCard({ clientId }: Props) {
+export function RecoveryPreviewCard({ clientId, hideWhenEmpty = false, bare = false, onlyWhenNews = false }: Props) {
   const { data, isLoading } = useQuery({
     queryKey: ["training-readiness", clientId],
     enabled: !!clientId,
@@ -121,45 +112,93 @@ export function RecoveryPreviewCard({ clientId }: Props) {
       const since7 = new Date(now); since7.setDate(now.getDate() - 7);
       const since14 = new Date(now); since14.setDate(now.getDate() - 14);
 
+      // Every read below is independent (the schedule only needs the block's
+      // start date), so they all start now and run side by side instead of one
+      // after another (~8 round trips became 2).
       // Blocks for "current block avg"
-      const { data: blocks } = await (supabase as any)
+      const blocksP = Promise.resolve((supabase as any)
         .from("pl_blocks")
         .select("id, start_date, end_date, status, archived, sort_order, created_at, source_template_block_key")
         .eq("client_id", clientId)
-        .order("sort_order", { ascending: true });
-      const curBlock = pickCurrentBlock((blocks ?? []).filter(isPrimaryProgramBlock) as any[]);
-
+        .order("sort_order", { ascending: true }));
       // Series of readiness scores
-      const series = await fetchRecoveryScoreSeries(
+      const seriesP = fetchRecoveryScoreSeries(
         supabase as any,
         clientId,
         since180.toISOString(),
       );
-
-      // Reviews for sleep / recovery-feel / pain samples
-      const { data: reviews } = await (supabase as any)
-        .from("member_workout_reviews")
-        .select(
-          "review_submitted_at, sleep_bucket, recovery_today, pain, member_plan_enrollments!inner(client_id)",
-        )
-        .eq("member_plan_enrollments.client_id", clientId)
-        .gte("review_submitted_at", since180.toISOString())
-        .order("review_submitted_at", { ascending: true });
-
+      seriesP.catch(() => {}); // still thrown where it's awaited below
+      // The old member reviews (member_workout_reviews) are read-only history
+      // keyed by enrollment, with no client_id: the join this used never
+      // matched (a 400 on every load), so it isn't asked for. Reviews come
+      // from pl_workout_feedback below.
+      const reviewsP = Promise.resolve({ data: [] as any[] });
       // Feedback for sleep buckets (keyed via completion→client_id already scoped)
-      const { data: feedback } = await (supabase as any)
+      const feedbackP = Promise.resolve((supabase as any)
         .from("pl_workout_feedback")
-        .select("created_at, sleep_bucket, recovery_today, client_id")
+        .select("created_at, sleep_bucket, recovery_today, pain, client_id")
         .eq("client_id", clientId)
-        .gte("created_at", since180.toISOString());
-
+        .gte("created_at", since180.toISOString()));
       // Completions
-      const { data: comps } = await (supabase as any)
+      const compsP = Promise.resolve((supabase as any)
         .from("pl_day_completions")
         .select("completed_at")
         .eq("client_id", clientId)
         .not("completed_at", "is", null)
-        .gte("completed_at", since180.toISOString());
+        .gte("completed_at", since180.toISOString()));
+      // Training-load sets (last 35 days)
+      const setRowsP = Promise.resolve((supabase as any)
+        .from("pl_row_results")
+        .select(
+          "completed_at, actual_reps, actual_rpe, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, is_bodyweight, load_type",
+        )
+        .eq("client_id", clientId)
+        .not("actual_reps", "is", null)
+        .gte("completed_at", since35.toISOString()));
+      const weekStartEarly = (() => {
+        const x = new Date(now);
+        x.setHours(0, 0, 0, 0);
+        x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+        return x;
+      })();
+      const ymdEarly = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const cardioWeekEndEarly = new Date(weekStartEarly); cardioWeekEndEarly.setDate(weekStartEarly.getDate() + 7);
+      const cardioP = Promise.all([
+        (supabase as any)
+          .from("cardio_completions")
+          .select("completed, skipped, completed_date")
+          .eq("client_id", clientId)
+          .gte("completed_date", ymdEarly(weekStartEarly))
+          .lt("completed_date", ymdEarly(cardioWeekEndEarly)),
+        (supabase as any)
+          .from("cardio_targets")
+          .select("frequency_per_week, status, enabled, start_date, end_date")
+          .eq("client_id", clientId)
+          .neq("status", "Archived"),
+      ]);
+      cardioP.catch(() => {});
+      // The schedule window reaches back to the current block's start, so it
+      // follows the blocks read (the only chained step).
+      const schedP = blocksP.then(({ data: blocks }: any) => {
+        const cur = pickCurrentBlock((blocks ?? []).filter(isPrimaryProgramBlock) as any[]);
+        const eightWeeksBack = new Date(weekStartEarly); eightWeeksBack.setDate(weekStartEarly.getDate() - 8 * 7);
+        const bStart = cur?.start_date ? new Date(cur.start_date) : null;
+        const lower = bStart && bStart < eightWeeksBack ? bStart : eightWeeksBack;
+        return (supabase as any)
+          .from("pl_scheduled_workouts")
+          .select("scheduled_date, original_date")
+          .eq("client_id", clientId)
+          .gte("scheduled_date", ymdEarly(lower));
+      });
+      schedP.catch(() => {});
+
+      const { data: blocks } = await blocksP;
+      const curBlock = pickCurrentBlock((blocks ?? []).filter(isPrimaryProgramBlock) as any[]);
+      const series = await seriesP;
+      const { data: reviews } = await reviewsP;
+      const { data: feedback } = await feedbackP;
+      const { data: comps } = await compsP;
       const completedTs: number[] = (comps ?? []).map((c: any) => new Date(c.completed_at).getTime());
       const workouts7d = completedTs.filter((t: number) => t >= since7.getTime()).length;
       const completed30d = completedTs.filter((t: number) => t >= since30.getTime()).length;
@@ -201,20 +240,10 @@ export function RecoveryPreviewCard({ clientId }: Props) {
       const weekStartISO = ymd(weekStart);
       const weekEndISO = ymd(weekEnd);
 
-      // Fetch scheduled workouts back to the earlier of (block start, 8 weeks ago).
-      const eightWeeksAgo = new Date(weekStart); eightWeeksAgo.setDate(weekStart.getDate() - 8 * 7);
-      const blockStartDate = curBlock?.start_date ? new Date(curBlock.start_date) : null;
-      const schedLowerBound = blockStartDate && blockStartDate < eightWeeksAgo
-        ? blockStartDate
-        : eightWeeksAgo;
-
+      // Scheduled workouts back to the earlier of (block start, 8 weeks ago): schedP above.
       let scheduledRows: Array<{ scheduled_date: string; original_date: string | null }> = [];
       try {
-        const { data: sched } = await (supabase as any)
-          .from("pl_scheduled_workouts")
-          .select("scheduled_date, original_date")
-          .eq("client_id", clientId)
-          .gte("scheduled_date", ymd(schedLowerBound));
+        const { data: sched } = await schedP;
         scheduledRows = (sched ?? []) as typeof scheduledRows;
       } catch { scheduledRows = []; }
 
@@ -241,19 +270,7 @@ export function RecoveryPreviewCard({ clientId }: Props) {
       // ── Cardio adherence for the current week (supporting signal) ──────
       let cardioWeek: { weekPrescribed: number; weekCompleted: number; weekSkipped: number } | null = null;
       try {
-        const [cardioCompRes, cardioTargetRes] = await Promise.all([
-          (supabase as any)
-            .from("cardio_completions")
-            .select("completed, skipped, completed_date")
-            .eq("client_id", clientId)
-            .gte("completed_date", weekStartISO)
-            .lt("completed_date", weekEndISO),
-          (supabase as any)
-            .from("cardio_targets")
-            .select("frequency_per_week, status, enabled, start_date, end_date")
-            .eq("client_id", clientId)
-            .neq("status", "Archived"),
-        ]);
+        const [cardioCompRes, cardioTargetRes] = await cardioP;
         // Canonical cardio math — shared with the Cardio Analytics section so
         // readiness and analytics can never report different adherence.
         const cRows = (cardioCompRes?.data ?? []) as CardioCompletionRow[];
@@ -342,14 +359,7 @@ export function RecoveryPreviewCard({ clientId }: Props) {
 
       // Training load: sets, tonnage, avg RPE for last 7 vs last 28 days.
       const LB_PER_KG = 2.2046226;
-      const { data: setRows } = await (supabase as any)
-        .from("pl_row_results")
-        .select(
-          "completed_at, actual_reps, actual_rpe, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, is_bodyweight, load_type",
-        )
-        .eq("client_id", clientId)
-        .not("actual_reps", "is", null)
-        .gte("completed_at", since35.toISOString());
+      const { data: setRows } = await setRowsP;
       const setsAll = ((setRows ?? []) as any[]).map((r) => {
         let load_lb = 0;
         if (r.normalized_lb != null) load_lb = Number(r.normalized_lb) || 0;
@@ -395,11 +405,6 @@ export function RecoveryPreviewCard({ clientId }: Props) {
         };
       });
 
-      // Kept for legacy insight builder (30-day adherence sentence).
-      const scheduled30dInsight = scheduledRows.filter(
-        (r) => r.scheduled_date >= since30.toISOString().slice(0, 10)
-          && r.scheduled_date <= todayISO,
-      ).length || null;
       void completedPrev30d;
 
       // Sleep samples merged (reviews + feedback)
@@ -436,24 +441,17 @@ export function RecoveryPreviewCard({ clientId }: Props) {
         (a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime(),
       );
 
-      const painDays7d = ((reviews ?? []) as any[])
-        .filter((r) => r.pain === true && new Date(r.review_submitted_at).getTime() >= since7.getTime())
-        .length;
+      // Pain flags from both member reviews and coaching-client feedback.
+      const painDays7d =
+        ((reviews ?? []) as any[])
+          .filter((r) => r.pain === true && new Date(r.review_submitted_at).getTime() >= since7.getTime())
+          .length +
+        ((feedback ?? []) as any[])
+          .filter((f) => f.pain === true && new Date(f.created_at).getTime() >= since7.getTime())
+          .length;
 
       const allScores = series.map((r) => r.score);
       const latest = allScores.length ? allScores[allScores.length - 1] : null;
-      const trend = rollingTrend(allScores);
-
-      const inCurBlock = (ts: string) => {
-        if (!curBlock) return false;
-        const t = new Date(ts).getTime();
-        const s = curBlock.start_date ? new Date(curBlock.start_date).getTime() : null;
-        const e = curBlock.end_date ? new Date(curBlock.end_date + "T23:59:59Z").getTime() : null;
-        if (s != null && t < s) return false;
-        if (e != null && t > e) return false;
-        return true;
-      };
-      const curBlockAvg = avg(series.filter((r) => inCurBlock(r.ts)).map((r) => r.score));
 
       const breakdown = buildReadinessBreakdown({
         sleepSamples,
@@ -475,332 +473,213 @@ export function RecoveryPreviewCard({ clientId }: Props) {
         painDays7d,
       });
       // avoid unused var warning under strict TS
-      void workouts7d; void since14; void streak;
-
-      const insights = buildPersonalInsights(series, sleepSamples, completed30d, scheduled30dInsight);
+      void workouts7d; void since14; void streak; void completed30d;
 
       return {
         hasData: latest != null,
         latest: latest ?? 0,
-        curBlockAvg,
-        trend: trend.label,
+        // the score is the last finished workout's: when that was
+        latestTs: series.length ? series[series.length - 1].ts : null,
         breakdown,
-        insights,
       };
     },
   });
 
-  const [openFactor, setOpenFactor] = useState<FactorKey | null>(null);
-
-  const header = (
-    <div className="mb-3 flex items-center justify-between">
-      <h2 className="text-base font-black uppercase tracking-wider text-foreground">
-        Training Readiness
-      </h2>
-    </div>
-  );
+  // One sheet, two levels: the whole breakdown, then one factor's detail.
+  // Back (the sheet's own pill, Escape or a tap outside) steps out one level.
+  const [view, setView] = useState<"overview" | FactorKey | null>(null);
 
   if (isLoading) {
+    if (hideWhenEmpty) return null;
     return (
       <section aria-label="Training Readiness">
-        {header}
-        <Card className="h-[380px] animate-pulse border-border/60 bg-muted/20 shadow-sm" aria-hidden />
+        <Card className="h-[68px] jf-skeleton bg-muted/30" aria-hidden />
       </section>
     );
   }
 
-  if (!data || !data.hasData) {
+  // The score is read from the last finished workout's check-out; one from
+  // weeks ago says nothing about today (readinessAge).
+  const age = data?.hasData ? readinessAge(data.latestTs) : null;
+  if (!data || !data.hasData || (age && age.stale)) {
+    if (hideWhenEmpty) return null;
     return (
       <section aria-label="Training Readiness">
-        {header}
-        <Card className="border-border/60 bg-card p-5 shadow-sm">
-          <div className="text-sm font-bold text-foreground">Not Enough Data</div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Complete a few workouts and log sleep to unlock your Training Readiness.
-          </p>
+        <Card className="flex items-center gap-3 p-4">
+          <Activity className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-foreground">Today's readiness</div>
+            <p className="text-xs text-muted-foreground">
+              Finish a few workouts and their quick check-outs to unlock it.
+            </p>
+          </div>
         </Card>
       </section>
     );
   }
 
   const tier = tierFor(data.latest);
-  const trend = data.trend;
-  const trendIcon =
-    trend === "Improving" ? <TrendingUp className="h-3.5 w-3.5" />
-      : trend === "Dropping" ? <TrendingDown className="h-3.5 w-3.5" />
-      : <Minus className="h-3.5 w-3.5" />;
-  const trendClass =
-    trend === "Improving" ? "text-emerald-600 dark:text-emerald-400"
-      : trend === "Dropping" ? "text-rose-600 dark:text-rose-400"
-      : "text-muted-foreground";
-
   const bd = data.breakdown;
-  const activeFactor = openFactor ? bd.factors[openFactor] : null;
+  // "Ready, nothing stands out" is the normal day: the dashboard says nothing about it
+  if (onlyWhenNews && !bd.limiter && (tier.label === "Ready" || tier.label === "Good")) return null;
+  const activeFactor = view && view !== "overview" ? bd.factors[view] : null;
+  // The row's one line: the call's first sentence ("Sleep was short."), plus
+  // what's limiting it; the whole call and every factor are one tap away.
+  // (no lookbehind: older iPhones can't parse it)
+  const lead = bd.recommendation.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? bd.recommendation;
+  const lastCheckout = age?.fromLabel ? `${age.fromLabel}'s check-out` : age && age.days === 1 ? "Yesterday's check-out" : age && age.days === 0 ? "Today's check-out" : "Last check-out";
+  void lead;
+  const takeaway = bd.limiter
+    ? `${lastCheckout} · watch ${bd.limiter.label.toLowerCase()}`
+    : `${lastCheckout} · nothing stands out`;
 
+  const Wrap = bare ? "div" : Card;
   return (
-    <section aria-label="Training Readiness" className="space-y-4">
-      {header}
-
-      {/* MAIN CARD */}
-      <Card className="relative overflow-hidden border-border/60 bg-gradient-to-b from-card to-card/60 p-5 shadow-sm">
-        <div className="flex flex-col items-center text-center">
-          <ReadinessRing
-            score={data.latest}
-            label={tier.label}
-            labelClass={tier.labelClass}
-            ringClass={tier.ringClass}
-            ringSoftClass={tier.ringSoftClass}
-          />
-          <div className="mt-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-            Estimated Training Readiness
-          </div>
-        </div>
-
-        {/* Block avg + trend */}
-        <div className="mt-4 grid grid-cols-2 gap-2.5">
-          <div className="rounded-xl border border-border/50 bg-muted/30 px-3.5 py-2.5">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Current Block Avg
-            </div>
-            <div className="mt-0.5 text-lg font-black text-foreground tabular-nums">
-              {data.curBlockAvg != null ? `${data.curBlockAvg}%` : "—"}
-            </div>
-          </div>
-          <div className="rounded-xl border border-border/50 bg-muted/30 px-3.5 py-2.5">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Trend
-            </div>
-            {trend ? (
-              <div className={cn("mt-0.5 inline-flex items-center gap-1 text-sm font-bold", trendClass)}>
-                {trendIcon}
-                {trend}
-              </div>
-            ) : (
-              <div className="mt-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Building Trend
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Positive / Limiter / Recommendation */}
-        <div className="mt-4 space-y-2.5">
-          {bd.positive && (
-            <FactorPill
-              tone="positive"
-              heading="Biggest Positive"
-              emoji={bd.positive.emoji}
-              label={bd.positive.label}
-              hint={bd.positive.currentValue}
-              onClick={() => setOpenFactor(bd.positive!.key)}
-            />
+    <section aria-label="Training Readiness">
+      {/* One compact row in the page; the score's breakdown opens in a sheet. */}
+      <Wrap className="p-0">
+        <button
+          type="button"
+          onClick={() => setView("overview")}
+          className={cn(
+            "flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-muted/50",
+            !bare && "rounded-2xl",
           )}
-          {bd.limiter && (
-            <FactorPill
-              tone="limiter"
-              heading="Biggest Limiter"
-              emoji={bd.limiter.emoji}
-              label={bd.limiter.label}
-              hint={bd.limiter.currentValue}
-              onClick={() => setOpenFactor(bd.limiter!.key)}
-            />
-          )}
-          <div className="rounded-xl border border-border/50 bg-muted/30 px-3.5 py-3">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              💡 Today's Recommendation
-            </div>
-            <p className="mt-1 text-sm leading-snug text-foreground">
-              {bd.recommendation}
-            </p>
-          </div>
-        </div>
-      </Card>
-
-      {/* BREAKDOWN */}
-      <div>
-        <div className="mb-2.5 flex items-baseline justify-between">
-          <h3 className="text-xs font-black uppercase tracking-[0.18em] text-foreground">
-            What's Affecting Today's Readiness
-          </h3>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            Tap to explore
+          aria-haspopup="dialog"
+          data-testid="readiness-row"
+        >
+          {/* A status, never a precise number: the score is an estimate from a check-out. */}
+          <span className="grid h-10 w-10 shrink-0 place-items-center" aria-hidden>
+            <span className={cn("h-3 w-3 rounded-full bg-current", tier.ringClass)} />
           </span>
-        </div>
-        <Card className="border-border/60 bg-card p-3 shadow-sm">
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-            {bd.order.map((k) => (
-              <FactorRing
-                key={k}
-                factor={bd.factors[k]}
-                onClick={() => setOpenFactor(k)}
-              />
-            ))}
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-semibold leading-tight text-foreground">
+              Readiness <span className={cn("font-semibold", tier.labelClass)}>· {tier.label}</span>
+            </div>
+            <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{takeaway}</p>
           </div>
-        </Card>
-      </div>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        </button>
+      </Wrap>
 
-      {/* INSIGHTS */}
-      {data.insights.length > 0 && (
-        <div>
-          <div className="mb-2.5 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-primary" />
-            <h3 className="text-xs font-black uppercase tracking-[0.18em] text-foreground">
-              Personalized Insights
-            </h3>
-          </div>
-          <Card className="border-border/60 bg-card p-3 shadow-sm">
-            <ul className="divide-y divide-border/50">
-              {data.insights.map((line, i) => (
-                <li key={i} className="py-2 text-sm leading-snug text-foreground">
-                  {line}
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
-      )}
-
-      {/* DETAIL SHEET */}
-      <Sheet open={!!openFactor} onOpenChange={(v) => !v && setOpenFactor(null)}>
-        <SheetContent side="bottom" className="rounded-t-2xl border-border/60 p-0">
-          {activeFactor && <FactorSheet factor={activeFactor} />}
+      <Sheet
+        open={view != null}
+        onOpenChange={(open) => {
+          if (open) return;
+          setView((v) => (v && v !== "overview" ? "overview" : null));
+        }}
+      >
+        <SheetContent side="bottom" className="max-h-[88dvh] overflow-y-auto rounded-t-2xl border-border/60 p-0">
+          {activeFactor ? (
+            <FactorSheet factor={activeFactor} />
+          ) : (
+            <ReadinessSheet
+              tier={tier}
+              bd={bd}
+              fromLabel={age?.fromLabel ?? null}
+              onOpenFactor={(k) => setView(k)}
+            />
+          )}
         </SheetContent>
       </Sheet>
     </section>
   );
 }
 
-// ---------- pieces ---------- //
-
-function ReadinessRing({
-  score, label, labelClass, ringClass, ringSoftClass,
+/** The whole readiness picture: the score, today's call, the limiter and the six inputs. */
+function ReadinessSheet({
+  tier, bd, onOpenFactor, fromLabel = null,
 }: {
-  score: number; label: string; labelClass: string; ringClass: string; ringSoftClass: string;
+  tier: ReturnType<typeof tierFor>;
+  bd: ReadinessBreakdown;
+  /** The score is from a workout two or more days ago: "Thursday", "Nov 6". */
+  fromLabel?: string | null;
+  onOpenFactor: (k: FactorKey) => void;
 }) {
-  const size = 156;
-  const stroke = 12;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const pct = Math.max(0, Math.min(100, score));
-  const dash = (pct / 100) * c;
   return (
-    <div
-      className="relative"
-      style={{ width: size, height: size }}
-      role="img"
-      aria-label={`Training readiness ${pct}% — ${label}`}
-    >
-      <svg width={size} height={size} className="-rotate-90 drop-shadow-sm">
-        <circle
-          cx={size / 2} cy={size / 2} r={r} fill="none"
-          strokeWidth={stroke}
-          className={cn("stroke-current", ringSoftClass)}
-        />
-        <circle
-          cx={size / 2} cy={size / 2} r={r} fill="none"
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={`${dash} ${c - dash}`}
-          className={cn("stroke-current transition-[stroke-dasharray] duration-700 ease-out", ringClass)}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-4xl font-black leading-none tabular-nums text-foreground">
-          {pct}%
-        </span>
-        <span className={cn("mt-1.5 text-[11px] font-black uppercase tracking-[0.2em] leading-none", labelClass)}>
-          {label}
-        </span>
+    <div className="mx-auto max-w-lg px-5 pb-8 pt-5">
+      <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/30" />
+      <SheetHeader className="text-left">
+        <SheetTitle className="flex items-center gap-2 text-lg">
+          <Activity className="h-4 w-4 text-muted-foreground" aria-hidden />
+          Readiness
+        </SheetTitle>
+        <SheetDescription className="sr-only">
+          Your readiness score, what to do about it, and the six factors around it
+        </SheetDescription>
+      </SheetHeader>
+
+      <div className="mt-4" data-readiness-status>
+        <div className={cn("flex items-center gap-2 text-2xl font-semibold tracking-tight", tier.labelClass)}>
+          <span className={cn("h-3 w-3 rounded-full bg-current", tier.ringClass)} aria-hidden />
+          {tier.label}
+        </div>
+        <p className="mt-2 text-[15px] leading-snug text-foreground" data-testid="readiness-call">
+          {bd.recommendation}
+        </p>
+        {bd.limiter && (
+          <button
+            type="button"
+            onClick={() => onOpenFactor(bd.limiter!.key)}
+            className="mt-2 inline-flex min-h-9 max-w-full items-center gap-1 rounded-lg bg-secondary px-3 text-[13px] font-medium text-foreground transition active:scale-[0.98]"
+          >
+            <span className="truncate">Watch: {bd.limiter.label}</span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
+        )}
       </div>
+
+      {/* What it is: an estimate from what was logged, never a measurement. */}
+      <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground" data-readiness-how>
+        An estimate from what you logged at your {fromLabel ? `${fromLabel} ` : "last "}check-out (sleep, how recovered you felt,
+        effort, pain) and how training has gone lately. It's a guide, not a measurement: how today's warm-ups move
+        tells you more, and a good read is never a reason to go heavier than the plan.
+      </p>
+      <div className="mt-4 text-[13px] font-medium text-foreground">What it read</div>
+
+      <div className="mt-1 grid grid-cols-1 gap-y-0.5 sm:grid-cols-2 sm:gap-x-5">
+        {bd.order.map((k) => (
+          <FactorBar key={k} factor={bd.factors[k]} onClick={() => onOpenFactor(k)} />
+        ))}
+      </div>
+
     </div>
   );
 }
 
-function FactorPill({
-  tone, heading, emoji, label, hint, onClick,
-}: {
-  tone: "positive" | "limiter";
-  heading: string;
-  emoji: string;
-  label: string;
-  hint: string;
-  onClick: () => void;
-}) {
-  const tint =
-    tone === "positive"
-      ? "border-emerald-500/30 bg-emerald-500/8"
-      : "border-amber-500/30 bg-amber-500/8";
-  const iconTint =
-    tone === "positive"
-      ? "text-emerald-600 dark:text-emerald-400"
-      : "text-amber-600 dark:text-amber-400";
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.99]",
-        tint,
-      )}
-    >
-      <span className="text-2xl leading-none" aria-hidden>{emoji}</span>
-      <div className="min-w-0 flex-1">
-        <div className={cn("text-[10px] font-bold uppercase tracking-widest", iconTint)}>
-          {heading}
-        </div>
-        <div className="mt-0.5 flex items-baseline gap-2">
-          <span className="truncate text-sm font-bold text-foreground">{label}</span>
-          <span className="truncate text-xs text-muted-foreground">{hint}</span>
-        </div>
-      </div>
-    </button>
-  );
-}
+// ---------- pieces ---------- //
 
-function FactorRing({ factor, onClick }: { factor: FactorDetail; onClick: () => void }) {
-  const size = 64;
-  const stroke = 6;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const pct = Math.max(0, Math.min(100, factor.score));
-  const dash = (pct / 100) * c;
-  const colors = factor.isBuilding
-    ? {
-        ring: "text-muted-foreground/55",
-        soft: "text-muted-foreground/15",
-        text: "text-muted-foreground",
-        dot: "bg-muted-foreground/40",
-      }
-    : statusColor[factor.status];
+/** Grid labels that fit half a phone width; the sheet keeps the full name. */
+const SHORT_LABEL: Partial<Record<FactorKey, string>> = { performance: "Performance" };
+
+/** One line icon per factor, same weight as the rest of the app. */
+const FACTOR_ICON: Record<FactorKey, LucideIcon> = {
+  sleep: Moon,
+  recovery: HeartPulse,
+  load: Gauge,
+  consistency: CalendarCheck,
+  performance: TrendingUp,
+  pain: ShieldPlus,
+};
+
+/** One readiness input: what it read (logged values, in words) and a status dot. Tap for the detail. */
+function FactorBar({ factor, onClick }: { factor: FactorDetail; onClick: () => void }) {
   const dim = factor.isMissing || factor.isBuilding;
+  const dot = dim ? "bg-muted-foreground/30" : statusColor[factor.status].dot;
+  const Icon = FACTOR_ICON[factor.key];
+  const value = factor.isMissing ? "Nothing logged" : factor.isBuilding ? "Building" : factor.currentValue;
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group flex flex-col items-center gap-1.5 rounded-lg p-2 transition active:scale-95 hover:bg-muted/40"
-      aria-label={`${factor.label}: ${factor.currentValue}`}
+      className="-mx-1 flex min-h-11 items-center gap-2 rounded-md px-1 text-left transition active:bg-muted/50"
+      aria-label={`${factor.label}: ${value}`}
+      data-testid="readiness-factor"
     >
-      <div className="relative" style={{ width: size, height: size }}>
-        <svg width={size} height={size} className="-rotate-90">
-          <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke}
-            className={cn("stroke-current", dim ? "text-muted-foreground/15" : colors.soft)} />
-          <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke}
-            strokeLinecap="round"
-            strokeDasharray={`${dash} ${c - dash}`}
-            className={cn("stroke-current transition-[stroke-dasharray] duration-700", dim ? "text-muted-foreground/40" : colors.ring)} />
-        </svg>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="text-sm font-black tabular-nums text-foreground">
-            {dim ? "—" : `${pct}`}
-          </span>
-        </div>
-      </div>
-      <div className="flex items-center gap-1">
-        <span className="text-[13px] leading-none" aria-hidden>{factor.emoji}</span>
-        <span className="text-[10px] font-bold uppercase tracking-wider text-foreground/80">
-          {factor.label}
-        </span>
-      </div>
+      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={2} aria-hidden />
+      <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{SHORT_LABEL[factor.key] ?? factor.label}</span>
+      <span className={cn("max-w-[48%] truncate text-right text-[13px] tabular-nums", dim ? "text-muted-foreground" : "text-foreground/80")}>{value}</span>
+      <span className={cn("h-2 w-2 shrink-0 rounded-full", dot)} aria-hidden />
     </button>
   );
 }
@@ -828,7 +707,12 @@ function FactorSheet({ factor }: { factor: FactorDetail }) {
       <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/30" />
       <SheetHeader className="text-left">
         <SheetTitle className="flex items-center gap-2 text-lg">
-          <span className="text-2xl leading-none" aria-hidden>{factor.emoji}</span>
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted" aria-hidden>
+            {(() => {
+              const Icon = FACTOR_ICON[factor.key];
+              return <Icon className={cn("h-4 w-4", colors.text)} strokeWidth={2} />;
+            })()}
+          </span>
           {factor.label}
         </SheetTitle>
         <SheetDescription className="sr-only">
@@ -842,43 +726,14 @@ function FactorSheet({ factor }: { factor: FactorDetail }) {
         </p>
       )}
 
-      <div className="mt-4 flex items-center gap-4 rounded-2xl border border-border/50 bg-muted/30 p-4">
-        <div className="relative shrink-0" style={{ width: 72, height: 72 }}>
-          {(() => {
-            const size = 72; const stroke = 7;
-            const r = (size - stroke) / 2; const c = 2 * Math.PI * r;
-            const pct = Math.max(0, Math.min(100, factor.score));
-            const dash = (pct / 100) * c;
-            return (
-              <>
-                <svg width={size} height={size} className="-rotate-90">
-                  <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke}
-                    className={cn("stroke-current", colors.soft)} />
-                  <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke}
-                    strokeLinecap="round"
-                    strokeDasharray={`${dash} ${c - dash}`}
-                    className={cn("stroke-current", colors.ring)} />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="text-base font-black tabular-nums text-foreground">
-                    {factor.isMissing || factor.isBuilding ? "—" : `${pct}`}
-                  </span>
-                </div>
-              </>
-            );
-          })()}
+      <div className="mt-4 rounded-2xl border border-border/50 bg-muted/30 p-4">
+        <div className="text-[12px] text-muted-foreground">What it read</div>
+        <div className="mt-0.5 truncate text-base font-semibold text-foreground">
+          {factor.isMissing ? "Nothing logged" : factor.currentValue}
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-            Current
-          </div>
-          <div className="mt-0.5 truncate text-base font-black text-foreground">
-            {factor.currentValue}
-          </div>
-          <div className={cn("mt-1 flex items-center gap-2 text-xs font-semibold", colors.text)}>
-            <span className={cn("h-1.5 w-1.5 rounded-full", colors.dot)} />
-            {factor.isBuilding ? "Need more history" : factor.status === "good" ? "In a great range" : factor.status === "watch" ? "Watch this" : "Needs attention"}
-          </div>
+        <div className={cn("mt-1 flex items-center gap-2 text-xs font-medium", colors.text)}>
+          <span className={cn("h-1.5 w-1.5 rounded-full", colors.dot)} />
+          {factor.isMissing ? "Not used: nothing logged" : factor.isBuilding ? "Needs more history" : factor.status === "good" ? "No concern" : factor.status === "watch" ? "Worth watching" : "Needs attention"}
         </div>
       </div>
 
@@ -886,7 +741,7 @@ function FactorSheet({ factor }: { factor: FactorDetail }) {
         <div className="mt-4 grid grid-cols-2 gap-2">
           {factor.metrics.map((m, i) => (
             <div key={i} className="rounded-xl border border-border/50 bg-card px-3 py-2.5">
-              <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              <div className="text-[12px] text-muted-foreground">
                 {m.label}
               </div>
               <div className="mt-0.5 text-sm font-bold text-foreground tabular-nums">
@@ -895,8 +750,8 @@ function FactorSheet({ factor }: { factor: FactorDetail }) {
             </div>
           ))}
           <div className="rounded-xl border border-border/50 bg-card px-3 py-2.5">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              {factor.key === "load" ? "Load Trend" : "Trend"}
+            <div className="text-[12px] text-muted-foreground">
+              {factor.key === "load" ? "Load trend" : "Trend"}
             </div>
             <div className={cn("mt-0.5 text-sm font-bold", trendClass)}>
               {factor.trendLabel ?? factor.trend}
@@ -904,7 +759,7 @@ function FactorSheet({ factor }: { factor: FactorDetail }) {
           </div>
           <div className="rounded-xl border border-border/50 bg-card px-3 py-2.5">
             <div className="flex items-center gap-1">
-              <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              <div className="text-[12px] text-muted-foreground">
                 Impact
               </div>
               {factor.key === "load" && (
@@ -919,9 +774,9 @@ function FactorSheet({ factor }: { factor: FactorDetail }) {
         </div>
       )}
 
-      <div className="mt-4 rounded-2xl border border-primary/30 bg-primary/5 p-4">
-        <div className="text-[10px] font-bold uppercase tracking-widest text-primary">
-          Recommendation
+      <div className="mt-4 rounded-2xl border border-border/60 bg-muted/40 p-4">
+        <div className="text-[12px] text-muted-foreground">
+          What to do
         </div>
         <p className="mt-1 text-sm leading-snug text-foreground">
           {factor.recommendation}

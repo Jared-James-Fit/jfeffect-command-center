@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import type { GroupAttachment } from "@/lib/group-chats";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ClipboardCheck, Loader2, Salad, Sparkles } from "lucide-react";
+import { ClipboardCheck, ClipboardList, Loader2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { sendNutritionRequestFn } from "@/lib/nutrition-ai-plans.functions";
 import { NUTRITION_PHASES, PHASE_GOAL } from "@/lib/nutrition-cardio";
-import type { WorkoutMealsMode } from "@/lib/nutrition-ai-prompts";
+import { NUTRITION_REQUEST_FORM_ID, type WorkoutMealsMode } from "@/lib/nutrition-request";
 import { WorkoutMealsSelect } from "@/components/nutrition/WorkoutMealsSelect";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -21,18 +22,22 @@ import {
 import { cn } from "@/lib/utils";
 import { durationFor } from "@/components/messages/messenger-checkin-card";
 import {
+  getRequestStatus,
   sendMessengerCheckinRequest,
   type MessengerCheckinTaskType,
 } from "@/lib/messenger-checkins.functions";
+import { requestWarnings, type RequestStatus } from "@/lib/checkin-coordination/plan";
 
 export function MessengerCheckinRequestDialog({
   open,
   onOpenChange,
   clientId,
+  onRequestCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   clientId: string;
+  onRequestCreated?: (att: GroupAttachment, body: string) => Promise<void>;
 }) {
   const send = useServerFn(sendMessengerCheckinRequest);
   const sendNutrition = useServerFn(sendNutritionRequestFn);
@@ -42,25 +47,56 @@ export function MessengerCheckinRequestDialog({
   const [workoutMeals, setWorkoutMeals] = useState<WorkoutMealsMode>("auto");
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const [pendingDelivery, setPendingDelivery] = useState<{ attachment: GroupAttachment; body: string } | null>(null);
+  // what's already out for them: the dialog warns, the coach decides
+  const readStatus = useServerFn(getRequestStatus);
+  const statusQ = useQuery({
+    queryKey: ["checkin-request-status", clientId],
+    enabled: open,
+    staleTime: 30_000,
+    queryFn: () => readStatus({ data: { clientId } }) as Promise<{ today: string; status: RequestStatus }>,
+  });
+  const warnings = statusQ.data ? requestWarnings(taskType, statusQ.data.status, statusQ.data.today) : [];
 
   async function handleSend() {
     setSending(true);
     try {
-      if (taskType === "nutrition_update") {
-        await sendNutrition({ data: { clientId, note: note.trim() || null, phase: phase === "__auto" ? null : phase, workoutMeals } });
-        qc.invalidateQueries({ queryKey: ["nutrition-requests", clientId] });
-      } else {
-        await send({
-          data: {
-            clientId,
-            taskType,
-            note: note.trim() || null,
-          },
-        });
+      let delivery = pendingDelivery;
+      if (!delivery) {
+        if (taskType === "nutrition_update") {
+          const created = await sendNutrition({ data: { clientId, note: note.trim() || null, phase: phase === "__auto" ? null : phase, workoutMeals } });
+          qc.invalidateQueries({ queryKey: ["nutrition-requests", clientId] });
+          if (onRequestCreated) delivery = {
+            attachment: { type: "link", kind: "form_request", url: `/portal/check-ins/${NUTRITION_REQUEST_FORM_ID}`,
+              form_id: NUTRITION_REQUEST_FORM_ID, assignment_client_ids: [clientId], request_title: "Nutrition Update Request",
+              request_note: note.trim() || undefined, source_message_id: created.messageId },
+            body: note.trim() || "Please complete your nutrition update.",
+          };
+        } else {
+          const created = await send({
+            data: { clientId, taskType, note: note.trim() || null },
+          });
+          if (onRequestCreated) delivery = {
+            attachment: { type: "file", url: "", kind: "checkin_request", client_id: clientId,
+              checkin_submission_id: created.id, checkin_task_type: taskType, source_message_id: created.request_message_id },
+            body: note.trim() || "Please complete your check-in.",
+          };
+        }
+      }
+      if (onRequestCreated && delivery) {
+        setPendingDelivery(delivery);
+        try {
+          await onRequestCreated(delivery.attachment, delivery.body);
+        } catch {
+          toast.error("Request created, but not delivered in this chat. Tap Retry delivery to send the same request.");
+          return;
+        }
+        setPendingDelivery(null);
       }
       await qc.invalidateQueries({ queryKey: ["messages", clientId, "admin"] });
+      void qc.invalidateQueries({ queryKey: ["checkin-request-status", clientId] });
       toast.success(
-        taskType === "weekly_checkin" ? "Check-in sent" : taskType === "nutrition_update" ? "Nutrition update request sent" : "Nutrition review sent",
+        taskType === "weekly_checkin" ? "Check-in sent" : "Nutrition update request sent",
       );
       setNote("");
       setTaskType("weekly_checkin");
@@ -89,7 +125,7 @@ export function MessengerCheckinRequestDialog({
             type="button"
             onClick={() => setTaskType("weekly_checkin")}
             className={cn(
-              "rounded-2xl border p-4 text-left transition active:scale-[0.98]",
+              "col-span-2 rounded-2xl border p-4 text-left transition active:scale-[0.98]",
               taskType === "weekly_checkin"
                 ? "border-primary bg-primary/10"
                 : "border-border bg-card",
@@ -103,21 +139,6 @@ export function MessengerCheckinRequestDialog({
 
           <button
             type="button"
-            onClick={() => setTaskType("nutrition_review")}
-            className={cn(
-              "rounded-2xl border p-4 text-left transition active:scale-[0.98]",
-              taskType === "nutrition_review"
-                ? "border-primary bg-primary/10"
-                : "border-border bg-card",
-            )}
-          >
-            <Salad className="h-5 w-5 text-primary" />
-            <div className="mt-3 text-sm font-bold">Nutrition Review</div>
-            <div className="text-xs text-muted-foreground">{durationFor("nutrition_review")}</div>
-            <div className="mt-1 text-xs text-muted-foreground">Adherence, hunger, digestion, energy + changes.</div>
-          </button>
-          <button
-            type="button"
             onClick={() => setTaskType("nutrition_update")}
             className={cn(
               "col-span-2 rounded-2xl border p-4 text-left transition active:scale-[0.98]",
@@ -127,12 +148,12 @@ export function MessengerCheckinRequestDialog({
             )}
           >
             <div className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-primary" />
+              <ClipboardList className="h-5 w-5 text-primary" />
               <div className="text-sm font-bold">Nutrition Update</div>
-              <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">AI plan</span>
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-bold text-foreground">Plan written for you</span>
             </div>
             <div className="mt-1 text-xs text-muted-foreground">
-              About 3–4 minutes · AI builds new calorie, macro & cardio targets and a paste-ready meal plan for you.
+              About 3–4 minutes · new calorie, macro and cardio targets and a meal plan are written from it, ready for you to check.
             </div>
           </button>
         </div>
@@ -165,13 +186,21 @@ export function MessengerCheckinRequestDialog({
           />
         </div>
 
+        {warnings.length > 0 && (
+          <ul className="space-y-1 rounded-xl border border-warning/40 px-3 py-2 text-xs text-warning" data-request-warnings>
+            {warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        )}
+
         <DialogFooter>
           <Button
             className="h-12 w-full font-bold"
             onClick={handleSend}
             disabled={sending}
           >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Send in Messages"}
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : pendingDelivery ? "Retry delivery" : "Send in Messages"}
           </Button>
         </DialogFooter>
       </DialogContent>

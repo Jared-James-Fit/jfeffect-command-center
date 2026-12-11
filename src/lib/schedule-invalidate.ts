@@ -20,6 +20,7 @@ export function invalidateScheduleQueries(
   }
   if (clientId) {
     void qc.invalidateQueries({ queryKey: ["client-schedule", clientId] });
+    void qc.invalidateQueries({ queryKey: ["client-training-schedule", clientId] });
     void qc.invalidateQueries({ queryKey: ["my-workouts", clientId] });
     void qc.invalidateQueries({ queryKey: ["workouts-experience-client", clientId] });
     void qc.invalidateQueries({ queryKey: ["missed-workouts", clientId] });
@@ -35,5 +36,24 @@ export function invalidateScheduleQueries(
     void qc.invalidateQueries({ queryKey: ["pl-block-prog"] });
     void qc.invalidateQueries({ queryKey: ["pl-block-sched"] });
     void qc.invalidateQueries({ queryKey: ["resolved-client-days"] });
+    // Missing program data (program-gaps.ts): an edit can fill a gap in
+    void qc.invalidateQueries({ queryKey: ["program-gaps"] });
   }
+}
+/** Program changes can affect several blocks, workouts and the intelligence report. */
+export async function invalidateProgramEditQueries(qc: QueryClient, clientId: string) {
+  invalidateScheduleQueries(qc, { clientId });
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: ["program-quality", clientId] }),
+    qc.invalidateQueries({ queryKey: ["assigned-blocks", clientId] }),
+    qc.invalidateQueries({ queryKey: ["my-workouts"] }),
+    qc.invalidateQueries({ queryKey: ["program-intel-records", clientId] }),
+    qc.invalidateQueries({ queryKey: ["program-intel-jobs", clientId] }),
+    qc.invalidateQueries({ queryKey: ["program-intel-observations", clientId] }),
+    qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] }),
+    qc.invalidateQueries({ queryKey: ["client-assigned-programs"] }),
+    qc.invalidateQueries({ queryKey: ["pl-block-tree"] }),
+    qc.invalidateQueries({ queryKey: ["pl-block-summary"] }),
+    qc.invalidateQueries({ queryKey: ["pl-day"] }),
+  ]);
 }

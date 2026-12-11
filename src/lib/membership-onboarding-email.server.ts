@@ -12,12 +12,10 @@
 import * as React from 'react'
 import { render } from '@react-email/components'
 import { TEMPLATES } from '@/lib/email-templates/registry'
-
-const SITE_NAME = 'jfeffect-command-center'
-const SENDER_DOMAIN = 'notify.jfeffect.com'
-const FROM_DOMAIN = 'jfeffect.com'
+import { emailEnvelope } from '@/lib/email-identity'
 
 type MemberLike = {
+  onboarding?: unknown
   id: string
   email: string | null
   full_name: string | null
@@ -67,6 +65,7 @@ export async function sendMembershipOnboardingEmail(
   origin: string,
 ): Promise<OnboardingSendResult> {
   try {
+    if (member.onboarding && !member.user_id) return { sent: false, reason: 'disabled' }
     const dedupeKey = `membership_onboarding:${member.id}:email`
 
     // 0. Atomically claim dedupe slot — on conflict skip the send.
@@ -125,7 +124,7 @@ export async function sendMembershipOnboardingEmail(
       ? `${origin}/member-setup?token=${member.setup_token}`
       : null
     const loginLink = `${origin}/auth`
-    const billingLink = `${origin}/m/billing`
+    const billingLink = `${origin}/portal/membership`
     const trialEndDisplay = formatInTz(member.trial_end_at, tz)
     // First billing is when the trial ends (or current_period_end if no trial)
     const firstBillingDisplay = trialEndDisplay
@@ -170,8 +169,7 @@ export async function sendMembershipOnboardingEmail(
       payload: {
         message_id: messageId,
         to: recipient,
-        from: `${SITE_NAME} <noreply@${FROM_DOMAIN}>`,
-        sender_domain: SENDER_DOMAIN,
+        ...emailEnvelope('support'),
         subject: subjectWithName,
         html,
         text: plainText,

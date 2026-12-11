@@ -12,7 +12,7 @@ describe("exercise library cache", () => {
     for (const k of [
       ["exercises"], ["exercises-min"], ["exercise-search-pool"],
       ["exercise-search-pool-lite"], ["quick-swap-suggestions", "id"],
-      ["pl-maxes-exercise-library"], ["day-preview-exercises", "d1", true],
+      ["pl-maxes-exercise-library"],
     ]) expect(isExerciseLibraryQueryKey(k)).toBe(true);
     expect(isExerciseLibraryQueryKey(["messages"])).toBe(false);
   });

@@ -47,8 +47,8 @@ type Row = {
 export function CheckInScheduleCard({
   userId,
   readOnly = false,
-  title = "Check-in cadence",
-  subtitle = "How often each progress check-in is expected.",
+  title = "Asked in their weekly check-in",
+  subtitle = "Photos and measurements are an optional step in their weekly check-in when they're due, skipped when already on file. Switched off, they follow the client's goal: photos every 4 weeks and the waist every 2 on a fat loss or recomp phase, both every 4 weeks on a muscle gain phase, neither for maintenance or a weight-class cut. Pick No reminder to never ask. Bodyweight is always read from their log.",
 }: {
   userId: string;
   readOnly?: boolean;
@@ -166,7 +166,7 @@ function ScheduleRow({
             checked={enabled}
             onCheckedChange={setEnabled}
             disabled={readOnly || frequency === "none"}
-            aria-label={`Enable ${label} reminders`}
+            aria-label={`Ask for ${label.toLowerCase()} in their weekly check-in`}
           />
         </div>
       </div>
@@ -201,6 +201,11 @@ function ScheduleRow({
           </div>
         ) : null}
       </div>
+      {kind === "photos" || kind === "measurements" ? (
+        <div className="text-[11px] text-muted-foreground" data-schedule-mode>
+          {enabled && frequency !== "none" ? "Your schedule" : frequency === "none" && row ? "Never asked" : "Follows their goal"}
+        </div>
+      ) : null}
       {row?.last_completed_at ? (
         <div className="text-[11px] text-muted-foreground">
           Last completed {format(parseISO(row.last_completed_at), "MMM d, yyyy")}

@@ -11,9 +11,10 @@ const moveHook = read("src/lib/use-move-workout.ts");
 
 describe("coach calendar drag/drop boundary", () => {
   it("routes exact scheduled instances through the shared optimistic move hook", () => {
-    expect(scheduleShell).toContain("const optimisticMove = useMoveWorkout(clientId);");
+    expect(scheduleShell).toContain("const moveWithUndo = useMoveWithUndo(clientId);");
     expect(scheduleShell).toContain("scheduledWorkoutId: target.instanceId");
-    expect(scheduleShell).toContain('newDate: format(targetDate, "yyyy-MM-dd")');
+    expect(scheduleShell).toContain('const day = format(targetDate, "yyyy-MM-dd");');
+    expect(scheduleShell).toContain("newDate: day,");
     expect(scheduleShell).not.toContain("moveScheduledWorkout(");
   });
 
@@ -26,7 +27,9 @@ describe("coach calendar drag/drop boundary", () => {
 
   it("allows the existing client self calendar and a specific coach client calendar to drag", () => {
     expect(workoutsExperience).toContain('mode === "self" || mode === "coach"');
-    expect(scheduleShell).toContain("canEdit={!locked}");
+    // clients can always move their own workouts: no lock gates the calendar
+    expect(scheduleShell).toMatch(/\n\s+canEdit\n/);
+    expect(scheduleShell).not.toContain("canEdit={!locked}");
   });
 
   it("keeps completed workouts non-draggable and prevents a drag from opening the move sheet", () => {

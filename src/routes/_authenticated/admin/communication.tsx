@@ -1,19 +1,16 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { Suspense, useEffect } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { PageHeader } from "@/components/app-shell";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
-import { MessagesInbox } from "./messages";
+import { ChevronLeft, Loader2 } from "lucide-react";
+import { MessagesInbox } from "@/route-pages/_authenticated/admin/messages";
+import { useAdminNavBadgeCounts } from "@/hooks/use-admin-nav-badges";
+import { onPhoneLayoutChange, phoneLayoutNow } from "@/lib/portrait-only";
 
 // Only the Messages tab ships with this page. The rest load on first visit so
-// opening Messages doesn't download and parse five unrelated admin screens.
-const AdminBroadcasts = lazy(() => import("./broadcasts").then((m) => ({ default: m.AdminBroadcasts })));
-const SupportInbox = lazy(() => import("./membership.support").then((m) => ({ default: m.SupportInbox })));
-const SupportAlertsPage = lazy(() => import("./support-alerts").then((m) => ({ default: m.SupportAlertsPage })));
-const ChatGifsPage = lazy(() => import("./chat-gifs").then((m) => ({ default: m.ChatGifsPage })));
-const ChatSoundsPage = lazy(() => import("./chat-sounds").then((m) => ({ default: m.ChatSoundsPage })));
-const PopupsManager = lazy(() => import("./popups").then((m) => ({ default: m.PopupsManager })));
+// opening Messages doesn't download and parse unrelated admin screens.
+const SupportMessenger = lazyWithRetry(() => import("@/components/support/support-messenger").then((m) => ({ default: m.SupportMessenger })));
 
 function TabFallback() {
   return (
@@ -23,78 +20,75 @@ function TabFallback() {
   );
 }
 
+// Where the page can open. Messages is the inbox (client chats, members'
+// Support chats and group chats in one list); `groups` opens it on the
+// Groups filter; `support` is app alerts (a workout that didn't load, a sync
+// that failed), reached from the inbox's ⋯.
 const TABS = [
   { value: "messages", label: "Messages" },
-  { value: "broadcasts", label: "Broadcasts" },
-  { value: "support-inbox", label: "Support Inbox" },
-  { value: "support-alerts", label: "Support Alerts" },
-  { value: "media-libraries", label: "Media Libraries" },
-  { value: "popups", label: "Popups" },
+  { value: "groups", label: "Groups" },
+  { value: "support", label: "App alerts" },
 ] as const;
 type TabKey = typeof TABS[number]["value"];
 
-const LAST_TAB_KEY = "jf-admin-communication-last-tab";
+/** Old tab names (bookmarks, notifications, redirects) → where that lives now.
+ *  Broadcasts were never sent and are gone: ?tab=broadcasts opens Chats. */
+const LEGACY_TABS: Record<string, TabKey> = { "support-inbox": "support", "support-alerts": "support" };
+const MOVED_TO_SETTINGS: Record<string, string> = {
+  popups: "/admin/popups",
+  "media-libraries": "/admin/chat-gifs",
+};
 
 function isTab(v: unknown): v is TabKey {
   return typeof v === "string" && TABS.some((t) => t.value === v);
 }
 
-type Search = { tab: TabKey; client?: string; sub?: string };
+type Search = { tab: TabKey; client?: string; sub?: string; support?: string; direct?: string; recipient?: string; msg?: string; recovery?: string; openipf?: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const Route = createFileRoute("/_authenticated/admin/communication")({
   validateSearch: (raw: Record<string, unknown>): Search => {
-    const t = raw?.tab;
+    const t = typeof raw?.tab === "string" && LEGACY_TABS[raw.tab] ? LEGACY_TABS[raw.tab] : raw?.tab;
     const client = typeof raw?.client === "string" ? (raw.client as string) : undefined;
+    // A message in that client's chat to open on (scrolled to and highlighted).
+    const msg = client && typeof raw?.msg === "string" && UUID.test(raw.msg) ? raw.msg : undefined;
     const sub = typeof raw?.sub === "string" ? (raw.sub as string) : undefined;
-    if (isTab(t)) return { tab: t, client, sub };
-    if (typeof t === "undefined" && typeof window !== "undefined") {
-      try {
-        const stored = window.localStorage.getItem(LAST_TAB_KEY);
-        if (isTab(stored)) return { tab: stored, client, sub };
-      } catch {}
+    // A member's Support chat (a push, or an old Support-tab ticket link "t:<id>") opens in 1:1 Chats.
+    const ticket = /^t:(.+)$/.exec(sub ?? "")?.[1];
+    const support = typeof raw?.support === "string" && UUID.test(raw.support) ? raw.support
+      : ticket && UUID.test(ticket) ? ticket : undefined;
+    if (support) return { tab: "messages", support };
+    if (typeof raw?.direct === "string" && UUID.test(raw.direct)) return { tab: "messages", direct: raw.direct };
+    if (typeof raw?.recipient === "string" && UUID.test(raw.recipient)) return { tab: "messages", recipient: raw.recipient };
+    // the Recovery queue on one item (a push about a reply waiting for approval)
+    if (typeof raw?.recovery === "string" && UUID.test(raw.recovery)) return { tab: "messages", recovery: raw.recovery };
+    // OpenIPF's review (a push about athletes found on OpenIPF or new meets)
+    if (raw?.openipf != null && raw.openipf !== "") return { tab: "messages", openipf: "1" };
+    if (isTab(t)) return { tab: t, client, sub, ...(msg && t === "messages" ? { msg } : {}) };
+    // No ?tab= opens Chats, never whichever tab was used last.
+    return { tab: "messages", client, sub, ...(msg ? { msg } : {}) };
+  },
+  beforeLoad: ({ location }) => {
+    const raw = (location.search as Record<string, unknown>)?.tab;
+    if (typeof raw === "string" && MOVED_TO_SETTINGS[raw]) {
+      const to = raw === "media-libraries" && (location.search as any)?.sub === "sounds" ? "/admin/chat-sounds" : MOVED_TO_SETTINGS[raw];
+      throw redirect({ to: to as any, replace: true });
     }
-    return { tab: "messages", client, sub };
   },
   component: CommunicationWorkspace,
 });
 
 function CommunicationWorkspace() {
-  const { tab, client, sub } = Route.useSearch();
+  const { tab, client, sub, support, direct, recipient, msg } = Route.useSearch();
   const navigate = useNavigate();
-  const viewportLockedTab = tab === "messages" || tab === "support-inbox";
-
-  // Tabs scroll sideways on phones: fade whichever edge has more tabs, and
-  // keep the active tab in view.
-  const tabsRef = useRef<HTMLDivElement>(null);
-  const [tabFade, setTabFade] = useState<string | null>(null);
-  const updateTabFade = () => {
-    const el = tabsRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 4;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
-    setTabFade(left || right
-      ? `linear-gradient(to right, ${left ? "transparent, #000 28px" : "#000"}, ${right ? "#000 calc(100% - 28px), transparent" : "#000"})`
-      : null);
-  };
-  useEffect(() => {
-    const el = tabsRef.current;
-    const btn = el?.querySelector<HTMLElement>(`[data-tab="${tab}"]`);
-    if (el && btn) {
-      const target = btn.offsetLeft - (el.clientWidth - btn.offsetWidth) / 2;
-      el.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
-    }
-    updateTabFade();
-    window.addEventListener("resize", updateTabFade);
-    return () => window.removeEventListener("resize", updateTabFade);
-  }, [tab]);
-
-  useMemo(() => {
-    try { window.localStorage.setItem(LAST_TAB_KEY, tab); } catch {}
-  }, [tab]);
+  const viewportLockedTab = tab === "messages" || tab === "groups" || tab === "support";
+  const { data: badgeCounts } = useAdminNavBadgeCounts();
+  const supportCount = badgeCounts?.supportAlerts ?? 0;
 
   useEffect(() => {
     if (!viewportLockedTab || typeof window === "undefined") return;
-    const mq = window.matchMedia("(max-width: 767px)");
+    // the phone layout, a phone on its side included (portrait-only.ts)
     const html = document.documentElement;
     const body = document.body;
     const previous = {
@@ -104,7 +98,7 @@ function CommunicationWorkspace() {
       lockAttr: html.getAttribute("data-messenger-scroll-locked"),
     };
     const apply = () => {
-      if (!mq.matches) {
+      if (!phoneLayoutNow()) {
         html.style.overflow = previous.htmlOverflow;
         body.style.overflow = previous.bodyOverflow;
         body.style.overscrollBehavior = previous.bodyOverscroll;
@@ -118,9 +112,9 @@ function CommunicationWorkspace() {
       body.style.overscrollBehavior = "none";
     };
     apply();
-    mq.addEventListener("change", apply);
+    const stop = onPhoneLayoutChange(apply);
     return () => {
-      mq.removeEventListener("change", apply);
+      stop();
       html.style.overflow = previous.htmlOverflow;
       body.style.overflow = previous.bodyOverflow;
       body.style.overscrollBehavior = previous.bodyOverscroll;
@@ -137,7 +131,7 @@ function CommunicationWorkspace() {
     <div
       className={cn(
         "flex flex-col overflow-hidden bg-background md:static md:inset-auto md:z-auto md:mb-0",
-        viewportLockedTab ? "fixed inset-x-0 z-30" : "relative mb-[calc(-140px-env(safe-area-inset-bottom))]",
+        viewportLockedTab ? "phone-column fixed inset-x-0 z-30" : "relative mb-[calc(-140px-env(safe-area-inset-bottom))]",
       )}
       style={{
         // Anchor the entire communication workspace to the iOS Visual
@@ -150,88 +144,45 @@ function CommunicationWorkspace() {
         // opens, --bottom-nav-clearance collapses to 0 (the nav is
         // hidden), so the math stays correct.
         top: viewportLockedTab
-          ? "calc(var(--vv-top, 0px) + var(--shell-topbar-h, 0px))"
+          ? "calc(var(--vv-top, 0px) + var(--app-top-chrome, 0px))"
           : undefined,
         height:
-          "calc(var(--vv-h, 100dvh) - var(--shell-topbar-h, 0px) - var(--bottom-nav-clearance, 0px))",
+          "calc(var(--vv-h, 100dvh) - var(--app-top-chrome, 0px) - var(--bottom-nav-clearance, 0px))",
       }}
     >
-      {/* Desktop-only page header. On mobile the screen jumps straight to the
-          communication tabs to avoid wasting vertical space above the inbox. */}
+      {/* Desktop-only page title. On a phone the inbox starts right under the
+          app bar: its own search, the four filters and ⋯ are everything
+          (no tab row: group chats are a filter, app alerts are in ⋯). */}
       <div className="hidden md:block">
-        <PageHeader
-          title="Communication"
-          subtitle="Manage messages, broadcasts, support, chat assets, and in-app communication."
-        />
+        <PageHeader title={tab === "support" ? "App alerts" : "Messages"} />
       </div>
-      <div className="shrink-0 border-b border-border bg-background/50">
-        <div
-          ref={tabsRef}
-          onScroll={updateTabFade}
-          className="-mb-px flex overflow-x-auto px-1.5 md:gap-1 md:px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          style={tabFade ? { WebkitMaskImage: tabFade, maskImage: tabFade } : undefined}
-        >
-          {TABS.map((t) => {
-            const active = t.value === tab;
-            return (
-              <button
-                key={t.value}
-                type="button"
-                data-tab={t.value}
-                onClick={() => setTab(t.value)}
-                className={cn(
-                  "shrink-0 whitespace-nowrap border-b-2 px-2.5 py-2.5 md:px-3 text-[13px] font-semibold transition-colors md:text-sm md:py-3",
-                  active
-                    ? "border-primary text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-                aria-current={active ? "page" : undefined}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+      {tab === "support" && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border bg-background px-1.5 py-1 md:px-3">
+          <button
+            type="button"
+            onClick={() => setTab("messages")}
+            className="inline-flex h-10 items-center gap-1 rounded-full px-2 text-[15px] font-semibold text-foreground transition hover:bg-secondary"
+            data-alerts-back
+          >
+            <ChevronLeft className="h-5 w-5" /> Messages
+          </button>
+          <span className="ml-1 text-[15px] font-semibold md:hidden">App alerts{supportCount > 0 ? ` · ${supportCount}` : ""}</span>
         </div>
-      </div>
+      )}
       {/* Chat-like tabs own their own scroll (inbox list + thread).
           Page-style tabs scroll the whole panel. Mixing the two causes the
           messenger header/sidebar to drift as the outer container scrolls. */}
-      {viewportLockedTab ? (
+      {viewportLockedTab && (
         <div className="min-h-0 flex-1 overflow-hidden">
-          {tab === "messages" && <MessagesInbox initialClient={client} embedded />}
-          {tab === "support-inbox" && <Suspense fallback={<TabFallback />}><SupportInbox embedded /></Suspense>}
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <Suspense fallback={<TabFallback />}>
-            {tab === "support-alerts" && <SupportAlertsPage embedded />}
-            {tab === "broadcasts" && <AdminBroadcasts embedded />}
-            {tab === "media-libraries" && <MediaLibrariesPanel sub={sub} />}
-            {tab === "popups" && <PopupsManager embedded />}
-          </Suspense>
+          {tab === "messages" && <MessagesInbox key="chats" initialClient={client} initialMessage={msg} initialSupport={support} initialDirect={direct} initialRecipient={recipient} embedded view="chats" />}
+          {tab === "groups" && <MessagesInbox key="groups" embedded view="groups" />}
+          {tab === "support" && (
+            <Suspense fallback={<TabFallback />}>
+              <SupportMessenger sub={sub} onOpen={(next) => navigate({ to: "/admin/communication", search: { tab: "support", ...(next ? { sub: next } : {}) } as any })} />
+            </Suspense>
+          )}
         </div>
       )}
-    </div>
-  );
-}
-
-function MediaLibrariesPanel({ sub }: { sub?: string }) {
-  const navigate = useNavigate();
-  const active = sub === "sounds" ? "sounds" : "gifs";
-  const setSub = (next: "gifs" | "sounds") => {
-    navigate({
-      to: "/admin/communication",
-      search: { tab: "media-libraries", sub: next } as any,
-      replace: false,
-    });
-  };
-  return (
-    <div className="space-y-2">
-      <div className="flex gap-2 px-4 pt-4 md:px-6">
-        <Button size="sm" variant={active === "gifs" ? "default" : "outline"} onClick={() => setSub("gifs")}>GIFs</Button>
-        <Button size="sm" variant={active === "sounds" ? "default" : "outline"} onClick={() => setSub("sounds")}>Sounds</Button>
-      </div>
-      {active === "gifs" ? <ChatGifsPage embedded /> : <ChatSoundsPage embedded />}
     </div>
   );
 }

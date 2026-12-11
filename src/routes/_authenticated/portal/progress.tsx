@@ -2,11 +2,12 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { usePortalUserId } from "@/lib/client-impersonation";
+import { useEntitlement } from "@/lib/service-tier";
 import { PageHeader } from "@/components/app-shell";
 import { ProgressSection, type ProgressInitialAction } from "@/components/progress/progress-section";
 
 /** Quick-add actions open just the add sheet over Home; everything else opens the full progress view. */
-const QUICK_ADD: ProgressInitialAction[] = ["photo", "video", "measure"];
+const QUICK_ADD: ProgressInitialAction[] = ["photo", "video", "measure", "weight"];
 const VIEW_TABS: ProgressInitialAction[] = ["bodyweight", "history"];
 
 export const Route = createFileRoute("/_authenticated/portal/progress")({
@@ -24,6 +25,8 @@ function PortalProgress() {
   const userId = usePortalUserId();
   const { action } = Route.useSearch();
   const quickAdd = !!action && QUICK_ADD.includes(action);
+  // asking a coach to review progress is the coaching service
+  const canRequestReview = useEntitlement("check_ins");
 
   const { data: client, isLoading } = useQuery({
     queryKey: ["my-client-progress-ctx", userId],
@@ -49,7 +52,7 @@ function PortalProgress() {
         assignedCoachId: (client as any)?.assigned_coach_id ?? null,
         viewerRole: "owner" as const,
         preferredWeightUnit: ((client as any)?.preferred_weight_unit as any) ?? "lb",
-        canRequestReview: true,
+        canRequestReview,
       }
     : null;
 
@@ -68,8 +71,7 @@ function PortalProgress() {
   return (
     <div className="mx-auto w-full max-w-5xl pb-safe-bottom">
       <PageHeader
-        title="Your Progress"
-        subtitle="Every photo, video, weigh-in and measurement you've logged."
+        title="Progress"
         backTo="/portal"
         backLabel="Home"
       />

@@ -1,0 +1,129 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Dumbbell, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth";
+import { useClientImpersonation } from "@/lib/client-impersonation";
+import { applyWeightUnitChoice, weightUnitSetupQuery } from "@/lib/weight-unit-pref";
+import { MEMBER_SETUP_STATUS_KEY, setupStillOpen } from "@/lib/member-setup-steps";
+import { useServiceTier } from "@/lib/service-tier";
+import type { WeightUnit } from "@/lib/weight-lifted";
+
+// Asked once per app open until answered; lb is used in the meantime.
+const SESSION_KEY = (uid: string) => `jf:weight-unit-prompt-shown:${uid}`;
+
+function uiIsClear() {
+  return !document.querySelector(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-vaul-drawer][data-state="open"]',
+  );
+}
+
+const CHOICES: { unit: WeightUnit; label: string; hint: string }[] = [
+  { unit: "lb", label: "Pounds", hint: "lb" },
+  { unit: "kg", label: "Kilograms", hint: "kg" },
+];
+
+/**
+ * "Pounds or kilograms?" for a client who has never chosen a weight unit
+ * (clients.weight_unit_confirmed_at is null). One tap saves it as their
+ * default everywhere; "Later" keeps lb and the question returns next app open.
+ */
+export function WeightUnitPrompt() {
+  const { user, role } = useAuth();
+  const { isImpersonating } = useClientImpersonation();
+  const qc = useQueryClient();
+  // the account's tier decides whether a setup gate is coming (read by the wait below)
+  const { loading: tierLoading, isSelfServe } = useServiceTier();
+  const tierRef = useRef({ loading: tierLoading, selfServe: isSelfServe });
+  useEffect(() => {
+    tierRef.current = { loading: tierLoading, selfServe: isSelfServe };
+  }, [tierLoading, isSelfServe]);
+  const userId = user?.id ?? null;
+  const enabled = !!userId && role === "client" && !isImpersonating;
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState<WeightUnit | null>(null);
+
+  const { data: row, isSuccess } = useQuery({
+    ...weightUnitSetupQuery(userId),
+    enabled,
+    staleTime: 5 * 60_000,
+  });
+  const needsAnswer = enabled && isSuccess && !!row && !row.weight_unit_confirmed_at;
+
+  useEffect(() => {
+    if (!needsAnswer || open || !userId) return;
+    try { if (sessionStorage.getItem(SESSION_KEY(userId))) return; } catch { /* storage unavailable */ }
+    // Let the app settle and wait for any other popup to close first.
+    let stopped = false;
+    let timer = 0;
+    const tick = () => {
+      if (stopped) return;
+      if (uiIsClear() && !setupStillOpen(qc.getQueryState(MEMBER_SETUP_STATUS_KEY), tierRef.current)) {
+        try { sessionStorage.setItem(SESSION_KEY(userId), "1"); } catch { /* storage unavailable */ }
+        setOpen(true);
+        return;
+      }
+      timer = window.setTimeout(tick, 1200);
+    };
+    timer = window.setTimeout(tick, 1500);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [needsAnswer, open, userId, qc]);
+
+  // Answered somewhere else (e.g. Account Settings) while open.
+  useEffect(() => { if (open && !needsAnswer && !saving) setOpen(false); }, [open, needsAnswer, saving]);
+
+  if (!needsAnswer && !open) return null;
+
+  const choose = async (unit: WeightUnit) => {
+    if (!row || !userId || saving) return;
+    setSaving(unit);
+    try {
+      await applyWeightUnitChoice(qc, userId, row, unit);
+      setOpen(false);
+      toast.success(unit === "kg" ? "Weights will show in kg" : "Weights will show in lb");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't save your unit. Try again.");
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={(o) => { if (!saving) setOpen(o); }}>
+      <SheetContent side="bottom" hideCloseButton className="rounded-t-2xl px-5 pt-6" style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}>
+        <div className="mx-auto w-full max-w-md">
+          <div className="mb-3 grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-primary">
+            <Dumbbell className="h-6 w-6" />
+          </div>
+          <SheetTitle className="text-lg font-bold">Pounds or kilograms?</SheetTitle>
+          <SheetDescription className="mt-1 text-sm">
+            Pick the unit you lift in. Your workouts, maxes, PRs, bodyweight and the Crew all use it. You can change it any time in Account Settings.
+          </SheetDescription>
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            {CHOICES.map((c) => (
+              <button
+                key={c.unit}
+                type="button"
+                disabled={!!saving}
+                onClick={() => void choose(c.unit)}
+                className="flex h-24 flex-col items-center justify-center gap-1 rounded-xl border-2 border-border bg-card text-center transition hover:border-primary focus-visible:border-primary focus-visible:outline-none disabled:opacity-60"
+              >
+                {saving === c.unit ? (
+                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                ) : (
+                  <span className="text-2xl font-bold">{c.hint}</span>
+                )}
+                <span className="text-xs font-semibold text-muted-foreground">{c.label}</span>
+              </button>
+            ))}
+          </div>
+          <Button type="button" variant="ghost" className="mt-3 h-11 w-full text-muted-foreground" disabled={!!saving} onClick={() => setOpen(false)}>
+            Ask me later (using lb for now)
+          </Button>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}

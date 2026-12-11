@@ -7,6 +7,9 @@ import { UserCog } from "lucide-react";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { AccountProfileSettings } from "@/components/account-profile-settings";
 import { PushNotificationCard } from "@/components/push/push-notification-card";
+import { AppearanceSection } from "@/components/appearance-section";
+import { TwoStepCard } from "@/components/two-step/two-step-card";
+import { TeamAgreementsCard } from "@/components/requirements/team-requirements";
 
 export const Route = createFileRoute("/_authenticated/admin/account")({
   component: AdminAccountPage,
@@ -19,7 +22,7 @@ function AdminAccountPage() {
   return (
     <>
       <SettingsTabs />
-      <PageHeader title="My Account" subtitle="Manage your contact info, profile picture, and password." />
+      <PageHeader title="My Account" subtitle="Appearance, contact info, profile picture, password and two-step sign-in." />
       <div className="grid gap-6 p-6 md:p-8">
         <Card className="border-border bg-card p-6 space-y-2">
           <div className="flex items-center gap-2">
@@ -30,11 +33,20 @@ function AdminAccountPage() {
           <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Role: {role ?? "—"}</div>
         </Card>
 
+        {/* Team agreements: what's needed and what's signed (reminders link to #agreements). Hidden when nothing applies. */}
+        <div id="agreements" className="scroll-mt-24 empty:hidden">
+          <TeamAgreementsCard />
+        </div>
+
+        <Card className="border-border bg-card p-6"><AppearanceSection /></Card>
+
         <AccountProfileSettings roleLabel={role ?? undefined} />
 
         <PushNotificationCard showCoachingApps />
 
         <ChangePasswordCard />
+
+        <TwoStepCard />
       </div>
     </>
   );

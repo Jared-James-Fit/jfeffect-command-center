@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { coachingTemplates } from "@/lib/programs/library-view";
 import { getClientGoalsSetupFn } from "@/lib/client-goals/goals.functions";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Sparkles, Search, Check } from "lucide-react";
+import { Search, Check } from "lucide-react";
 import { deriveFacets, facetChips, type FacetSource } from "@/lib/programs/facets";
 import { rankRecommendations, type GoalsSetupInput } from "@/lib/programs/recommend";
 
@@ -49,7 +50,8 @@ export function AdminTemplatePickerSheet({
         .in("template_type", ["block", "full_prep"])
         .eq("archived", false)
         .order("updated_at", { ascending: false });
-      return (data ?? []) as TemplateRow[];
+      // the members' programs (JF Effect library) are started by members, never put on a coaching client
+      return coachingTemplates((data ?? []) as TemplateRow[]);
     },
   });
 
@@ -126,7 +128,6 @@ export function AdminTemplatePickerSheet({
           {!ql && recommended.length > 0 && (
             <section>
               <div className="flex items-center gap-1.5 px-1 mb-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-primary" />
                 <h3 className="text-xs font-semibold uppercase tracking-wide">
                   Recommended for {clientName ?? "this client"}
                 </h3>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseFoodWeighingRules, parseMealPlan } from "@/components/nutrition/MealPlanBulkPaste";
 import { phaseFromPlanText } from "@/lib/nutrition-cardio";
-import { answerFor, cleanAiText, mealPlanUserPrompt, TARGETS_PROMPT } from "@/lib/nutrition-ai-prompts";
+import { answerFor, cleanAiText, mealPlanUserPrompt, TARGETS_PROMPT } from "@/lib/nutrition-ai-prompts.server";
 
 const PLAN = `TRAINING-DAY MENU
 Meal 1
@@ -30,7 +30,7 @@ Weigh oats, whey, peanut butter and oils as packaged.`;
 
 describe("nutrition AI plan", () => {
   it("keeps the coach's targets format in the prompt", () => {
-    for (const h of ["CLIENT OVERVIEW", "CALORIE TARGETS", "MACRO TARGETS", "CARDIO STEPS TARGETS:", "CARDIO CALORIE TARGETS:"]) {
+    for (const h of ["CLIENT OVERVIEW", "CALORIE TARGETS", "MACRO TARGETS", "DAILY STEPS TARGETS:", "CARDIO SESSIONS:"]) {
       expect(TARGETS_PROMPT).toContain(h);
     }
   });

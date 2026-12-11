@@ -13,11 +13,14 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { ActionButton } from "@/components/action-button";
-import { updateDay, updateRow, deleteRow } from "@/lib/pl-programs";
+import { updateDay, updateRow, deleteRow, loggedIds } from "@/lib/pl-programs";
+import { toast } from "sonner";
 import { syncProgramDaySchedule } from "@/lib/scheduled-workouts.functions";
 import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
 import { toLocalISO } from "@/lib/today";
-import { searchExercises, type SearchableExercise } from "@/lib/exercise-search";
+import { type SearchableExercise } from "@/lib/exercise-search";
+import { useExerciseSearch } from "@/hooks/use-exercise-search";
+import { DescribedMatches } from "@/components/exercise-search/described-matches";
 import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
 import { cn } from "@/lib/utils";
 import { displayExerciseName } from "@/lib/exercise-display-name";
@@ -227,14 +230,22 @@ export function InlineWorkoutEditor({
     staleTime: 10 * 60_000,
     gcTime: 30 * 60_000,
     queryFn: async () => {
-      const { data: ex, error } = await supabase
-        .from("exercises")
-        .select("id, name, category, muscle_group, equipment, tags, movement_family, competition_lift_type")
-        .eq("archived", false)
-        .order("name", { ascending: true })
-        .limit(5000);
-      if (error) throw error;
-      return (ex ?? []) as SearchableExercise[];
+      // page by page: one request stops at the server's row cap (1,000) and
+      // would silently drop the end of the alphabet
+      const all: SearchableExercise[] = [];
+      for (let from = 0; from < 20_000; from += 1000) {
+        const { data: ex, error } = await supabase
+          .from("exercises")
+          .select("id, name, category, muscle_group, equipment, tags, movement_family, competition_lift_type, primary_movement_pattern, muscle_groups, exercise_family")
+          .eq("archived", false)
+          .order("name", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, from + 999);
+        if (error) throw error;
+        all.push(...((ex ?? []) as SearchableExercise[]));
+        if (!ex || ex.length < 1000) break;
+      }
+      return all;
     },
   });
 
@@ -244,11 +255,10 @@ export function InlineWorkoutEditor({
     if (open) void refetchSearchPool();
   }, [open, refetchSearchPool]);
 
-  const searchOutcome = useMemo(
-    () => searchExercises(searchPool, search, { limit: 8 }),
-    [searchPool, search],
-  );
-  const searchResults = searchOutcome.results.map((r) => r.exercise) as Array<{
+  const exerciseSearch = useExerciseSearch(searchPool, search, { limit: 8, describe: open });
+  const searchOutcome = exerciseSearch.local;
+  const describedIds = new Set(exerciseSearch.described.map((d) => d.exercise.id));
+  const searchResults = (searchOutcome?.results ?? []).map((r) => r.exercise).filter((e) => !describedIds.has(e.id)) as Array<{
     id: string;
     name: string;
     movement_family?: string | null;
@@ -305,8 +315,13 @@ export function InlineWorkoutEditor({
     // 3) Rows — delete removed, update changed, insert new, normalize order
     const origRows = origRowsRef.current;
     const keepIds = new Set(rows.filter((r) => r._dbId).map((r) => r._dbId));
+    // an exercise the client already logged stays (workout history is never deleted)
+    const logged = await loggedIds("row", origRows.filter((or) => !keepIds.has(or.id)).map((or) => or.id));
     for (const or of origRows) {
-      if (!keepIds.has(or.id)) await deleteRow(or.id);
+      if (!keepIds.has(or.id) && !logged.has(or.id)) await deleteRow(or.id);
+    }
+    if (logged.size) {
+      toast(`Kept ${logged.size} exercise${logged.size === 1 ? "" : "s"} the client already logged`, { description: "Workout history is never deleted." });
     }
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
@@ -441,7 +456,7 @@ export function InlineWorkoutEditor({
 
             {/* Day details */}
             <div className="space-y-3 rounded-lg border border-border/60 p-3">
-              <div className="text-[11px] font-black uppercase tracking-wider text-muted-foreground">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                 Workout details
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -471,7 +486,7 @@ export function InlineWorkoutEditor({
 
             {/* Exercise rows */}
             <div className="space-y-2">
-              <div className="text-[11px] font-black uppercase tracking-wider text-muted-foreground">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                 Exercises ({rows.length})
               </div>
               {rows.map((r, i) => (
@@ -583,13 +598,20 @@ export function InlineWorkoutEditor({
                     <Input
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search exercises to add…"
+                      placeholder="Search or describe an exercise to add…"
                       className="pl-8"
                     />
                   </div>
                   {search.trim().length >= 2 && (
                     <div className="mt-2 space-y-1">
-                      {searchResults.length === 0 ? (
+                      <DescribedMatches
+                        compact
+                        state={exerciseSearch.describeState}
+                        matches={exerciseSearch.described}
+                        onPick={(ex) => addExercise(ex as any)}
+                        className="pb-1"
+                      />
+                      {searchResults.length === 0 && exerciseSearch.described.length === 0 && exerciseSearch.describeState !== "loading" ? (
                         <div className="text-xs text-muted-foreground">No matches.</div>
                       ) : (
                         searchResults.map((ex) => (
@@ -606,7 +628,7 @@ export function InlineWorkoutEditor({
                             <span className="truncate">
                               <HighlightedExerciseName
                                 text={ex.name}
-                                terms={searchOutcome.highlightTerms}
+                                terms={searchOutcome?.highlightTerms ?? []}
                               />
                             </span>
                           </button>

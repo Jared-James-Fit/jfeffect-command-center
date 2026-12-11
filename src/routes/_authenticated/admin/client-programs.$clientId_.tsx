@@ -1,6 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ClientNameLink } from "@/components/clients/client-name-link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app-shell";
@@ -23,13 +22,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ArrowLeft, Plus, Calendar, Target, Layers, History, BarChart3, BookOpen, CalendarClock, Wand2, Trash2 } from "lucide-react";
+import { Plus, Calendar, Target, Layers, History, BarChart3, BookOpen, CalendarClock, Trash2, LineChart } from "lucide-react";
 import { isAtHomeBackupClient } from "@/lib/at-home-backup";
 import { AtHomeBackupAdminPanel } from "@/components/workouts/at-home-backup-admin-panel";
 import { toast } from "sonner";
-import { listClientPreps, listClientBlocks, createPrep, createBlock, countdownLabel, updatePrep, updateBlock, deleteBlock, deletePrep, GOAL_TYPES, PREP_STATUSES, BLOCK_STATUSES, type PrepStatus, type BlockStatus } from "@/lib/pl-programs";
+import { listClientPreps, listClientBlocks, createPrep, countdownLabel, updatePrep, updateBlock, deleteBlock, deletePrep, GOAL_TYPES, PREP_STATUSES, BLOCK_STATUSES, type PrepStatus, type BlockStatus } from "@/lib/pl-programs";
 import { useAuth } from "@/lib/auth";
-import { BLOCK_PHASE_OPTIONS } from "@/lib/pl-template-blocks";
+import { NewBlockDialog } from "@/components/new-client-block-dialog";
 import { ClientTrainingIntelCard } from "@/components/client-training-intel-card";
 import { AssignmentHistoryPanel } from "@/components/program-planner/AssignmentHistoryPanel";
 import { TrainingScheduleBoard } from "@/components/clients/training-schedule-board";
@@ -39,6 +38,7 @@ export const Route = createFileRoute("/_authenticated/admin/client-programs/$cli
 
 function ClientProgramsPage() {
   const { clientId } = Route.useParams();
+  const { role } = useAuth();
   const qc = useQueryClient();
   const [prepOpen, setPrepOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
@@ -76,26 +76,23 @@ function ClientProgramsPage() {
   return (
     <>
       <PageHeader
-        backTo="/admin/clients"
-        backLabel={client?.full_name ? `Back to ${client.full_name}` : "Back to Clients"}
+        backTo={`/admin/clients/${clientId}?tab=training`}
+        backLabel="Training"
         breadcrumbs={[
           { label: "Clients", to: "/admin/clients" },
           ...(client?.full_name ? [{ label: client.full_name, to: `/admin/clients/${clientId}` }] : []),
-          { label: "Training Program" },
+          { label: "All programs & blocks" },
         ]}
-        title="Training Program"
+        title="All programs & blocks"
         subtitle={client?.full_name ?? ""}
       />
       <div className="p-6 md:p-8 space-y-6">
-        <ClientNameLink clientId={clientId} className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="mr-1 h-4 w-4" /> Back to client
-        </ClientNameLink>
 
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => setPrepOpen(true)}><Target className="mr-2 h-4 w-4" /> New Prep / Phase</Button>
           <Button onClick={() => setBlockOpen(true)} variant="outline"><Layers className="mr-2 h-4 w-4" /> New Block</Button>
           <Link to="/admin/program-assign/$clientId" params={{ clientId }}>
-            <Button variant="default"><Wand2 className="mr-2 h-4 w-4" /> Assign from Library</Button>
+            <Button variant="default"><BookOpen className="mr-2 h-4 w-4" /> Assign from Library</Button>
           </Link>
           <Link to="/admin/client-programs/$clientId/history" params={{ clientId }}>
             <Button variant="outline"><History className="mr-2 h-4 w-4" /> History</Button>
@@ -103,6 +100,15 @@ function ClientProgramsPage() {
           <Link to="/admin/client-programs/$clientId/analytics" params={{ clientId }}>
             <Button variant="outline"><BarChart3 className="mr-2 h-4 w-4" /> Analytics & PRs</Button>
           </Link>
+          {role === "admin" ? (
+            <Link to="/admin/client-programs/$clientId/intelligence" params={{ clientId }} search={{ scope: "program", from: "", to: "", tab: "summary" }}>
+              <Button variant="outline" data-testid="open-program-intelligence"><LineChart className="mr-2 h-4 w-4" /> Program Intelligence</Button>
+            </Link>
+          ) : (
+            <Link to="/admin/client-programs/$clientId/generator" params={{ clientId }}>
+              <Button variant="outline"><LineChart className="mr-2 h-4 w-4" /> Program generator</Button>
+            </Link>
+          )}
         </div>
 
         <ClientTrainingIntelCard clientId={clientId} />
@@ -137,7 +143,7 @@ function ClientProgramsPage() {
             </section>
 
             <section>
-              <h2 className="mb-3 text-sm font-bold uppercase tracking-widest text-muted-foreground">Recent Assignments</h2>
+              <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Recent Assignments</h2>
               <AssignmentHistoryPanel clientId={clientId} />
             </section>
           </div>
@@ -221,7 +227,7 @@ function PrepsSection({
 
   return (
     <section>
-      <h2 className="mb-3 text-sm font-bold uppercase tracking-widest text-muted-foreground">Preps / Phases</h2>
+      <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Preps / Phases</h2>
       {preps.length === 0 ? (
         <Card className="p-6 text-sm text-muted-foreground">No preps yet.</Card>
       ) : (
@@ -392,7 +398,7 @@ function _BlocksSectionImpl({ blocks, templateLookup, onRefresh }: { blocks: any
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="mb-3 text-sm font-bold uppercase tracking-widest text-muted-foreground">Current Blocks</h2>
+        <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Current Blocks</h2>
         {current.length === 0 ? (
           <Card className="p-6 text-sm text-muted-foreground">No active blocks.</Card>
         ) : (
@@ -401,7 +407,7 @@ function _BlocksSectionImpl({ blocks, templateLookup, onRefresh }: { blocks: any
       </div>
       {upcoming.length > 0 && (
         <div>
-          <h2 className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-widest text-muted-foreground">
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
             <CalendarClock className="h-3.5 w-3.5" /> Upcoming Blocks ({upcoming.length})
           </h2>
           <BlockGroup
@@ -421,7 +427,7 @@ function _BlocksSectionImpl({ blocks, templateLookup, onRefresh }: { blocks: any
       )}
       {previous.length > 0 && (
         <div>
-          <h2 className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-widest text-muted-foreground">
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
             <History className="h-3.5 w-3.5" /> Previous Blocks
           </h2>
           <BlockGroup
@@ -479,9 +485,10 @@ function BlockGroup({
     setBusy(true);
     let ok = 0;
     let fail = 0;
+    let kept = 0;
     for (const id of targetIds) {
       try {
-        await deleteBlock(id);
+        if ((await deleteBlock(id)) === "archived") kept++;
         ok++;
       } catch (e: any) {
         fail++;
@@ -492,7 +499,9 @@ function BlockGroup({
     setSelected(new Set());
     setConfirmSelected(false);
     setConfirmWipe(false);
-    if (ok > 0) toast.success(`Deleted ${ok} workout${ok === 1 ? "" : "s"}`);
+    if (ok > 0) {
+      toast.success(`Deleted ${ok} workout${ok === 1 ? "" : "s"}`, kept ? { description: `${kept} with logged workouts ${kept === 1 ? "was" : "were"} archived instead, so the client's history stays.` } : undefined);
+    }
     if (fail > 0) toast.error(`Failed to delete ${fail} workout${fail === 1 ? "" : "s"}`);
     onRefresh();
   };
@@ -712,48 +721,3 @@ function NewPrepDialog({ open, onOpenChange, clientId, onCreated }: any) {
   );
 }
 
-function NewBlockDialog({ open, onOpenChange, clientId, preps, onCreated }: any) {
-  const [form, setForm] = useState({ name: "", weeks: 4, training_focus: "Accumulation", prep_id: "none" });
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>New Block</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Volume / Positioning" /></div>
-          <div className="grid grid-cols-2 gap-2">
-            <div><Label>Weeks</Label><Input type="number" value={form.weeks} onChange={(e) => setForm({ ...form, weeks: parseInt(e.target.value) || 1 })} /></div>
-            <div><Label>Focus</Label>
-              <Select value={form.training_focus} onValueChange={(v) => setForm({ ...form, training_focus: v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{BLOCK_PHASE_OPTIONS.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-          </div>
-          <div><Label>Link to Prep (optional)</Label>
-            <Select value={form.prep_id} onValueChange={(v) => setForm({ ...form, prep_id: v })}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">— Standalone block —</SelectItem>
-                {preps.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={async () => {
-            if (!form.name) return toast.error("Name required");
-            try {
-              await createBlock({
-                client_id: clientId, name: form.name, weeks: form.weeks,
-                training_focus: form.training_focus, prep_id: form.prep_id === "none" ? null : form.prep_id,
-              });
-              toast.success("Block created with seeded weeks");
-              onCreated(); onOpenChange(false);
-            } catch (e: any) { toast.error(e.message); }
-          }}>Create</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}

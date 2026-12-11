@@ -1,11 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { ComingSoon } from "@/components/coming-soon";
-import { SettingsTabs } from "@/components/settings/settings-tabs";
+import { createFileRoute, redirect } from "@tanstack/react-router";
+
 export const Route = createFileRoute("/_authenticated/admin/automations")({
-  component: () => (
-    <>
-      <SettingsTabs />
-      <ComingSoon title="Automation Ideas" phase="Phase 3" />
-    </>
-  ),
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/forms", search: { tab: "automations" }, replace: true });
+  },
 });

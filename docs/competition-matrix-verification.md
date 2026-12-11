@@ -1,0 +1,13 @@
+# Competition matrix refinement
+
+- Shared Lower / Plan / Higher matrix now serves coach worksheets, athlete previews/shared views and meet-day choices. Selected weight is neutral, outlined and checked; source cells remain unchanged.
+- Neighbour suggestions use one legal increment, stay within the highest supplied lift option and above a supported prior attempt / warm-up floor. Missing evidence stays blank. Suggestions are computed for coach editing only and enter saved options only on Accept or an explicit edit; Dismiss is retained on the draft.
+- Explicit choices are stored separately from source weights and read by validation, projections, timeline attempts and meet-day decisions. A make needs an increase; a miss repeats. Equal source endpoints remain intact but only one cell is marked chosen.
+- Full editable warm-ups (weight, reps, timing and notes) remain below each lift; lift notes and cues sit alongside on desktop and below on phones.
+- Fillable PDFs retain Actual, result, warm-up and checklist fields, use pale status columns with large weights, keep itinerary/checklist on page 2, and derive timing confirmation per meet. Rebecca's unconfirmed times never add a generic estimated caveat to confirmed athlete headers.
+- 71 focused tests passed. Letter and A4 exports remained two pages with fillable fields read back after save. Synthetic Ariana, Rebecca and Shaina PDFs rendered; Letter and Ariana pages inspected visually.
+- Isolated live-component browser check at 1280×1800, 375×812 and 320×700: no horizontal overflow or runtime errors; focusing an alternate did not change a source weight, Accept then Choose retained the original Plan number, typing updated only the addressed source cell. This is not signed-in end-to-end verification.
+- Read-only sign-in as the requester remained at “Checking your account” after 45 seconds. Authenticated autosave, approved sharing and live meet-day recording remain unverified; no auth guard was bypassed and no athlete records were written.
+- Live saved plan hashes unchanged: Ariana v3 `d23df54aba8bfa91c1798dafa51e2ec1`; Rebecca v2 `78f5112fa15cb8e4a24a09c758008e81`; Shaina v2 `e7332c7a6f416f56a5c84d343e323d2a`.
+- Automatic preview build: latest entry build OK. Supported security scan completed with three informational catalog-read findings and no critical findings; publish precheck stopped nothing.
+- Implementation commit: `b024331d2`. Supported publication response: “Publishing is scheduled for https://jfeffect.com”; later edits in this turn are included. Deployment completion is not verified. The publish tool recommends a fresh security scan before broad sharing because some scan results are stale for the latest saved commit.

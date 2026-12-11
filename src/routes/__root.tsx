@@ -1,15 +1,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { THEME_BOOT_SCRIPT, useThemeSync } from "@/lib/theme";
+import { THEME_BOOT_SCRIPT, THEME_COLOR, THEME_COLOR_SCRIPT, useResolvedTheme, useThemeSync } from "@/lib/theme";
+import { IOS_WEB_APP_BOOT_SCRIPT } from "@/lib/ios-edge";
 import { installShakeUndoGuard } from "@/lib/shake-undo-guard";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import {
   createQueryPersister,
   QUERY_PERSIST_BUSTER,
   QUERY_PERSIST_MAX_AGE,
-  shouldPersistQueryKey,
+  shouldPersistQuery,
 } from "@/lib/query-persister";
-import { Toaster } from "sonner";
+import { Toaster } from "@/components/ui/sonner";
+import { PortraitLock } from "@/components/portrait-only";
+import { AppPulse } from "@/components/app-pulse";
+import { PHONE_BOOT_SCRIPT } from "@/lib/portrait-only";
+import { LAUNCH_BOOT_SCRIPT } from "@/lib/landing-launch";
+import { NATIVE_SHELL_BOOT_SCRIPT, setShellStaff, shellRedirect } from "@/lib/native-purchases";
 import { AuthProvider, useAuth } from "@/lib/auth";
+import { getCoachPovBoot } from "@/lib/pov/coach-pov-browser";
+import { saveLastRoute } from "@/lib/route-persistence";
 import { ClientImpersonationProvider } from "@/lib/client-impersonation";
 import { ProgressDrawer } from "@/components/progress-drawer";
 import { GlobalHighlight } from "@/components/global-highlight";
@@ -18,14 +26,14 @@ import {
   Outlet,
   Link,
   createRootRouteWithContext,
+  redirect,
   useRouter,
   useLocation,
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { supabase } from "../integrations/supabase/client";
-import { saveLastRoute } from "@/lib/route-persistence";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -33,22 +41,26 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 // so the install prompt can be captured before the user reaches /install.
 import "@/hooks/use-pwa-install";
 import { registerServiceWorker } from "@/lib/pwa/register-sw";
-import { initNativeShell } from "@/platform/native-init";
+import { initNativeShell, syncNativeChrome } from "@/platform/native-init";
 import { initChunkRecovery } from "@/lib/chunk-recovery";
-import { PwaUpdateToast } from "@/components/pwa/pwa-update-toast";
+import { useAppFreshness } from "@/hooks/use-app-freshness";
+import { RUNNING_BUILD } from "@/lib/app-freshness";
 import { OnlineOfflineBanner } from "@/components/pwa/online-offline-banner";
 // Side-effect import: registers durable-queue handlers for cross-feature
 // offline writes (bodyweight, water, …) so pending items can drain at boot.
 import "@/lib/offline/data-handlers";
 import "@/lib/offline/workout-completion-sync";
-// HTML5 drag-and-drop polyfill for touch devices. Loaded only in the browser
-// because the package touches `document` at module scope and crashes SSR.
-if (typeof document !== "undefined") {
-  // @ts-expect-error - no types shipped
-  import("drag-drop-touch");
-}
+import { DEFAULT_SHARE_DESCRIPTION, SITE_NAME, shareImageMeta, shareMeta } from "@/lib/share-meta";
+// The HTML5 drag-and-drop polyfill for touch screens is loaded only by the one
+// screen that drags natively (the program template editor, useDragDropTouch),
+// never here: its document-wide touch listeners made every touch in the app
+// wait on the main thread (Nov 23 2026).
 
 function NotFoundComponent() {
+  // counted for the admin's Analytics (Technical → pages not found); the path only, ids taken out
+  useEffect(() => {
+    void import("@/lib/app-pulse/telemetry").then((m) => m.recordNotFound()).catch(() => null);
+  }, []);
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -231,40 +243,47 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  // The iPhone app never opens a sales, pricing, checkout or billing page (native-purchases.ts);
+  // on the web and on the server this does nothing.
+  beforeLoad: ({ location }) => {
+    const to = shellRedirect(location.pathname);
+    if (to) throw redirect({ to: "/", replace: true });
+    // the root adds nothing to the route context
+    return undefined as never;
+  },
   head: () => ({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { title: "JF Effect | Personal Trainer Selkirk MB & Online Fitness Coaching" },
-      { name: "description", content: "JF Effect — personal training in Selkirk, MB and online fitness coaching for Selkirk, Winnipeg, and beyond. Strength, fat loss, muscle building, and powerlifting coaching by Jared James Fit." },
+      { name: "jf-build", content: RUNNING_BUILD },
+      { name: "jf-release-revision", content: typeof __APP_RELEASE_REVISION__ === "undefined" ? "unknown" : __APP_RELEASE_REVISION__ },
+      { name: "jf-release-source", content: typeof __JF_RELEASE_SOURCE__ === "undefined" ? undefined : __JF_RELEASE_SOURCE__ ?? undefined },
+      { title: "JF Effect" },
+      { name: "description", content: DEFAULT_SHARE_DESCRIPTION },
       { name: "author", content: "Jared James Fit | JF Effect" },
-      { name: "theme-color", content: "#0a0a0a" },
+      // the page's own colour (THEME_COLOR); THEME_COLOR_SCRIPT sets the dark one before the first frame
+      { name: "theme-color", content: THEME_COLOR.dark },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-title", content: "JF Effect" },
-      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
-      { name: "geo.region", content: "CA-MB" },
-      { name: "geo.placename", content: "Selkirk, Manitoba" },
-      { name: "geo.position", content: "50.1436;-96.8839" },
-      { name: "ICBM", content: "50.1436, -96.8839" },
-      { property: "og:title", content: "JF Effect | Personal Trainer Selkirk MB & Online Fitness Coaching" },
-      { property: "og:description", content: "Personal training in Selkirk, MB and online fitness coaching for Selkirk, Winnipeg, and beyond. Strength, fat loss, muscle building, and powerlifting by Jared James Fit." },
+      // solid: the home-screen app starts right under the clock, with nothing under the status bar for iOS to blur (ios-edge.ts)
+      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
+      // A sent link's card (iMessage, texts, Instagram…): "JF Effect" and the
+      // logo unless the page says more (share-meta.ts). No og:url here: each
+      // page names its own, or a share would point at the home page.
+      ...shareMeta({ title: SITE_NAME }),
+      ...shareImageMeta(),
       { property: "og:type", content: "website" },
-      { property: "og:site_name", content: "JF Effect" },
+      { property: "og:site_name", content: SITE_NAME },
       { property: "og:locale", content: "en_CA" },
-      { property: "og:url", content: "https://jfeffect.com" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:title", content: "JF Effect | Personal Trainer Selkirk MB & Online Fitness Coaching" },
-      { name: "twitter:description", content: "Personal training in Selkirk, MB and online fitness coaching for Selkirk, Winnipeg, and beyond. Strength, fat loss, muscle building, and powerlifting by Jared James Fit." },
-      { property: "og:image", content: "https://jfeffect.com/logo.png" },
-      { name: "twitter:image", content: "https://jfeffect.com/logo.png" },
     ],
     links: [
       { rel: "manifest", href: "/manifest.json" },
-      { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
-      { rel: "icon", type: "image/png", sizes: "192x192", href: "/icon-192.png" },
-      { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32.png" },
-      { rel: "shortcut icon", href: "/favicon.ico" },
+      // Safari keeps tab and Home Screen icons separately. Both use the same red mark.
+      { rel: "apple-touch-icon", sizes: "180x180", href: "/favicon-jf-red.png" },
+      { rel: "icon", type: "image/x-icon", sizes: "16x16 32x32 48x48", href: "/favicon-jf-red.ico" },
+      { rel: "icon", type: "image/png", sizes: "180x180", href: "/favicon-jf-red.png" },
+      { rel: "mask-icon", color: "#a31a19", href: "/safari-pinned-tab.svg" },
       {
         rel: "stylesheet",
         href: appCss,
@@ -275,49 +294,18 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         type: "application/ld+json",
         children: JSON.stringify({
           "@context": "https://schema.org",
-          "@type": ["LocalBusiness", "SportsActivityLocation", "HealthAndBeautyBusiness"],
-          "@id": "https://jfeffect.com/#business",
+          "@type": "Organization",
+          "@id": "https://jfeffect.com/#organization",
           name: "JF Effect",
           alternateName: "Jared James Fit",
-          description: "Personal training in Selkirk, MB and online fitness coaching for Selkirk, Winnipeg, and Manitoba. Specializing in strength, fat loss, muscle building, and powerlifting.",
+          description: "The training app built by Team Canada powerlifter Jared McIntyre, and his 1:1 online coaching for strength, muscle, fat loss and powerlifting.",
           url: "https://jfeffect.com",
           logo: "https://jfeffect.com/logo.png",
           image: "https://jfeffect.com/logo.png",
-          telephone: "+1-204-229-4913",
-          email: "jared@jfeffect.com",
-          address: {
-            "@type": "PostalAddress",
-            streetAddress: "Iron Image Gym",
-            addressLocality: "Selkirk",
-            addressRegion: "MB",
-            postalCode: "R1A",
-            addressCountry: "CA",
-          },
-          geo: {
-            "@type": "GeoCoordinates",
-            latitude: 50.1436,
-            longitude: -96.8839,
-          },
-          areaServed: [
-            { "@type": "City", name: "Selkirk", containedInPlace: { "@type": "State", name: "Manitoba" } },
-            { "@type": "City", name: "Winnipeg", containedInPlace: { "@type": "State", name: "Manitoba" } },
-            { "@type": "State", name: "Manitoba" },
-          ],
-          serviceType: ["Personal Training", "Online Fitness Coaching", "Powerlifting Coaching", "Nutrition Coaching"],
-          founder: { "@type": "Person", name: "Jared James McIntyre", jobTitle: "Personal Trainer & Online Fitness Coach", sameAs: ["https://jaredjamesfit.com"] },
-          sameAs: ["https://jaredjamesfit.com"],
-          openingHoursSpecification: [
-            { "@type": "OpeningHoursSpecification", dayOfWeek: ["Monday","Tuesday","Wednesday","Thursday","Friday"], opens: "06:00", closes: "21:00" },
-            { "@type": "OpeningHoursSpecification", dayOfWeek: ["Saturday","Sunday"], opens: "08:00", closes: "18:00" },
-          ],
-          priceRange: "$$",
-          contactPoint: [{
-            "@type": "ContactPoint",
-            telephone: "+1-204-229-4913",
-            contactType: "customer support",
-            areaServed: "CA-MB",
-            availableLanguage: ["English"],
-          }],
+          email: "hello@jfeffect.com",
+          founder: { "@type": "Person", name: "Jared McIntyre", jobTitle: "Online coach and powerlifter", url: "https://jfeffect.com/about" },
+          sameAs: ["https://jaredjamesfit.com", "https://www.instagram.com/jaredmcintyre_/", "https://www.youtube.com/@jared.mcintyre"],
+          areaServed: "Worldwide",
         }),
       },
       {
@@ -334,28 +322,41 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
-  errorComponent: ErrorComponent,
+  errorComponent: ErrorComponent as unknown as import("@tanstack/react-router").ErrorRouteComponent,
 });
 
 /**
- * Tracks the current authenticated pathname and persists it to localStorage
- * so the app can restore the user's last location after a full PWA restart.
- * Renders nothing — pure side effect.
+ * Keeps the light/dark theme in step with the current page, and remembers the
+ * signed-in person's screen so a launch mid-workout goes back to that workout
+ * (route-persistence.ts). Renders nothing.
  */
 function RouteTracker() {
   const { user, loading } = useAuth();
   const location = useLocation();
   useThemeSync(location.pathname);
-  const lastPathRef = useRef<string | null>(null);
-
   useEffect(() => {
-    if (loading || !user?.id) return;
-    const { pathname } = location;
-    if (pathname === lastPathRef.current) return;
-    lastPathRef.current = pathname;
-    saveLastRoute(user.id, pathname);
-  }, [user?.id, loading, location.pathname]);
+    if (loading || !user?.id || getCoachPovBoot()) return;
+    saveLastRoute(user.id, location.pathname, location.searchStr ?? "");
+  }, [user?.id, loading, location.pathname, location.searchStr]);
+  return null;
+}
 
+/**
+ * The iPhone app's purchase guard, after hydration (native-purchases.ts): staff keep
+ * their payment tools, and a blocked page the server rendered (a cold open) goes to "/".
+ * Renders nothing.
+ */
+function ShellPurchaseGuard() {
+  const { accountRole, loading } = useAuth();
+  const location = useLocation();
+  const router = useRouter();
+  useEffect(() => {
+    if (!loading) setShellStaff(accountRole);
+  }, [accountRole, loading]);
+  useEffect(() => {
+    const to = shellRedirect(location.pathname);
+    if (to) void router.navigate({ to: "/", replace: true });
+  }, [location.pathname, router]);
   return null;
 }
 
@@ -365,9 +366,25 @@ function RootShell({ children }: { children: ReactNode }) {
       <head>
         {/* Applies the saved light/dark preference before first paint. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+        {/* The iPhone home-screen app: top bars start below iOS's own blur (ios-edge.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: IOS_WEB_APP_BOOT_SCRIPT }} />
+        {/* A phone keeps the phone layout in every orientation (data-phone, portrait-only.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: PHONE_BOOT_SCRIPT }} />
+        {/* "/": the app launch for anyone signed in or in the installed app, the landing page for everyone else (landing-launch.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: LAUNCH_BOOT_SCRIPT }} />
+        {/* The iPhone app: <html data-native-shell> (hides data-web-only), and no blocked page opened cold (native-purchases.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: NATIVE_SHELL_BOOT_SCRIPT }} />
         <HeadContent />
+        {/* The status bar takes the theme's colour from the first frame (the tags above exist now). */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_COLOR_SCRIPT }} />
       </head>
       <body>
+        {/* iOS 26 blurs whatever web content sits under the status bar (its
+            scroll edge effect) unless a fixed, full-width element with an
+            opaque colour is at the top edge, and it decides from the first
+            frame. This strip is that element on every screen, splash included:
+            invisible (styles.css .ios-status-band), only its colour is read. */}
+        <div className="ios-status-band" aria-hidden="true" />
         {children}
         <Scripts />
       </body>
@@ -377,6 +394,14 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  // Toasts and the native status bar follow the theme actually painted on this page (System included).
+  const paintedTheme = useResolvedTheme(useLocation().pathname);
+  const toastTheme = paintedTheme;
+  useEffect(() => {
+    void syncNativeChrome(paintedTheme);
+  }, [paintedTheme]);
+  // Reopening the app picks up a newly published version quietly, never with a prompt (app-freshness.ts).
+  useAppFreshness();
 
   useEffect(() => {
     // Dev-only: app shell is mounted and visible.
@@ -400,13 +425,16 @@ function RootComponent() {
             {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
             <Outlet />
             <RouteTracker />
-            <Toaster position="top-right" theme="dark" richColors offset={{ top: "calc(env(safe-area-inset-top, 0px) + 72px)", right: "16px" }} mobileOffset={{ top: "calc(env(safe-area-inset-top, 0px) + 72px)", right: "16px", left: "16px" }} />
+            <ShellPurchaseGuard />
+            {!getCoachPovBoot() && <AppPulse />}
+            <Toaster theme={toastTheme} />
             <ProgressDrawer />
             <GlobalHighlight />
             <OnlineOfflineBanner />
-            <PwaUpdateToast />
             {/* Single global media viewer — portalled above every overlay. */}
             <MediaViewerRoot />
+            {/* Holds a phone upright where the platform allows; elsewhere it turns and keeps the phone layout (portrait-only.ts) */}
+            <PortraitLock />
           </MediaViewerProvider>
       </ClientImpersonationProvider>
     </AuthProvider>
@@ -421,8 +449,7 @@ function RootComponent() {
           maxAge: QUERY_PERSIST_MAX_AGE,
           buster: QUERY_PERSIST_BUSTER,
           dehydrateOptions: {
-            shouldDehydrateQuery: (q) =>
-              q.state.status === "success" && shouldPersistQueryKey(q.queryKey),
+            shouldDehydrateQuery: shouldPersistQuery,
           },
         }}
       >

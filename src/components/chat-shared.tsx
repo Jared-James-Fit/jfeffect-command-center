@@ -1,14 +1,19 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { chatAttachmentMime } from "@/lib/chat-attachment-mime";
+import { Suspense, useMemo, useRef, useState, type ReactNode } from "react";
+import { useVoiceCapture } from "@/hooks/use-voice-capture";
+import type { VoiceMeter } from "@/lib/voice/voice-capture";
+import { VoiceWaveform } from "@/components/voice/voice-waveform";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { useViewingAsClient } from "@/lib/client-impersonation";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { Button } from "@/components/ui/button";
 import { ChatSoundCard } from "@/components/chat-sound-card";
-import { GifThumb } from "@/components/gif-thumb";
-import { fallbackEmoji } from "@/lib/gif-fallback";
+import { SentMediaView } from "@/components/media/media-view";
 import { PaymentRequestCard } from "@/components/payment-request-card";
+import { AutoPaySetupCard } from "@/components/billing/auto-pay-setup-card";
 import {
   FileText, Image as ImageIcon, Video, Link as LinkIcon, ExternalLink,
   Mic, File as FileIcon, Download, ChevronDown, ChevronUp, Play, Pause, Gauge,
@@ -16,11 +21,19 @@ import {
 import { ClipboardList, FileSignature, UtensilsCrossed, ChevronRight } from "lucide-react";
 import { format, parseISO, isToday, isYesterday } from "date-fns";
 import { ChatImageAttachment } from "@/components/chat-media-attachment";
+import { CommunityPostChatCard } from "@/components/community/post-chat-card";
 import { ChatVideoTile } from "@/components/chat-video-tile";
 import { captureVideoPoster } from "@/lib/video-poster";
+import type { VideoContext } from "@/lib/video-edit/limits";
+import { looksLikeVideo, pickVideo, type PickedVideo, type TrimFn } from "@/lib/video-edit/pick";
+import { createVideoSend, videoErrorMessage } from "@/lib/video-edit/pipeline";
+import { toast } from "sonner";
 import { chatUrlCache, useChatSignedUrl } from "@/hooks/use-chat-signed-urls";
+import { keepChatVideo } from "@/lib/chat-video-store";
 import { compressImage } from "@/lib/image-compress";
 import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
+import { StaffInviteChatCard } from "@/components/staff-invite-chat-card";
+import { BookingInviteCard } from "@/components/messages/booking-invite";
 
 /* ------------------------------- Attachment Types (shared shape) ------------------------------- */
 
@@ -33,11 +46,20 @@ export type SharedAttachment = {
   duration?: number;
   storage_path?: string;
   thumbnail_storage_path?: string;
+  thumbnail_url?: string;
+  /** Videos: how the upload went on the sender's phone (compressed or not, why, timings). */
+  transfer?: Record<string, string | number | null>;
   width?: number;
   height?: number;
   peaks?: number[];
-  kind?: "sound" | "gif" | "payment_request" | "form_request" | "signature_request" | "recipe_share";
+  kind?: "sound" | "gif" | "sticker" | "payment_request" | "auto_pay_setup" | "form_request" | "signature_request" | "recipe_share" | "community_post" | "staff_invite" | "booking_invite";
   fallback_emoji?: string;
+  preview?: string | null;
+  still?: string | null;
+  // community_post: the post it opens (a reply from the post's Message button)
+  post_id?: string;
+  reply?: boolean;
+  thumb_path?: string;
   category?: string;
   // payment_request fields (used when kind === "payment_request")
   purchase_id?: string;
@@ -49,6 +71,7 @@ export type SharedAttachment = {
   status?: string;
   // chat request kinds:
   form_id?: string;
+  competition_id?: string | null;
   template_id?: string;
   recipe_id?: string;
   agreement_ids?: string[];
@@ -184,7 +207,7 @@ export function fmtDuration(s?: number) {
 }
 
 export function fileToAttachmentType(file: File): SharedAttachment["type"] {
-  const m = file.type.toLowerCase();
+  const m = chatAttachmentMime(file);
   if (m.startsWith("image/")) return "image";
   if (m.startsWith("video/")) return "video";
   if (m.startsWith("audio/")) return "audio";
@@ -192,20 +215,55 @@ export function fileToAttachmentType(file: File): SharedAttachment["type"] {
   return "file";
 }
 
+/** What was picked for each chat video, and which part goes (set by prepareChatFiles). */
+const chatVideoPicks = new WeakMap<File, PickedVideo & { context: VideoContext }>();
+
+/**
+ * Before picked files become draft chips: read each video, and open the
+ * trimmer for one longer than this chat allows (10 minutes with your coach,
+ * 5 in a member chat) or than this phone can send. Returns the files to
+ * send; a clip they backed out of is left out, one that can't go says why.
+ */
+export async function prepareChatFiles(files: File[], context: VideoContext, trim: TrimFn): Promise<File[]> {
+  const out: File[] = [];
+  const clips = files.filter((f) => looksLikeVideo(f));
+  for (const f of files) {
+    if (!looksLikeVideo(f)) {
+      out.push(f);
+      continue;
+    }
+    const at = clips.indexOf(f);
+    const res = await pickVideo(f, context, { trim, step: clips.length > 1 ? { index: at + 1, count: clips.length } : undefined });
+    if (!res.ok) {
+      if (!res.cancelled) toast.error(res.reason);
+      continue;
+    }
+    chatVideoPicks.set(f, { ...res.video, context });
+    out.push(f);
+  }
+  return out;
+}
+
 /**
  * Upload one chat attachment into `message-attachments/<folder>/…`, shared by
  * 1:1 and group threads. Photos are shrunk first (a chat bubble never needs a
  * 12 MP original); everything goes through the progress/abort-aware uploader,
  * which streams small files in one request and uses resumable TUS for big videos.
+ * A video sends only its trimmed part, shrunk on the phone when that pays
+ * (video-edit/pipeline.ts), and is checked by the server before it can be sent.
  */
 export async function uploadChatAttachment(
   folder: string,
   file: File,
   onProgress?: (pct: number) => void,
   signal?: AbortSignal,
+  videoContext: VideoContext = "dm",
+  linked?: { uploader: typeof uploadLiftFileToStorage; userId: string; groupId?: string; support?: boolean },
 ): Promise<SharedAttachment> {
   onProgress?.(1);
-  let uploadFile = file;
+  const mime = chatAttachmentMime(file);
+  let uploadFile = mime === file.type || !mime
+    ? file : new File([file], file.name, { type: mime, lastModified: file.lastModified });
   if (file.type.startsWith("image/") && file.type !== "image/gif") {
     try {
       const compressed = await compressImage(file, {
@@ -227,58 +285,111 @@ export async function uploadChatAttachment(
   }
   if (signal?.aborted) throw new Error("Upload cancelled.");
 
-  onProgress?.(3);
-  const ext = uploadFile.name.includes(".") ? uploadFile.name.split(".").pop() : "";
-  const stem = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const path = `${stem}${ext ? "." + ext : ""}`;
-  const isVideo = fileToAttachmentType(uploadFile) === "video";
+  const isVideo = fileToAttachmentType(file) === "video";
+  const stem = linked
+    ? `${folder}/linked-${linked.userId}-${crypto.randomUUID()}`
+    : `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const extOf = (f: File) => {
+    const ext = f.name.includes(".") ? f.name.split(".").pop() : "";
+    return linked && !/^[0-9a-z]{1,12}$/i.test(ext ?? "") ? "bin" : ext;
+  };
+  const pathFor = (f: File) => {
+    const ext = extOf(f);
+    return `${stem}${ext ? "." + ext : ""}`;
+  };
+  const put = (f: File, path: string, progress?: (pct: number) => void, sig?: AbortSignal) =>
+    (linked?.uploader ?? uploadLiftFileToStorage)({ file: f, userId: folder, bucket: "message-attachments", path, onProgress: progress, signal: sig });
 
-  // Grab a still frame while the video uploads (runs alongside it, never blocks it).
-  const posterP = isVideo ? captureVideoPoster(uploadFile) : Promise.resolve(null);
+  if (!isVideo) {
+    onProgress?.(3);
+    const path = pathFor(uploadFile);
+    const result = await put(uploadFile, path, (pct) => onProgress?.(Math.round(3 + (pct * 97) / 100)), signal);
+    const att: SharedAttachment = {
+      type: fileToAttachmentType(uploadFile),
+      url: "",
+      storage_path: path,
+      name: file.name,
+      size: uploadFile.size,
+      mime: result.mimeType,
+    };
+    if (!linked && att.type === "image" && typeof URL !== "undefined") {
+      // The sender sees their picture without waiting for a signed URL.
+      chatUrlCache.seed(path, URL.createObjectURL(uploadFile));
+    }
+    return att;
+  }
 
-  await uploadLiftFileToStorage({
-    file: uploadFile,
-    userId: folder,
-    bucket: "message-attachments",
-    path,
-    onProgress: (pct) => onProgress?.(Math.max(3, pct)),
-    signal,
+  // Videos: the poster (the first moment of what's sent) uploads while the clip is cut, shrunk and sent.
+  const startedAt = Date.now();
+  let picked = chatVideoPicks.get(file);
+  if (!picked) {
+    // not read when it was picked (another way in): read it now; too long can't be trimmed from here
+    const res = await pickVideo(file, videoContext);
+    if (!res.ok) throw new Error(res.reason || "That video's too long to send here.");
+    picked = { ...res.video, context: videoContext };
+  }
+  const thumbPath = `${stem}-poster.jpg`;
+  const posterP = captureVideoPoster(file, { at: picked.trim?.start ?? null });
+  const posterUpload = posterP.then(async (poster) => {
+    if (!poster) return null;
+    try {
+      await put(new File([poster.blob], "poster.jpg", { type: "image/jpeg" }), thumbPath, undefined, signal);
+      // The sender's own bubble shows it instantly, no signing round trip.
+      if (!linked) chatUrlCache.seed(thumbPath, URL.createObjectURL(poster.blob));
+      return poster;
+    } catch {
+      return null; // no poster: the bubble falls back to loading the video frame
+    }
   });
 
-  const att: SharedAttachment = {
-    type: fileToAttachmentType(uploadFile),
-    url: "",
-    storage_path: path,
-    name: file.name,
-    size: uploadFile.size,
-    mime: uploadFile.type || file.type,
-  };
-
-  if (isVideo) {
-    // Don't wait long: the poster is a nicety, the message must go out.
-    const poster = await Promise.race([posterP, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
-    if (poster) {
-      try {
-        const thumbPath = `${stem}-poster.jpg`;
-        await uploadLiftFileToStorage({
-          file: new File([poster.blob], "poster.jpg", { type: "image/jpeg" }),
-          userId: folder,
-          bucket: "message-attachments",
-          path: thumbPath,
-          signal,
-        });
-        att.thumbnail_storage_path = thumbPath;
-        att.width = poster.width;
-        att.height = poster.height;
-        att.duration = poster.duration || undefined;
-        // The sender's own bubble shows it instantly, no signing round trip.
-        chatUrlCache.seed(thumbPath, URL.createObjectURL(poster.blob));
-      } catch { /* no poster: the bubble falls back to loading the video frame */ }
-    }
-  } else if (att.type === "image" && typeof URL !== "undefined") {
-    // Same for photos: the sender sees their picture without waiting for a signed URL.
-    chatUrlCache.seed(path, URL.createObjectURL(uploadFile));
+  const send = createVideoSend({ file, info: picked.info, canEncode: picked.canEncode, trim: picked.trim, context: picked.context, bucket: "message-attachments", userId: folder, stem, upload: linked?.uploader, linkedWorkClientId: linked && !linked.groupId && !linked.support ? folder : undefined, linkedDirectGroupId: linked?.groupId, supportUpload: linked?.support });
+  let sent;
+  try {
+    sent = await send.run((pct) => onProgress?.(Math.max(2, Math.min(99, pct))), signal);
+  } catch (e) {
+    if (signal?.aborted) throw new Error("Upload cancelled.");
+    throw new Error(videoErrorMessage(e));
   }
+
+  const att: SharedAttachment = {
+    type: "video",
+    url: "",
+    storage_path: sent.path,
+    name: file.name,
+    size: sent.file.size,
+    mime: sent.file.type || file.type,
+    duration: Math.round(sent.check.duration * 10) / 10,
+  };
+  // The sender already has the clip: keep it on the phone so it plays (and replays) without downloading.
+  keepChatVideo(sent.path, sent.file);
+
+  // Don't wait long: the poster is a nicety, the message must go out.
+  const poster = await Promise.race([posterUpload, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
+  if (poster) {
+    att.thumbnail_storage_path = thumbPath;
+    att.width = poster.width;
+    att.height = poster.height;
+  } else if (sent.check.width && sent.check.height) {
+    att.width = sent.check.width;
+    att.height = sent.check.height;
+  }
+  // What actually happened on this phone. Stored with the message so slow
+  // sends can be diagnosed from real devices (no message text involved).
+  const mb = (n: number) => Math.round((n / 1048576) * 10) / 10;
+  const sel = picked.trim ? picked.trim.end - picked.trim.start : picked.info.duration;
+  att.transfer = {
+    v: 2,
+    mode: sent.render.mode,
+    why: sent.render.reason,
+    prep_ms: sent.render.ms,
+    src_s: Math.round(picked.info.duration * 10) / 10,
+    sel_s: Math.round(sel * 10) / 10,
+    orig_mb: mb(file.size),
+    sent_mb: mb(sent.file.size),
+    total_ms: Date.now() - startedAt,
+    poster: poster ? "ok" : "none",
+    ua: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 160) : null,
+  };
   return att;
 }
 
@@ -339,162 +450,63 @@ export function WaveformBars({
   );
 }
 
-export function LiveWaveform({ levels }: { levels: number[] }) {
-  const BAR_COUNT = 48;
-  const padded = Array.from(
-    { length: BAR_COUNT },
-    (_, i) => levels[levels.length - BAR_COUNT + i] ?? 0,
-  );
-  return (
-    <div className="flex h-10 flex-1 items-center justify-center gap-[2px] overflow-hidden">
-      {padded.map((v, i) => {
-        const h = Math.max(10, Math.min(100, v * 130));
-        return (
-          <span
-            key={i}
-            className="w-[3px] flex-1 rounded-full bg-destructive shadow-[0_0_6px_rgba(239,68,68,0.45)] transition-[height,opacity] duration-100"
-            style={{ height: `${h}%`, opacity: v > 0.05 ? 1 : 0.35 }}
-          />
-        );
-      })}
-    </div>
-  );
+/** A recording's live waveform: the app's one (components/voice), from the mic's real loudness. */
+export function LiveWaveform({ meter, className }: { meter: VoiceMeter; className?: string }) {
+  return <VoiceWaveform meter={meter} height={32} className={cn("flex-1 text-foreground", className)} />;
 }
 
 /* ------------------------------- Voice Recorder Hook ------------------------------- */
 
-export function useVoiceRecorder() {
-  const mediaRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<BlobPart[]>([]);
-  const startedAtRef = useRef<number>(0);
-  const tickRef = useRef<number | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const liveLevelsRef = useRef<number[]>([]);
-  const accumulatedPeaksRef = useRef<number[]>([]);
-  const sinceLastPeakRef = useRef<number>(0);
+export type RecordedVoiceTake = { blob: Blob; duration: number; peaks: number[] };
 
-  const [recording, setRecording] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const [liveLevels, setLiveLevels] = useState<number[]>([]);
-
-  const LIVE_BAR_COUNT = 40;
-
-  const teardownAudioGraph = () => {
-    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
-    analyserRef.current?.disconnect();
-    analyserRef.current = null;
-    audioCtxRef.current?.close().catch(() => {});
-    audioCtxRef.current = null;
-  };
+/**
+ * A voice message (coach chat, group / 1:1 chats, Crew voice memos): the
+ * app's one recorder (useVoiceCapture: the mic held by one recorder at a
+ * time, let go on stop, unmount or the app backgrounded) with the plain mic
+ * (`getMicStream(true)`, the call processing on: speech into a mic). Unlike
+ * dictation the recording is kept: it's what gets sent. `stop()` hands over
+ * the take; a take that ended by itself (the cap, backgrounding, a call)
+ * arrives through `onAutoStop`, never lost.
+ */
+export function useVoiceRecorder(opts: { maxSeconds?: number; onAutoStop?: (take: RecordedVoiceTake) => void } = {}) {
+  const autoRef = useRef(opts.onAutoStop);
+  autoRef.current = opts.onAutoStop;
+  const doneRef = useRef<Promise<RecordedVoiceTake | null> | null>(null);
+  const userEnded = useRef(false);
+  const capture = useVoiceCapture({ maxMs: (opts.maxSeconds ?? 300) * 1000, constraints: true });
 
   const start = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("Recording not supported on this device.");
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm"
-      : MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "";
-    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    chunksRef.current = [];
-    mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
-    mr.start();
-    mediaRef.current = mr;
-    startedAtRef.current = Date.now();
-    setRecording(true);
-    setElapsed(0);
-    liveLevelsRef.current = [];
-    accumulatedPeaksRef.current = [];
-    sinceLastPeakRef.current = Date.now();
-    setLiveLevels([]);
-
-    try {
-      const ACtx: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
-      const ctx = new ACtx();
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
-      audioCtxRef.current = ctx;
-      analyserRef.current = analyser;
-      const buf = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (!analyserRef.current) return;
-        analyserRef.current.getByteTimeDomainData(buf);
-        let sum = 0;
-        for (let i = 0; i < buf.length; i++) {
-          const v = (buf[i] - 128) / 128;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / buf.length);
-        const level = Math.min(1, Math.max(0.05, rms * 2.8));
-        const next = [...liveLevelsRef.current, level].slice(-LIVE_BAR_COUNT);
-        liveLevelsRef.current = next;
-        if (Date.now() - sinceLastPeakRef.current > 80) {
-          accumulatedPeaksRef.current.push(level);
-          sinceLastPeakRef.current = Date.now();
-        }
-        setLiveLevels(next);
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
-    } catch (e) {
-      console.warn("analyser unavailable", e);
-    }
-
-    tickRef.current = window.setInterval(
-      () => setElapsed((Date.now() - startedAtRef.current) / 1000),
-      200,
-    );
+    userEnded.current = false;
+    const { done } = await capture.begin();
+    const take = done.then((t) => (t ? { blob: t.blob, duration: t.durationMs / 1000, peaks: t.peaks } : null));
+    doneRef.current = take;
+    void take.then((t) => {
+      if (doneRef.current === take) doneRef.current = null;
+      if (t && !userEnded.current) autoRef.current?.(t);
+    });
   };
 
-  const stop = async (): Promise<{ blob: Blob; duration: number; peaks: number[] } | null> => {
-    const mr = mediaRef.current;
-    if (!mr) return null;
-    if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null; }
-    const duration = (Date.now() - startedAtRef.current) / 1000;
-    const done = new Promise<Blob>((resolve) => {
-      mr.onstop = () => resolve(new Blob(chunksRef.current, { type: mr.mimeType || "audio/webm" }));
-    });
-    mr.stop();
-    mr.stream.getTracks().forEach((t) => t.stop());
-    mediaRef.current = null;
-    setRecording(false);
-    const blob = await done;
-    const raw = accumulatedPeaksRef.current;
-    const targetCount = 48;
-    const peaks: number[] = [];
-    if (raw.length > 0) {
-      const step = raw.length / targetCount;
-      for (let i = 0; i < targetCount; i++) {
-        const a = Math.floor(i * step);
-        const b = Math.min(raw.length, Math.floor((i + 1) * step));
-        let max = 0;
-        for (let j = a; j < b; j++) if (raw[j] > max) max = raw[j];
-        peaks.push(Number(max.toFixed(3)));
-      }
-    }
-    teardownAudioGraph();
-    return { blob, duration, peaks };
+  const stop = async (): Promise<RecordedVoiceTake | null> => {
+    const take = doneRef.current;
+    if (!take) return null;
+    userEnded.current = true;
+    capture.stop();
+    return await take;
   };
 
   const cancel = () => {
-    const mr = mediaRef.current;
-    if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null; }
-    if (mr) {
-      try { mr.stop(); } catch {}
-      mr.stream.getTracks().forEach((t) => t.stop());
-    }
-    mediaRef.current = null;
-    chunksRef.current = [];
-    accumulatedPeaksRef.current = [];
-    liveLevelsRef.current = [];
-    setLiveLevels([]);
-    teardownAudioGraph();
-    setRecording(false);
-    setElapsed(0);
+    userEnded.current = true;
+    capture.cancel();
   };
 
-  return { recording, elapsed, liveLevels, start, stop, cancel };
+  return {
+    recording: capture.state !== "ready",
+    state: capture.state,
+    meter: capture.meter,
+    start,
+    stop,
+    cancel,
+  };
 }
 
 /* ------------------------------- Attachment renderers ------------------------------- */
@@ -506,17 +518,20 @@ function ImageAttachment({ att, messageId }: { att: SharedAttachment; messageId?
 
 function VideoAttachment({ att }: { att: SharedAttachment }) {
   const signed = useSignedUrl(att.storage_path);
-  const poster = useSignedUrl(att.thumbnail_storage_path);
+  const signedPoster = useSignedUrl(att.thumbnail_storage_path);
+  const poster = signedPoster ?? att.thumbnail_url;
   const src = att.storage_path ? signed : att.url;
   return (
     <ChatVideoTile
       src={src}
       poster={poster}
-      expectPoster={!!att.thumbnail_storage_path}
+      expectPoster={!!(att.thumbnail_storage_path || att.thumbnail_url)}
       width={att.width}
       height={att.height}
       duration={att.duration}
       cacheKey={att.storage_path}
+      path={att.storage_path}
+      size={att.size}
       name={att.name}
     />
   );
@@ -639,19 +654,39 @@ function FileAttachment({ att, mine }: { att: SharedAttachment; mine: boolean })
   const signed = useSignedUrl(att.storage_path);
   const src = att.storage_path ? signed : att.url;
   const Icon = attachIcon(att.type);
+  const name = att.name || "Attachment";
+  let download = src;
+  if (src && /^https?:/i.test(src)) {
+    try {
+      const url = new URL(src);
+      if (url.pathname.includes("/storage/v1/object/sign/") && url.searchParams.has("token")) {
+        url.searchParams.set("download", name);
+        download = url.toString();
+      }
+    } catch {
+      download = undefined;
+    }
+  }
   return (
-    <a href={src} target="_blank" rel="noreferrer" download={att.name}
-      className={cn(
-        "flex max-w-[280px] items-center gap-2 rounded-md border px-2 py-1.5 text-xs hover:bg-foreground/5",
-        mine ? "border-primary-foreground/30" : "border-border bg-background/60",
-      )}>
-      <Icon className="h-4 w-4 shrink-0" />
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-medium">{att.name ?? att.url}</div>
-        <div className="text-[10px] opacity-70">{att.type.toUpperCase()}{att.size ? ` · ${fmtBytes(att.size)}` : ""}</div>
-      </div>
-      <Download className="h-3 w-3 shrink-0 opacity-70" />
-    </a>
+    <div className={cn(
+      "flex max-w-[280px] items-center gap-1 rounded-md border text-xs",
+      mine ? "border-primary-foreground/30" : "border-border bg-background/60",
+    )}>
+      <a href={src || undefined} target="_blank" rel="noreferrer" aria-disabled={!src}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-foreground/5">
+        <Icon className="h-4 w-4 shrink-0" />
+        <div className="min-w-0">
+          <div className="truncate font-medium">{name}</div>
+          <div className="text-[10px] opacity-70">{att.type.toUpperCase()}{att.size ? ` · ${fmtBytes(att.size)}` : ""}</div>
+        </div>
+      </a>
+      {download && (
+        <a href={download} target="_blank" rel="noreferrer" download={name} aria-label={`Download ${name}`}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-md opacity-70 hover:bg-foreground/5">
+          <Download className="h-3 w-3" />
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -682,6 +717,9 @@ export function AttachmentView({
   if (att.kind === "payment_request") {
     return <PaymentRequestCard att={att} mine={mine} />;
   }
+  if (att.kind === "auto_pay_setup") {
+    return <AutoPaySetupCard att={att as any} staff={mine} />;
+  }
   if (att.kind === "form_request") {
     return <FormRequestCard att={att} mine={mine} />;
   }
@@ -690,6 +728,15 @@ export function AttachmentView({
   }
   if (att.kind === "recipe_share") {
     return <RecipeShareCard att={att} mine={mine} />;
+  }
+  if (att.kind === "community_post" && att.post_id) {
+    return <PostCardInChat att={att} mine={mine} />;
+  }
+  if (att.kind === "staff_invite") {
+    return <StaffInviteChatCard att={att as any} mine={mine} />;
+  }
+  if (att.kind === "booking_invite") {
+    return <BookingInviteCard att={att as any} mine={mine} />;
   }
   if (att.kind === "sound") {
     return (
@@ -701,29 +748,20 @@ export function AttachmentView({
       />
     );
   }
-  if (att.kind === "gif") {
-    return (
-      <a href={att.url} target="_blank" rel="noreferrer"
-        className="block w-[220px] max-w-full overflow-hidden rounded-xl border border-border bg-secondary/40">
-        <GifThumb
-          src={att.url}
-          title={att.name}
-          category={att.category}
-          fallback={att.fallback_emoji}
-          className="aspect-square w-full"
-          emojiClassName="text-7xl"
-        />
-        {att.name && (
-          <div className="truncate px-2 py-1 text-[11px] text-muted-foreground">{att.name}</div>
-        )}
-      </a>
-    );
+  if (att.kind === "gif" || att.kind === "sticker") {
+    // a GIF / sticker: its own shape, no link-out (a tap shouldn't leave the chat)
+    return <SentMediaView m={att as any} max={220} className={att.kind === "gif" ? "border border-border" : undefined} />;
   }
   if (att.type === "image") return <ImageAttachment att={att} messageId={messageId ?? undefined} />;
   if (att.type === "video") return <VideoAttachment att={att} />;
   if (att.type === "audio") return <AudioAttachment att={att} mine={mine} transcript={transcript} transcriptStatus={transcriptStatus} />;
   if (att.type === "pdf" || att.type === "file") return <FileAttachment att={att} mine={mine} />;
   return <LinkAttachment att={att} mine={mine} />;
+}
+
+function PostCardInChat({ att, mine }: { att: SharedAttachment; mine: boolean }) {
+  const { role } = useAuth();
+  return <CommunityPostChatCard att={att} mine={mine} staff={role === "admin" || role === "coach"} />;
 }
 
 /* ============================ Chat Request Cards ============================ */
@@ -835,36 +873,50 @@ function PerClientRows({
 
 /* -------- Form request -------- */
 
+const ChatClientFormSheet = lazyWithRetry(() =>
+  import("@/components/forms/client-form-sheet").then((m) => ({ default: m.ClientFormSheet })),
+);
+const ChatFormResponsesSheet = lazyWithRetry(() =>
+  import("@/components/forms/form-responses").then((m) => ({ default: m.FormResponsesSheet })),
+);
+
 function FormRequestCard({ att, mine }: { att: SharedAttachment; mine: boolean }) {
   const formId = att.form_id;
   const clientIds = att.assignment_client_ids ?? [];
-  // Admin/coach jump straight to the form management page; clients open the
-  // form IN-APP so the portal renderer can attach their identity to the URL
-  // (client_id / first_name / last_name / email) via buildFilloutUrl().
-  // Opening it in a new tab loses those params and leaves the form blank.
+  // A directly assigned form must open from chat even when the member's
+  // general check-ins page is restricted. The renderer still enforces account,
+  // assignment and preview-only permissions; never grant access via the card.
   const { role } = useAuth();
-  const isStaff = role === "admin" || role === "coach" || role === "media_manager";
-  const navigate = useNavigate();
+  const viewingAsClient = useViewingAsClient();
+  const isStaff = !viewingAsClient && (role === "admin" || role === "coach" || role === "media_manager");
+  const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
   const { data: form } = useQuery({
     queryKey: ["chat-req-form", formId],
     enabled: !!formId,
     queryFn: async () => {
-      const { data } = await supabase.from("nf_forms").select("id, title").eq("id", formId!).maybeSingle();
-      return data as { id: string; title: string } | null;
+      const { data } = await supabase.from("nf_forms").select("id, title, settings").eq("id", formId!).maybeSingle();
+      return data as { id: string; title: string; settings: { lift_request?: boolean } | null } | null;
     },
     staleTime: 60_000,
   });
-  const { data: subs } = useQuery({
-    queryKey: ["chat-req-form-status", formId, clientIds.slice().sort().join(",")],
+  const { data: subs, isLoading: loadingSubs, isError: statusError } = useQuery({
+    queryKey: ["chat-req-form-status", formId, clientIds.slice().sort().join(","), att.competition_id === undefined ? "default" : att.competition_id],
     enabled: !!formId && clientIds.length > 0,
     refetchInterval: 300_000,
     refetchOnWindowFocus: true,
     queryFn: async () => {
-      const { data } = await supabase
+      let query = supabase
         .from("nf_submissions")
-        .select("client_id, status, submitted_at, started_at, updated_at")
+        .select("id, client_id, status, submitted_at, started_at, updated_at, reviewed_at")
         .eq("form_id", formId!)
         .in("client_id", clientIds);
+      if (att.competition_id !== undefined) {
+        // competition_id exists in the prep-form migration but is not yet in the generated client types.
+        query = att.competition_id ? query.filter("competition_id", "eq", att.competition_id) : query.filter("competition_id", "is", null);
+      }
+      const { data, error } = await query;
+      if (error) throw error;
       const map = new Map<string, any>();
       for (const r of (data ?? []) as any[]) {
         const prev = map.get(r.client_id);
@@ -874,16 +926,20 @@ function FormRequestCard({ att, mine }: { att: SharedAttachment; mine: boolean }
     },
   });
 
-  function statusFor(cid: string): { label: string } {
+  function statusFor(cid: string): { label: string; tone?: string } {
     const s = subs?.get(cid);
     if (!s) return { label: "Sent" };
-    if (s.status === "submitted" || s.status === "reviewed" || s.status === "pending_review") return { label: "Submitted" };
+    if (s.status === "reviewed" || s.reviewed_at) return { label: "Reviewed", tone: statusTone("Submitted") };
+    if (s.status === "submitted" || s.status === "pending_review") return { label: "Submitted" };
     if (s.status === "in_progress") return { label: "In progress" };
     return { label: "Sent" };
   }
 
   const total = clientIds.length;
-  const done = clientIds.filter((c) => statusFor(c).label === "Submitted").length;
+  const done = clientIds.filter((c) => ["Submitted", "Reviewed"].includes(statusFor(c).label)).length;
+  const onlyClient = total === 1 ? clientIds[0] : null;
+  const selected = onlyClient ? subs?.get(onlyClient) : null;
+  const selectedSubmissionId = selected && ["submitted", "pending_review", "reviewed"].includes(selected.status) ? selected.id as string : null;
   const rollup =
     total <= 1
       ? statusFor(clientIds[0] ?? "").label
@@ -891,27 +947,83 @@ function FormRequestCard({ att, mine }: { att: SharedAttachment; mine: boolean }
         ? "All submitted"
         : `${done}/${total} submitted`;
 
+  const title = att.request_title ?? form?.title ?? "Form request";
+  const openRequest = () => {
+    if (isStaff) {
+      if (formId) setOpen(true);
+      return;
+    }
+    if (formId) {
+      setOpen(true);
+      return;
+    }
+    if (att.url) window.open(att.url, "_blank");
+  };
+
   return (
-    <RequestShell
-      icon={ClipboardList}
-      title={att.request_title ?? form?.title ?? "Form request"}
-      subtitle={att.request_note || `Form to fill${form?.title ? `: ${form.title}` : ""}`}
-      chip={{ label: rollup }}
-      mine={mine}
-      onOpen={() => {
-        if (isStaff) {
-          if (formId) window.open(`/admin/native-forms`, "_blank");
-          return;
-        }
-        if (formId) {
-          navigate({ to: "/portal/check-ins/$formId", params: { formId } });
-          return;
-        }
-        if (att.url) window.open(att.url, "_blank");
-      }}
-    >
-      <PerClientRows clientIds={clientIds} rowFor={(cid) => statusFor(cid)} />
-    </RequestShell>
+    <>
+      <RequestShell
+        icon={ClipboardList}
+        title={title}
+        subtitle={att.request_note || (form?.settings?.lift_request ? (isStaff && done > 0 ? "Submitted lifts and videos" : "Add your lifts and videos") : "Form to fill")}
+        chip={{ label: loadingSubs ? "Loading…" : statusError ? "Status unavailable" : rollup }}
+        mine={mine}
+        onOpen={openRequest}
+      >
+        {!isStaff && formId && (
+          <div className="px-3 pb-3">
+            <Button type="button" className="h-10 w-full font-semibold" onClick={openRequest} data-open-chat-form>
+              {form?.settings?.lift_request ? "Open lift review" : "Open form"} <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
+          </div>
+        )}
+        {isStaff && formId && (
+          <div className="px-3 pb-3">
+            <Button type="button" className="h-10 w-full font-semibold" onClick={openRequest} data-review-chat-form>
+              {total > 1 ? "View responses" : selectedSubmissionId ? (form?.settings?.lift_request ? "Review lifts & videos" : "View full response") : "View form status"} <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
+          </div>
+        )}
+        {isStaff && <PerClientRows clientIds={clientIds} rowFor={(cid) => statusFor(cid)} />}
+      </RequestShell>
+      {isStaff && formId && open && (
+        <Suspense fallback={<p className="px-2 py-1 text-xs" role="status">Opening responses…</p>}>
+          <ChatFormResponsesSheet
+            formId={formId}
+            title={title}
+            clientId={onlyClient}
+            submissionId={selectedSubmissionId}
+            initialView={onlyClient ? "individual" : "summary"}
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next);
+              if (!next) {
+                void qc.invalidateQueries({ queryKey: ["chat-req-form-status", formId] });
+                void qc.invalidateQueries({ queryKey: ["chat-form-request-status", formId] });
+              }
+            }}
+          />
+        </Suspense>
+      )}
+      {!isStaff && formId && open && (
+        <Suspense fallback={<p className="px-2 py-1 text-xs" role="status">Opening form…</p>}>
+          <ChatClientFormSheet
+            formId={formId}
+            competitionId={att.competition_id}
+            title={title}
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next);
+              if (!next) {
+                void qc.invalidateQueries({ queryKey: ["chat-req-form-status", formId] });
+                void qc.invalidateQueries({ queryKey: ["chat-form-request-status", formId] });
+                void qc.invalidateQueries({ queryKey: ["form-readiness"] });
+              }
+            }}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }
 

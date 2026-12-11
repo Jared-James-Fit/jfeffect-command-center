@@ -1,3 +1,4 @@
+import { subscriptionNextCharge } from "@/lib/stripe-next-charge";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { stripeFetch, getStripeKeyForMode, resolveInvoicePaymentRefs, type StripeMode } from "@/lib/stripe.server";
@@ -15,6 +16,8 @@ import {
   invoiceTaxMinor,
 } from "@/lib/stripe-invoice-refs";
 import { matchPurchase, type MatchResult } from "@/lib/stripe-purchase-match";
+import { resolveInstallmentPlan } from "@/lib/installment-plan";
+import { isAiCreditsObject, recordCreditsFromSession, reverseCreditsForCharge } from "@/lib/ai-credits/stripe.server";
 
 // Verify Stripe signature using Web Crypto (HMAC-SHA256).
 // Header format: t=timestamp,v1=sig,v1=sig...
@@ -343,6 +346,48 @@ async function jfSettings(supabase: any) {
   return data;
 }
 
+/**
+ * Stripe's subscription as it is now (the event's snapshot can be older than the last write:
+ * events arrive out of order). Falls back to the snapshot when Stripe can't be read.
+ */
+export async function currentSubscription(snapshot: any, apiKey: string | null | undefined): Promise<any> {
+  if (!snapshot?.id || !apiKey) return snapshot;
+  try {
+    const fresh: any = await stripeFetch(`/subscriptions/${snapshot.id}`, { apiKey });
+    return fresh?.id === snapshot.id ? fresh : snapshot;
+  } catch (e: any) {
+    console.warn("[stripe-webhook] couldn't read the subscription; using the event's copy", { sub: snapshot.id, message: e?.message });
+    return snapshot;
+  }
+}
+
+/**
+ * Does this refund end the sale? Only a charge refunded in full on a one-time purchase. A partial
+ * refund (a goodwill credit, a tax correction) is recorded and nothing else changes, and a
+ * subscription sale ends through its own cancellation (customer.subscription.deleted), never
+ * because one of its monthly charges was refunded.
+ */
+export function refundEndsSale(
+  charge: { refunded?: boolean | null; amount?: number | null; amount_refunded?: number | null },
+  purchase: { is_recurring?: boolean | null; stripe_subscription_id?: string | null },
+): boolean {
+  const amount = Number(charge?.amount ?? 0);
+  const refunded = Number(charge?.amount_refunded ?? 0);
+  const full = charge?.refunded === true || (amount > 0 && refunded >= amount);
+  return full && !purchase?.is_recurring && !purchase?.stripe_subscription_id;
+}
+
+/** Is this invoice paid or void by now (a late payment_failed after a successful retry)? */
+export async function invoiceSettled(invoice: any, apiKey: string | null | undefined): Promise<boolean> {
+  if (!invoice?.id || !apiKey) return false;
+  try {
+    const fresh: any = await stripeFetch(`/invoices/${invoice.id}`, { apiKey });
+    return fresh?.status === "paid" || fresh?.status === "void";
+  } catch {
+    return false;
+  }
+}
+
 async function isJfMembershipSubscription(supabase: any, sub: any): Promise<boolean> {
   if (!sub) return false;
   if (sub.metadata?.kind === "jf_membership") return true;
@@ -493,18 +538,24 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
         // ── Duplicate-event protection ──────────────────────────────────────
         // Stripe retries delivery on any non-2xx or timeout. We dedupe by
         // event.id so repeated retries can't double-process the same event.
+        // The claim is a lease: 'processing' until the handler finishes, and one a cut-off
+        // worker left behind (older than 10 minutes) is taken again by Stripe's retry
+        // (stripe_event_reclaim), so an event is never lost to a worker that died mid-handler.
         if (event?.id) {
           const { error: dupErr } = await supabase
             .from("processed_stripe_events")
-            .insert({ event_id: event.id, event_type: event.type ?? "unknown" });
+            .insert({ event_id: event.id, event_type: event.type ?? "unknown", status: "processing" } as any);
           if (dupErr) {
-            // 23505 = unique_violation → we've already processed this event.
+            // 23505 = unique_violation → already done, or still being handled by another worker.
             if ((dupErr as any).code === "23505") {
-              return Response.json({ received: true, duplicate: true });
+              const { data: reclaimed } = await (supabase as any).rpc("stripe_event_reclaim", { _event_id: event.id });
+              if (reclaimed !== true) return Response.json({ received: true, duplicate: true });
+              console.warn("[stripe-webhook] took back a stale claim", { eventId: event.id });
+            } else {
+              console.error("[stripe-webhook] dedupe insert failed", dupErr);
+              // Fail closed so Stripe retries rather than silently skipping.
+              return new Response("Dedupe store error", { status: 500 });
             }
-            console.error("[stripe-webhook] dedupe insert failed", dupErr);
-            // Fail closed so Stripe retries rather than silently skipping.
-            return new Response("Dedupe store error", { status: 500 });
           }
         }
 
@@ -517,6 +568,18 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
             // handling, same idempotency guard.
             case "checkout.session.async_payment_succeeded":
             case "checkout.session.completed": {
+              if (obj.mode === "setup" && obj.metadata?.kind === "scheduled_plan_setup") {
+                const { onScheduledPlanSetup } = await import("@/lib/plans/scheduled-plan.server");
+                await onScheduledPlanSetup(supabase, obj, eventMode);
+                break;
+              }
+              // An AI credit pack is its own sale (ai_credit_purchases), never
+              // a payment on a coaching sale: add its credits once and stop.
+              if (isAiCreditsObject(obj)) {
+                const r = await recordCreditsFromSession(obj);
+                console.info("[stripe-webhook] AI credits", { session: obj.id, added: r?.added ?? 0, pending: r?.pending ?? false, duplicate: r?.duplicate ?? false });
+                break;
+              }
               // Capture promo/discount usage for EVERY completed checkout
               // (JF Membership, coaching, one-time, member upgrade, future).
               await captureCheckoutPromo(supabase, obj, event.id);
@@ -585,6 +648,19 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 // Sync stripe_customer_id to clients table for portal access
                 await syncClientStripeCustomerId(supabase, obj.customer ?? null, purchase.client_id ?? null);
 
+                // A new auto-pay the coach sent (auto-pay.functions.ts): the package takes its
+                // schedule and the auto-pay it replaces is cancelled, so it's never charged twice.
+                if (obj.mode === "subscription" && obj.metadata?.auto_pay_change_id) {
+                  const { completeAutoPayChange } = await import("@/lib/auto-pay.server");
+                  const done = await completeAutoPayChange(supabase, {
+                    changeId: String(obj.metadata.auto_pay_change_id),
+                    saleId: purchase.id,
+                    subscriptionId: typeof obj.subscription === "string" ? obj.subscription : obj.subscription?.id ?? null,
+                    sessionId: obj.id,
+                  });
+                  console.info("[stripe-webhook] auto-pay change", { session: obj.id, purchase: purchase.id, ...(done ?? {}) });
+                }
+
                 if (obj.payment_status === "paid") {
                   await provisionMemberFromPurchase(supabase, { ...purchase, stripe_customer_id: obj.customer ?? purchase.stripe_customer_id });
                   // Create payment_ledger row for this payment (idempotent via external_reference)
@@ -620,44 +696,104 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 }
               }
 
-              // ── Fixed-term subscription schedule ─────────────────────────
-              // When a checkout completes for a fixed-term plan (plan_type=fixed_term
-              // in price metadata), wrap the new subscription in a Subscription Schedule
-              // so it ends automatically after exactly N payments.
+              // A plan bought from Manage plan (plans.server.ts): once it's paid, the plan applies
+              // (the package, the tier, the notices). Idempotent; a throw gives the event back to Stripe.
+              if (obj?.metadata?.plan_change_id) {
+                const { onPlanCheckoutCompleted } = await import("@/lib/plans/plans.server");
+                await onPlanCheckoutCompleted(supabase, obj);
+              }
+
+              // Fixed-term checkout: migrate first, then set the finite phase.
+              // Stripe rejects phase fields in a create request using from_subscription.
               if (obj.mode === "subscription" && obj.subscription && obj.payment_status === "paid") {
+                let fixedTerm = false;
                 try {
-                  // Fetch the price metadata to check if this is a fixed-term plan
+                  if (!eventApiKey) throw new Error("Stripe key unavailable for checkout mode");
+                  const apiKey = eventApiKey;
                   const lineItems = await stripeFetch(
-                    `/checkout/sessions/${obj.id}/line_items?limit=1`,
+                    `/checkout/sessions/${obj.id}/line_items?limit=2`, { apiKey },
                   );
                   const priceId = lineItems?.data?.[0]?.price?.id;
-                  if (priceId) {
-                    const price = await stripeFetch(`/prices/${priceId}`);
-                    const paymentCount = price?.metadata?.payment_count ? parseInt(price.metadata.payment_count, 10) : null;
-                    const planType = price?.metadata?.plan_type;
-                    if (planType === "fixed_term" && paymentCount && paymentCount > 0) {
-                      // Create a Subscription Schedule to enforce the exact payment count
-                      // The schedule wraps the existing subscription and cancels after N iterations
-                      await stripeFetch("/subscription_schedules", {
-                        method: "POST",
-                        idempotencyKey: `sched_${obj.subscription}_${paymentCount}`,
-                        body: new URLSearchParams({
-                          from_subscription: obj.subscription,
-                          "end_behavior": "cancel",
+                  if (priceId && lineItems?.data?.length === 1) {
+                    const price = await stripeFetch(`/prices/${priceId}`, { apiKey });
+                    const paymentCount = Number(price?.metadata?.payment_count);
+                    if (price?.metadata?.plan_type === "fixed_term" && Number.isInteger(paymentCount) && paymentCount > 0) {
+                      fixedTerm = true;
+                      const subId = typeof obj.subscription === "string" ? obj.subscription : obj.subscription.id;
+                      const subscription = await stripeFetch(`/subscriptions/${subId}`, { apiKey });
+                      // Do not override a schedule established by another billing workflow.
+                      const existingId = typeof subscription.schedule === "string" ? subscription.schedule : subscription.schedule?.id;
+                      const existing = existingId ? await stripeFetch(`/subscription_schedules/${existingId}`, { apiKey }) : null;
+                      // A retry reuses the original migration idempotency key. An unrelated
+                      // existing schedule cannot be silently replaced by this handler.
+                      const schedule = existing?.end_behavior === "cancel" ? existing
+                        : await stripeFetch("/subscription_schedules", {
+                            apiKey, method: "POST",
+                            idempotencyKey: `fixedterm_migrate_${subId}_${paymentCount}`,
+                            body: new URLSearchParams({ from_subscription: subId }).toString(),
+                          });
+                      if (existingId && schedule.end_behavior === "cancel") {
+                        console.info("[stripe-webhook] existing finite schedule retained", schedule.id);
+                      } else {
+                        const phase = schedule.phases?.[0];
+                        const item = phase?.items?.[0];
+                        const itemPrice = typeof item?.price === "string" ? item.price : item?.price?.id;
+                        if (schedule.phases?.length !== 1 || phase?.items?.length !== 1 || itemPrice !== priceId || !phase.start_date) {
+                          throw new Error("Unexpected fixed-term schedule configuration; manual review required");
+                        }
+                        const interval = price.recurring?.interval;
+                        const periods = Number(price.recurring?.interval_count ?? 1) * paymentCount;
+                        const end = new Date(phase.start_date * 1000);
+                        if (interval === "week" || interval === "day") {
+                          end.setUTCDate(end.getUTCDate() + periods * (interval === "week" ? 7 : 1));
+                        } else if (interval === "month" || interval === "year") {
+                          const day = end.getUTCDate();
+                          end.setUTCDate(1);
+                          end.setUTCMonth(end.getUTCMonth() + periods * (interval === "year" ? 12 : 1));
+                          const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
+                          end.setUTCDate(Math.min(day, lastDay));
+                        } else {
+                          throw new Error("Unsupported fixed-term billing interval");
+                        }
+                        const endDate = Math.floor(end.getTime() / 1000);
+                        if (!Number.isFinite(endDate) || endDate <= Math.floor(Date.now() / 1000)) {
+                          throw new Error("Fixed-term end date is in the past; manual review required");
+                        }
+                        const params = new URLSearchParams({
+                          end_behavior: "cancel",
+                          proration_behavior: "none",
+                          "phases[0][start_date]": String(phase.start_date),
+                          "phases[0][end_date]": String(endDate),
                           "phases[0][items][0][price]": priceId,
-                          "phases[0][items][0][quantity]": "1",
-                          "phases[0][iterations]": String(paymentCount),
-                          "phases[0][metadata[plan_type]]": "fixed_term",
-                          "phases[0][metadata[payment_count]]": String(paymentCount),
-                          "phases[0][automatic_tax][enabled]": "true",
-                        }).toString(),
-                      });
-                      console.log(`[stripe-webhook] Created subscription schedule for ${obj.subscription} — ${paymentCount} payments`);
+                          "phases[0][items][0][quantity]": String(item.quantity ?? 1),
+                          "phases[0][proration_behavior]": "none",
+                          "metadata[plan_type]": "fixed_term",
+                          "metadata[payment_count]": String(paymentCount),
+                        });
+                        // Preserve inherited discounts and tax settings rather than re-price the sale.
+                        for (const [prefix, discounts] of [["phases[0]", phase.discounts], ["phases[0][items][0]", item.discounts]] as const) {
+                          for (const [i, discount] of (discounts ?? []).entries()) {
+                            const id = typeof discount === "string" ? discount : (typeof discount.discount === "string" ? discount.discount : discount.discount?.id ?? discount.id);
+                            if (id) params.set(`${prefix}[discounts][${i}][discount]`, id);
+                          }
+                        }
+                        if (typeof phase.automatic_tax?.enabled === "boolean") {
+                          params.set("phases[0][automatic_tax][enabled]", String(phase.automatic_tax.enabled));
+                        }
+                        await stripeFetch(`/subscription_schedules/${schedule.id}`, {
+                          apiKey, method: "POST",
+                          idempotencyKey: `fixedterm_configure_${subId}_${paymentCount}`,
+                          body: params.toString(),
+                        });
+                        console.info(`[stripe-webhook] Fixed-term schedule set for ${subId} — ${paymentCount} payments`);
+                      }
                     }
                   }
                 } catch (scheduleErr) {
-                  // Non-fatal — log but don't fail the webhook
-                  console.error("[stripe-webhook] subscription schedule creation failed", scheduleErr);
+                  // Known fixed-term plans must retry rather than silently renew forever.
+                  // The outer handler releases the event claim and Stripe retries delivery.
+                  console.error("[stripe-webhook] subscription schedule configuration failed", scheduleErr);
+                  if (fixedTerm) throw scheduleErr;
                 }
               }
               break;
@@ -740,10 +876,9 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   // client/admin surfaces don't re-query Stripe.
                   stripe_subscription_status: obj.status ?? null,
                   cancel_at_period_end: !!obj.cancel_at_period_end,
-                  next_billing_date:
-                    obj.current_period_end && (obj.status === "active" || obj.status === "trialing") && !obj.cancel_at_period_end
-                      ? new Date(obj.current_period_end * 1000).toISOString().split("T")[0]
-                      : null,
+                  // Stripe's next charge (the period sits on the item since API 2025-03-31; a renewal
+                  // invoiced but not yet charged keeps today's date): subscriptionNextCharge.
+                  next_billing_date: subscriptionNextCharge(obj, purchase.next_billing_date),
                   last_payment_update_source: "stripe_webhook",
                   last_payment_update_at: now,
                 }).eq("id", purchase.id);
@@ -759,6 +894,14 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
 
             // ── Subscription updated (renewal, cancellation, past_due) ──────
             case "customer.subscription.updated": {
+              // Events can arrive out of order (an older .updated after a newer one, or after
+              // .deleted). Stripe's subscription as it is now is the truth, so every write below
+              // uses it, never the event's snapshot; an ended subscription is left to .deleted.
+              const obj = await currentSubscription(event.data?.object ?? {}, eventApiKey);
+              if (obj.status === "canceled") {
+                console.info("[stripe-webhook] subscription already ended; .deleted handles it", { sub: obj.id, eventId: event.id });
+                break;
+              }
               if (await isJfMembershipSubscription(supabase, obj)) {
                 const member = await findJfMemberBySub(supabase, obj);
                 if (member) await applyJfSubToMember(supabase, member, obj);
@@ -811,10 +954,9 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                     : {}),
                   stripe_subscription_status: obj.status ?? null,
                   cancel_at_period_end: !!obj.cancel_at_period_end,
-                  next_billing_date:
-                    obj.current_period_end && (obj.status === "active" || obj.status === "trialing") && !obj.cancel_at_period_end
-                      ? new Date(obj.current_period_end * 1000).toISOString().split("T")[0]
-                      : null,
+                  // Stripe's next charge (the period sits on the item since API 2025-03-31; a renewal
+                  // invoiced but not yet charged keeps today's date): subscriptionNextCharge.
+                  next_billing_date: subscriptionNextCharge(obj, purchase.next_billing_date),
                   last_payment_update_source: "stripe_webhook",
                   last_payment_update_at: now,
                 }).eq("id", purchase.id);
@@ -826,6 +968,12 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 } else if (obj.status === "canceled" || obj.status === "unpaid") {
                   await revokeMemberFromPurchase(supabase, purchase);
                 }
+              }
+              // A plan change waiting on this subscription (an upgrade's charge went through, a
+              // scheduled change kept or changed in Stripe, a plan set to end in the portal).
+              {
+                const { onPlanSubscriptionUpdated } = await import("@/lib/plans/plans.server");
+                await onPlanSubscriptionUpdated(supabase, obj, eventMode);
               }
               break;
             }
@@ -847,9 +995,19 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 await flagUnlinked(supabase, event, obj, "Cancelled subscription could not be matched to a JF Effect sale.");
               }
               if (purchase) {
+                // A set number of payments that has been paid in full ends because
+                // it's done, not because it was cancelled.
+                const { data: plan } = await supabase
+                  .from("purchase_records")
+                  .select("contract_value_cents, full_payable_amount, installment_amount, number_of_payments, amount_paid, amount_paid_cents, amount_tax_paid_cents")
+                  .eq("id", purchase.id)
+                  .maybeSingle();
+                const paidPlan = plan ? resolveInstallmentPlan(plan) : null;
+                const completed = !!paidPlan && paidPlan.amountPaid > 0 && paidPlan.amountRemaining <= 0;
                 await supabase.from("purchase_records").update({
-                  payment_status: "Cancelled",
-                  service_status: "Cancelled",
+                  ...(completed
+                    ? { payment_status: "Paid", is_recurring: false }
+                    : { payment_status: "Cancelled", service_status: "Cancelled" }),
                   stripe_subscription_status: "canceled",
                   cancel_at_period_end: false,
                   next_billing_date: null,
@@ -857,6 +1015,12 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   last_payment_update_at: now,
                 }).eq("id", purchase.id);
                 await revokeMemberFromPurchase(supabase, purchase);
+              }
+              // A plan's subscription is over: a scheduled move to free applies now; an end
+              // nobody scheduled here ends the package and tells the coach (plans.server.ts).
+              {
+                const { onPlanSubscriptionDeleted } = await import("@/lib/plans/plans.server");
+                await onPlanSubscriptionDeleted(supabase, obj, eventMode);
               }
               // Admin notification for subscription cancellation — best-effort
               try {
@@ -920,6 +1084,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 invPiId ??= refs.paymentIntent;
                 invChargeId ??= refs.charge;
               }
+              let paidSubscription: any;
               if (invSubId) {
                 let sub: any;
                 try {
@@ -935,6 +1100,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   });
                   throw err;
                 }
+                paidSubscription = sub;
                 if (await isJfMembershipSubscription(supabase, sub)) {
                   const member = await findJfMemberBySub(supabase, sub);
                   if (member) {
@@ -966,6 +1132,9 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   }
                   break;
                 }
+                // an upgrade's prorated charge was paid: the new plan applies (plans.server.ts)
+                const { onPlanSubscriptionUpdated } = await import("@/lib/plans/plans.server");
+                await onPlanSubscriptionUpdated(supabase, sub);
               }
               let purchase = await resolvePurchase(supabase, obj, {
                 stripe_subscription_id: invSubId,
@@ -993,7 +1162,10 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   const { data: pr } = await supabase
                     .from("purchase_records").select("*")
                     .eq("client_id", clientId)
-                    .in("payment_status", ["Active Subscription", "Pending Payment", "Payment Link Sent", "Unpaid"])
+                    // a one-time invoice never lands on a live subscription's sale
+                    .in("payment_status", invSubId
+                      ? ["Active Subscription", "Pending Payment", "Payment Link Sent", "Unpaid"]
+                      : ["Pending Payment", "Payment Link Sent", "Unpaid"])
                     .order("purchased_at", { ascending: false })
                     .limit(1).maybeSingle();
                   purchase = pr ?? null;
@@ -1008,27 +1180,43 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 );
               }
               if (purchase) {
+                const { saleHasEnded } = await import("@/lib/stripe-account-sync.server");
+                // A sale that ended (cancelled, refunded, voided) keeps its state; the payment is
+                // still recorded below. A one-time invoice is "Paid", never a subscription, and
+                // never moves a next billing date.
+                const endedSale = saleHasEnded(purchase);
                 await supabase.from("purchase_records").update({
-                  payment_status: "Active Subscription",
-                  // Fix 3: reactivate service_status on successful renewal (handles Overdue recovery)
-                  service_status: "Active",
+                  ...(endedSale
+                    ? {}
+                    : {
+                        payment_status: invSubId ? "Active Subscription" : "Paid",
+                        // Fix 3: reactivate service_status on successful renewal (handles Overdue recovery)
+                        service_status: "Active",
+                      }),
                   paid_at: now,
                   stripe_receipt_url: obj.hosted_invoice_url ?? purchase.stripe_receipt_url,
                   ...(invSubId ? { stripe_subscription_id: invSubId } : {}),
                   ...(obj.customer ? { stripe_customer_id: obj.customer } : {}),
-                  // Roll next_billing_date forward from the invoice line period end.
-                  ...(obj.lines?.data?.[0]?.period?.end
+                  // Roll next_billing_date forward from the invoice line period end (subscriptions only).
+                  ...(invSubId && !endedSale && obj.lines?.data?.[0]?.period?.end
                     ? { next_billing_date: new Date(obj.lines.data[0].period.end * 1000).toISOString().split("T")[0] }
                     : {}),
                   last_payment_update_source: "stripe_webhook",
                   last_payment_update_at: now,
                 }).eq("id", purchase.id);
-                await provisionMemberFromPurchase(supabase, { ...purchase, stripe_customer_id: obj.customer ?? purchase.stripe_customer_id });
+                if (!endedSale) {
+                  await provisionMemberFromPurchase(supabase, { ...purchase, stripe_customer_id: obj.customer ?? purchase.stripe_customer_id });
+                }
+                // A session package's auto-pay pays the client's packages in order: this
+                // payment goes to the oldest one still owed (its own, then the pay-later
+                // renewals after it), never onto a package that's already paid.
+                const { planPaymentTarget, planStillOwed, carriedNote } = await import("@/lib/stripe-plan-payments.server");
+                const payTo = invSubId ? await planPaymentTarget(supabase, purchase) : purchase;
                 // Create payment_ledger row for subscription renewal (idempotent via invoice id)
                 if ((obj.amount_paid ?? 0) > 0) {
                   const { error: ledgerErr } = await supabase.from("payment_ledger").upsert({
-                    client_id: purchase.client_id,
-                    purchase_id: purchase.id,
+                    client_id: payTo.client_id,
+                    purchase_id: payTo.id,
                     txn_type: "payment",
                     method: "stripe",
                     amount_minor: obj.amount_paid,
@@ -1048,7 +1236,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                     hosted_invoice_url: obj.hosted_invoice_url ?? null,
                     invoice_pdf_url: obj.invoice_pdf ?? null,
                     source: "stripe_subscription",
-                    internal_note: `Stripe invoice.payment_succeeded — invoice ${obj.id}`,
+                    internal_note: `Stripe invoice.payment_succeeded — invoice ${obj.id}${carriedNote(purchase, payTo)}`,
                   }, { onConflict: "external_reference", ignoreDuplicates: true });
                   if (ledgerErr) {
                     console.error("[stripe-webhook] payment_ledger upsert failed (invoice)", {
@@ -1062,21 +1250,28 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 // `payment_count` price metadata, so no Subscription Schedule
                 // exists to end the plan. Once the contracted number of
                 // installments has been paid, stop future billing.
+                // A session package's auto-pay carries on while any package on its plan is
+                // still owed (the pay-later renewals after it), and ends only once all are paid.
                 const contractedPayments = Number(purchase.number_of_payments ?? 0);
-                if (invSubId && contractedPayments > 0) {
-                  const { count: paidCount } = await supabase
-                    .from("payment_ledger")
-                    .select("id", { count: "exact", head: true })
-                    .eq("purchase_id", purchase.id)
-                    .eq("txn_type", "payment")
-                    .eq("voided", false);
-                  if ((paidCount ?? 0) >= contractedPayments) {
+                const stillOwed = invSubId ? await planStillOwed(supabase, purchase) : null;
+                if (invSubId && (stillOwed === false || (stillOwed === null && contractedPayments > 0))) {
+                  let done = stillOwed === false;
+                  if (!done) {
+                    const { count: paidCount } = await supabase
+                      .from("payment_ledger")
+                      .select("id", { count: "exact", head: true })
+                      .eq("purchase_id", purchase.id)
+                      .eq("txn_type", "payment")
+                      .eq("voided", false);
+                    done = (paidCount ?? 0) >= contractedPayments;
+                  }
+                  if (done) {
                     try {
                       await stripeFetch(`/subscriptions/${invSubId}`, {
                         apiKey: eventApiKey ?? undefined,
                         method: "POST",
                         body: "cancel_at_period_end=true",
-                        idempotencyKey: `fixedterm_end_${invSubId}_${contractedPayments}`,
+                        idempotencyKey: stillOwed === false ? `plan_paid_end_${invSubId}_${obj.id}` : `fixedterm_end_${invSubId}_${contractedPayments}`,
                       });
                       await supabase.from("purchase_records").update({
                         cancel_at_period_end: true,
@@ -1156,6 +1351,10 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   });
                 } catch { /* best-effort */ }
               }
+              if (paidSubscription) {
+                const { reconcilePaidPlanInvoice } = await import("@/lib/plans/scheduled-plan.server");
+                await reconcilePaidPlanInvoice(supabase, paidSubscription, eventMode);
+              }
               break;
             }
             // ── Invoice failed (payment issue) ──────────────────────────────
@@ -1187,6 +1386,21 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   }
                   break;
                 }
+              }
+              // An upgrade's prorated charge that didn't go through: the plan just didn't change
+              // (pending_if_incomplete), their subscription is fine, so the sale isn't overdue.
+              {
+                const { isPlanChangeInvoice } = await import("@/lib/plans/plans.server");
+                if (await isPlanChangeInvoice(supabase, obj)) {
+                  console.info("[stripe-webhook] plan change charge failed; plan unchanged", { invoice: obj.id });
+                  break;
+                }
+              }
+              // A retry may already have paid this invoice (events can arrive late): read it now,
+              // and never mark a sale overdue for an invoice that's paid or void.
+              if (await invoiceSettled(obj, eventApiKey)) {
+                console.info("[stripe-webhook] failed invoice is already settled; nothing to mark", { invoice: obj.id, eventId: event.id });
+                break;
               }
               const purchase = await resolvePurchase(supabase, obj, {
                 stripe_subscription_id: failedSubId,
@@ -1233,6 +1447,8 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
 
             // ── One-time payment intent succeeded ───────────────────────────
             case "payment_intent.succeeded": {
+              // A credit pack's payment: its checkout session adds the credits.
+              if (isAiCreditsObject(obj)) break;
               const purchase = await resolvePurchase(supabase, obj, { stripe_payment_intent_id: obj.id });
               if (purchase) {
                 const charge =
@@ -1315,6 +1531,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
             // ── Payment intent failed ────────────────────────────────────────
             // Delayed-settlement checkout failure (ACH return, etc.)
             case "checkout.session.async_payment_failed": {
+              if (isAiCreditsObject(obj)) break;
               const purchase = await resolvePurchase(supabase, obj, {
                 stripe_checkout_session_id: obj.id,
                 stripe_customer_id: obj.customer ?? undefined,
@@ -1330,6 +1547,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
             }
 
             case "payment_intent.payment_failed": {
+              if (isAiCreditsObject(obj)) break;
               const purchase = await resolvePurchase(supabase, obj, { stripe_payment_intent_id: obj.id });
               if (purchase) {
                 await supabase.from("purchase_records").update({
@@ -1343,15 +1561,24 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
 
             // ── Refund ───────────────────────────────────────────────────────
             case "charge.refunded": {
+              // A refunded credit pack takes back the credits it paid for that are still unused.
+              if (await reverseCreditsForCharge(obj)) break;
               const purchase = await resolvePurchase(supabase, obj, { stripe_payment_intent_id: obj.payment_intent });
               if (purchase) {
-                await supabase.from("purchase_records").update({
-                  payment_status: "Refunded",
-                  // Fix 1: revoke access on refund
-                  service_status: "Cancelled",
-                  last_payment_update_source: "stripe_webhook",
-                  last_payment_update_at: now,
-                }).eq("id", purchase.id);
+                const endsSale = refundEndsSale(obj, purchase);
+                if (endsSale) {
+                  await supabase.from("purchase_records").update({
+                    payment_status: "Refunded",
+                    // A one-time purchase refunded in full: access ends with it.
+                    service_status: "Cancelled",
+                    last_payment_update_source: "stripe_webhook",
+                    last_payment_update_at: now,
+                  }).eq("id", purchase.id);
+                } else {
+                  console.info("[stripe-webhook] refund recorded; the sale stays as it is", {
+                    charge: obj.id, purchaseId: purchase.id, amount: obj.amount, refunded: obj.amount_refunded,
+                  });
+                }
 
                 // Persist each Stripe refund as its own transaction. A charge
                 // can emit charge.refunded more than once as partial refunds
@@ -1395,7 +1622,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                     });
                   }
                 }
-                await revokeMemberFromPurchase(supabase, purchase);
+                if (endsSale) await revokeMemberFromPurchase(supabase, purchase);
               } else {
                 await flagUnlinked(
                   supabase,
@@ -1412,9 +1639,28 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
           }
         } catch (e: any) {
           console.error("[stripe-webhook] error", e?.message ?? e);
+          // The event id was claimed above before handling. A failure must give
+          // the claim back, or Stripe's retry is read as a duplicate and the
+          // event is lost for good. Every handler dedupes its own writes
+          // (ledger by external_reference, credits by session), so the retry
+          // is safe to run again.
+          if (event?.id) {
+            const { error: releaseErr } = await supabase
+              .from("processed_stripe_events")
+              .delete()
+              .eq("event_id", event.id);
+            if (releaseErr) console.error("[stripe-webhook] could not release the dedupe claim", releaseErr);
+          }
           return new Response("Internal error", { status: 500 });
         }
 
+        if (event?.id) {
+          const { error: doneErr } = await supabase
+            .from("processed_stripe_events")
+            .update({ status: "done" } as any)
+            .eq("event_id", event.id);
+          if (doneErr) console.error("[stripe-webhook] could not mark the event done", doneErr);
+        }
         return Response.json({ received: true });
       },
     },

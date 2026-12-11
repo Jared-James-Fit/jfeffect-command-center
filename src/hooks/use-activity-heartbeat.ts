@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth";
+import { useViewingAsClient } from "@/lib/client-impersonation";
 import { pingClientActivity } from "@/lib/activity";
 
 /** Mounted inside the authenticated portal. Pings the server with the current
@@ -9,7 +10,8 @@ import { pingClientActivity } from "@/lib/activity";
 export function useActivityHeartbeat() {
   const { user, role } = useAuth();
   const router = useRouter();
-  const enabled = !!user && role === "client";
+  const preview = useViewingAsClient();
+  const enabled = !!user && role === "client" && !preview;
   const lastRouteRef = useRef<string | null>(null);
 
   useEffect(() => {

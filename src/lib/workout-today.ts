@@ -1,6 +1,7 @@
 import { addDays, format } from "date-fns";
 import { weekDisplayRange } from "@/lib/block-dates";
 import { localStartOfToday, parseLocalDate } from "@/lib/today";
+import { itemDisplayTitle } from "@/lib/workouts/workout-title";
 
 export type WorkoutItem = {
   day: any;
@@ -9,6 +10,15 @@ export type WorkoutItem = {
   completion: any;
   /** Count of logged sets for this day; >0 with no completion = in-progress. */
   logged_sets_count?: number;
+  /** 0–100: logged vs prescribed sets (computeWorkoutProgress), for the calendars' in-progress ring. */
+  progress_pct?: number;
+  /** The full logged-vs-prescribed numbers behind progress_pct (saves each card its own request). */
+  progress?: import("@/lib/workout-progress").WorkoutProgress;
+  /**
+   * The day's cardio (the cardio plan's row), its own thing done any time that
+   * day: never part of the workout's progress or "in progress" (workout-cardio.ts).
+   */
+  cardio?: { rowId: string; minutes: number | null; done: boolean } | null;
   /**
    * Pre-resolved estimated duration (minutes) for this day, computed at
    * item build time in getClientWorkouts (coach override → day estimate →
@@ -16,6 +26,8 @@ export type WorkoutItem = {
    * this over re-resolving, since rows aren't part of the list payload.
    */
   estimated_minutes?: number;
+  /** What the workout is called everywhere it shows (workout-title.ts): a meaningful coach name, else its focus. */
+  display_title?: string;
   /**
    * Instance-level scheduling fields (Phase 2a canonical merge).
    *
@@ -330,10 +342,9 @@ export function computeTodayState(
   return { kind: "upcoming", item: next, whenLabel };
 }
 
+/** The workout's one title (itemDisplayTitle): the same on Workouts, the calendars and analytics. */
 export function dayDisplayTitle(item: WorkoutItem | undefined | null): string {
-  if (!item) return "Workout";
-  const d = item.day;
-  return cleanDayTitle(d?.title, d?.day_index);
+  return itemDisplayTitle(item);
 }
 
 /**

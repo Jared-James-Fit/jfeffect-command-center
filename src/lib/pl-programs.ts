@@ -1,9 +1,14 @@
+import { computeWorkoutProgress } from "@/lib/workout-progress";
 import { supabase } from "@/integrations/supabase/client";
 import { mergeScheduledInstances } from "@/lib/scheduled-instances-merge";
-import { filterPrimaryProgramBlocks, isAtHomeBackupSessionBlock } from "@/lib/at-home-backup";
+import { filterPrimaryProgramBlocks, isAtHomeBackupSessionBlock, isLoggedWorkout } from "@/lib/at-home-backup";
 import { isInactivePrimaryDay } from "@/lib/active-calendar";
 import { normalizeMuscle } from "@/lib/analytics/muscle-map";
-import { compareWorkoutItemsBySchedule } from "@/lib/workout-today";
+import { compareWorkoutItemsBySchedule, type WorkoutItem } from "@/lib/workout-today";
+import { chunk, fetchAllPages } from "@/lib/supabase-paginate";
+import { inWorkoutOrder } from "@/lib/logged-set-order";
+import { cardioSetDone, isPlanCardioRow } from "@/lib/workouts/workout-cardio";
+import { titleExerciseFromRow, workoutDisplayTitle } from "@/lib/workouts/workout-title";
 
 // ---------- Types ----------
 export type PrepStatus = "Planned" | "Active" | "Completed" | "Archived";
@@ -19,6 +24,8 @@ export type PercentageBasis =
   | "1rm"
   | "training_max"
   | "est_1rm"
+  | "comp_pr"
+  | "var_e1rm"
   | "top_set"
   | "prev_set"
   | "prev_week"
@@ -78,6 +85,8 @@ export const PERCENTAGE_BASES: { value: PercentageBasis; label: string }[] = [
   { value: "1rm",          label: "% of 1RM" },
   { value: "training_max", label: "% of Training Max" },
   { value: "est_1rm",      label: "% of Estimated 1RM" },
+  { value: "comp_pr",      label: "% of Competition PR" },
+  { value: "var_e1rm",     label: "% of this exercise's own e1RM" },
   { value: "top_set",      label: "% of Top Set (linked row)" },
   { value: "prev_set",     label: "% of Previous Set (linked row)" },
   { value: "prev_week",    label: "% of Previous Week" },
@@ -86,33 +95,86 @@ export const PERCENTAGE_BASES: { value: PercentageBasis; label: string }[] = [
 
 // ---------- Duration estimator ----------
 export interface RowForEstimate {
+  /** A separately prescribed cardio-plan row, not part of workout duration. */
+  cardio_target_id?: string | null;
   sets?: number | null;
   rest_seconds?: number | null;
   time_profile?: TimeProfile | null;
   estimated_seconds_override?: number | null;
+  /** a back-off / drop row (`top_set`, `prev_set`) carries on the lift above it */
+  percentage_basis?: string | null;
+  /** a timed row (a run, a walk, a plank) takes its own time per set */
+  measurement_type?: string | null;
+  duration_seconds?: number | null;
+  /** one side at a time (each set is done twice): said, or read from the exercise's name */
+  unilateral?: boolean | null;
+  exercise_name?: string | null;
+  exercise_name_override?: string | null;
+  exercises?: { name?: string | null } | null;
+}
+
+/** An exercise done one side at a time, from its name (a split squat, a single-arm row, a lunge). */
+const UNILATERAL_NAME =
+  /\b(single[- ]?(arm|leg)|one[- ]?(arm|leg)|1[- ]?(arm|leg)|unilateral|split squat|bulgarian|lunges?|step[- ]?ups?|each (side|leg|arm)|per (side|leg|arm)|alternating)\b/i;
+export function isUnilateralRow(row: RowForEstimate): boolean {
+  if (row.unilateral != null) return !!row.unilateral;
+  const name = row.exercise_name_override || row.exercise_name || row.exercises?.name || "";
+  return UNILATERAL_NAME.test(name);
 }
 
 export function profileDefaults(profile: TimeProfile | null | undefined) {
   return TIME_PROFILES.find((p) => p.value === profile) ?? TIME_PROFILES[2];
 }
 
-/** Per-row seconds: sets * (work + rest) + warmup buffer for main/secondary lifts. */
+/**
+ * Per-row seconds (Nov 24 2026): the warm-up a main or secondary lift needs,
+ * setting up, each set's work, and the rest between sets. The rest after the
+ * last set is setting up for what's next (counted once, as the change-over),
+ * never a second time; an exercise done one side at a time is each set twice
+ * with a short switch between sides; a back-off carries on from the lift above
+ * it (already warm and set up, one rest before it).
+ */
 export function estimateRowSeconds(row: RowForEstimate): number {
   if (row.estimated_seconds_override) return row.estimated_seconds_override;
   const sets = Math.max(0, row.sets ?? 0);
   if (sets === 0) return 0;
   const prof = profileDefaults(row.time_profile);
-  const rest = row.rest_seconds ?? prof.defaultRest;
-  const workPerSet = prof.value === "main_lift" ? 60 : prof.value === "warmup_mobility" ? 0 : 45;
-  const transitions = 180; // setup between exercises
-  return prof.warmupBuffer + sets * (workPerSet + rest) + transitions;
+  // A timed row takes its own time per set (a 90-minute long run read as ~5 min).
+  const timed = row.measurement_type === "time" && Number(row.duration_seconds) > 0;
+  // A continuous effort of a minute or more (a run, a walk) is its own warm-up and has
+  // no setup: just its sets and the recoveries between them.
+  const continuous = timed && Number(row.duration_seconds) >= 60;
+  const rest = row.rest_seconds ?? (continuous ? 0 : prof.defaultRest);
+  const sides = !timed && isUnilateralRow(row) ? 2 : 1;
+  const baseWork = timed ? Number(row.duration_seconds) : prof.value === "main_lift" ? 60 : prof.value === "warmup_mobility" ? 0 : 45;
+  // one side, a short switch, the other side
+  const workPerSet = sides === 2 ? baseWork * 2 + 15 : baseWork;
+  const changeover = 180; // the rest after the last set: moving to and setting up the next exercise
+  // A back-off row's load is a % of the set right above it: the same lift carrying on,
+  // already warm and set up, so it adds only its own sets and the rest before each.
+  const carriesOn = row.percentage_basis === "top_set" || row.percentage_basis === "prev_set";
+  if (continuous) return sets * workPerSet + Math.max(0, sets - 1) * rest;
+  if (carriesOn) return sets * (workPerSet + rest);
+  return prof.warmupBuffer + changeover + sets * workPerSet + Math.max(0, sets - 1) * rest;
 }
 
 /** Whole-day minutes: sum rows + 10 min general warm-up; round to nearest 5. */
+/** Rows with their exercise's library name on them (so one-side exercises are counted as such). */
+export function rowsWithNames<T extends Record<string, any>>(rows: T[], nameOf: (exerciseId: string) => string | null | undefined): T[] {
+  return rows.map((r) => (r?.exercise_id && !r.exercise_name ? { ...r, exercise_name: nameOf(r.exercise_id) ?? null } : r));
+}
+
 export function estimateDayMinutes(rows: RowForEstimate[]): number {
-  const general = 600;
+  // a day that's all timed work (a run with its warm-up written in) has no general warm-up on top
+  const general = rows.length > 0 && rows.every((r) => r.measurement_type === "time") ? 0 : 600;
   const total = general + rows.reduce((s, r) => s + estimateRowSeconds(r), 0);
   return Math.max(5, Math.round(total / 60 / 5) * 5);
+}
+
+/** Workout-only minutes; keep workout-specific warm-ups, timed work and conditioning. */
+export function estimateWorkoutMinutes(rows: RowForEstimate[]): number {
+  const workout = rows.filter((r) => !r.cardio_target_id);
+  return workout.length ? estimateDayMinutes(workout) : 0;
 }
 
 /** Display range ±10%. */
@@ -196,7 +258,7 @@ export async function getBlockTree(blockId: string) {
     : { data: [] };
   const dayIds = (days ?? []).map((d: any) => d.id);
   const { data: rows } = dayIds.length
-    ? await sb.from("pl_exercise_rows").select("*, exercises(id,name,video_url,vimeo_embed_url,thumbnail_url,cues)").in("day_id", dayIds).order("sort_order")
+    ? await sb.from("pl_exercise_rows").select("*, exercises(id,name,video_url,vimeo_embed_url,thumbnail_url,cues,competition_lift_type,is_competition_lift,exercise_category,movement_family)").in("day_id", dayIds).order("sort_order")
     : { data: [] };
   return { block, weeks: weeks ?? [], days: days ?? [], rows: rows ?? [] };
 }
@@ -249,6 +311,31 @@ export async function updateRow(rowId: string, patch: Record<string, any>) {
   if (error) throw error;
 }
 
+export type HistoryKind = "row" | "day" | "week" | "block";
+
+/**
+ * Which of these program parts hold logged training (a logged set or a
+ * finished workout). Those are never deleted: the database refuses, so
+ * editors keep them instead of failing. Empty when the check can't run (the
+ * database guard still protects the history).
+ */
+export async function loggedIds(kind: HistoryKind, ids: (string | null | undefined)[], { strict = false } = {}): Promise<Set<string>> {
+  const list = Array.from(new Set(ids.filter((id): id is string => !!id)));
+  if (!list.length) return new Set();
+  const { data, error } = await sb.rpc("pl_logged_ids", { _kind: kind, _ids: list });
+  if (error) {
+    if (strict) throw error;
+    return new Set();
+  }
+  return new Set(((data ?? []) as any[]).map((r) => (typeof r === "string" ? r : r?.pl_logged_ids ?? r?.id)).filter(Boolean));
+}
+
+/** True when a delete was refused because it would have wiped logged training. */
+export function isHistoryLocked(e: unknown): boolean {
+  const err = e as { hint?: string; message?: string } | null;
+  return err?.hint === "pl_history_locked" || /history is never deleted|can't be deleted\. Archive it/i.test(err?.message ?? "");
+}
+
 export async function deleteRow(rowId: string) {
   const { error } = await sb.from("pl_exercise_rows").delete().eq("id", rowId);
   if (error) throw error;
@@ -276,10 +363,63 @@ export async function deletePrep(prepId: string) {
   if (error) throw error;
 }
 
-export async function deleteBlock(blockId: string) {
+/**
+ * Remove a program. One with logged workouts is archived instead: it leaves
+ * the client's active programs and its history stays (deleting it would wipe
+ * every set logged in it).
+ */
+export async function deleteBlock(blockId: string): Promise<"deleted" | "archived"> {
+  if ((await loggedIds("block", [blockId])).has(blockId)) {
+    await archiveBlock(blockId);
+    return "archived";
+  }
   // pl_weeks/pl_days/pl_exercise_rows cascade via FK; if not, this still removes the block row.
   const { error } = await sb.from("pl_blocks").delete().eq("id", blockId);
-  if (error) throw error;
+  if (error) {
+    if (!isHistoryLocked(error)) throw error;
+    await archiveBlock(blockId);
+    return "archived";
+  }
+  return "deleted";
+}
+
+/**
+ * Delete a program from the client's Training tab: `deleteBlock` (a program with logged
+ * workouts is archived, never deleted). A Generate Next Program draft whose programs are all
+ * gone is closed like its own Discard, so the generator never offers to assign a deleted draft.
+ */
+export async function deleteProgram(blockId: string): Promise<"deleted" | "archived"> {
+  const { data: runs } = await sb
+    .from("program_intel_jobs")
+    .select("id, result")
+    .eq("kind", "generate")
+    .eq("status", "ready")
+    .contains("result", { blockIds: [blockId] });
+  const outcome = await deleteBlock(blockId);
+  if (outcome === "deleted") {
+    for (const run of (runs ?? []) as Array<{ id: string; result: { blockIds?: string[] } | null }>) {
+      const others = (run.result?.blockIds ?? []).filter((id) => id && id !== blockId);
+      const { data: left } = others.length ? await sb.from("pl_blocks").select("id").in("id", others) : { data: [] as unknown[] };
+      if (!(left ?? []).length) await sb.from("program_intel_jobs").update({ status: "discarded" }).eq("id", run.id);
+    }
+  }
+  return outcome;
+}
+
+/** What the delete sheet needs to say: how many workouts it holds and whether any is logged. */
+export async function programDeleteFacts(blockId: string): Promise<{ workouts: number | null; logged: boolean }> {
+  const [logged, days] = await Promise.all([
+    loggedIds("block", [blockId]),
+    sb
+      .from("pl_days")
+      .select("id, pl_weeks!inner(block_id, archived, deleted_at)", { count: "exact", head: true })
+      .eq("pl_weeks.block_id", blockId)
+      .eq("pl_weeks.archived", false)
+      .is("pl_weeks.deleted_at", null)
+      .eq("archived", false)
+      .is("deleted_at", null),
+  ]);
+  return { workouts: days.error ? null : days.count ?? null, logged: logged.has(blockId) };
 }
 
 export async function deleteDay(dayId: string) {
@@ -494,6 +634,7 @@ export function buildCopiedExerciseRowPayload(r: Record<string, any>, dayId: str
     percentage_basis: opts.prescriptions ? r.percentage_basis : "manual",
     load_kg: opts.prescriptions ? r.load_kg : null,
     load_lb: opts.prescriptions ? r.load_lb : null,
+    load_unit: opts.prescriptions ? r.load_unit ?? null : null,
     rest_seconds: opts.prescriptions ? r.rest_seconds : null,
     tempo: opts.prescriptions ? r.tempo : null,
     time_profile: r.time_profile,
@@ -512,12 +653,16 @@ export function buildCopiedExerciseRowPayload(r: Record<string, any>, dayId: str
   };
 }
 
-/** Copy week structure (days + rows) into another week. Never touches client logs. */
+/** Copy week structure (days + rows) into another week. Never touches client logs: trained target days stay. */
 export async function copyWeek(srcWeekId: string, targetWeekId: string, opts: CopyWeekOptions) {
   if (srcWeekId === targetWeekId) throw new Error("Source and target weeks must differ");
-  // Wipe existing days in target (cascades to rows + completions)
-  const { data: targetDays } = await sb.from("pl_days").select("id").eq("week_id", targetWeekId);
+  // Replace the target's days, except ones already trained: those stay as they
+  // were logged (their slot isn't overwritten either).
+  const { data: targetDays } = await sb.from("pl_days").select("id, day_index").eq("week_id", targetWeekId);
+  const logged = await loggedIds("day", ((targetDays ?? []) as any[]).map((d) => d.id));
+  const keptSlots = new Set(((targetDays ?? []) as any[]).filter((d) => logged.has(d.id)).map((d) => d.day_index));
   for (const d of (targetDays ?? []) as any[]) {
+    if (logged.has(d.id)) continue;
     await sb.from("pl_days").delete().eq("id", d.id);
   }
   // Optionally copy week notes
@@ -527,6 +672,7 @@ export async function copyWeek(srcWeekId: string, targetWeekId: string, opts: Co
   }
   const { data: srcDays } = await sb.from("pl_days").select("*").eq("week_id", srcWeekId).order("day_index");
   for (const d of (srcDays ?? []) as any[]) {
+    if (keptSlots.has(d.day_index)) continue;
     const { data: newDay } = await sb
       .from("pl_days")
       .insert({
@@ -674,6 +820,8 @@ async function copyDayContent(srcDayId: string, targetWeekId: string, dayIndex: 
   // Skip if the target day is flagged custom — preserve manual edits by default.
   const { data: existing } = await sb.from("pl_days").select("id, is_custom").eq("week_id", targetWeekId).eq("day_index", dayIndex).maybeSingle();
   if (existing?.is_custom) return;
+  // Already trained: it stays as it was logged.
+  if (existing && (await loggedIds("day", [existing.id])).has(existing.id)) return;
   // Delete existing day at this slot (cascades to rows).
   if (existing) await sb.from("pl_days").delete().eq("id", existing.id);
   const { data: newDay } = await sb
@@ -698,14 +846,16 @@ async function copyDayContent(srcDayId: string, targetWeekId: string, dayIndex: 
   }
 }
 
-/** Delete every row in every day of every week with week_index > fromIndex in a block. Custom days are preserved. */
+/** Delete every row in every day of every week with week_index > fromIndex in a block. Custom and trained days are preserved. */
 export async function clearFutureWeeks(blockId: string, fromIndex: number) {
   const { data: weeks } = await sb.from("pl_weeks").select("id").eq("block_id", blockId).gt("week_index", fromIndex);
   let cleared = 0;
   for (const w of (weeks ?? []) as any[]) {
     const { data: days } = await sb.from("pl_days").select("id, is_custom").eq("week_id", w.id);
+    // trained days keep their exercises (and the sets logged on them)
+    const logged = await loggedIds("day", ((days ?? []) as any[]).map((d) => d.id));
     for (const d of (days ?? []) as any[]) {
-      if (d.is_custom) continue;
+      if (d.is_custom || logged.has(d.id)) continue;
       await sb.from("pl_exercise_rows").delete().eq("day_id", d.id);
       cleared++;
     }
@@ -799,10 +949,15 @@ export interface LiftResultPoint {
   rpe?: string | null;
 }
 
+// A logged result's load in lb lives in result-load.ts (no Supabase client, so
+// the logger reads it without this module); re-exported for existing callers.
+import { resultLoadLb } from "@/lib/result-load";
+export { resultLoadLb };
+
 /** Pull all completed sets for a client, joined with exercise + muscle group. */
 export async function getClientResults(
   clientId: string,
-  opts: { blockId?: string } = {},
+  opts: { blockId?: string; durationOnly?: boolean } = {},
 ) {
   // When blockId is provided, restrict results to rows whose day belongs to
   // the block. This is the authoritative boundary for exact-block analytics.
@@ -816,15 +971,18 @@ export async function getClientResults(
     if (dayIds.length === 0) return [];
     allowedDayIds = new Set(dayIds);
   }
-  const { data, error } = await sb
-    .from("pl_row_results")
-    .select("id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, is_bodyweight, load_type, notes, completed_at, completed_duration_seconds, row_id, pl_exercise_rows(exercise_id, exercise_name_override, day_id, purpose_label, movement_family, exercises(name, muscle_group, primary_muscle_group, category))")
-    .eq("client_id", clientId)
-    .not("actual_reps", "is", null)
+  // Paged past the 1,000-row response cap: a single read silently returned a
+  // long-term client's OLDEST 1,000 sets, so this month, PRs and charts stalled.
+  const data = await fetchAllPages((from, to) => {
+    const query = sb.from("pl_row_results")
+    .select("id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, velocity_excluded, velocity_quality, velocity_uncertainty, is_bodyweight, load_type, notes, completed_at, completed_duration_seconds, row_id, pl_exercise_rows(exercise_id, exercise_name_override, day_id, sort_order, purpose_label, movement_family, percentage_basis, tempo, notes, measurement_type, exercises(name, muscle_group, primary_muscle_group, muscle_groups, secondary_muscle_groups, counts_toward_volume, category, competition_lift_type, is_competition_lift, movement_family, primary_movement_pattern))")
+    .eq("client_id", clientId);
+    return (opts.durationOnly ? query.is("actual_reps", null).gt("completed_duration_seconds", 0) : query.not("actual_reps", "is", null))
     .not("completed_at", "is", null)
-    .order("completed_at", { ascending: true });
-  if (error) throw error;
-  const LB_PER_KG = 2.2046226;
+    .order("completed_at", { ascending: true })
+    .order("id", { ascending: true })
+    .range(from, to);
+  });
   const mapped = (data ?? [])
     .filter((r: any) => {
       if (!allowedDayIds) return true;
@@ -832,21 +990,7 @@ export async function getClientResults(
       return did && allowedDayIds.has(did);
     })
     .map((r: any) => {
-      // Always work in LB internally. Prefer the pre-computed normalized
-      // column; fall back to converting whichever raw value + unit was
-      // logged. This is what stops kg-logged sets from being summed as lb
-      // (or vice versa) on the analytics page.
-      let loadLb: number;
-      if (r.normalized_lb != null) {
-        loadLb = Number(r.normalized_lb) || 0;
-      } else if (r.normalized_kg != null) {
-        loadLb = (Number(r.normalized_kg) || 0) * LB_PER_KG;
-      } else {
-        const rawVal = r.entered_value ?? r.actual_load;
-        const rawUnit = (r.entered_unit ?? r.actual_load_unit ?? "lb") as string;
-        const n = Number(rawVal) || 0;
-        loadLb = rawUnit === "kg" ? n * LB_PER_KG : n;
-      }
+      const loadLb = resultLoadLb(r);
       const loadType: "external" | "bodyweight" | "assisted" =
         r.load_type === "assisted" || r.load_type === "bodyweight" || r.load_type === "external"
           ? r.load_type
@@ -877,13 +1021,23 @@ export async function getClientResults(
         reps: Number(r.actual_reps) || 0,
         rpe: r.actual_rpe ?? null,
         rir: r.actual_rir ?? null,
-        velocity_mps: r.mean_concentric_velocity_mps != null ? Number(r.mean_concentric_velocity_mps) : null,
+        velocity_mps: !r.velocity_excluded && r.mean_concentric_velocity_mps != null ? Number(r.mean_concentric_velocity_mps) : null,
+        velocity_quality: r.velocity_quality ?? null,
+        velocity_uncertainty: r.velocity_uncertainty ?? null,
         exercise_note: r.notes ?? null,
         duration_seconds: r.completed_duration_seconds ?? null,
+        measurement_type: r.pl_exercise_rows?.measurement_type ?? null,
         row_id: r.row_id,
         day_id: r.pl_exercise_rows?.day_id ?? null,
+        /** The row's place in its workout: with set_index, the order sets were done. */
+        row_order: r.pl_exercise_rows?.sort_order ?? 0,
         purpose_label: r.pl_exercise_rows?.purpose_label ?? null,
         movement_family: r.pl_exercise_rows?.movement_family ?? null,
+        // what the strength read needs to tell a top set from a back-off and sumo from conventional
+        percentage_basis: r.pl_exercise_rows?.percentage_basis ?? null,
+        tempo: r.pl_exercise_rows?.tempo ?? null,
+        row_notes: r.pl_exercise_rows?.notes ?? null,
+        name_override: r.pl_exercise_rows?.exercise_name_override ?? null,
         date: r.completed_at,
         est_1rm: hasLoad ? epley1RM(loadLb, Number(r.actual_reps) || 0) : 0,
         exercise_id: r.pl_exercise_rows?.exercise_id ?? null,
@@ -892,7 +1046,15 @@ export async function getClientResults(
           r.pl_exercise_rows?.exercises?.primary_muscle_group ??
           r.pl_exercise_rows?.exercises?.muscle_group ??
           "Other",
+        primary_muscles: (r.pl_exercise_rows?.exercises?.muscle_groups ?? []) as string[],
+        secondary_muscles: (r.pl_exercise_rows?.exercises?.secondary_muscle_groups ?? []) as string[],
+        counts_toward_volume: r.pl_exercise_rows?.exercises?.counts_toward_volume !== false,
         category: r.pl_exercise_rows?.exercises?.category ?? null,
+        // what training-load.ts reads a set's lift and movement pattern from
+        competition_lift_type: r.pl_exercise_rows?.exercises?.competition_lift_type ?? null,
+        is_competition_lift: r.pl_exercise_rows?.exercises?.is_competition_lift === true,
+        exercise_movement_family: r.pl_exercise_rows?.exercises?.movement_family ?? null,
+        primary_movement_pattern: r.pl_exercise_rows?.exercises?.primary_movement_pattern ?? null,
       };
     });
 
@@ -939,37 +1101,68 @@ export function weeklyMuscleVolume(results: any[], days = 7) {
   const tally = new Map<string, number>();
   for (const r of results) {
     if (!r.date || new Date(r.date).getTime() < cutoff) continue;
-    // Normalize library free-text muscle values (e.g. "Lower Back",
-    // "Adductors") into the canonical analytics groups before tallying.
-    const k = normalizeMuscle(r.muscle_group) ?? "Other";
-    tally.set(k, (tally.get(k) ?? 0) + 1);
+    // Stretches / conditioning don't build a muscle's weekly volume.
+    if (r.counts_toward_volume === false) continue;
+    // Tagged muscles: every PRIMARY muscle = 1 set, SECONDARY = ½ set (same
+    // weights as Performance Insights). One set never counts twice for the
+    // same displayed group (front + side delts are both "Shoulders").
+    const credit = new Map<string, number>();
+    const add = (key: string, w: number) => {
+      const g = normalizeMuscle(key);
+      if (!g) return;
+      credit.set(g, Math.max(credit.get(g) ?? 0, w));
+    };
+    const primary: string[] = Array.isArray(r.primary_muscles) ? r.primary_muscles : [];
+    if (primary.length) {
+      for (const m of primary) add(m, 1);
+      for (const m of (Array.isArray(r.secondary_muscles) ? r.secondary_muscles : [])) add(m, 0.5);
+    } else {
+      // Untagged legacy rows: the single label, as before.
+      add(r.muscle_group, 1);
+    }
+    if (!credit.size) credit.set("Other", 1);
+    for (const [g, w] of credit) tally.set(g, (tally.get(g) ?? 0) + w);
   }
   return [...tally.entries()].map(([muscle, sets]) => ({ muscle, sets })).sort((a, b) => b.sets - a.sets);
+}
+
+/**
+ * getClientResults rows in the order they were done: workouts by time, then
+ * the row's place and the set number. Never save time inside a workout:
+ * fill-down saves a workout's sets together, in any order.
+ */
+export function resultsInWorkoutOrder<T extends { day_id?: string | null; date?: string | null; row_order?: number | null; row_id?: string | null; set_index?: number | null }>(results: T[]): T[] {
+  return inWorkoutOrder(results, (r) => ({ workout: r.day_id, at: r.date, rowOrder: r.row_order, rowId: r.row_id, setIndex: r.set_index }));
 }
 
 /** Newest est-1RM PR per exercise in last `days` days. */
 export function recentPRs(results: any[], days = 30) {
   const cutoff = Date.now() - days * 86400000;
-  // Loaded sets only — a bodyweight set can never be a 0 lb / 0 kg PR.
-  const loaded = results.filter((r) => (r.load ?? 0) > 0);
-  const recent = loaded.filter((r) => r.date && new Date(r.date).getTime() >= cutoff);
-  const all = loaded;
+  // "Earlier" is an earlier workout, or the same workout at an earlier row /
+  // set, never an earlier save: so walk the sets in the order they were done.
+  const ordered = resultsInWorkoutOrder(results);
   const prs: any[] = [];
-  const byEx = new Map<string, any[]>();
-  for (const r of all) {
+  const best = new Map<string, number>();
+  for (const r of ordered) {
+    // Loaded sets only — a bodyweight set can never be a 0 lb / 0 kg PR.
+    if (!((r.load ?? 0) > 0)) continue;
     const k = exerciseIdentityKey(r);
-    if (!byEx.has(k)) byEx.set(k, []);
-    byEx.get(k)!.push(r);
-  }
-  for (const r of recent) {
-    const history = byEx.get(exerciseIdentityKey(r)) ?? [];
-    const priorMax = history.filter((h) => h.date && new Date(h.date).getTime() < new Date(r.date).getTime()).reduce((m, h) => Math.max(m, h.est_1rm), 0);
-    if (r.est_1rm > priorMax && priorMax > 0) {
+    const priorMax = best.get(k) ?? 0;
+    if (r.date && new Date(r.date).getTime() >= cutoff && r.est_1rm > priorMax && priorMax > 0) {
       prs.push({ ...r, prior_est: priorMax, delta: r.est_1rm - priorMax });
     }
+    best.set(k, Math.max(priorMax, r.est_1rm));
   }
   prs.push(...recentAssistedPRs(results, days));
-  return prs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  // newest first: the last workout, its last set first
+  const rank = new Map<unknown, number>();
+  ordered.forEach((r, i) => { if (r.id != null) rank.set(r.id, i); });
+  return prs.sort((a, b) => {
+    const ra = rank.get(a.id);
+    const rb = rank.get(b.id);
+    if (ra != null && rb != null) return rb - ra;
+    return new Date(b.date).getTime() - new Date(a.date).getTime();
+  });
 }
 
 /**
@@ -980,6 +1173,8 @@ export function recentPRs(results: any[], days = 30) {
 export function recentAssistedPRs(results: any[], days = 30) {
   const cutoff = Date.now() - days * 86400000;
   const assisted = results.filter((r) => r.load_type === "assisted" && (r.assist_lb ?? 0) > 0 && r.date);
+  // earlier = earlier workout, or earlier row / set in it; never save time
+  const done = new Map(resultsInWorkoutOrder(assisted).map((r, i) => [r, i]));
   const byEx = new Map<string, any[]>();
   for (const r of assisted) {
     const k = exerciseIdentityKey(r);
@@ -990,7 +1185,7 @@ export function recentAssistedPRs(results: any[], days = 30) {
   for (const r of assisted) {
     if (new Date(r.date).getTime() < cutoff) continue;
     const history = (byEx.get(exerciseIdentityKey(r)) ?? []).filter(
-      (h) => new Date(h.date).getTime() < new Date(r.date).getTime() && (h.reps ?? 0) >= (r.reps ?? 0),
+      (h) => done.get(h)! < done.get(r)! && (h.reps ?? 0) >= (r.reps ?? 0),
     );
     if (history.length === 0) continue;
     const priorMin = history.reduce((m, h) => Math.min(m, h.assist_lb), Infinity);
@@ -1246,17 +1441,17 @@ export async function listTemplates(opts: {
   return data ?? [];
 }
 
-export async function createTemplate(input: { name: string; template_type: TemplateType; training_style: TrainingStyle; training_focus?: string; goal?: string; description?: string; notes?: string; weeks?: number; days_per_week?: number; est_duration_min?: number; tags?: string[]; payload?: any }) {
+export async function createTemplate(input: { name: string; template_type: TemplateType; training_style: TrainingStyle; training_focus?: string; goal?: string; description?: string; notes?: string; weeks?: number; days_per_week?: number; est_duration_min?: number; tags?: string[]; payload?: any; visibility?: "team" | "private" | "community" }) {
   // Stamp ownership so the new template lands in the creator's My Library.
   const { data: au } = await sb.auth.getUser();
-  const owner_user_id = au.user?.id ?? null;
-  // Default visibility: 'team' for admin-created (matches legacy org-wide visibility),
-  // 'private' for coach-created (they must explicitly share/submit).
-  // We don't know the caller role here without a round-trip, so default to 'team';
-  // coach-created flows should override via a follow-up update if needed.
+  if (!au.user) throw new Error("Sign in to create a program.");
+  const owner_user_id = au.user.id;
+  const { data: roles, error: roleError } = await sb.from("user_roles").select("role").eq("user_id", owner_user_id);
+  if (roleError) throw roleError;
+  const owner_role = roles?.some((r: { role: string }) => r.role === "admin") ? "admin" : "coach";
   const { data, error } = await sb
     .from("pl_templates")
-    .insert({ ...input, owner_user_id, visibility: "team" })
+    .insert({ ...input, owner_user_id, owner_role, visibility: input.visibility ?? "private" })
     .select("*")
     .single();
   if (error) throw error;
@@ -1269,20 +1464,29 @@ export async function getTemplate(id: string) {
   return data;
 }
 
-export async function updateTemplate(id: string, patch: Record<string, any>) {
-  const { error } = await sb.from("pl_templates").update(patch).eq("id", id);
+export async function updateTemplate(id: string, patch: Record<string, any>, expectedUpdatedAt?: string | null) {
+  let query = sb.from("pl_templates").update(patch).eq("id", id);
+  if (expectedUpdatedAt) query = query.eq("updated_at", expectedUpdatedAt);
+  const { data, error } = await query.select("updated_at").maybeSingle();
   if (error) throw error;
+  if (!data) throw new Error(expectedUpdatedAt ? "Another coach saved changes. Reload before saving so their edits are not overwritten." : "You don't have permission to edit this program.");
+  return data.updated_at;
 }
 
 export async function duplicateTemplate(id: string) {
   const tpl = await getTemplate(id);
   if (!tpl) throw new Error("Template not found");
-  const { id: _i, created_at: _c, updated_at: _u, created_by: _b, owner_user_id: _o, payload_revision: _pr, ...rest } = tpl as any;
+  const { id: _i, created_at: _c, updated_at: _u, created_by: _b, owner_user_id: _o, owner_role: _or, visibility: _v, payload_revision: _pr, ...rest } = tpl as any;
   const { data: au } = await sb.auth.getUser();
+  if (!au.user) throw new Error("Sign in to copy a program.");
+  const { data: roles, error: roleError } = await sb.from("user_roles").select("role").eq("user_id", au.user.id);
+  if (roleError) throw roleError;
   const { data, error } = await sb
     .from("pl_templates")
     .insert({
       ...rest,
+      owner_role: roles?.some((r: { role: string }) => r.role === "admin") ? "admin" : "coach",
+      visibility: "private",
       name: `${tpl.name} (copy)`,
       archived: false,
       owner_user_id: au.user?.id ?? null,
@@ -1353,14 +1557,30 @@ export async function deleteTemplate(id: string) {
 }
 
 /** Count weeks/days/rows in a template payload for summary display. */
+/**
+ * What a template holds: blocks, weeks, workouts (`days`, optional ones
+ * included and also counted on their own) and exercise rows. A full prep and a
+ * v2 multi-block template (a "block" or "program" whose weeks live in
+ * `blocks_data`, the builder's own format) are counted across their live
+ * blocks; before, a v2 one read as 0 weeks and 0 days.
+ */
 export function summarizeTemplatePayload(tpl: any) {
   const p = tpl?.payload || {};
-  if (tpl?.template_type === "full_prep") {
-    const blocks = p.blocks_data || [];
-    const weeks = blocks.reduce((s: number, b: any) => s + (b.weeks_data?.length || 0), 0);
-    const days = blocks.reduce((s: number, b: any) => s + (b.weeks_data || []).reduce((ss: number, w: any) => ss + (w.days?.length || 0), 0), 0);
-    const rows = blocks.reduce((s: number, b: any) => s + (b.weeks_data || []).reduce((ss: number, w: any) => ss + (w.days || []).reduce((sss: number, d: any) => sss + (d.rows?.length || 0), 0), 0), 0);
-    return { blocks: blocks.length, weeks, days, rows };
+  const multi = tpl?.template_type === "full_prep"
+    || ((tpl?.template_type === "block" || tpl?.template_type === "program")
+      && Array.isArray(p.blocks_data) && p.blocks_data.length > 0);
+  if (multi) {
+    const blocks = (p.blocks_data || []).filter((b: any) => b && !b.archived && !b.deleted);
+    let weeks = 0, days = 0, rows = 0, optionalDays = 0;
+    for (const b of blocks) for (const w of b.weeks_data || []) {
+      weeks++;
+      for (const d of w.days || []) {
+        days++;
+        if (d?.is_optional) optionalDays++;
+        rows += d?.rows?.length || 0;
+      }
+    }
+    return { blocks: blocks.length, weeks, days, rows, optionalDays };
   }
   if (tpl?.template_type === "block") {
     const wd = p.weeks_data || [];
@@ -1425,7 +1645,7 @@ async function insertRow(dayId: string, sortOrder: number, r: any) {
     day_id: dayId, sort_order: r.sort_order ?? sortOrder, exercise_id: r.exercise_id ?? null,
     exercise_name_override: r.exercise_name_override ?? null, sets: r.sets ?? null, reps_text: r.reps_text ?? null,
     rpe: r.rpe ?? null, rir: r.rir ?? null, percentage: r.percentage ?? null, percentage_basis: r.percentage_basis ?? null,
-    load_kg: r.load_kg ?? null, load_lb: r.load_lb ?? null, rest_seconds: r.rest_seconds ?? null,
+    load_kg: r.load_kg ?? null, load_lb: r.load_lb ?? null, load_unit: r.load_unit ?? null, rest_seconds: r.rest_seconds ?? null,
     tempo: r.tempo ?? null, time_profile: r.time_profile ?? "accessory_compound", notes: r.notes ?? null,
     measurement_type: r.measurement_type ?? "reps",
         tracking_type: r.tracking_type ?? (r.measurement_type === "time" ? "time" : "reps_weight"),
@@ -1477,7 +1697,7 @@ export async function saveBlockAsTemplate(blockId: string, name: string, style: 
       rows: tree.rows.filter((r: any) => r.day_id === d.id).map((r: any) => ({
         sort_order: r.sort_order, exercise_id: r.exercise_id, exercise_name_override: r.exercise_name_override,
         sets: r.sets, reps_text: r.reps_text, rpe: r.rpe, rir: r.rir, percentage: r.percentage,
-        percentage_basis: r.percentage_basis, load_kg: r.load_kg, load_lb: r.load_lb,
+        percentage_basis: r.percentage_basis, load_kg: r.load_kg, load_lb: r.load_lb, load_unit: r.load_unit ?? null,
         rest_seconds: r.rest_seconds, tempo: r.tempo, time_profile: r.time_profile, notes: r.notes,
         measurement_type: r.measurement_type ?? "reps",
         tracking_type: r.tracking_type ?? (r.measurement_type === "time" ? "time" : "reps_weight"),
@@ -1493,6 +1713,187 @@ export async function saveBlockAsTemplate(blockId: string, name: string, style: 
   });
 }
 
+type ProgramTree = {
+  visibleBlocks: any[];
+  weeks: any[];
+  days: any[];
+  exerciseRows: any[];
+  rowResults: any[];
+  completions: any[];
+  feedbacks: any[];
+  scheduledInstances: any[];
+};
+
+const SCHEDULED_INSTANCE_COLUMNS = "id, client_id, source_day_id, scheduled_date, scheduled_time, order_index, schedule_source, note, created_at";
+// cardio_target_id / duration_seconds: the day's cardio is its own thing (workout-cardio.ts), done any time that day
+// sort_order … exercises(…): what the workout is called (workout-title.ts) and its one-side / timed estimate
+const ESTIMATE_ROW_COLUMNS =
+  "id, day_id, sets, rest_seconds, time_profile, estimated_seconds_override, cardio_target_id, duration_seconds, measurement_type, sort_order, is_optional, purpose_label, exercise_name_override, movement_family, exercises(name, movement_family, competition_lift_type, is_competition_lift, equipment, primary_muscle_group)";
+const LOGGED_SET_COLUMNS = "row_id, actual_load, actual_load_unit, actual_reps, completed_duration_seconds, completed_at";
+
+/** Drops a nested embed from a row, returning [row without it, the embed]. */
+function unnest(row: any, key: string): [any, any[]] {
+  const { [key]: inner, ...rest } = row ?? {};
+  if (!Array.isArray(inner)) throw new Error(`program tree: missing ${key}`);
+  return [rest, inner];
+}
+
+/**
+ * The client's visible program in one round trip: blocks > weeks > days >
+ * exercise rows > their logged sets as one nested read, with completions (and
+ * feedback) and scheduled instances read by client alongside it. Nested rows
+ * aren't capped at 1,000 and no id list goes in the URL.
+ */
+async function loadProgramTreeNested(
+  clientId: string,
+  options: { includeAtHomeBackupSessions?: boolean },
+): Promise<ProgramTree> {
+  const [treeRes, completionRows, scheduledInstances] = await Promise.all([
+    sb
+      .from("pl_blocks")
+      .select(`*, pl_weeks(*, pl_days(*, pl_exercise_rows(${ESTIMATE_ROW_COLUMNS}, pl_row_results(${LOGGED_SET_COLUMNS}, client_id))))`)
+      .eq("client_id", clientId)
+      .eq("client_visible", true)
+      .neq("status", "Archived")
+      .eq("pl_weeks.pl_days.pl_exercise_rows.pl_row_results.client_id", clientId)
+      .order("sort_order", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: true }),
+    fetchAllPages((from, to) =>
+      sb.from("pl_day_completions").select("*, pl_workout_feedback(completion_id)").eq("client_id", clientId).order("id").range(from, to),
+    ),
+    fetchAllPages((from, to) =>
+      sb.from("pl_scheduled_workouts").select(SCHEDULED_INSTANCE_COLUMNS).eq("client_id", clientId).order("id").range(from, to),
+    ),
+  ]);
+  if (treeRes.error) throw treeRes.error;
+  const blocks: any[] = [];
+  const weeks: any[] = [];
+  const days: any[] = [];
+  const exerciseRows: any[] = [];
+  const rowResults: any[] = [];
+  for (const rawBlock of (treeRes.data ?? []) as any[]) {
+    const [block, blockWeeks] = unnest(rawBlock, "pl_weeks");
+    blocks.push(block);
+    for (const rawWeek of blockWeeks) {
+      const [week, weekDays] = unnest(rawWeek, "pl_days");
+      weeks.push(week);
+      for (const rawDay of weekDays) {
+        const [day, dayRows] = unnest(rawDay, "pl_exercise_rows");
+        days.push(day);
+        for (const rawRow of dayRows) {
+          const [row, results] = unnest(rawRow, "pl_row_results");
+          exerciseRows.push(row);
+          for (const { client_id: _owner, ...rr } of results) rowResults.push(rr);
+        }
+      }
+    }
+  }
+  // Session blocks need client visibility so the unchanged canonical logger can
+  // read their cloned prescriptions through existing RLS. Exclude them by
+  // default from every primary-program consumer; the Workout calendar opts in
+  // explicitly to show them as additional At-Home Backup history items.
+  const visibleBlocks = filterPrimaryProgramBlocks(blocks, { includeSessions: options.includeAtHomeBackupSessions });
+  const visibleBlockIds = new Set<string>(visibleBlocks.map((b: any) => b.id));
+  const visibleWeeks = weeks
+    .filter((w) => visibleBlockIds.has(w.block_id))
+    .sort((a, b) => (a.week_index ?? 0) - (b.week_index ?? 0));
+  const visibleWeekIds = new Set<string>(visibleWeeks.map((w) => w.id));
+  const visibleDays = days
+    .filter((d) => visibleWeekIds.has(d.week_id))
+    .sort((a, b) => (a.day_index ?? 0) - (b.day_index ?? 0));
+  const completions: any[] = [];
+  const feedbacks: any[] = [];
+  for (const raw of completionRows as any[]) {
+    const [completion, fb] = unnest(raw, "pl_workout_feedback");
+    completions.push(completion);
+    feedbacks.push(...fb);
+  }
+  return { visibleBlocks, weeks: visibleWeeks, days: visibleDays, exerciseRows, rowResults, completions, feedbacks, scheduledInstances };
+}
+
+/**
+ * Reads every row whose `column` is one of `ids`, in requests the gateway takes:
+ * at most 150 ids a request (838 in one URL, a long-time client's program,
+ * comes back HTTP 400) and paged past the 1,000-row cap, in a stable order.
+ * Any failed request throws: a fallback that turned an error into "no rows"
+ * showed a long-time client's logged workouts and cardio as never done.
+ */
+async function readByIds<T = any>(
+  ids: readonly string[],
+  read: (chunk: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (const part of chunk([...new Set(ids)], 150)) {
+    out.push(...(await fetchAllPages<T>((from, to) => read(part, from, to))));
+  }
+  return out;
+}
+
+/** The same program, read level by level (the fallback if the nested read is refused). Never partial: any failed read throws. */
+async function loadProgramTreeStepwise(
+  clientId: string,
+  options: { includeAtHomeBackupSessions?: boolean },
+): Promise<ProgramTree> {
+  const empty: ProgramTree = { visibleBlocks: [], weeks: [], days: [], exerciseRows: [], rowResults: [], completions: [], feedbacks: [], scheduledInstances: [] };
+  const blocks = await fetchAllPages((from, to) =>
+    sb
+      .from("pl_blocks")
+      .select("*")
+      .eq("client_id", clientId)
+      .eq("client_visible", true)
+      .neq("status", "Archived")
+      .order("sort_order", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
+  const visibleBlocks = filterPrimaryProgramBlocks(blocks ?? [], {
+    includeSessions: options.includeAtHomeBackupSessions,
+  });
+  const blockIds = visibleBlocks.map((b: any) => b.id);
+  if (!blockIds.length) return empty;
+  const weeks = (await readByIds(blockIds, (ids, from, to) =>
+    sb.from("pl_weeks").select("*").in("block_id", ids).order("id").range(from, to),
+  )).sort((a: any, b: any) => (a.week_index ?? 0) - (b.week_index ?? 0));
+  const weekIds = weeks.map((w: any) => w.id);
+  const days = (await readByIds(weekIds, (ids, from, to) =>
+    sb.from("pl_days").select("*").in("week_id", ids).order("id").range(from, to),
+  )).sort((a: any, b: any) => (a.day_index ?? 0) - (b.day_index ?? 0));
+  const dayIds = days.filter((day: any) => !isInactivePrimaryDay(day)).map((d: any) => d.id);
+  if (!dayIds.length) return { ...empty, visibleBlocks, weeks, days };
+  const [completions, exerciseRows, scheduledInstances] = await Promise.all([
+    readByIds(dayIds, (ids, from, to) =>
+      sb.from("pl_day_completions").select("*").in("day_id", ids).eq("client_id", clientId).order("id").range(from, to),
+    ),
+    readByIds(dayIds, (ids, from, to) =>
+      sb.from("pl_exercise_rows").select(ESTIMATE_ROW_COLUMNS).in("day_id", ids).order("id").range(from, to),
+    ),
+    readByIds(dayIds, (ids, from, to) =>
+      sb.from("pl_scheduled_workouts").select(SCHEDULED_INSTANCE_COLUMNS).eq("client_id", clientId).in("source_day_id", ids).order("id").range(from, to),
+    ),
+  ]);
+  const rowIds = (exerciseRows as any[]).map((r: any) => r.id);
+  const completionIds = (completions as any[]).map((c: any) => c.id).filter(Boolean);
+  const [rowResults, feedbacks] = await Promise.all([
+    readByIds(rowIds, (ids, from, to) =>
+      sb.from("pl_row_results").select(`id, ${LOGGED_SET_COLUMNS}`).eq("client_id", clientId).in("row_id", ids).order("id").range(from, to),
+    ),
+    readByIds(completionIds, (ids, from, to) =>
+      sb.from("pl_workout_feedback").select("id, completion_id").in("completion_id", ids).order("id").range(from, to),
+    ),
+  ]);
+  return {
+    visibleBlocks,
+    weeks,
+    days,
+    exerciseRows,
+    rowResults: (rowResults as any[]).map(({ id: _id, ...rr }) => rr),
+    completions,
+    feedbacks: (feedbacks as any[]).map(({ id: _id, ...f }) => f),
+    scheduledInstances,
+  };
+}
+
 export async function getClientWorkouts(
   clientId: string,
   options: { includeAtHomeBackupSessions?: boolean } = {},
@@ -1503,28 +1904,15 @@ export async function getClientWorkouts(
   // a stable tiebreaker. Previously this used created_at only, causing the
   // workouts list/calendar to disagree with the block-view tab about which
   // block is "current".
-  const { data: blocks } = await sb
-    .from("pl_blocks")
-    .select("*")
-    .eq("client_id", clientId)
-    .eq("client_visible", true)
-    .neq("status", "Archived")
-    .order("sort_order", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: true });
-  // Session blocks need client visibility so the unchanged canonical logger can
-  // read their cloned prescriptions through existing RLS. Exclude them by
-  // default from every primary-program consumer; the Workout calendar opts in
-  // explicitly to show them as additional At-Home Backup history items.
-  const visibleBlocks = filterPrimaryProgramBlocks(blocks ?? [], {
-    includeSessions: options.includeAtHomeBackupSessions,
-  });
-  const blockIds = visibleBlocks.map((b: any) => b.id);
-  if (!blockIds.length) return [];
-  const { data: weeks } = await sb.from("pl_weeks").select("*").in("block_id", blockIds).order("week_index");
-  const weekIds = (weeks ?? []).map((w: any) => w.id);
-  const { data: days } = weekIds.length
-    ? await sb.from("pl_days").select("*").in("week_id", weekIds).order("day_index")
-    : { data: [] };
+  // The nested read is one request; when it's refused (a network blip as the
+  // phone wakes, a timeout) the step-by-step read gives the same program. Either
+  // throws rather than return part of it, so a failed read never replaces a good
+  // copy with "nothing logged".
+  const tree = (await loadProgramTreeNested(clientId, options).catch(() => null))
+    ?? (await loadProgramTreeStepwise(clientId, options));
+  const { visibleBlocks, weeks } = tree;
+  if (!visibleBlocks.length) return [];
+  const days = tree.days;
   // Archived or soft-deleted days never render on active workout surfaces —
   // primary program days included. This is what stops a removed day from
   // regenerating through the legacy derived-cadence fallback once its
@@ -1532,55 +1920,38 @@ export async function getClientWorkouts(
   // are untouched; history/audit readers query pl_days directly.
   const activeDays = (days ?? []).filter((day: any) => !isInactivePrimaryDay(day));
   const dayIds = activeDays.map((d: any) => d.id);
-  // Fire the two day-dependent reads (completions + exercise rows) in
-  // parallel — they don't depend on each other and previously added a
-  // serial round-trip each, which on mobile turned the workouts list
-  // into a ~2s blank state.
-  const [completionsRes, exerciseRowsRes, scheduledInstancesRes] = dayIds.length
-    ? await Promise.all([
-        sb.from("pl_day_completions").select("*").in("day_id", dayIds).eq("client_id", clientId),
-        // Estimate fields ride along (sets/rest/profile) so the workouts
-        // list can show a per-day duration estimate without a second query.
-        sb.from("pl_exercise_rows").select("id, day_id, sets, rest_seconds, time_profile, estimated_seconds_override").in("day_id", dayIds),
-        // Phase 2a: fetch instance-level schedule alongside prescriptions.
-        // Filtered to this client so we never merge another client's cards.
-        sb.from("pl_scheduled_workouts")
-          .select("id, client_id, source_day_id, scheduled_date, scheduled_time, order_index, schedule_source, note, created_at")
-          .eq("client_id", clientId)
-          .in("source_day_id", dayIds),
-      ])
-    : [{ data: [] as any[] }, { data: [] as any[] }, { data: [] as any[] }];
-  const { data: completions } = completionsRes;
-  const { data: exerciseRows } = exerciseRowsRes;
-  const { data: scheduledInstances } = scheduledInstancesRes;
+  const activeDayIds = new Set<string>(dayIds);
+  const completions = tree.completions.filter((c: any) => activeDayIds.has(c.day_id));
+  const exerciseRows = tree.exerciseRows.filter((r: any) => activeDayIds.has(r.day_id));
+  const scheduledInstances = tree.scheduledInstances.filter((s: any) => activeDayIds.has(s.source_day_id));
   const rowIdToDay = new Map<string, string>();
   const rowsByDay = new Map<string, RowForEstimate[]>();
+  // The day's cardio (the cardio plan's row) is done before, during or after the
+  // lifting, or later that day: logging it never makes the workout "in progress",
+  // and the workout's progress is its lifts (workout-cardio.ts).
+  const cardioRowIds = new Set<string>();
+  const cardioRowByDay = new Map<string, any>();
   for (const r of (exerciseRows ?? []) as any[]) {
     rowIdToDay.set(r.id, r.day_id);
     const list = rowsByDay.get(r.day_id) ?? [];
     list.push(r);
     rowsByDay.set(r.day_id, list);
+    if (isPlanCardioRow(r)) {
+      cardioRowIds.add(String(r.id));
+      if (!cardioRowByDay.has(r.day_id)) cardioRowByDay.set(r.day_id, r);
+    }
   }
-  const rowIds = Array.from(rowIdToDay.keys());
-  // Run the two completion-derived reads (logged-set counts + feedback
-  // presence) in parallel too — they're independent.
-  const completionIds = (completions ?? []).map((c: any) => c.id).filter(Boolean);
-  const [rowResultsRes, feedbacksRes] = await Promise.all([
-    rowIds.length
-      ? sb
-          .from("pl_row_results")
-          .select("row_id, actual_load, actual_load_unit, actual_reps, completed_duration_seconds")
-          .eq("client_id", clientId)
-          .in("row_id", rowIds)
-      : Promise.resolve({ data: [] as any[] }),
-    completionIds.length
-      ? sb.from("pl_workout_feedback").select("completion_id").in("completion_id", completionIds)
-      : Promise.resolve({ data: [] as any[] }),
-  ]);
-  const { data: rowResults } = rowResultsRes;
-  const { data: feedbacks } = feedbacksRes;
+  const rowResults = tree.rowResults.filter((rr: any) => rowIdToDay.has(rr.row_id));
+  const completionIdSet = new Set<string>(completions.map((c: any) => c.id));
+  const feedbacks = tree.feedbacks.filter((f: any) => completionIdSet.has(f.completion_id));
   const loggedSetsByDay = new Map<string, number>();
+  const cardioDoneRows = new Set<string>();
   for (const rr of (rowResults ?? []) as any[]) {
+    if (cardioRowIds.has(String(rr.row_id))) {
+      // the database's own rule for the day's cardio (cardioSetDone)
+      if (cardioSetDone(rr)) cardioDoneRows.add(String(rr.row_id));
+      continue;
+    }
     const hasLoad = rr.actual_load != null && Number.isFinite(Number(rr.actual_load)) && Number(rr.actual_load) > 0;
     const hasReps = rr.actual_reps != null && Number.isFinite(Number(rr.actual_reps)) && Number(rr.actual_reps) > 0;
     const hasDuration = rr.completed_duration_seconds != null && Number.isFinite(Number(rr.completed_duration_seconds)) && Number(rr.completed_duration_seconds) > 0;
@@ -1600,7 +1971,7 @@ export async function getClientWorkouts(
   // for weeks with no days). We then run these through
   // mergeScheduledInstances to emit one card per scheduled instance and
   // link completions instance-first with a safe legacy fallback.
-  const baseItems = (weeks ?? []).flatMap((w: any) => {
+  const baseItems = (weeks ?? []).flatMap((w: any): WorkoutItem[] => {
     const b = visibleBlocks.find((x: any) => x.id === w?.block_id);
     const weekDays = daysByWeek.get(w.id) ?? [];
     if (weekDays.length === 0) return [{ day: null, week: w, block: b, completion: null, logged_sets_count: 0 }];
@@ -1617,12 +1988,21 @@ export async function getClientWorkouts(
         d.duration_estimate_min ??
         (b as any)?.estimated_minutes ??
         (estRows.length > 0 ? estimateDayMinutes(estRows) : null);
+      // What it's called everywhere it shows: a meaningful coach name, else its focus.
+      const display_title = workoutDisplayTitle({
+        title: d.title,
+        subtitle: d.subtitle,
+        dayIndex: d.day_index,
+        logged: isLoggedWorkout(b, d),
+        exercises: [...estRows].sort((x: any, y: any) => (x.sort_order ?? 0) - (y.sort_order ?? 0)).map(titleExerciseFromRow),
+      });
       return {
         day: d,
         week: w,
         block: b,
         completion: null,
         logged_sets_count: 0,
+        display_title,
         ...(estimatedMinutes != null ? { estimated_minutes: estimatedMinutes } : {}),
       };
     });
@@ -1634,6 +2014,33 @@ export async function getClientWorkouts(
     feedbackCompletionIds: feedbackSet,
     loggedSetsByDay,
   });
+  // Logged-vs-prescribed sets per day (the workout screen's own calculation),
+  // for the calendars' in-progress ring.
+  const resultsByDay = new Map<string, any[]>();
+  for (const rr of (rowResults ?? []) as any[]) {
+    const dayId = rowIdToDay.get(rr.row_id);
+    if (!dayId || cardioRowIds.has(String(rr.row_id))) continue;
+    const list = resultsByDay.get(dayId) ?? [];
+    list.push(rr);
+    resultsByDay.set(dayId, list);
+  }
+  for (const it of items) {
+    const dayId = it.day?.id;
+    if (!dayId) continue;
+    const lifts = (rowsByDay.get(dayId) ?? []).filter((r: any) => !isPlanCardioRow(r));
+    const cardio = cardioRowByDay.get(dayId);
+    const cardioDone = cardio ? cardioDoneRows.has(String(cardio.id)) : null;
+    const prog = { ...computeWorkoutProgress(lifts as any[], (resultsByDay.get(dayId) ?? []) as any[]), cardioDone };
+    it.progress_pct = prog.pct;
+    it.progress = prog;
+    it.cardio = cardio
+      ? {
+          rowId: String(cardio.id),
+          minutes: Number(cardio.duration_seconds) > 0 ? Math.round(Number(cardio.duration_seconds) / 60) : null,
+          done: !!cardioDone,
+        }
+      : null;
+  }
   // Scheduled chronology is the canonical client-facing order. The shared
   // comparator falls back to program order only for genuinely unscheduled days.
   items.sort(compareWorkoutItemsBySchedule);

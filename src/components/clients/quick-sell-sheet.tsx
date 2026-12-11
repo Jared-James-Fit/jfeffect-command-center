@@ -7,7 +7,9 @@
  * intents so retrying Quick Sell does not create duplicate sales.
  */
 
-import { useState } from "react";
+import { PlusTax } from "@/components/billing/plus-tax";
+import { useRef, useState } from "react";
+import { ErrorState, OfflineState, ListSkeleton, useQueryView } from "@/components/loading";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { autoSendPaymentRequestMessage } from "@/lib/sms-links.functions";
@@ -64,11 +66,15 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedDiscountId, setSelectedDiscountId] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const productsQ = useQuery({
     queryKey: ["coaching-products"],
     queryFn: () => listFn(),
     staleTime: 5 * 60_000,
   });
+  const { data } = productsQ;
+  const productsView = useQueryView(productsQ);
+  // A link being made, held in a ref so a second tap before the re-render does nothing.
+  const sendingRef = useRef(false);
   const { data: discountData } = useQuery({
     queryKey: ["quick-sell-active-discounts"],
     enabled: open,
@@ -77,7 +83,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
   });
 
   const products = ((data?.items ?? []) as any[])
-    .filter((p) => p.status === "Active" && p.active && (p.payment_link_url || p.stripe_price_id))
+    .filter((p) => p.status === "Active" && p.active && !p.archived && !p.is_one_off && (p.payment_link_url || p.stripe_price_id))
     .filter((p) => {
       if (!search.trim()) return true;
       const q = search.toLowerCase();
@@ -116,21 +122,27 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
   };
 
   const sendCheckout = async (product: any, discountCodeId: string | null) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSendingCheckout(product.id);
     try {
       // A payment REQUEST is not a SALE: reuse an open, unpaid intent for the
       // same client + product instead of inserting a duplicate sale row.
-      const { data: existingRows } = await supabase
+      const { data: existingRows, error: existingError } = await supabase
         .from("purchase_records")
         .select("id, client_id, offer_id, payment_status, amount_paid, amount_paid_cents, stripe_subscription_id, stripe_payment_intent_id, stripe_checkout_session_id, created_at, archived_at")
         .eq("client_id", clientId)
         .eq("offer_id", product.id);
+      // Couldn't see their sales: never guess "none" and add a second one.
+      if (existingError) throw new Error(existingError.message);
       const reusable = findReusablePurchaseIntent(
         ((existingRows ?? []) as any[]).filter((r) => !r.archived_at),
         { clientId, offerId: product.id },
       );
       let purchase: { id: string } | null = reusable ? { id: reusable.id } : null;
       if (!purchase) {
+        const count = Number(String(product.payment_structure ?? "").match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
+        const unit = Number(product.price_cents) / 100;
         const { data: inserted, error: pErr } = await supabase
           .from("purchase_records")
           .insert({
@@ -138,7 +150,16 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
             offer_id: product.id,
             offer_name: product.name,
             payment_structure: product.payment_structure ?? null,
-            full_payable_amount: product.price_cents / 100,
+            full_payable_amount: unit * Math.max(count, 1),
+            number_of_payments: count > 1 ? count : null,
+            installment_amount: count > 1 ? unit : null,
+            payment_frequency: product.payment_structure ?? null,
+            is_recurring: product.mode === "subscription",
+            is_fixed_term_commitment: count > 1,
+            sessions_purchased: product.sessions_included ?? 0,
+            package_tracking_enabled: Number(product.sessions_included ?? 0) > 0,
+            session_fulfillment: product.session_fulfillment ?? "first_payment",
+            session_length_minutes: product.session_length_minutes ?? null,
             currency: product.currency?.toUpperCase() ?? "CAD",
             stripe_price_id: product.stripe_price_id ?? null,
             stripe_product_id: product.stripe_product_id ?? null,
@@ -167,6 +188,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
       const chat = await autoMessageClientAboutPurchase(autoMessageFn as any, purchase!.id);
 
       qc.invalidateQueries({ queryKey: ["coaching-products"] });
+      qc.invalidateQueries({ queryKey: ["coaching-product-assignments"] });
       qc.invalidateQueries({ queryKey: ["client-purchases", clientId] });
 
       try { await navigator.clipboard.writeText(res.url); } catch {}
@@ -188,6 +210,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
     } catch (e: any) {
       toast.error(e?.message ?? "Could not create checkout link");
     } finally {
+      sendingRef.current = false;
       setSendingCheckout(null);
     }
   };
@@ -218,10 +241,12 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
           />
         </div>
 
-        {isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading products…
-          </div>
+        {productsView.kind === "loading" ? (
+          <ListSkeleton rows={4} avatar={false} label="Loading products" />
+        ) : productsView.kind === "offline" ? (
+          <OfflineState what="your products" />
+        ) : productsView.kind === "error" ? (
+          <ErrorState error={productsQ.error} what="your products" onRetry={() => productsQ.refetch()} retrying={productsQ.isFetching} />
         ) : products.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
             {search ? "No products match your search." : "No active products are available for checkout. Add products in Admin → Sales → Products & Payments."}
@@ -260,6 +285,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
                             <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
                               <span className="font-bold text-foreground">
                                 {formatPrice(p.price_cents, p.currency ?? "cad")}
+                                <PlusTax className="text-xs" />
                               </span>
                               {p.payment_structure && (
                                 <span>· {p.payment_structure}</span>
@@ -326,7 +352,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
                               <Button
                                 size="sm"
                                 className="w-full justify-start"
-                                disabled={isSending}
+                                disabled={isSending || !!sendingCheckout}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   sendCheckout(p, selectedDiscountId === first50ForProduct(p.id)?.id ? selectedDiscountId : null);

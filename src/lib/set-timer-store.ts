@@ -157,23 +157,69 @@ export function subscribeTimers(fn: () => void): () => void {
 }
 
 /** "1:05" / "0:45" */
+/** 90 → "1:30", an hour and more as h:mm:ss (a long run: 6330 → "1:45:30"). */
 export function fmtMMSS(total: number): string {
   const s = Math.max(0, Math.round(total));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const h = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
 
-/** Forgiving MM:SS / seconds parser: "45" → 45, "1:30" → 90, "90" → 90. */
+/** Forgiving MM:SS / H:MM:SS / seconds parser: "45" → 45, "1:30" → 90, "90" → 90, "1:45:30" → 6330. */
 export function parseMMSS(raw: string): number | null {
   const t = raw.trim();
   if (!t) return null;
   if (t.includes(":")) {
-    const [m, s] = t.split(":");
-    const mm = Number(m.replace(/[^\d]/g, "") || 0);
-    const ss = Number(s.replace(/[^\d]/g, "") || 0);
-    const total = mm * 60 + ss;
+    const parts = t.split(":").map((p) => Number(p.replace(/[^\d]/g, "") || 0));
+    const [h, mm, ss] = parts.length >= 3 ? parts.slice(-3) : [0, parts[0], parts[1]];
+    const total = h * 3600 + mm * 60 + ss;
     return total > 0 ? Math.round(total) : null;
   }
   const n = Number(t.replace(/[^\d.]/g, ""));
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.round(n);
+}
+
+/** Cardio-only numeric shorthand: 25 = 25 min, 430 = 4:30, 10000 = 1:00:00.
+ * Explicit colon input is also accepted (paste); short strength timers keep parseMMSS.
+ */
+export function parseCardioDuration(raw: string): number | null {
+  const t = raw.trim();
+  if (!/^\d{1,6}$/.test(t) && !/^(?:\d{0,4}:\d{0,2}|\d{1,2}:\d{0,2}:\d{0,2})$/.test(t)) return null;
+  let h = 0, m = 0, s = 0;
+  if (t.includes(":")) {
+    const parts = t.split(":").map(Number);
+    if (parts.length === 3) [h, m, s] = parts;
+    else [m, s] = parts;
+    if (parts.length === 3 && m >= 60) return null;
+  } else if (t.length <= 2) {
+    m = Number(t);
+  } else {
+    s = Number(t.slice(-2));
+    m = Number(t.slice(-4, -2));
+    if (t.length > 4) {
+      h = Number(t.slice(0, -4));
+      if (m >= 60) return null;
+    }
+  }
+  const total = h * 3600 + m * 60 + s;
+  return s < 60 && total > 0 && total <= 359999 ? total : null;
+}
+
+/** Editing uses total minutes and a fixed separator; final display uses H:MM:SS when needed. */
+export function cardioMinutesDraft(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Preserve a typed separator, or format a whole replacement/paste without one. */
+export function cardioDurationDraft(raw: string, previous: string): string {
+  if (!/^[\d:]*$/.test(raw) || raw.length > 12) return previous;
+  if (!raw) return "0:00";
+  if (raw.includes(":")) return raw;
+  // A backspace over the separator must not reinterpret the entire duration.
+  if (previous.includes(":") && raw === previous.replace(/:/g, "")) return previous;
+  const parsed = parseCardioDuration(raw);
+  return parsed == null ? raw : cardioMinutesDraft(parsed);
 }

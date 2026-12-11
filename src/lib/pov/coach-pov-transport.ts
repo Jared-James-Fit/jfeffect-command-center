@@ -1,0 +1,66 @@
+/** Restricted read transport shared by the server proxy and the browser. */
+export const COACH_POV_HEADER = "x-jf-coach-pov";
+export const COACH_POV_PROOF = "x-jf-coach-pov-scoped";
+export const COACH_POV_REFUSAL = "This action is unavailable in read-only Coach POV.";
+export const COACH_POV_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// These are the stable, read-only RPCs used by the core coach screens.
+// Unknown RPCs fail closed; never infer safety from a read-sounding name.
+const reads = new Set([
+  "coach_pov_read_identity", "admin_clients_directory", "admin_dashboard_overview",
+  "staff_inbox_state", "staff_support_threads", "coached_client_ids",
+  "chat_direct_threads", "chat_crew_threads",
+  "community_feed", "community_feed_ranked", "community_follow_state",
+  "community_activity", "community_my_settings", "community_my_notifications",
+  "community_profile", "has_role", "is_business_owner",
+  // Existing stable, staff/participant-authorized reads from the actual Crew,
+  // Messages and Tasks screens; not new privileges or a write-name heuristic.
+  "community_admin_pulse", "community_series_overview", "community_series_preview",
+  "community_crew_goal", "community_birthdays_upcoming", "community_birthdays_next",
+  "community_members", "community_recent_completions", "community_post_points_status",
+  "community_completion_preview", "community_comments", "community_post_reactors",
+  "community_post", "community_follow_list", "community_saved_albums",
+  "community_saved_posts", "community_user_reposts", "community_my_archived",
+  "community_suggestions", "community_people_search", "community_follow_back",
+  "community_post_activity", "community_reports_open", "community_moderation_settings_get",
+  "crew_people", "chat_blocked_people", "task_team_members", "has_permission", "books_labels", "books_open_sales",
+]);
+
+// Only these handlers run while the browser is in Coach POV. They either
+// manage the grant itself or explicitly use the scoped transport.
+export const COACH_POV_SERVER_FNS = new Set([
+  "checkCoachPovFn", "endCoachPovFn", "getCoachPovRosterFn", "readCoachPovRestFn",
+  "listClientsDirectoryFn", "listFormSubmissionsFn", "meetingsBoardFn",
+  "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
+  "getGoogleConnectionStatus", "listGoogleEventsRange",
+  "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "prepareCoachPovClientFn", "getBooksData", "getReceivables",
+]);
+
+export type CoachPovRestRequest = {
+  path: string;
+  method: "GET" | "HEAD" | "POST";
+  headers: Record<string,string>;
+  body?: string;
+  adminView?: boolean;
+};
+
+export function allowedCoachPovRequest(path: string, method: string): boolean {
+  if (path.length > 24000 || !["GET","HEAD","POST"].includes(method)) return false;
+  if (!path.startsWith("/rest/v1/") || path.includes("#") || path.includes("\\")) return false;
+  const route = path.split("?")[0];
+  const match = /^\/rest\/v1\/(rpc\/)?([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(route);
+  if (!match) return false;
+  if (match[1]) return reads.has(match[2]);
+  return method !== "POST";
+}
+
+export function coachPovReadHeaders(input: Headers): Record<string,string> {
+  const output: Record<string,string> = {};
+  for (const key of ["accept","range","range-unit","content-type"]) {
+    const value = input.get(key);
+    if (value) output[key] = value;
+  }
+  const prefer = input.get("prefer")?.split(",").map(v=>v.trim()).find(v=>/^count=(exact|planned|estimated)$/.test(v));
+  if (prefer) output.prefer = prefer;
+  return output;
+}

@@ -1,4 +1,5 @@
-import { usePovArgs, usePovFn } from "@/lib/client-pov-args";
+import { usePovTarget } from "@/lib/pov/pov-target";
+import { usePovFn } from "@/lib/client-pov-args";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Card } from "@/components/ui/card";
@@ -12,9 +13,10 @@ import { getMyRecentAdherenceFn } from "@/lib/nutrition-updates.functions";
  */
 export function RecentAdherenceWidget() {
   const fn = usePovFn(useServerFn(getMyRecentAdherenceFn));
-  const povKey = usePovArgs().viewAsClientId ?? null;
+  const target = usePovTarget();
   const q = useQuery({
-    queryKey: ["my-recent-adherence", povKey],
+    queryKey: target.key(["my-recent-adherence"]),
+    enabled: target.ready,
     queryFn: () => fn(),
     staleTime: 60_000,
   });
@@ -56,7 +58,7 @@ export function RecentAdherenceWidget() {
           </div>
         </div>
         <div className="text-right">
-          <div className="text-2xl font-black leading-none tabular-nums">{latestPct}%</div>
+          <div className="text-2xl font-bold leading-none tabular-nums">{latestPct}%</div>
           <div className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${trendColor}`}>
             <TrendIcon className="h-3 w-3" />
             <span>

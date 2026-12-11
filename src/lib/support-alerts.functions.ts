@@ -2,36 +2,6 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-const GATEWAY_URL = "https://connector-gateway.lovable.dev/twilio";
-
-function normalizePhone(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = String(raw).replace(/[^\d+]/g, "");
-  if (!cleaned) return null;
-  if (cleaned.startsWith("+")) return cleaned;
-  if (/^\d{10}$/.test(cleaned)) return "+1" + cleaned;
-  if (/^1\d{10}$/.test(cleaned)) return "+" + cleaned;
-  return "+" + cleaned;
-}
-
-async function sendSms(to: string, from: string, body: string) {
-  const lovableKey = process.env.LOVABLE_API_KEY;
-  const twilioKey = process.env.TWILIO_API_KEY;
-  if (!lovableKey || !twilioKey) throw new Error("Twilio not configured");
-  const res = await fetch(`${GATEWAY_URL}/Messages.json`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${lovableKey}`,
-      "X-Connection-Api-Key": twilioKey,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ To: to, From: from, Body: body }).toString(),
-  });
-  const data: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.message || `Twilio error ${res.status}`);
-  return data.sid as string;
-}
-
 const NotifyInput = z.object({
   client_id: z.string().uuid().nullable().optional(),
   workout_id: z.string().nullable().optional(),
@@ -45,8 +15,10 @@ const NotifyInput = z.object({
 
 /**
  * Notify the assigned coach (or admin fallback) that a client could not load
- * their workout. Creates a support_alerts row + sends SMS via the existing
- * Twilio connector. Idempotent within a 5-minute window per (client, route).
+ * their workout. Creates a support_alerts row (idempotent within a 5-minute
+ * window per client and route) and tells the coach by push, at most once per
+ * client a day. (A coach the push didn't reach got a text until texts were
+ * switched off in Dec 2026; the alert still waits in Communication > Support.)
  */
 export const notifyCoachOfWorkoutFailure = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -58,7 +30,8 @@ export const notifyCoachOfWorkoutFailure = createServerFn({ method: "POST" })
     // Resolve client. If not passed, look up by current user.
     let clientRow: any = null;
     if (data.client_id) {
-      const { data: c } = await supabaseAdmin
+      // read with the caller's own login: their own record, or a client they coach (never anyone's by id)
+      const { data: c } = await supabase
         .from("clients")
         .select("id, full_name, first_name, assigned_coach_id")
         .eq("id", data.client_id)
@@ -111,51 +84,45 @@ export const notifyCoachOfWorkoutFailure = createServerFn({ method: "POST" })
       alertId = inserted.id;
     }
 
-    // Build SMS body.
     const clientName = clientRow?.full_name || clientRow?.first_name || "A client";
-    const smsBody = `App emergency: ${clientName} could not load their workout plan. Please contact them and check the workout logger issue.`;
-
-    // Resolve SMS sender.
-    const { data: settings } = await supabaseAdmin
-      .from("sms_settings").select("*").eq("singleton", true).maybeSingle();
 
     const notified: string[] = ["in_app"];
     const errors: string[] = [];
 
-    if (settings?.enabled && settings.from_phone && process.env.TWILIO_API_KEY && process.env.LOVABLE_API_KEY) {
-      // Find coach phone (or fall back to admin phones).
-      let recipients: { name: string; phone: string | null }[] = [];
+    {
+      // Find the coach (or fall back to admins).
+      let recipients: { name: string; user_id: string | null }[] = [];
       if (coachId) {
         const { data: coach } = await supabaseAdmin
-          .from("coaches").select("full_name, phone").eq("id", coachId).maybeSingle();
-        if (coach?.phone) recipients.push({ name: coach.full_name, phone: coach.phone });
+          .from("coaches").select("full_name, user_id").eq("id", coachId).maybeSingle();
+        if (coach) recipients.push({ name: coach.full_name, user_id: coach.user_id });
       }
       if (recipients.length === 0) {
-        // Admin fallback: find users with admin role that have a phone on their coach record.
         const { data: admins } = await supabaseAdmin
           .from("user_roles").select("user_id").eq("role", "admin");
         const adminUserIds = (admins ?? []).map((a: any) => a.user_id);
         if (adminUserIds.length) {
           const { data: adminCoaches } = await supabaseAdmin
-            .from("coaches").select("full_name, phone").in("user_id", adminUserIds);
-          recipients = (adminCoaches ?? [])
-            .filter((c: any) => !!c.phone)
-            .map((c: any) => ({ name: c.full_name, phone: c.phone }));
+            .from("coaches").select("full_name, user_id").in("user_id", adminUserIds);
+          recipients = (adminCoaches ?? []).map((c: any) => ({ name: c.full_name, user_id: c.user_id }));
         }
       }
 
+      const day = new Date().toISOString().slice(0, 10);
+      const { sendWebPushToUser } = await import("@/lib/push/push.server");
       for (const r of recipients) {
-        const to = normalizePhone(r.phone);
-        if (!to) continue;
-        try {
-          await sendSms(to, settings.from_phone, smsBody);
-          if (!notified.includes("sms")) notified.push("sms");
-        } catch (e: any) {
-          errors.push(`${r.name}: ${e?.message ?? String(e)}`);
+        if (r.user_id) {
+          const push = await sendWebPushToUser(supabaseAdmin as any, r.user_id, {
+            title: "App alert",
+            body: `${clientName} couldn't load their workout plan. Tap to see it and message them.`,
+            url: "/admin/communication?tab=support",
+            tag: `support-${clientRow?.id ?? "unknown"}`,
+          }, { category: "messages", eventKey: `support_alert:${clientRow?.id ?? "unknown"}:${day}`, priority: "urgent" });
+          if (push.sent > 0 && !notified.includes("push")) notified.push("push");
         }
       }
 
-      if (notified.includes("sms")) {
+      if (notified.length > 1) {
         await supabaseAdmin.from("support_alerts").update({ notified_via: notified }).eq("id", alertId);
       }
     }

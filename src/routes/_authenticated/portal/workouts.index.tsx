@@ -1,64 +1,92 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
+import { EmptyState, ErrorState, OfflineState, SlowNote } from "@/components/loading";
+import { queryView } from "@/lib/loading/load-state";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { usePortalUserId } from "@/lib/client-impersonation";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { WorkoutsExperience } from "@/components/workouts/WorkoutsExperience";
+import { PageHeader } from "@/components/app-shell";
+import { portalWorkoutsClientQuery } from "@/lib/portal-page-queries";
+import { WorkoutsBodySkeleton } from "@/components/workouts/workouts-skeleton";
+import { WORKOUTS_LAYERS, WorkoutsExperience, type WorkoutsLayer } from "@/components/workouts/WorkoutsExperience";
 import { WorkoutArchiveSection } from "@/components/workout-archive-section";
+import { EquipmentIntroGate } from "@/components/equipment/setup-tips";
+import { useServiceTier } from "@/lib/service-tier";
 
 
 export const Route = createFileRoute("/_authenticated/portal/workouts/")({
+  // Community used to be a tab here (`#community`, `#community&post=<id>`);
+  // links and notifications already sent forward to its own page.
+  beforeLoad: ({ location }) => {
+    const hash = typeof location.hash === "string" ? location.hash.replace(/^#/, "") : "";
+    if (hash.split("&")[0] !== "community") return;
+    const post = hash.match(/post=([0-9a-f-]{36})/i)?.[1];
+    throw redirect({ to: "/portal/community", hash: post ? `post=${post}` : undefined, replace: true });
+  },
+  // ?open=<yyyy-mm-dd>: open that day's workout (a coach jumping in from a session).
+  // ?days=1: open the training days editor (a program's workouts a week changed).
+  // ?layer=month|plan|recovery|preview: the full-screen page up over Workouts (`useFullScreenLayer`), so Back closes it.
+  validateSearch: (s: Record<string, unknown>): { open?: string; days?: 1; layer?: WorkoutsLayer } => ({
+    ...(typeof s.open === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.open) ? { open: s.open } : {}),
+    ...(s.days === 1 || s.days === "1" ? { days: 1 as const } : {}),
+    ...(typeof s.layer === "string" && (WORKOUTS_LAYERS as readonly string[]).includes(s.layer) ? { layer: s.layer as WorkoutsLayer } : {}),
+  }),
   component: WorkoutsPage,
 });
 
 function WorkoutsPage() {
   const portalUserId = usePortalUserId();
-  // Resolve the client row first (fast single-row lookup) and render the
-  // workouts shell as soon as it's known. The heavier workout-schedule
-  // queries fire in parallel from <WorkoutsExperience />, so the page no
-  // longer blocks on the full ~6-query getClientWorkouts() chain before
-  // showing anything. This is the difference between an instant paint and
-  // a multi-second blank/loading state on mobile.
-  const { data: client, isLoading } = useQuery({
-    queryKey: ["portal-workouts-client", portalUserId],
+  const { open, days } = Route.useSearch();
+  // The client row (one small read, kept on the phone a day and warmed when the
+  // app opens: useWarmClientPages) opens the program; until it's known the page
+  // keeps its title and shows the schedule's own shape, never a spinner.
+  const clientQ = useQuery({
+    ...portalWorkoutsClientQuery(portalUserId ?? ""),
     enabled: !!portalUserId,
-    staleTime: 60_000,
-    queryFn: async () =>
-      (
-        await supabase
-          .from("clients")
-          .select("id, full_name")
-          .eq("user_id", portalUserId!)
-          .maybeSingle()
-      ).data,
   });
+  const client = clientQ.data;
+  const clientState = queryView(clientQ as any).kind;
 
-  if (isLoading || !client) {
+  if (!client) {
+    // waiting keeps the schedule's shape; failed, offline or no account each say so (never a skeleton forever)
     return (
-      <div className="space-y-4 p-4 md:p-6" aria-busy="true" aria-live="polite">
-        <Skeleton className="h-8 w-40" />
-        <Skeleton className="h-4 w-64" />
-        <div className="grid gap-3 md:grid-cols-2">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Card key={i} className="space-y-3 p-4">
-              <Skeleton className="h-5 w-2/3" />
-              <Skeleton className="h-4 w-1/3" />
-              <Skeleton className="h-20 w-full" />
-            </Card>
-          ))}
-        </div>
-        <span className="sr-only">Loading workouts…</span>
-      </div>
+      <>
+        <PageHeader title="Workouts" />
+        {clientState === "error" ? (
+          <div className="px-4 py-6"><ErrorState error={clientQ.error} what="your workouts" onRetry={() => clientQ.refetch()} retrying={clientQ.isFetching} /></div>
+        ) : clientState === "offline" ? (
+          <div className="px-4 py-6"><OfflineState what="your workouts" /></div>
+        ) : clientState === "empty" ? (
+          <div className="px-4 py-6"><EmptyState title="No training account yet" detail="Your workouts show here once your account is set up." /></div>
+        ) : (
+          <>
+            <WorkoutsBodySkeleton />
+            <SlowNote active onRetry={() => clientQ.refetch()} what="your workouts" />
+          </>
+        )}
+      </>
     );
   }
 
   return (
     <>
-      <WorkoutsExperience clientId={client.id} mode="self" />
-      <div className="px-4 pb-24 md:px-6">
-        <WorkoutArchiveSection clientId={client.id} mode="client" />
-      </div>
+      <WorkoutsExperience
+        clientId={client.id}
+        mode="self"
+        openDate={open ?? null}
+        openDays={days === 1}
+        history={<PastPrograms clientId={client.id} />}
+      />
+      {/* Equipment & setups' one-time walkthrough: here, never inside a workout. */}
+      <EquipmentIntroGate clientId={client.id} unit={(client as any).preferred_weight_unit === "kg" ? "kg" : "lb"} />
     </>
   );
+}
+/**
+ * A coaching client's past blocks are the Training plan's Training history
+ * (their coach manages them), apart from today's program. A JF member's past programs are Program history instead,
+ * in the ⋯ (resume, start over, remove), so nothing is listed twice.
+ */
+function PastPrograms({ clientId }: { clientId: string }) {
+  const { isSelfServe, loading } = useServiceTier();
+  if (loading || isSelfServe) return null;
+  return <WorkoutArchiveSection clientId={clientId} mode="client" />;
 }

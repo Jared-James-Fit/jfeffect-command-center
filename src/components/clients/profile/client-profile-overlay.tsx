@@ -1,57 +1,62 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ChevronLeft } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef } from "react";
-import { useOverlayClientId, useCloseClientProfile } from "@/lib/open-client-profile";
+import { Suspense, useEffect, useRef } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { restoreClientDirectoryPlace } from "@/lib/client-directory-place";
+import { useOverlayClientId, useCloseClientProfile, useSetOverlayClientTab } from "@/lib/open-client-profile";
+import { resolveClientWorkspaceTab } from "@/components/clients/client-workspace-tab-model";
 
 // Lazy-load the heavy workspace so it only ships when a client is opened.
-const ClientProfileWorkspace = lazy(async () => {
-  const mod = await import("@/routes/_authenticated/admin/clients.$id");
+const ClientProfileWorkspace = lazyWithRetry(async () => {
+  const mod = await import("@/route-pages/_authenticated/admin/clients.$id");
   return { default: mod.ClientProfileWorkspace };
+});
+
+const TeamAccountWorkspace = lazyWithRetry(async () => {
+  const mod = await import("@/route-pages/_authenticated/admin/staff");
+  return { default: mod.TeamAccountWorkspace };
 });
 
 function Skeleton() {
   return (
     <div className="space-y-4 p-6" aria-busy="true" aria-label="Loading client">
       <div className="flex items-center gap-3">
-        <div className="h-12 w-12 animate-pulse rounded-full bg-muted" />
+        <div className="h-12 w-12 jf-skeleton rounded-full bg-muted" />
         <div className="flex-1 space-y-2">
-          <div className="h-5 w-1/3 animate-pulse rounded bg-muted" />
-          <div className="h-3 w-1/4 animate-pulse rounded bg-muted" />
+          <div className="h-5 w-1/3 jf-skeleton rounded bg-muted" />
+          <div className="h-3 w-1/4 jf-skeleton rounded bg-muted" />
         </div>
       </div>
       <div className="grid gap-3 md:grid-cols-3">
         {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} className="h-24 animate-pulse rounded-lg bg-muted" />
+          <div key={i} className="h-24 jf-skeleton rounded-lg bg-muted" />
         ))}
       </div>
-      <div className="h-64 animate-pulse rounded-lg bg-muted" />
+      <div className="h-64 jf-skeleton rounded-lg bg-muted" />
     </div>
   );
 }
 
 export function ClientProfileOverlayMount() {
-  const { clientId, clientTab } = useOverlayClientId();
+  const { clientId, clientTab, teamUserId } = useOverlayClientId();
   const close = useCloseClientProfile();
+  const setTab = useSetOverlayClientTab();
   const triggerRef = useRef<Element | null>(null);
 
-  // Remember the element that opened the overlay so focus can be restored.
+  const isOpen = !!(clientId || teamUserId);
+  // Capture the original trigger once, not when switching accounts inside the overlay.
   useEffect(() => {
-    if (clientId && typeof document !== "undefined") {
+    if (isOpen && typeof document !== "undefined") {
       triggerRef.current = document.activeElement;
     }
-  }, [clientId]);
+  }, [isOpen]);
 
   return (
     <DialogPrimitive.Root
-      open={!!clientId}
+      open={isOpen}
       onOpenChange={(open) => {
         if (!open) {
           close();
-          // Restore focus after the dialog closes.
-          setTimeout(() => {
-            const el = triggerRef.current as HTMLElement | null;
-            if (el && typeof el.focus === "function") el.focus();
-          }, 0);
         }
       }}
     >
@@ -59,6 +64,7 @@ export function ClientProfileOverlayMount() {
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          data-client-profile-dialog=""
           className={[
             "fixed z-50 flex flex-col bg-background text-foreground shadow-2xl outline-none",
             // Mobile: full-screen sheet with safe-area padding.
@@ -74,13 +80,19 @@ export function ClientProfileOverlayMount() {
             // Prevent the initial focus jump; let the workspace body receive focus naturally.
             e.preventDefault();
           }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            const el = triggerRef.current;
+            if (el instanceof HTMLElement && el.isConnected) el.focus({ preventScroll: true });
+            restoreClientDirectoryPlace();
+          }}
         >
-          <DialogPrimitive.Title className="sr-only">Client workspace</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">{teamUserId ? "Team account workspace" : "Client workspace"}</DialogPrimitive.Title>
 
           {/* Dedicated mobile header keeps navigation out of the workspace content. */}
           <div className="shrink-0 border-b border-border bg-background/95 px-3 py-2 backdrop-blur md:hidden">
             <DialogPrimitive.Close
-              aria-label="Back to clients"
+              aria-label={teamUserId ? "Back to team" : "Back to clients"}
               className="inline-flex h-11 min-w-[88px] items-center justify-start gap-1 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-secondary focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <ChevronLeft className="h-5 w-5" />
@@ -90,22 +102,27 @@ export function ClientProfileOverlayMount() {
 
           {/* Desktop close control remains outside the scrollable workspace. */}
           <DialogPrimitive.Close
-            aria-label="Back to clients"
+            aria-label={teamUserId ? "Back to team" : "Back to clients"}
             className="absolute right-3 top-3 z-30 hidden h-10 min-w-[72px] items-center justify-center gap-1 rounded-full border border-border bg-background/95 px-3 text-sm font-semibold text-foreground shadow-sm backdrop-blur hover:bg-secondary focus:outline-none focus:ring-2 focus:ring-ring md:inline-flex"
           >
             <ChevronLeft className="h-4 w-4" />
             <span>Back</span>
           </DialogPrimitive.Close>
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto" data-scroll-restoration-id="client-profile-overlay">
             <Suspense fallback={<Skeleton />}>
-              {clientId ? (
+              {teamUserId ? (
+                <TeamAccountWorkspace key={teamUserId} userId={teamUserId} onClose={close} />
+              ) : clientId ? (
                 <ClientProfileWorkspace
                   key={clientId}
                   clientId={clientId}
-                  initialTab={clientTab as any}
+                  initialTab={resolveClientWorkspaceTab(clientTab)}
                   embedded
                   onClose={close}
+                  // the tab rides in the address, so coming back from the
+                  // program editor (or any page opened from a tab) lands on it
+                  onTabChange={setTab}
                 />
               ) : null}
             </Suspense>

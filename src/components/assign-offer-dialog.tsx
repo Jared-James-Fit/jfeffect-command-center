@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useSingleFlight } from "@/hooks/use-load-phase";
+import { Button } from "@/components/ui/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -22,7 +24,6 @@ import { assignEntitlementPreview } from "@/lib/product-sessions";
 import { useServerFn } from "@tanstack/react-start";
 import { autoSendPaymentRequestMessage } from "@/lib/sms-links.functions";
 import { autoMessageClientAboutPurchase } from "@/lib/payment-request-message";
-import { createAgreement } from "@/lib/agreements.functions";
 import { createCheckoutSessionForAssignment } from "@/lib/stripe-checkout.functions";
 import { createPaymentShareLink } from "@/lib/payment-share.functions";
 import { getShareablePaymentUrl } from "@/components/payments/copy-payment-link-button";
@@ -32,6 +33,7 @@ import { autoCalculatePurchaseTermDates } from "@/lib/purchase-term-dates.functi
 import { FIRST50_CODE } from "@/lib/first50-policy";
 import { findReusablePurchaseIntent } from "@/lib/purchase-idempotency";
 import { DateField } from "@/components/ui/date-field";
+import { PlusTax } from "@/components/billing/plus-tax";
 
 /** What actually happens when the admin confirms. */
 type AssignMode = "payment_request" | "paid_in_full" | "draft";
@@ -65,10 +67,6 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
   const [clientId, setClientId] = useState<string>(fixedClientId ?? "");
   const [adminNotes, setAdminNotes] = useState("");
   const [mode, setMode] = useState<AssignMode>("payment_request");
-  const offerDefaultTemplateId: string | null = offer?.default_agreement_template_id ?? null;
-  const [agreementTemplateId, setAgreementTemplateId] = useState<string | null>(offerDefaultTemplateId);
-  const [createAgreementOnAssign, setCreateAgreementOnAssign] = useState<boolean>(!!offerDefaultTemplateId);
-  const createAgreementFn = useServerFn(createAgreement);
   const createCheckoutFn = useServerFn(createCheckoutSessionForAssignment);
   const shareLinkFn = useServerFn(createPaymentShareLink);
   const [stripeUrl, setStripeUrl] = useState<string | null>(null);
@@ -138,16 +136,6 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
   // ledger — nothing is granted here, this only describes what will happen).
   const entitlement = offer ? assignEntitlementPreview(offer, mode) : null;
 
-  const { data: templates = [] } = useQuery({
-    queryKey: ["agreement-templates-active-for-assign"],
-    queryFn: async () => (await supabase
-      .from("agreement_templates")
-      .select("id, name, is_active, archived")
-      .eq("archived", false).eq("is_active", true)
-      .order("name")).data ?? [],
-    enabled: !!offer,
-  });
-
   const { data: clients = [] } = useQuery({
     queryKey: ["clients-assign-list"],
     enabled: !!offer && !fixedClientId,
@@ -175,6 +163,12 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
     queryFn: async () => (await supabase.from("clients").select("id, full_name, email, agreement_status, agreement_signed, agreement_signed_date, agreement_version, agreement_link, timezone").eq("id", clientId).single()).data,
   });
 
+  // One run at a time, decided before the first await: a second tap while the
+  // sale, its Stripe checkout and the chat message are being made does nothing.
+  const sending = useSingleFlight(async () => {
+    await submit().catch(() => { /* runJob already said what failed, with Try again in the drawer */ });
+  });
+
   const submit = async () => {
     if (!offer || !clientId || !selectedClient) return;
     if (!incomingSchedule) {
@@ -184,7 +178,7 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
       if (problem) return void toast.error(problem);
     }
 
-    runJob({
+    await runJob({
       title: MODE_COPY[mode].button,
       description: `${offer.name} → ${selectedClient.full_name}`,
       steps: ["Validate product", "Create assignment", "Create checkout session", "Save purchase record", "Send checkout link", "Finalize"],
@@ -221,13 +215,15 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
       // otherwise every attempt leaves a permanent duplicate sale row (the
       // Marc Asugui duplicate-sales bug). Rows with real Stripe money attached
       // are never reused.
-      const { data: existingRows } = await supabase
+      const { data: existingRows, error: existingError } = await supabase
         .from("purchase_records")
         .select(
           "id, client_id, offer_id, payment_status, amount_paid, amount_paid_cents, stripe_subscription_id, stripe_payment_intent_id, stripe_checkout_session_id, archived_at, created_at",
         )
         .eq("client_id", clientId)
         .eq("offer_id", offer.id);
+      // Couldn't see their sales: never guess "none" and add a second one.
+      if (existingError) throw existingError;
       const reusable = findReusablePurchaseIntent((existingRows ?? []) as any[], {
         clientId,
         offerId: offer.id,
@@ -309,19 +305,6 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
         job.completeStep(4);
       }
 
-      if (createAgreementOnAssign && agreementTemplateId && purchase?.id) {
-        await createAgreementFn({
-          data: {
-            client_id: clientId,
-            template_id: agreementTemplateId,
-            purchase_record_id: purchase.id,
-            offer_name: offer.name,
-            send_now: false,
-          },
-        });
-        qc.invalidateQueries({ queryKey: ["client-agreements", clientId] });
-      }
-
       qc.invalidateQueries({ queryKey: ["purchase-records"] });
       qc.invalidateQueries({ queryKey: ["client-purchases", clientId] });
       qc.invalidateQueries({ queryKey: ["admin-transactions"] });
@@ -361,7 +344,7 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
             )}
             <div className="rounded-md border border-border bg-secondary/30 p-3">
               <div className="font-bold">{offer.name}</div>
-              <div className="text-xs text-muted-foreground">{offer.offer_type} · v{offer.version ?? 1} · {offer.currency ?? "USD"} {Number(offer.full_payable_amount ?? offer.price ?? 0).toLocaleString()}</div>
+              <div className="text-xs text-muted-foreground">{offer.offer_type} · v{offer.version ?? 1} · {offer.currency ?? "USD"} {Number(offer.full_payable_amount ?? offer.price ?? 0).toLocaleString()}<PlusTax /></div>
               {entitlement && (
                 <div className="mt-2 border-t border-border/60 pt-2">
                   <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
@@ -517,14 +500,18 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
               </div>
             )}
             {selectedClient && (
-              <div className={`rounded-md border p-3 text-sm ${selectedClient.agreement_signed ? "border-primary/40 bg-primary/5" : "border-destructive/40 bg-destructive/5"}`}>
+              <div className={`rounded-md border p-3 text-sm ${selectedClient.agreement_signed ? "border-primary/40 bg-primary/5" : "border-amber-500/40 bg-amber-500/5"}`}>
                 <div className="flex items-center gap-2 font-semibold">
-                  {selectedClient.agreement_signed ? <CheckCircle2 className="h-4 w-4 text-primary" /> : <AlertTriangle className="h-4 w-4 text-destructive" />}
-                  Coaching Agreement: <Badge variant="outline">{selectedClient.agreement_status ?? "Not Sent"}</Badge>
+                  {selectedClient.agreement_signed ? <CheckCircle2 className="h-4 w-4 text-primary" /> : <AlertTriangle className="h-4 w-4 text-amber-600" />}
+                  Coaching Agreement: <Badge variant="outline">{selectedClient.agreement_signed ? (selectedClient.agreement_status ?? "Signed") : (!selectedClient.agreement_status || selectedClient.agreement_status === "Not Sent" ? "Not signed yet" : selectedClient.agreement_status)}</Badge>
                 </div>
-                {!selectedClient.agreement_signed && (
-                  <p className="mt-1 text-xs text-destructive">
-                    This client does not have a signed Coaching Agreement on file. You can still send the payment request, but access may require agreement completion first.
+                {selectedClient.agreement_signed ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    This agreement covers this purchase too, so there's nothing extra to send with the payment.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    They'll be asked to sign it in the app, and it covers this purchase too. You can still send the payment request.
                   </p>
                 )}
               </div>
@@ -570,34 +557,18 @@ export function AssignOfferDialog({ offer, onClose, fixedClientId }: { offer: an
                 )}
               </div>
             </div>
-
-            <div className="rounded-md border border-border bg-secondary/20 p-3 space-y-2">
-              <div className="flex items-center gap-3">
-                <Switch checked={createAgreementOnAssign} onCheckedChange={setCreateAgreementOnAssign} />
-                <Label>Auto-create draft agreement for this purchase</Label>
-              </div>
-              {createAgreementOnAssign && (
-                <div>
-                  <Label className="text-xs">Agreement template{offerDefaultTemplateId ? " (offer default pre-selected)" : ""}</Label>
-                  <Select value={agreementTemplateId ?? ""} onValueChange={(v) => setAgreementTemplateId(v || null)}>
-                    <SelectTrigger><SelectValue placeholder="Pick a template" /></SelectTrigger>
-                    <SelectContent>
-                      {templates.map((t: any) => (
-                        <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="mt-1 text-xs text-muted-foreground">The draft is linked to this purchase. You'\''ll still send it manually from the client'\''s Agreements panel.</p>
-                </div>
-              )}
-            </div>
           </div>
         )}
         <DialogFooter>
           <ActionButton variant="ghost" onClick={onClose}>Cancel</ActionButton>
-          <ActionButton disabled={!clientId} onClick={submit} className="bg-gradient-primary font-bold uppercase">
+          <Button
+            disabled={!clientId || !selectedClient}
+            loading={sending.pending}
+            onClick={() => void sending.run()}
+            className="bg-primary font-semibold"
+          >
             {MODE_COPY[mode].button}
-          </ActionButton>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

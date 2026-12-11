@@ -12,6 +12,15 @@ export function parseDurationInput(raw: string | number | null | undefined): num
   const s = String(raw).trim().toLowerCase();
   if (!s) return null;
 
+  // h:mm:ss (a long run: "1:45:30")
+  const hms = s.match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
+  if (hms) {
+    const [h, mm, ss] = [parseInt(hms[1], 10), parseInt(hms[2], 10), parseInt(hms[3], 10)];
+    if (mm >= 60 || ss >= 60) return null;
+    const total = h * 3600 + mm * 60 + ss;
+    return total > 0 ? total : null;
+  }
+
   // mm:ss
   const colon = s.match(/^(\d+):(\d{1,2})$/);
   if (colon) {
@@ -61,6 +70,16 @@ export function formatDuration(seconds: number | null | undefined): string {
   const s = total % 60;
   if (s === 0) return `${m} min`;
   return `${m} min ${s} sec`;
+}
+
+/** 1110 → "18:30", 45 → "0:45", 3720 → "1:02:00", nothing → "—". */
+export function formatClockSeconds(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(Number(seconds)) || Number(seconds) <= 0) return "—";
+  const t = Math.round(Number(seconds));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const ss = String(t % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
 export function formatDurationShort(seconds: number | null | undefined): string {

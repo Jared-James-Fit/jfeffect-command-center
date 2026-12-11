@@ -1,8 +1,12 @@
+import { countPayloadWorkouts, listingDaysPerWeek } from "@/lib/programs/core-days";
 import { createServerFn } from "@tanstack/react-start";
+import { povTargetInput } from "@/lib/pov/pov-target";
+import { requirePovTarget } from "@/lib/pov/require-pov-target.server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertMemberCanReadProtected } from "@/lib/jf-access.server";
 import { isMemberAccessActive } from "@/lib/memberAccess";
+import { assertAdminView } from "@/lib/permissions.server";
 
 // Membership program-library access keys. A plan tagged with any of these
 // is reachable by a member that holds any other key in the set — they all
@@ -43,14 +47,8 @@ async function assertAdmin(ctx: any) {
   if (!data) throw new Error("Admin required");
 }
 
-function countWorkouts(payload: any): number {
-  let n = 0;
-  const weeks = payload?.weeks_data ?? [];
-  for (const w of weeks) for (const d of (w?.days ?? [])) {
-    if (Array.isArray(d?.rows) && d.rows.length > 0) n++; else n++;
-  }
-  return n;
-}
+// every workout across the program's blocks (a multi-block program read 0 before)
+const countWorkouts = (payload: any): number => countPayloadWorkouts(payload);
 
 /**
  * Auto-create a Published Membership-Library listing (member_plans row) for
@@ -83,7 +81,8 @@ async function syncSharedTemplatesToLibrary(supabaseAdmin: any) {
   const rows = templates.map((t: any) => {
     const payload = t.payload ?? { weeks_data: [] };
     const weeks = t.weeks ?? (payload?.weeks_data?.length ?? 4);
-    const days = t.days_per_week ?? (payload?.weeks_data?.[0]?.days?.length ?? 3);
+    // the core workouts a week: an optional day sits on a free day around them
+    const days = listingDaysPerWeek(t);
     return {
       name: t.name,
       public_title: t.name,
@@ -110,24 +109,13 @@ async function syncSharedTemplatesToLibrary(supabaseAdmin: any) {
   await supabaseAdmin.from("member_plans").insert(rows as any);
 }
 
-const MEMBERSHIP_PROGRAM_TAG = "membership-app";
-
-async function ensureMembershipProgramTag(supabaseAdmin: any, templateId: string, currentTags?: unknown) {
-  const tags = Array.isArray(currentTags) ? currentTags.map((x) => String(x)) : [];
-  if (tags.some((x) => x.toLowerCase() === MEMBERSHIP_PROGRAM_TAG)) return;
-  await supabaseAdmin
-    .from("pl_templates")
-    .update({ tags: [...tags, MEMBERSHIP_PROGRAM_TAG] })
-    .eq("id", templateId);
-}
-
 /* ---------- Admin: linked listing for a program template ---------- */
 
 export const getLinkedLibraryPlan = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((i: unknown) => z.object({ templateId: z.string().uuid() }).parse(i))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: plan } = await supabaseAdmin
       .from("member_plans").select("*")
@@ -159,6 +147,8 @@ const ListingMetadata = z.object({
   allow_pdf_download: z.boolean().default(true),
   notify_on_publish: z.boolean().default(false),
   change_notes: z.string().max(2000).nullable().optional(),
+  /** pinned to the top of members' library */
+  featured: z.boolean().optional(),
 });
 
 export const upsertLibraryListing = createServerFn({ method: "POST" })
@@ -174,13 +164,15 @@ export const upsertLibraryListing = createServerFn({ method: "POST" })
     const { data: t, error: te } = await supabaseAdmin
       .from("pl_templates").select("*").eq("id", data.templateId).maybeSingle();
     if (te || !t) throw new Error("Template not found");
-    await ensureMembershipProgramTag(supabaseAdmin, data.templateId, (t as any).tags);
     const payload: any = (t as any).payload ?? { weeks_data: [] };
     const weeks = (t as any).weeks ?? (payload?.weeks_data?.length ?? 4);
-    const days  = (t as any).days_per_week ?? (payload?.weeks_data?.[0]?.days?.length ?? 3);
+    const days  = listingDaysPerWeek(t as any);
     const workouts_total = countWorkouts(payload);
     const base = {
       ...data.metadata,
+      // the program's own tags (its level, At Home, Running) when the listing has none:
+      // the members' library shelves a program by them
+      tags: data.metadata.tags.length ? data.metadata.tags : ((t as any).tags ?? []),
       weeks, days_per_week: days, workouts_total,
       source_template_id: t.id,
       published_payload: payload,
@@ -221,20 +213,17 @@ export const publishLibraryListing = createServerFn({ method: "POST" })
     let templateRevision: number | null = (plan as any).last_published_version ?? null;
     if ((plan as any).source_template_id) {
       const { data: t } = await supabaseAdmin
-        .from("pl_templates").select("payload,payload_revision,weeks,days_per_week,tags")
+        .from("pl_templates").select("payload,payload_revision,weeks,days_per_week")
         .eq("id", (plan as any).source_template_id).maybeSingle();
       if (t) {
         nextPayload = (t as any).payload ?? nextPayload;
         templateRevision = (t as any).payload_revision ?? templateRevision;
-        await ensureMembershipProgramTag(
-          supabaseAdmin,
-          (plan as any).source_template_id,
-          (t as any).tags,
-        );
       }
     }
     const nextVersion = ((plan as any).published_version ?? 0) + 1;
     const { error } = await supabaseAdmin.from("member_plans").update({
+      // the program as it is now: its core workouts a week can change with it
+      days_per_week: listingDaysPerWeek({ payload: nextPayload, days_per_week: (plan as any).days_per_week }),
       status: "Published",
       membership_status: "live",
       published_payload: nextPayload,
@@ -339,7 +328,7 @@ export const unpublishLibraryListing = createServerFn({ method: "POST" })
 export const listAdminLibrary = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: plans } = await supabaseAdmin
       .from("member_plans").select("*").order("updated_at", { ascending: false });
@@ -350,12 +339,13 @@ export const getListingAnalytics = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((i: unknown) => z.object({ planId: z.string().uuid() }).parse(i))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAdminView(context as any);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const [previews, downloads, imports, audit] = await Promise.all([
       supabaseAdmin.from("member_plan_events").select("id", { count: "exact", head: true }).eq("plan_id", data.planId).eq("event_type","preview"),
       supabaseAdmin.from("member_plan_events").select("id", { count: "exact", head: true }).eq("plan_id", data.planId).eq("event_type","pdf_download"),
-      supabaseAdmin.from("member_plan_enrollments").select("id, member_id, started_at, status", { count: "exact" }).eq("plan_id", data.planId).order("started_at", { ascending: false }).limit(50),
+      // a start (old enrollment or Start plan) logs an "import" event
+      supabaseAdmin.from("member_plan_events").select("id, member_id, created_at", { count: "exact" }).eq("plan_id", data.planId).eq("event_type", "import").order("created_at", { ascending: false }).limit(50),
       supabaseAdmin.from("member_plan_audit").select("*").eq("plan_id", data.planId).order("created_at",{ ascending: false}).limit(20),
     ]);
     return {
@@ -367,7 +357,7 @@ export const getListingAnalytics = createServerFn({ method: "POST" })
     };
   });
 
-/* ---------- Member: preview, save, pdf, import-with-schedule ---------- */
+/* ---------- Member: preview, save, pdf ---------- */
 
 /**
  * List programs in the Membership Library that the current member can see.
@@ -377,38 +367,45 @@ export const getListingAnalytics = createServerFn({ method: "POST" })
  */
 export const listMembershipLibrary = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    await assertMemberCanReadProtected(supabase, userId);
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await assertMemberCanReadProtected(pov ? supabaseAdmin : context.supabase, userId);
     // Bridge: surface templates shared via pl_template_shares as member_plans
     // listings if no listing exists yet.
-    try { await syncSharedTemplatesToLibrary(supabaseAdmin); } catch { /* best-effort */ }
-    const { data: member } = await supabaseAdmin
+    if (!pov) {
+      try { await syncSharedTemplatesToLibrary(supabaseAdmin); } catch { /* best-effort */ }
+    }
+    const { data: member, error: memberError } = await supabaseAdmin
       .from("app_members")
-      .select("id, status, subscription_status, account_type, manual_access_override, manual_access_disabled, access_end_date, in_grace")
+      .select("id, status, subscription_status, account_type, manual_access_override, manual_access_disabled, access_end_date, in_grace, cancel_at, current_period_end")
       .eq("user_id", userId)
       .maybeSingle();
+    if (memberError) throw new Error(memberError.message);
     if (!member) return { plans: [] };
     // member_plans IS the source of truth for the Membership Library listing.
     // status='Published' + membership_status='live' means the admin has
     // published it. (Older listings predate the pl_template_shares mirror,
     // so we no longer require a matching share row to surface a plan.)
-    const [{ data: plans }, { data: access }] = await Promise.all([
+    const [{ data: plans, error: plansError }, { data: access, error: accessError }] = await Promise.all([
       supabaseAdmin
         .from("member_plans")
         .select(
-          "id, name, public_title, description, cover_image_url, training_style, difficulty, goal, weeks, days_per_week, workouts_total, est_minutes_per_workout, equipment_needed, tags, required_access_level, audience_mode, allow_full_program, allow_pdf_download, featured, status, membership_status",
+          "id, name, public_title, description, cover_image_url, source_template_id, training_style, difficulty, goal, weeks, days_per_week, workouts_total, est_minutes_per_workout, equipment_needed, tags, required_access_level, audience_mode, allow_full_program, allow_pdf_download, featured, status, membership_status",
         )
         .eq("status", "Published")
-        .eq("membership_status", "live"),
+        .eq("membership_status", "live")
+        // a listing whose program was deleted can't be started: never show it
+        .not("source_template_id", "is", null),
       supabaseAdmin
         .from("member_access")
-        .select("access_level_key")
+        .select("access_level_key,expires_at")
         .eq("member_id", (member as any).id)
         .eq("active", true),
     ]);
-    const keys = new Set<string>((access ?? []).map((a: any) => a.access_level_key as string));
+    if (plansError || accessError) throw new Error((plansError ?? accessError)!.message);
+    const keys = await keysHere(userId, access);
     const visible = (plans ?? []).filter((p: any) =>
       canAccessPlan(member, keys, p.required_access_level, p.audience_mode),
     );
@@ -419,26 +416,59 @@ export const listMembershipLibrary = createServerFn({ method: "GET" })
     return { plans: visible };
   });
 
-async function memberAccessGate(supabase: any, userId: string, planId: string) {
-  const [{ data: member }, { data: plan }] = await Promise.all([
-    supabase
-      .from("app_members")
-      .select("id, status, subscription_status, account_type, manual_access_override, manual_access_disabled, access_end_date, in_grace")
-      .eq("user_id", userId)
-      .maybeSingle(),
-    supabase.from("member_plans").select("*").eq("id", planId).maybeSingle(),
-  ]);
-  if (!member) throw new Error("Not a member");
-  if (!plan) throw new Error("Plan not found");
-  if (plan.status !== "Published") throw new Error("Plan not available");
-  const { data: access } = await supabase
-    .from("member_access").select("access_level_key").eq("member_id", member.id).eq("active", true);
-  const keys = new Set<string>((access ?? []).map((a: any) => a.access_level_key as string));
-  if (!canAccessPlan(member, keys, plan.required_access_level, plan.audience_mode)) {
-    throw new Error("You don't have access to this plan");
-  }
-  return { member, plan };
+/**
+ * A member's access keys for this request: in the iPhone app a self-serve
+ * member's are the free account's (option B, native-purchases.ts), so a plan
+ * that came with something paid is neither listed nor opened there.
+ */
+async function keysHere(userId: string, access: any[] | null | undefined): Promise<Set<string>> {
+  const { accessForShell } = await import("@/lib/native-purchases");
+  const { digitalPaidAllowedFor } = await import("@/lib/native-purchases.server");
+  const now = Date.now();
+  const active = (access ?? []).filter((row) => !row.expires_at || Date.parse(row.expires_at) > now);
+  const rows = accessForShell(active as Array<{ access_level_key: string }>, await digitalPaidAllowedFor(userId));
+  return new Set<string>(rows.map((a) => a.access_level_key));
 }
+
+async function readLibraryPlan(supabase: any, userId: string, planId: string) {
+  const [memberResult, planResult] = await Promise.all([
+    supabase.from("app_members")
+      .select("id, status, subscription_status, account_type, manual_access_override, manual_access_disabled, access_end_date, in_grace, cancel_at, current_period_end")
+      .eq("user_id", userId).maybeSingle(),
+    supabase.from("member_plans")
+      .select("id, name, public_title, description, cover_image_url, source_template_id, training_style, difficulty, goal, weeks, days_per_week, workouts_total, est_minutes_per_workout, equipment_needed, tags, required_access_level, audience_mode, allow_full_program, allow_pdf_download, featured, status, membership_status, published_payload")
+      .eq("id", planId).eq("status", "Published").eq("membership_status", "live").maybeSingle(),
+  ]);
+  if (memberResult.error || planResult.error) throw new Error((memberResult.error ?? planResult.error).message);
+  const member = memberResult.data;
+  const plan = planResult.data;
+  if (!member || !plan) return null;
+  const { data: access, error } = await supabase.from("member_access")
+    .select("access_level_key,expires_at").eq("member_id", member.id).eq("active", true);
+  if (error) throw new Error(error.message);
+  const keys = await keysHere(userId, access);
+  const unlocked = canAccessPlan(member, keys, plan.required_access_level, plan.audience_mode);
+  return { member, unlocked, plan: unlocked ? plan : { ...plan, allow_pdf_download: false, published_payload: null } };
+}
+
+async function memberAccessGate(supabase: any, userId: string, planId: string) {
+  const result = await readLibraryPlan(supabase, userId, planId);
+  if (!result) throw new Error("Plan not available");
+  if (!result.unlocked) throw new Error("You don't have access to this plan");
+  return result;
+}
+
+export const getLibraryPlanDetail = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ planId: z.string().uuid(), pov: povTargetInput.nullish() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const userId = data.pov ? (await requirePovTarget(context, data.pov)).userId : context.userId;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = data.pov ? supabaseAdmin : context.supabase;
+    await assertMemberCanReadProtected(db, userId);
+    const result = await readLibraryPlan(db, userId, data.planId);
+    return result ? { plan: result.plan, unlocked: result.unlocked } : null;
+  });
 
 export const recordPreviewEvent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -483,89 +513,29 @@ export const unsavePlan = createServerFn({ method: "POST" })
 
 export const listSavedPlans = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    const { data: member } = await supabase.from("app_members").select("id").eq("user_id", userId).maybeSingle();
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
+    const db = pov ? (await import("@/integrations/supabase/client.server")).supabaseAdmin : context.supabase;
+    await assertMemberCanReadProtected(db, userId);
+    const { data: member, error: memberError } = await db.from("app_members").select("id").eq("user_id", userId).maybeSingle();
+    if (memberError) throw new Error(memberError.message);
     if (!member) return { ids: [] };
-    const { data } = await supabase.from("member_plan_saved").select("plan_id").eq("member_id", member.id);
+    const { data, error } = await db.from("member_plan_saved").select("plan_id").eq("member_id", member.id);
+    if (error) throw new Error(error.message);
     return { ids: (data ?? []).map((r: any) => r.plan_id as string) };
   });
 
-export const enrollLibraryPlan = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((i: unknown) => z.object({
-    planId: z.string().uuid(),
-    startDate: z.string().nullable().optional(),
-    trainingDays: z.array(z.string()).default([]),
-    importMode: z.enum(["full","partial"]).default("full"),
-    selection: z.any().optional(),
-    confirmReplace: z.boolean().optional(),
-  }).parse(i))
-  .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
-    await assertMemberCanReadProtected(supabase, userId);
-    const { member, plan } = await memberAccessGate(supabase, userId, data.planId);
-    const { data: active } = await supabase
-      .from("member_plan_enrollments")
-      .select("*").eq("member_id", member.id).eq("status","Active").maybeSingle();
-    if (active && !data.confirmReplace) {
-      return { conflict: true, activeEnrollmentId: active.id, activePlanId: active.plan_id };
-    }
-    if (active && data.confirmReplace) {
-      await supabase.from("member_plan_enrollments").update({ status: "Abandoned" }).eq("id", active.id);
-    }
-    const { data: row, error } = await supabase.from("member_plan_enrollments").insert({
-      member_id: member.id,
-      plan_id: plan.id,
-      status: "Active",
-      current_week: 1,
-      workouts_completed: 0,
-      workouts_total: plan.workouts_total ?? 0,
-      source_version: plan.published_version ?? null,
-      start_date: data.startDate ?? null,
-      training_days: data.trainingDays ?? [],
-      import_mode: data.importMode,
-      selection_json: data.selection ?? null,
-    }).select("*").single();
-    if (error) throw new Error(error.message);
-    await supabase.from("member_plan_events").insert({
-      plan_id: plan.id, member_id: member.id, event_type: "import",
-      metadata: { import_mode: data.importMode, version: plan.published_version ?? null },
-    });
-    // bump imports_count (best-effort, via admin to bypass RLS)
-    try {
-      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      await supabaseAdmin
-        .from("member_plans")
-        .update({ imports_count: (plan.imports_count ?? 0) + 1 } as any)
-        .eq("id", plan.id);
-    } catch { /* counter increment is best-effort */ }
-    return { conflict: false, enrollmentId: row.id };
-  });
-
-export const checkForUpdates = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    const { data: member } = await supabase.from("app_members").select("id").eq("user_id", userId).maybeSingle();
-    if (!member) return { updates: [] };
-    const { data: enrollments } = await supabase
-      .from("member_plan_enrollments")
-      .select("id, plan_id, source_version, status, member_plans(published_version, name)")
-      .eq("member_id", member.id);
-    const updates = (enrollments ?? []).filter((e: any) => {
-      const pv = e.member_plans?.published_version ?? null;
-      return pv != null && e.source_version != null && pv > e.source_version;
-    }).map((e: any) => ({
-      enrollmentId: e.id, planId: e.plan_id,
-      name: e.member_plans?.name, currentVersion: e.source_version,
-      latestVersion: e.member_plans?.published_version,
-    }));
-    return { updates };
-  });
+// Starting a plan: startLibraryPlan (member-plan-start.functions.ts) copies it
+// into the member's own program; member_plan_enrollments is history only.
 
 /* ---------- PDF download ---------- */
 
+/**
+ * A member downloaded a plan's PDF: checks they may, then records it. The PDF
+ * itself is made on the phone from the plan already on their screen
+ * (library-plan-pdf.ts), the same Program PDF every training program uses.
+ */
 export const downloadLibraryPdf = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((i: unknown) => z.object({ planId: z.string().uuid() }).parse(i))
@@ -574,13 +544,31 @@ export const downloadLibraryPdf = createServerFn({ method: "POST" })
     await assertMemberCanReadProtected(supabase, userId);
     const { member, plan } = await memberAccessGate(supabase, userId, data.planId);
     if (!plan.allow_pdf_download) throw new Error("PDF download is not enabled for this program");
-    const { generateLibraryPdf } = await import("./membership-library-pdf.server");
-    const bytes = await generateLibraryPdf(plan);
     await supabase.from("member_plan_events").insert({
       plan_id: plan.id, member_id: member.id, event_type: "pdf_download",
     });
-    return {
-      filename: `${(plan.public_title || plan.name).replace(/[^a-z0-9-_ ]/gi,"").slice(0,80)}.pdf`,
-      base64: Buffer.from(bytes).toString("base64"),
-    };
+    return { ok: true as const };
+  });
+// A shared read-only catalog for active coaches. No private template rows,
+// client usage, publication controls, or member-specific records are returned.
+export const listCoachMembershipLibrary = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context: actor }) => {
+    const { coachPovReadContext } = await import("@/lib/pov/coach-pov-read-context.server");
+    // Validate the grant when in POV; never use the admin's role as a coach identity.
+    const { grant } = await coachPovReadContext(actor);
+    if (!grant) {
+      const { data: active, error } = await actor.supabase.rpc("is_active_coach", { _user_id: actor.userId });
+      if (error || active !== true) throw new Error("Active coach access required");
+    }
+    // This is the same published catalog for every authorized coach, not a
+    // target user's private data. Restrict the privileged read to member-visible fields.
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data, error } = await supabaseAdmin.from("member_plans")
+      .select("id,name,public_title,description,training_style,goal,weeks,days_per_week,est_minutes_per_workout,tags,updated_at,status,membership_status,published_payload")
+      .eq("status", "Published").eq("membership_status", "live")
+      .order("updated_at", { ascending: false });
+    if (error) throw new Error("Couldn't load membership programs");
+    const { coachMembershipTemplate } = await import("@/lib/programs/coach-membership-library");
+    return (data ?? []).map(coachMembershipTemplate).filter((t): t is NonNullable<typeof t> => t !== null);
   });

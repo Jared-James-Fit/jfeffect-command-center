@@ -1,24 +1,24 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ErrorState, OfflineState, SlowNote } from "@/components/loading";
+import { queryView } from "@/lib/loading/load-state";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { Download, Dumbbell } from "lucide-react";
 import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { TrendingUp, Trophy, Dumbbell, Calendar, Flame } from "lucide-react";
+import { loadPdfLogo, makeAndDeliverPdf } from "@/lib/pdf/deliver";
+import { getClientResults, buildExerciseHistory } from "@/lib/pl-programs";
 import {
-  LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  CartesianGrid, BarChart, Bar, Cell, ReferenceDot, Area, ComposedChart,
-} from "recharts";
-import {
-  getClientResults, buildExerciseHistory, weeklyMuscleVolume, recentPRs,
-} from "@/lib/pl-programs";
-import { format, isSameDay } from "date-fns";
-import {
-  AnalyticsFilterBar,
+  AnalyticsPeriodControl,
   defaultAnalyticsFilter,
   exactBlockFilter,
+  lifetimeFilter,
   type AnalyticsFilter,
 } from "@/components/analytics/analytics-filter-bar";
 import { BlockPickerSheet } from "@/components/analytics/block-picker-sheet";
@@ -28,40 +28,62 @@ import {
   resolveCurrentBlock,
 } from "@/lib/analytics/blocks";
 import { PowerliftingExposureSection } from "@/components/analytics/powerlifting-exposure-section";
-import {
-  SearchableSelect,
-  type SearchableOption,
-} from "@/components/analytics/searchable-select";
 import { PlannedVsActualCard } from "@/components/analytics/planned-vs-actual-card";
-import { WeightLiftedCard } from "@/components/analytics/weight-lifted-card";
 import { GraphDotDetail, type GraphDotPoint } from "@/components/analytics/graph-dot-detail";
-import { PRCard } from "@/components/analytics/pr-card";
-import { PerformanceInsights } from "@/components/analytics/performance-insights";
-import { RecoverySummaryCard } from "@/components/analytics/recovery-summary-card";
-import { SleepInsightsCard } from "@/components/analytics/sleep-insights-card";
+import { LiftProgressCard } from "@/components/analytics/lift-progress-card";
 import { BodyweightTrendCard } from "@/components/analytics/bodyweight-trend-card";
 import { CardioAnalyticsSection } from "@/components/analytics/cardio-analytics-section";
-import { RecoveryPatternsCard } from "@/components/analytics/recovery-patterns-card";
+import { RunningAnalyticsSection } from "@/components/analytics/running-analytics-section";
+import { RecoveryTrendsCard } from "@/components/analytics/recovery-trends-card";
 import { PredictedWindowCard } from "@/components/analytics/predicted-window-card";
+import { TrainingTimeCard } from "@/components/analytics/training-time-card";
 import { getClientAnalyticsSettings } from "@/lib/analytics/settings";
 import { isPrimaryProgramBlock } from "@/lib/at-home-backup";
-import { InfoTip } from "@/components/analytics/info-tip";
+import { TrainingLoadSection } from "@/components/analytics/training-load-section";
+import { MoreDetail } from "@/components/analytics/analytics-area-cards";
+import { useCheckouts } from "@/lib/analytics/recovery-trends.queries";
+import { useAnalyticsUnit } from "@/lib/analytics/use-analytics-unit";
 import {
-  ANALYTICS_COLORS,
-  exerciseColor,
-  exerciseGroup,
-  fmtNum,
-  liftFamily,
-  muscleColor,
-  shortMuscleLabel,
-} from "@/lib/analytics-format";
+  COMP_LIFTS,
+  COMP_LIFT_LABEL,
+  compLiftOfResult,
+  type CompLift,
+} from "@/lib/analytics/competition-strength";
+import { useTrainingLoad, resultsToLoadSets } from "@/lib/analytics/training-load.queries";
+import { useCompetitionData } from "@/lib/analytics/competition-strength.queries";
+import { analyticsProfile, compSessionsSince } from "@/lib/analytics/analytics-profile";
+import { liftStrengths } from "@/lib/analytics/lift-strength";
+import { envelopeTrend, type EnvelopeTrend } from "@/lib/analytics/strength-estimate";
+import {
+  buildCalendar,
+  strengthChanges,
+  type CalendarMetric,
+} from "@/lib/analytics/performance-calendar";
+import {
+  lifetimeTotals,
+  personalRecords,
+  recordsByExercise,
+} from "@/lib/analytics/records";
+import { clientBodyweightQueryKey, loadClientBodyweight } from "@/lib/client-bodyweight";
+import { buildMuscleRead, musclesNamed } from "@/lib/analytics/muscle-read";
+import { recoveryPatterns } from "@/lib/analytics/recovery-intel";
+import { blockRows } from "@/lib/analytics/block-comparison";
+import { cn } from "@/lib/utils";
+import { PerformanceCalendar, type DayMeta } from "@/components/analytics/performance-calendar";
+import { SbdDonut } from "@/components/analytics/sbd-donut";
+import { StrengthTrendChart } from "@/components/analytics/strength-trend-chart";
+import { phasesFromBlocks } from "@/lib/strength-intel/phases";
+import { SbdWorkloadChart } from "@/components/analytics/sbd-workload-chart";
+import { BlockComparisonCard } from "@/components/analytics/block-comparison-card";
+import { RecordsView } from "@/components/analytics/records-view";
+import { useTodayRecovery, useRecoveryColor } from "@/components/workouts/recovery-performance";
+import { MuscleMap, useSupportCredit } from "@/components/analytics/muscle-map";
+import {
+  RecoveryPatternList,
+} from "@/components/analytics/overview-pieces";
+import { Change, SectionTitle, LB_PER_KG } from "@/components/analytics/viz";
 
 export type Unit = "lb" | "kg";
-const LB_PER_KG = 2.2046226;
-function convertWeight(value: number, from: Unit, to: Unit) {
-  if (!value || from === to) return value;
-  return to === "lb" ? value * LB_PER_KG : value / LB_PER_KG;
-}
 
 export interface ClientAnalyticsDashboardProps {
   clientId: string;
@@ -72,21 +94,56 @@ export interface ClientAnalyticsDashboardProps {
   onFilterChange?: (filter: AnalyticsFilter) => void;
   /** Show the LB/KG toggle above the filter bar. Defaults to true. */
   showUnitToggle?: boolean;
-  /** Optional node rendered as the "View All" PRs affordance. */
+  /** Optional node rendered as the "View All" PRs affordance (kept for callers; Records has them all). */
   viewAllPRsNode?: ReactNode;
   /** Optional node rendered above the filter bar (e.g. "Back to workouts"). */
   headerLeadingNode?: ReactNode;
-  /** Whether GraphDotDetail can open the underlying set log. */
+  /** Whether a session's detail can open the underlying workout log (the coach). */
   canOpenLog?: boolean;
-  /** Optional class on outer container. */
+  /** Leave out the bodyweight trend card (the coach's Progress tab has its own bodyweight panel above). */
+  hideBodyweight?: boolean;
   className?: string;
+  /** The coach's view: programming detail (intensity spread, coach-only insights). */
+  coach?: boolean;
+  /** Which section opens first (a deep link), and a callback to keep it in the address. */
+  initialView?: AnalyticsView;
+  onViewChange?: (view: AnalyticsView) => void;
 }
 
 /**
- * Shared client analytics dashboard — identical numbers for coach and client.
- * Extracted from the portal analytics page so the Admin → Client Profile →
- * Analytics tab renders exactly the same view a client sees, keyed to any
- * clientId. Filter state lives inside; portal wraps this with URL sync.
+ * Overview, Progress and Recovery; retain historical URL aliases.
+ */
+export type AnalyticsView = "overview" | "strength" | "training" | "records" | "recovery";
+export const ANALYTICS_VIEWS: Array<[AnalyticsView, string]> = [
+  ["overview", "Overview"],
+  ["strength", "Progress"],
+  ["recovery", "Recovery"],
+];
+const LEGACY_VIEW: Record<string, AnalyticsView> = {
+  training: "overview",
+  records: "strength",
+  volume: "overview",
+  consistency: "overview",
+  recovery: "recovery",
+  calendar: "overview",
+  lifetime: "strength",
+  exercises: "strength",
+};
+export function viewFromSearch(v: string | null | undefined): AnalyticsView | undefined {
+  if (!v) return undefined;
+  if (ANALYTICS_VIEWS.some(([k]) => k === v)) return v as AnalyticsView;
+  return LEGACY_VIEW[v];
+}
+
+const DAY = 86_400_000;
+const isoDay = (d: Date) => format(d, "yyyy-MM-dd");
+
+/**
+ * Training analytics: identical numbers for the athlete and the coach (the
+ * coach adds programming detail). Every module reads one shared set of reads
+ * (lib/analytics: lift-strength, performance-calendar, records, sbd-workload,
+ * sbd-composition, muscle-read, recovery-intel), so
+ * nothing on the page can disagree with anything else.
  */
 export function ClientAnalyticsDashboard({
   clientId,
@@ -94,11 +151,15 @@ export function ClientAnalyticsDashboard({
   initialFilter,
   onFilterChange,
   showUnitToggle = true,
-  viewAllPRsNode,
   headerLeadingNode,
   canOpenLog = false,
+  hideBodyweight = false,
   className,
+  coach = false,
+  initialView,
+  onViewChange,
 }: ClientAnalyticsDashboardProps) {
+  const navigate = useNavigate();
   const {
     data: clientBlocks = [],
     isLoading: blocksLoading,
@@ -119,7 +180,22 @@ export function ClientAnalyticsDashboard({
       return (data ?? []).filter(isPrimaryProgramBlock).map(normalizeAnalyticsBlock);
     },
   });
-
+  // a block's coach-picked type, where the database has it (never blocks the page)
+  const { data: blockTypes } = useQuery({
+    queryKey: ["analytics-block-types", clientId],
+    enabled: !!clientId,
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await (supabase as any)
+        .from("pl_blocks")
+        .select("id, block_type")
+        .eq("client_id", clientId);
+      if (error) return new Map<string, string>();
+      return new Map<string, string>(
+        ((data ?? []) as any[]).filter((r) => r.block_type).map((r) => [r.id, r.block_type]),
+      );
+    },
+  });
   const resolvedCurrentBlockId = useMemo(
     () => resolveCurrentBlock(clientBlocks)?.id ?? null,
     [clientBlocks],
@@ -134,14 +210,46 @@ export function ClientAnalyticsDashboard({
     setAnalyticsFilter(initialFilter ?? defaultAnalyticsFilter(clientBlocks));
   }, [analyticsFilter, clientBlocks, initialFilter]);
   const filter = analyticsFilter ?? defaultAnalyticsFilter(clientBlocks);
-
   const handleFilterChange = (next: AnalyticsFilter) => {
     setAnalyticsFilter(next);
     onFilterChange?.(next);
   };
-
   const [pickerOpen, setPickerOpen] = useState(false);
 
+  const [view, setView] = useState<AnalyticsView>(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#recovery") return "recovery";
+    return viewFromSearch(initialView) ?? "overview";
+  });
+  const [recordsOpen,setRecordsOpen]=useState(initialView==="records"||initialView==="strength");
+  const [recoveryMapActive,setRecoveryMapActive]=useState(false);
+  const todayRecovery=useTodayRecovery(clientId,[],view==="overview"&&recoveryMapActive);
+  const recoveryColors=useRecoveryColor(todayRecovery.recovery);
+  const [recordSection,setRecordSection]=useState<"gym"|"competitions"|"lifetime">("gym");
+  const changeView = (v: AnalyticsView) => {
+    const next = viewFromSearch(v) ?? "overview";
+    setView(next);
+    if(v==="records")setRecordsOpen(true);
+    onViewChange?.(next);
+    if (typeof window !== "undefined") {
+      if (v === "training" || v === "records") {
+        window.requestAnimationFrame(() => {
+          const section = document.getElementById(v === "training" ? "analytics-muscles" : "analytics-records");
+
+          section?.scrollIntoView({ block: "start" });
+        });
+      } else window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    }
+  };
+
+  const today = isoDay(new Date());
+  const nextMeetDate = useMemo(
+    () =>
+      clientBlocks
+        .map((b) => b.pl_preps?.event_date ?? null)
+        .filter((d): d is string => !!d && d >= today)
+        .sort()[0] ?? null,
+    [clientBlocks, today],
+  );
   const activeBlockId =
     filter.preset === "current_block" ||
     filter.preset === "previous_block" ||
@@ -149,32 +257,44 @@ export function ClientAnalyticsDashboard({
       ? ((filter as any).blockId as string)
       : null;
 
-  const { data: results = [], isLoading } = useQuery({
-    queryKey: ["pl-results", clientId, activeBlockId],
+  // Every logged set, read once; a period only filters it (records and trends read the whole history).
+  const resultsQ = useQuery({
+    queryKey: ["pl-results", clientId, null],
     enabled: !!clientId,
-    staleTime: 30_000,
-    queryFn: () => getClientResults(clientId, { blockId: activeBlockId ?? undefined }),
+    // The whole history (up to tens of thousands of sets): read once a visit, not on every
+    // remount, while a set logged since is still picked up on the next open.
+    staleTime: 5 * 60_000,
+    queryFn: () => getClientResults(clientId),
   });
-
-  const selectedBlockId = activeBlockId;
-
-  // Whether this client has EVER logged a set. The full-page "Analytics will
-  // appear here" preview is reserved for genuinely empty accounts — a filter
-  // range with no results (e.g. a brand-new block) must NOT hide the whole
-  // dashboard, since Recovery/Sleep/Bodyweight/Cardio have their own data.
-  const { data: hasAnyResults } = useQuery({
-    queryKey: ["pl-results-any", clientId],
-    enabled: !!clientId,
+  const allResults = useMemo(() => resultsQ.data ?? [], [resultsQ.data]);
+  // A failed or offline read is said, never the new-athlete preview over years of training
+  const resultsState = queryView(resultsQ as any).kind;
+  const isLoading = resultsState === "loading";
+  const { data: blockDayIds } = useQuery({
+    queryKey: ["analytics-block-days", activeBlockId],
+    enabled: !!activeBlockId,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const { count } = await supabase
-        .from("pl_row_results")
-        .select("id", { count: "exact", head: true })
-        .eq("client_id", clientId)
-        .not("actual_reps", "is", null);
-      return (count ?? 0) > 0;
+      const { data: weeks } = await supabase
+        .from("pl_weeks")
+        .select("id")
+        .eq("block_id", activeBlockId!);
+      const ids = (weeks ?? []).map((w: any) => w.id);
+      if (!ids.length) return new Set<string>();
+      const { data: days } = await supabase.from("pl_days").select("id").in("week_id", ids);
+      return new Set((days ?? []).map((d: any) => d.id as string));
     },
   });
+  const results = useMemo(() => {
+    if (!activeBlockId) return allResults as any[];
+    if (!blockDayIds) return [] as any[];
+    return (allResults as any[]).filter((r) => r.day_id && blockDayIds.has(r.day_id));
+  }, [allResults, activeBlockId, blockDayIds]);
+  const scopeLoading = isLoading || (!!activeBlockId && !blockDayIds);
+  const firstDataDate = useMemo(() => {
+    const first = (allResults as any[])[0]?.date;
+    return first ? new Date(first) : null;
+  }, [allResults]);
 
   const { data: analyticsSettings } = useQuery({
     queryKey: ["client-analytics-settings", clientId],
@@ -182,990 +302,805 @@ export function ClientAnalyticsDashboard({
     staleTime: 60_000,
     queryFn: () => getClientAnalyticsSettings(clientId),
   });
+  const { data: goals } = useQuery({
+    queryKey: ["analytics-goals-v2", clientId],
+    enabled: !!clientId,
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const { data } = await (supabase as any)
+        .from("client_goals_setup")
+        .select("main_goal, main_goal_other, goal_target, training_styles")
+        .eq("client_id", clientId)
+        .maybeSingle();
+      return (data ?? null) as {
+        main_goal: string | null;
+        main_goal_other: string | null;
+        goal_target: string | null;
+        training_styles: string[] | null;
+      } | null;
+    },
+  });
+  const { data: athlete } = useQuery({
+    queryKey: ["analytics-athlete", clientId],
+    enabled: !!clientId,
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const { data } = await (supabase as any)
+        .from("clients")
+        .select("full_name, first_name, service_tier")
+        .eq("id", clientId)
+        .maybeSingle();
+      return (data ?? null) as {
+        full_name: string | null;
+        first_name: string | null;
+        service_tier: string | null;
+      } | null;
+    },
+  });
+  const coached = athlete?.service_tier !== "self_serve";
 
-  const sourceUnit: Unit = "lb";
-  const [displayUnit, setDisplayUnit] = useState<Unit>(preferredUnit);
-  const [unitSynced, setUnitSynced] = useState(false);
-  useEffect(() => {
-    if (!unitSynced) {
-      setDisplayUnit(preferredUnit);
-      setUnitSynced(true);
-    }
-  }, [preferredUnit, unitSynced]);
-
-  // Scroll to the Recovery section when the URL ends with #recovery so the
-  // "View Recovery" CTA on the Workouts page lands the user in the right
-  // place inside Full Analytics. Also briefly highlights the section so it's
-  // obvious where the user landed.
-  const [recoveryHighlight, setRecoveryHighlight] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.location.hash !== "#recovery") return;
-    // Wait for the section to be present after data fetches / layout.
-    let cancelled = false;
-    let attempts = 0;
-    const tryScroll = () => {
-      if (cancelled) return;
-      const el = document.getElementById("recovery");
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-        setRecoveryHighlight(true);
-        window.setTimeout(() => setRecoveryHighlight(false), 2200);
-        return;
-      }
-      if (attempts++ < 20) window.setTimeout(tryScroll, 150);
-    };
-    const t = window.setTimeout(tryScroll, 200);
-    return () => { cancelled = true; window.clearTimeout(t); };
-  }, []);
-
-  const [selectedEx, setSelectedEx] = useState<string>("");
+  // one choice for every analytics screen, remembered on this phone (use-analytics-unit.ts)
+  const [displayUnit, setDisplayUnit] = useAnalyticsUnit(preferredUnit);
+  const conv = useCallback(
+    (lb: number) => (displayUnit === "kg" ? (Number(lb) || 0) / LB_PER_KG : Number(lb) || 0),
+    [displayUnit],
+  );
   const [selectedDot, setSelectedDot] = useState<GraphDotPoint | null>(null);
-  // Chart metric toggle for the Estimated 1RM Progress card.
-  // "effort" = RPE or RIR (whichever was logged), normalized to a common
-  // 0–10 effort scale for chart display; original value is preserved for
-  // the tooltip label ("RPE 8" vs "2 RIR").
-  const [chartMetric, setChartMetric] = useState<"est" | "load" | "effort" | "velocity">("est");
+  const [muscleExercise, setMuscleExercise] = useState<string | null>(null);
 
-  const filteredResults = useMemo(() => {
-    const startMs = filter.start.getTime();
-    const endMs = filter.end.getTime();
-    return (results as any[]).filter((r: any) => {
-      if (!r.date) return false;
-      const t = new Date(r.date).getTime();
-      return t >= startMs && t <= endMs;
-    });
-  }, [results, filter.start, filter.end]);
 
-  const BIG_DAYS = 365000;
-  const history = useMemo(
-    () => buildExerciseHistory(filteredResults as any),
-    [filteredResults],
-  );
-  const volume = useMemo(
-    () => weeklyMuscleVolume(filteredResults as any[], BIG_DAYS),
-    [filteredResults],
-  );
-  const prs = useMemo(
-    () => recentPRs(filteredResults as any[], BIG_DAYS),
-    [filteredResults],
-  );
-
-  const activeEx = selectedEx || history[0]?.name || "";
-  const activeSeries = history.find((h) => h.name === activeEx);
-
-  const conv = (v: number) => convertWeight(Number(v) || 0, sourceUnit, displayUnit);
-
-  const handleDotClick = useCallback((data: any) => {
-    if (!data || !data.activePayload?.[0]) return;
-    const d = data.activePayload[0].payload;
-    const idx = d.idx ?? 0;
-    const rawPoint = activeSeries?.points?.[idx];
-    if (!rawPoint) return;
-    setSelectedDot({
-      id: rawPoint.id,
-      row_id: rawPoint.row_id,
-      day_id: rawPoint.day_id ?? null,
-      date: rawPoint.date,
-      exercise_name: activeEx,
-      load: rawPoint.load,
-      reps: rawPoint.reps,
-      est_1rm: rawPoint.est_1rm,
-      rpe: rawPoint.rpe ?? null,
-      rir: rawPoint.rir ?? null,
-      velocity_mps: rawPoint.velocity_mps ?? null,
-      exercise_note: rawPoint.exercise_note ?? null,
-      duration_seconds: rawPoint.duration_seconds ?? null,
-      set_index: rawPoint.set_index ?? idx,
-      displayUnit,
-      displayLoad: d.load,
-    });
-  }, [activeSeries, activeEx, displayUnit]);
-
-  const gridStroke = "color-mix(in oklab, var(--border) 60%, transparent)";
-  const axisColor = "var(--muted-foreground)";
-
-  const lineData = useMemo(() => {
-    const pts = activeSeries?.points ?? [];
-    return pts.map((p: any, i: number) => {
-      const d = new Date(p.date);
-      const sameAsPrev = i > 0 && isSameDay(d, new Date(pts[i - 1].date));
-      const sameAsNext =
-        i < pts.length - 1 && isSameDay(d, new Date(pts[i + 1].date));
-      const sameDay = sameAsPrev || sameAsNext;
-      const label = sameAsPrev
-        ? ""
-        : sameDay
-          ? format(d, "MMM d")
-          : format(d, "MMM d");
-      const rpeRaw = p.rpe != null && p.rpe !== "" ? Number(p.rpe) : null;
-      const rirRaw = p.rir != null && p.rir !== "" ? Number(p.rir) : null;
-      // Normalize to a common effort scale (higher = harder).
-      // RPE stays as-is; RIR converts via 10 - RIR (RIR 0 = RPE 10, RIR 2 = RPE 8).
-      const effortNorm =
-        rpeRaw != null && Number.isFinite(rpeRaw)
-          ? rpeRaw
-          : rirRaw != null && Number.isFinite(rirRaw)
-            ? Math.max(0, Math.min(10, 10 - rirRaw))
-            : null;
-      const effortSource: "RPE" | "RIR" | null =
-        rpeRaw != null && Number.isFinite(rpeRaw)
-          ? "RPE"
-          : rirRaw != null && Number.isFinite(rirRaw)
-            ? "RIR"
-            : null;
-      return {
-        idx: i,
-        date: label,
-        fullDate: format(d, "MMM d, yyyy"),
-        time: sameDay ? format(d, "h:mma") : null,
-        est: Number(conv(p.est_1rm).toFixed(1)),
-        load: Number(conv(p.load).toFixed(1)),
-        reps: p.reps,
-        rpe: rpeRaw != null && Number.isFinite(rpeRaw) ? rpeRaw : null,
-        rir: rirRaw != null && Number.isFinite(rirRaw) ? rirRaw : null,
-        effort: effortNorm,
-        effortSource,
-        velocity: p.velocity_mps != null ? Number(p.velocity_mps) : null,
-      };
-    });
-  }, [activeSeries, conv]);
-
-  // Which effort systems appear in the current chart window (for labeling).
-  const effortSystems = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of lineData) if (p.effortSource) set.add(p.effortSource);
-    return set;
-  }, [lineData]);
-  const effortLabel =
-    effortSystems.size === 2
-      ? "Effort (RPE / RIR)"
-      : effortSystems.has("RIR")
-        ? "Effort (RIR)"
-        : "Effort (RPE)";
-
-  // Previous-block date range for the Recovery card comparison chip.
-  const { prevBlockStart, prevBlockEnd } = useMemo(() => {
-    if (!activeBlockId) return { prevBlockStart: null, prevBlockEnd: null };
-    const idx = clientBlocks.findIndex((b) => b.id === activeBlockId);
-    if (idx <= 0) return { prevBlockStart: null, prevBlockEnd: null };
-    const prev = clientBlocks[idx - 1];
-    if (!prev?.start_date || !prev?.end_date) return { prevBlockStart: null, prevBlockEnd: null };
-    return { prevBlockStart: new Date(prev.start_date), prevBlockEnd: new Date(prev.end_date) };
-  }, [activeBlockId, clientBlocks]);
-
-  const activePr = activeSeries?.pr;
-  const activeColor = exerciseColor(activeEx, activeSeries?.points?.[0]?.muscle_group);
-
-  // Velocity-based readiness + strength profile. Mean concentric velocity is
-  // only compared within the same exercise. The readiness signal uses prior
-  // sets at the same rep count and nearly the same load; the optional 1RM
-  // projection requires enough singles across multiple loads to fit a personal
-  // load-velocity line instead of using a generic percentage chart.
-  const velocityInsight = useMemo(() => {
-    const points = lineData.filter((p: any) =>
-      p.velocity != null && Number.isFinite(Number(p.velocity)) && Number(p.velocity) > 0 &&
-      Number.isFinite(Number(p.load)) && Number(p.load) > 0
-    );
-    if (!points.length) return null;
-
-    const latest = points[points.length - 1] as any;
-    const prior = points.slice(0, -1) as any[];
-    const increment = displayUnit === "kg" ? 2.5 : 5;
-    const tolerance = Math.max(increment, Number(latest.load) * 0.025);
-    const comparable = prior
-      .filter((p: any) =>
-        p.reps === latest.reps &&
-        Math.abs(Number(p.load) - Number(latest.load)) <= tolerance
-      )
-      .slice(-6);
-
-    let baseline: number | null = null;
-    let deltaPct: number | null = null;
-    let signal: "faster" | "normal" | "slower" | null = null;
-    if (comparable.length >= 2) {
-      baseline = comparable.reduce((s: number, p: any) => s + Number(p.velocity), 0) / comparable.length;
-      deltaPct = baseline > 0 ? ((Number(latest.velocity) - baseline) / baseline) * 100 : null;
-      if (deltaPct != null) signal = deltaPct >= 5 ? "faster" : deltaPct <= -5 ? "slower" : "normal";
-    }
-
-    const family = liftFamily(activeEx);
-    const mvt = family === "squat" ? 0.30 : family === "bench" ? 0.15 : family === "deadlift" ? 0.15 : null;
-    const singles = points.filter((p: any) => p.reps === 1 && Number(p.velocity) >= 0.05 && Number(p.velocity) <= 1.20);
-    const buckets = new Set(singles.map((p: any) => Math.round(Number(p.load) / increment)));
-    let predicted1rm: number | null = null;
-    let r2: number | null = null;
-
-    if (mvt != null && singles.length >= 5 && buckets.size >= 3) {
-      const xs = singles.map((p: any) => Number(p.velocity));
-      const ys = singles.map((p: any) => Number(p.load));
-      const xBar = xs.reduce((a, b) => a + b, 0) / xs.length;
-      const yBar = ys.reduce((a, b) => a + b, 0) / ys.length;
-      const ssX = xs.reduce((s, x) => s + (x - xBar) ** 2, 0);
-      const slope = ssX > 0
-        ? xs.reduce((s, x, i) => s + (x - xBar) * (ys[i] - yBar), 0) / ssX
-        : 0;
-      const intercept = yBar - slope * xBar;
-      const fitted = xs.map((x) => intercept + slope * x);
-      const ssTot = ys.reduce((s, y) => s + (y - yBar) ** 2, 0);
-      const ssRes = ys.reduce((s, y, i) => s + (y - fitted[i]) ** 2, 0);
-      r2 = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : null;
-      const projected = intercept + slope * mvt;
-      const observedMax = Math.max(...ys);
-      // Only surface a projection when the athlete's own data forms a sensible
-      // inverse load-velocity relationship and the extrapolation stays modest.
-      if (slope < 0 && r2 != null && r2 >= 0.70 && projected >= observedMax * 0.90 && projected <= observedMax * 1.25) {
-        predicted1rm = projected;
-      }
-    }
-
-    return {
-      latest,
-      comparableCount: comparable.length,
-      baseline,
-      deltaPct,
-      signal,
-      family,
-      mvt,
-      singlesCount: singles.length,
-      distinctLoads: buckets.size,
-      predicted1rm,
-      r2,
-    };
-  }, [lineData, activeEx, displayUnit]);
-
-  const exerciseOptions: SearchableOption[] = useMemo(
+  const startDay = isoDay(filter.start);
+  const endDay = isoDay(filter.end);
+  const startMs = filter.start.getTime();
+  const endMs = filter.end.getTime() + 86_399_999;
+  const filteredResults = useMemo(
     () =>
-      history.map((h: any) => {
-        const lf = liftFamily(h.name);
-        return {
-          value: h.name,
-          label: h.name,
-          group: exerciseGroup(h.name, h.points?.[0]?.category),
-          hint: `${fmtNum(conv(h.pr?.est_1rm ?? 0))} ${displayUnit}`,
-          keywords: [
-            lf ?? "",
-            h.points?.[0]?.muscle_group ?? "",
-            h.points?.[0]?.category ?? "",
-          ].filter(Boolean),
-          color: exerciseColor(h.name, h.points?.[0]?.muscle_group),
-        };
+      (results as any[]).filter((r: any) => {
+        const t = r.date ? new Date(r.date).getTime() : NaN;
+        return t >= startMs && t <= endMs;
       }),
-    [history, conv, displayUnit],
+    [results, startMs, endMs],
+  );
+  const history = useMemo(() => buildExerciseHistory(filteredResults as any), [filteredResults]);
+  const comparisonHistory=useMemo(()=>view==="strength"||muscleExercise?buildExerciseHistory(allResults as any):[],[allResults,view,muscleExercise]);
+
+  const trainingLoad = useTrainingLoad({
+    clientId,
+    results: results as any[],
+    start: filter.start,
+    end: filter.end,
+    blockId: activeBlockId,
+  });
+
+  // ── the shared reads ────────────────────────────────────────────────
+  const compSessions12w = useMemo(
+    () => compSessionsSince(allResults as any[], Date.now() - 84 * DAY),
+    [allResults],
+  );
+  const anyComp = useMemo(
+    () => (allResults as any[]).some((r) => compLiftOfResult(r)),
+    [allResults],
+  );
+  const hasPowerlifting = compSessions12w > 0 || anyComp;
+  const profile = analyticsProfile({
+    mainGoal: goals?.main_goal,
+    styles: goals?.training_styles,
+    compSessions12w,
+    hasMeet: !!nextMeetDate,
+  });
+  const competition = useCompetitionData(clientId, hasPowerlifting || profile === "powerlifting" || recordsOpen || view==="strength");
+  const meets = useMemo(() => competition.data?.meets ?? [], [competition.data]);
+  // the training phases the strength read judges lower sessions in (a volume block's
+  // tired sets aren't lost strength): the athlete's blocks, by their type or their words
+  const strengthPhases = useMemo(
+    () =>
+      phasesFromBlocks(
+        clientBlocks.map((b) => ({
+          start_date: b.start_date,
+          end_date: b.end_date,
+          name: b.name,
+          phase: b.training_focus,
+          block_type: blockTypes?.get(b.id) ?? null,
+        })),
+      ),
+    [clientBlocks, blockTypes],
+  );
+  const strength = useMemo(
+    () => liftStrengths(allResults as any[], meets, today, { phases: strengthPhases }),
+    [allResults, meets, today, strengthPhases],
+  );
+  const { records } = useMemo(
+    () => personalRecords(allResults as any[], meets),
+    [allResults, meets],
+  );
+  const lifetime = useMemo(
+    () => lifetimeTotals(allResults as any[], records),
+    [allResults, records],
+  );
+  const byExercise = useMemo(
+    () => recordsByExercise(records, allResults as any[]),
+    [records, allResults],
+  );
+  const recordsInPeriod = useMemo(
+    () => records.filter((r) => r.day >= startDay && r.day <= endDay),
+    [records, startDay, endDay],
+  );
+  const changes = useMemo(() => strengthChanges(allResults as any[]), [allResults]);
+  const [calMetric, setCalMetric] = useState<CalendarMetric>("activity");
+  const firstLog = firstDataDate ? isoDay(firstDataDate) : null;
+  const calendarDays = useMemo(
+    () =>
+      buildCalendar({
+        results: results as any[],
+        plan: trainingLoad.plan.map((p) => ({
+          day: p.day,
+          dayId: p.dayId,
+          sets: p.sets,
+          isTime: p.isTime,
+        })),
+        prs: records.map((r) => ({
+          date: `${r.day}T12:00:00`,
+          exercise_name: r.exercise,
+          load: r.load,
+          reps: r.reps,
+        })),
+        start: startDay,
+        end: endDay,
+        today,
+        metric: calMetric,
+        firstLog,
+        strength: changes,
+      }),
+    [results, trainingLoad.plan, records, startDay, endDay, today, calMetric, firstLog, changes],
+  );
+  const allLoadSets = useMemo(() => resultsToLoadSets(allResults as any[]), [allResults]);
+  const periodLoadSets = useMemo(
+    () => resultsToLoadSets(filteredResults as any[]),
+    [filteredResults],
+  );
+  const liftTrendsPeriod = useMemo(() => {
+    const out: Partial<Record<CompLift, EnvelopeTrend>> = {};
+    for (const l of COMP_LIFTS) out[l] = envelopeTrend(strength[l].envelope, startDay, endDay);
+    return out;
+  }, [strength, startDay, endDay]);
+  const named = useMemo(
+    () => musclesNamed(`${goals?.goal_target ?? ""} ${goals?.main_goal_other ?? ""}`),
+    [goals],
+  );
+  const [supportCredit, setSupportCredit] = useSupportCredit();
+  const muscleRead = useMemo(
+    () =>
+      buildMuscleRead({
+        muscles: trainingLoad.load.muscles,
+        sets: periodLoadSets,
+        history: allLoadSets,
+        weeks: trainingLoad.load.perWeekBasis.weeks,
+        partial: trainingLoad.load.perWeekBasis.partial,
+        profile,
+        named,
+        liftTrends: liftTrendsPeriod,
+        start: startDay,
+        end: endDay,
+        today,
+        coached,
+        supportCredit,
+        plan: trainingLoad.plan,
+      }),
+    [
+      trainingLoad.plan,
+      trainingLoad.load,
+      periodLoadSets,
+      allLoadSets,
+      profile,
+      named,
+      liftTrendsPeriod,
+      startDay,
+      endDay,
+      today,
+      coached,
+      supportCredit,
+    ],
+  );
+  const blocksForCompare = useMemo(
+    () =>
+      clientBlocks.map((b) => ({
+        id: b.id,
+        name: b.name,
+        start_date: b.start_date,
+        end_date: b.end_date,
+        training_focus: b.training_focus,
+        block_type: blockTypes?.get(b.id) ?? null,
+      })),
+    [clientBlocks, blockTypes],
+  );
+  const blocks = useMemo(
+    () =>
+      blockRows({
+        blocks: blocksForCompare,
+        strength,
+        weeks: trainingLoad.load.weeks,
+        sets: allLoadSets,
+        today,
+      }),
+    [blocksForCompare, strength, trainingLoad.load.weeks, allLoadSets, today],
   );
 
-  const volumeData = useMemo(() => {
-    const merged = new Map<string, { muscle: string; sets: number; color: string; label: string }>();
-    for (const v of volume) {
-      const label = shortMuscleLabel(v.muscle);
-      const existing = merged.get(label);
-      if (existing) {
-        existing.sets += v.sets;
-      } else {
-        merged.set(label, { muscle: label, sets: v.sets, color: muscleColor(label), label });
+  // recovery patterns read up to half a year of the athlete's own check-outs
+  const patternStart = useMemo(
+    () => new Date(Math.min(filter.start.getTime(), Date.now() - 182 * DAY)),
+    [filter.start],
+  );
+  const checkouts = useCheckouts(
+    clientId,
+    patternStart,
+    filter.end,
+    view === "overview" || view === "training",
+  );
+  const patternDays = useMemo(
+    () =>
+      buildCalendar({
+        results: allResults as any[],
+        plan: [],
+        prs: [],
+        start: isoDay(patternStart),
+        end: endDay,
+        today,
+        metric: "activity",
+        firstLog,
+        strength: changes,
+      }),
+    [allResults, patternStart, endDay, today, firstLog, changes],
+  );
+  const ratedCompSets = useMemo(
+    () =>
+      (allResults as any[])
+        .map((r) => {
+          const lift = compLiftOfResult(r);
+          const rpe = r.rpe != null && r.rpe !== "" ? Number(r.rpe) : null;
+          return lift && rpe && r.counts_load !== false && Number(r.load) > 0
+            ? {
+                day: format(new Date(r.date), "yyyy-MM-dd"),
+                lift,
+                load: Number(r.load),
+                reps: Number(r.reps) || 0,
+                rpe,
+              }
+            : null;
+        })
+        .filter(
+          (x): x is { day: string; lift: CompLift; load: number; reps: number; rpe: number } => !!x,
+        ),
+    [allResults],
+  );
+  const patterns = useMemo(
+    () =>
+      recoveryPatterns({
+        checkouts: checkouts.data ?? [],
+        days: patternDays,
+        strength,
+        ratedSets: ratedCompSets,
+        today,
+      }),
+    [checkouts.data, patternDays, strength, ratedCompSets, today],
+  );
+
+  // the workouts' names for the calendar's day detail
+  const periodDayIds = useMemo(
+    () => [...new Set(calendarDays.flatMap((d) => d.dayIds))],
+    [calendarDays],
+  );
+  const { data: dayMeta } = useQuery({
+    queryKey: [
+      "analytics-day-meta",
+      clientId,
+      periodDayIds.length,
+      periodDayIds[0] ?? "",
+      periodDayIds[periodDayIds.length - 1] ?? "",
+    ],
+    enabled: periodDayIds.length > 0 && view === "overview",
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const out = new Map<string, DayMeta>();
+      const blockName = new Map(
+        clientBlocks.map((b) => [b.id, b.name.replace(/^\s*block\s*\d+\s*[—–\-:·]\s*/i, "")]),
+      );
+      for (let i = 0; i < periodDayIds.length; i += 150) {
+        const ids = periodDayIds.slice(i, i + 150);
+        const { data: days } = await supabase
+          .from("pl_days")
+          .select("id, title, subtitle, week_id")
+          .in("id", ids);
+        const weekIds = [...new Set((days ?? []).map((d: any) => d.week_id))];
+        const { data: weeks } = weekIds.length
+          ? await supabase.from("pl_weeks").select("id, block_id, week_index").in("id", weekIds)
+          : { data: [] as any[] };
+        const wk = new Map((weeks ?? []).map((w: any) => [w.id, w]));
+        for (const d of (days ?? []) as any[]) {
+          const w: any = wk.get(d.week_id);
+          out.set(d.id, {
+            title: d.subtitle || d.title || null,
+            block: w ? (blockName.get(w.block_id) ?? null) : null,
+            week: w?.week_index != null ? Number(w.week_index) + 1 : null,
+          });
+        }
       }
-    }
-    return [...merged.values()].sort((a, b) => b.sets - a.sets);
-  }, [volume]);
+      return out;
+    },
+  });
 
-  const totalVolumeSets = useMemo(
-    () => volumeData.reduce((s, d) => s + d.sets, 0),
-    [volumeData],
-  );
-  const otherVolume = useMemo(
-    () => volumeData.find((d) => d.muscle === "Other") ?? null,
-    [volumeData],
-  );
+  const bodyweightHistory = useQuery({
+    queryKey: clientBodyweightQueryKey(clientId),
+    queryFn: () => loadClientBodyweight(clientId),
+    enabled: !!clientId && !hideBodyweight && (view === "overview" || view === "records" || view === "training" || view === "strength"),
+    staleTime: 60_000,
+  });
 
-  const summary = useMemo(() => {
-    const prsInRange = prs.length;
-    const setsInRange = filteredResults.length;
-    const workouts = new Set(
-      filteredResults
-        .filter((r: any) => r.date)
-        .map((r: any) => format(new Date(r.date), "yyyy-MM-dd")),
-    ).size;
-    const top = [...prs].sort((a: any, b: any) => b.delta - a.delta)[0];
-    return {
-      prsInRange,
-      setsInRange,
-      workouts,
-      topLift: top ? { name: top.exercise_name, delta: conv(top.delta) } : null,
-    };
-  }, [filteredResults, prs, conv]);
+  // ── key numbers for this athlete ────────────────────────────────────
+  const fmtDay = (d: string) => format(new Date(`${d}T12:00:00`), "MMM d");
+  // The period as a PDF (progress-report-pdf.ts), made on the tap.
+  const [reportBusy, setReportBusy] = useState(false);
+  const downloadReport = () => {
+    if (reportBusy) return;
+    setReportBusy(true);
+    void makeAndDeliverPdf("Progress report", async () => {
+      const [{ buildProgressReport, progressReportFileName }, { loadProgressReportExtras }, logo] =
+        await Promise.all([
+          import("@/lib/analytics/progress-report-pdf"),
+          import("@/lib/analytics/progress-report-data"),
+          loadPdfLogo(),
+        ]);
+      const extra = await loadProgressReportExtras(clientId, displayUnit, startDay, endDay);
+      const doc = buildProgressReport(
+        {
+          athlete: extra.athlete,
+          audience: coach ? "coach" : "client",
+          period: { label: filter.label, start: filter.start, end: filter.end },
+          unit: displayUnit,
+          load: trainingLoad.load,
+          prs: recordsInPeriod.map((r) => ({
+            exercise_name: r.exercise,
+            date: `${r.day}T12:00:00`,
+            load: r.load,
+            reps: r.reps,
+            rpe: r.rpe,
+          })) as any[],
+          bodyweight: extra.bodyweight,
+          nutrition: extra.nutrition,
+        },
+        { logo },
+      );
+      return doc.toFile(progressReportFileName(extra.athlete, filter.label));
+    }).finally(() => setReportBusy(false));
+  };
+
+  const openWorkout = (dayId: string) => {
+    if (coach) void navigate({ to: "/admin/clients/$id", params: { id: clientId }, search: { tab: "training" } as any });
+    else void navigate({ to: "/portal/workouts/$dayId", params: { dayId } });
+  };
+  const widen = () => handleFilterChange(lifetimeFilter(clientBlocks, firstDataDate));
+  const hasSbdInPeriod = periodLoadSets.some(
+    (s) =>
+      s.isCompetitionLift ||
+      ["squat", "bench", "deadlift"].includes(
+        String(s.rowFamily ?? s.competitionLiftType ?? "").toLowerCase(),
+      ),
+  );
 
   return (
     <>
-      <div className={`space-y-6 ${className ?? ""}`}>
-        {(headerLeadingNode || showUnitToggle) && (
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:flex sm:flex-wrap sm:justify-between">
-            <div className="min-w-0">{headerLeadingNode}</div>
-            {showUnitToggle && (
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                  Units
-                </span>
-                <ToggleGroup
-                  type="single"
-                  value={displayUnit}
-                  onValueChange={(v) => v && setDisplayUnit(v as Unit)}
-                  className="rounded-lg border border-border bg-card p-0.5"
-                >
-                  <ToggleGroupItem value="lb" className="h-8 px-3 text-xs font-bold uppercase data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-                    LB
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="kg" className="h-8 px-3 text-xs font-bold uppercase data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-                    KG
-                  </ToggleGroupItem>
-                </ToggleGroup>
-              </div>
-            )}
-          </div>
-        )}
-
-        <AnalyticsFilterBar
-          blocks={clientBlocks}
-          value={filter}
-          onChange={handleFilterChange}
-          selectedBlockId={selectedBlockId}
-          resolvedCurrentBlockId={resolvedCurrentBlockId}
-          onOpenPicker={() => setPickerOpen(true)}
-        />
+      <div className={cn("mx-auto max-w-5xl space-y-3", className)}>
+        {headerLeadingNode}
+        <div className="flex items-center gap-2" data-analytics-controls>
+          <AnalyticsPeriodControl
+            blocks={clientBlocks}
+            value={filter}
+            onChange={handleFilterChange}
+            onOpenBlocks={() => setPickerOpen(true)}
+            firstDataDate={firstDataDate}
+            className="flex-1"
+          />
+          {showUnitToggle && (
+            <ToggleGroup
+              type="single"
+              value={displayUnit}
+              onValueChange={(v) => v && setDisplayUnit(v as Unit)}
+              className="h-10 shrink-0 rounded-lg border border-border bg-card p-0.5"
+              aria-label="Units"
+            >
+              <ToggleGroupItem
+                value="lb"
+                className="h-8 px-2.5 text-xs font-semibold data-[state=on]:bg-foreground data-[state=on]:text-background"
+              >
+                lb
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="kg"
+                className="h-8 px-2.5 text-xs font-semibold data-[state=on]:bg-foreground data-[state=on]:text-background"
+              >
+                kg
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+          {(allResults as any[]).length > 0 && (
+            <Button
+              variant="outline"
+              className="h-10 w-10 shrink-0 p-0"
+              onClick={downloadReport}
+              disabled={reportBusy || trainingLoad.planLoading}
+              aria-label="Download progress report (PDF)"
+              title="Progress report (PDF)"
+              data-progress-report
+            >
+              <Download className="h-4 w-4" aria-hidden />
+            </Button>
+          )}
+        </div>
 
         <BlockPickerSheet
           open={pickerOpen}
           onOpenChange={setPickerOpen}
           blocks={clientBlocks}
-          selectedBlockId={selectedBlockId}
+          selectedBlockId={activeBlockId}
           resolvedCurrentBlockId={resolvedCurrentBlockId}
           isLoading={blocksLoading}
           isError={blocksError}
-          onRetry={() => { void refetchBlocks(); }}
+          onRetry={() => {
+            void refetchBlocks();
+          }}
           onSelect={(b) => handleFilterChange(exactBlockFilter(b, clientBlocks))}
         />
 
-        {filter.preset === "exact_block" && !filter.hasBlockDates && (
-          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
-            This block has not been scheduled yet. Planned structure is shown; date-based charts will fill in once workouts are scheduled.
-          </div>
-        )}
-        {filter.preset === "exact_block" &&
-          selectedBlockId &&
-          selectedBlockId !== resolvedCurrentBlockId &&
-          resolvedCurrentBlockId && (
-            <div className="rounded-md border border-sky-500/40 bg-sky-500/10 p-3 text-xs text-sky-700 dark:text-sky-300">
-              Upcoming Block · No workouts completed yet.
+        {scopeLoading ? (
+          <div className="space-y-3" role="status" aria-label="Loading training data">
+            <div className="jf-load-reveal space-y-3">
+              <div className="jf-skeleton h-11 rounded-lg bg-muted/50" />
+              <div className="jf-skeleton h-28 rounded-2xl bg-muted/40" />
+              <div className="jf-skeleton h-64 rounded-2xl bg-muted/40" />
             </div>
-          )}
-
-        {isLoading ? (
-          <Card className="p-8 text-center text-sm text-muted-foreground">
-            Loading training data…
-          </Card>
-        ) : (results as any[]).length === 0 && hasAnyResults === false ? (
+            <SlowNote active onRetry={() => resultsQ.refetch()} what="training data" />
+          </div>
+        ) : resultsState === "offline" ? (
+          <OfflineState what="training data" />
+        ) : resultsState === "error" ? (
+          <ErrorState error={resultsQ.error} what="training data" onRetry={() => resultsQ.refetch()} retrying={resultsQ.isFetching} />
+        ) : (allResults as any[]).length === 0 && !meets.length && view === "strength" ? (
           <AnalyticsEmptyPreview />
         ) : (
           <>
-            <SectionErrorBoundary label="Performance Insights">
-              <PerformanceInsights clientId={clientId} displayUnit={displayUnit} />
-            </SectionErrorBoundary>
-            {filteredResults.length === 0 && (
-              <Card className="border-dashed border-border/70 bg-card/60 p-6 text-center text-sm text-muted-foreground">
-                No training data logged in this period ({filter.label}).
-              </Card>
-            )}
+            <AnalyticsTabs view={view} onChange={changeView} />
 
-            <section aria-label="Summary" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <StatCard
-                icon={<Trophy className="h-4 w-4" />}
-                label="ATPRs in range"
-                value={String(summary.prsInRange)}
-                color={ANALYTICS_COLORS.green}
-                tip={
-                  <InfoTip label="About ATPRs in range" title="ATPRs in range" align="start">
-                    New estimated 1RM personal bests logged in this range. A PR
-                    counts when a set's estimated 1RM beats every previous
-                    logged set for that exercise — first-time logs don't count,
-                    since there is no previous best to beat. Estimates use the
-                    Epley formula.
-                  </InfoTip>
-                }
-              />
-              <StatCard
-                icon={<Flame className="h-4 w-4" />}
-                label="Sets in range"
-                value={String(summary.setsInRange)}
-                color={ANALYTICS_COLORS.red}
-                tip={
-                  <InfoTip label="About sets in range" title="Sets in range" align="start">
-                    All sets logged with a weight in this range (warm-ups
-                    included if they were logged). Bodyweight sets with no
-                    external load are not counted here.
-                  </InfoTip>
-                }
-              />
-              <StatCard
-                icon={<Calendar className="h-4 w-4" />}
-                label="Workouts"
-                value={String(summary.workouts)}
-                color={ANALYTICS_COLORS.blue}
-                tip={
-                  <InfoTip label="About workouts count" title="Workouts" align="end">
-                    Distinct training days with at least one logged set in this
-                    range — workouts with real logged data, not scheduled
-                    sessions.
-                  </InfoTip>
-                }
-              />
-              <StatCard
-                icon={<TrendingUp className="h-4 w-4" />}
-                label="Top e1RM gain"
-                value={
-                  summary.topLift
-                    ? `+${fmtNum(summary.topLift.delta)} ${displayUnit}`
-                    : "—"
-                }
-                sublabel={summary.topLift?.name ?? "No ATPRs in this range"}
-                color={ANALYTICS_COLORS.purple}
-                tip={
-                  <InfoTip label="About top e1RM gain" title="Top e1RM gain" align="end">
-                    The biggest estimated 1RM increase detected in this range —
-                    the PR with the largest jump over the client's previous best
-                    for that exercise.
-                  </InfoTip>
-                }
-              />
-            </section>
-
-            <SectionErrorBoundary label="Weight lifted">
-            <WeightLiftedCard
-              clientId={clientId}
-              displayUnit={displayUnit}
-              rangeStart={filter.start}
-              rangeEnd={filter.end}
-              rangeLabel={filter.label}
-              blockId={activeBlockId}
-            />
-            </SectionErrorBoundary>
-
-            <div
-              id="recovery"
-              className={`grid gap-4 scroll-mt-24 rounded-xl transition-shadow duration-500 ${
-                recoveryHighlight ? "ring-2 ring-primary/70 ring-offset-2 ring-offset-background shadow-lg" : ""
-              }`}
-            >
-              <SectionErrorBoundary label="Recovery">
-              <RecoverySummaryCard
-                clientId={clientId}
-                rangeStart={filter.start}
-                rangeEnd={filter.end}
-                rangeLabel={filter.label}
-                prevStart={prevBlockStart}
-                prevEnd={prevBlockEnd}
-              />
-              </SectionErrorBoundary>
-            </div>
-
-            <SectionErrorBoundary label="Sleep">
-            <SleepInsightsCard
-              clientId={clientId}
-              blockStart={filter.start}
-              blockEnd={filter.end}
-              blockLabel={filter.label}
-            />
-            </SectionErrorBoundary>
-
-            <SectionErrorBoundary label="Bodyweight trend">
-            <BodyweightTrendCard
-              clientId={clientId}
-              displayUnit={displayUnit}
-              rangeStart={filter.start}
-              rangeEnd={filter.end}
-              rangeLabel={filter.label}
-            />
-            </SectionErrorBoundary>
-
-            <SectionErrorBoundary label="Cardio">
-            <CardioAnalyticsSection
-              clientId={clientId}
-              rangeStart={filter.start}
-              rangeEnd={filter.end}
-              rangeLabel={filter.label}
-            />
-            </SectionErrorBoundary>
-
-            <section aria-label="Planned vs Actual">
-              <div className="mb-1 text-[11px] font-semibold text-muted-foreground">
-                {filter.label} · 5 most recent completed workouts in this range
-              </div>
-              <PlannedVsActualCard
-                clientId={clientId}
-                formula={analyticsSettings?.e1rm_formula}
-                workingRpeMin={analyticsSettings?.working_set_rpe_min}
-                startDate={filter.start}
-                endDate={filter.end}
-                blockId={activeBlockId}
-              />
-            </section>
-
-            <section>
-              <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap sm:justify-between">
-                <h2 className="flex min-w-0 items-center gap-2 truncate text-base font-black uppercase tracking-wider text-foreground">
-                  <Trophy className="h-5 w-5 shrink-0 text-primary" />
-                  <span className="truncate">Recent ATPRs</span>
-                  <InfoTip label="About recent ATPRs" title="Recent ATPRs" align="start">
-                    Every card is a new estimated 1RM personal best: the logged
-                    set, the previous best it beat, and the gain. Estimates use
-                    the Epley formula — weight × (1 + reps ÷ 30).
-                  </InfoTip>
-                </h2>
-                <div className="flex shrink-0 items-center gap-3">
-                  <span className="text-xs font-semibold text-muted-foreground">{filter.label}</span>
-                  {prs.length > 0 && viewAllPRsNode}
-                </div>
-              </div>
-              {prs.length === 0 ? (
-                <Card className="p-6 text-base text-muted-foreground">
-                  No new PRs in the selected range.
-                </Card>
-              ) : (
-                <>
-                  <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                    {prs.slice(0, 5).map((p: any) => (
-                      <PRCard key={p.id} pr={p} displayUnit={displayUnit} conv={conv} dense />
-                    ))}
-                  </div>
-                  {prs.length > 5 && viewAllPRsNode && (
-                    <div className="mt-3 text-center">{viewAllPRsNode}</div>
-                  )}
-                </>
-              )}
-            </section>
-
-            <section>
-              <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap sm:justify-between">
-                <h2 className="flex min-w-0 items-center gap-2 truncate text-base font-black uppercase tracking-wider text-foreground">
-                  <TrendingUp className="h-5 w-5 shrink-0 text-primary" />
-                  <span className="truncate">Exercise Progress</span>
-                  <InfoTip label="About exercise progress" title="Exercise Progress" align="start">
-                    Each point is a logged set for the selected exercise. Switch
-                    between Est 1RM (estimated one-rep max, Epley formula),
-                    Weight, Effort (RPE/RIR), and Velocity when mean concentric
-                    velocity has been logged. Compare velocity at similar loads over time: faster at the same load is a useful readiness/strength signal, not a standalone 1RM prediction. Tap a point for full set details — the green dot
-                    marks the current PR.
-                  </InfoTip>
-                </h2>
-                <ToggleGroup
-                  type="single"
-                  value={chartMetric}
-                  onValueChange={(v) => v && setChartMetric(v as any)}
-                  className="rounded-lg border border-border bg-card p-0.5"
-                >
-                  <ToggleGroupItem value="est" className="h-8 px-3 text-[11px] font-bold uppercase data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-                    Est 1RM
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="load" className="h-8 px-3 text-[11px] font-bold uppercase data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-                    Weight
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="effort" className="h-8 px-3 text-[11px] font-bold uppercase data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-                    Effort
-                  </ToggleGroupItem>
-                  {lineData.some((d: any) => d.velocity != null) && (
-                    <ToggleGroupItem value="velocity" className="h-8 px-3 text-[11px] font-bold uppercase data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-                      Velocity
-                    </ToggleGroupItem>
-                  )}
-                </ToggleGroup>
-              </div>
-              <Card className="border-border/80 bg-card p-4">
-                <div className="mb-4">
-                  <SearchableSelect
-                    options={exerciseOptions}
-                    value={activeEx}
-                    onChange={setSelectedEx}
-                    placeholder="Select exercise"
-                    searchPlaceholder="Search exercise, lift, or muscle…"
-                    emptyText="No exercises match your search."
-                    triggerClassName="h-10"
-                    ariaLabel="Select exercise for 1RM chart"
+            {view==="overview"&&<div className="space-y-4" data-analytics-view="overview" data-analytics-profile={profile}>
+                <MoreDetail label="Body map details" defaultOpen={coach}>
+                <Card className="p-3 sm:p-4 scroll-mt-20" id="analytics-muscles" data-training-muscles>
+                  <SectionTitle
+                    title="Body map"
                   />
+                  <SectionErrorBoundary label="Muscle training map">
+                    <MuscleMap
+                      recoveryMap={{active:recoveryMapActive,onToggle:setRecoveryMapActive,data:todayRecovery.recovery,loading:todayRecovery.loading,colorOf:recoveryColors.colorOf,marks:recoveryColors.marks}}
+                      read={muscleRead}
+                      coached={coached}
+                      credit={supportCredit}
+                      onCredit={setSupportCredit}
+                      onExercise={setMuscleExercise}
+                      history={allLoadSets}
+                      regionalResults={filteredResults} regionalClientId={clientId} regionalBlockId={activeBlockId}
+                      start={startDay}
+                      end={endDay < today ? endDay : today}
+                      periods={blocks.map(b=>({id:b.id,name:b.name,start:b.start,end:b.end < today ? b.end : today}))}
+                    />
+                  </SectionErrorBoundary>
+                </Card>
+                </MoreDetail>
+
+                  <Card className="p-3 sm:p-4">
+                    <SectionTitle
+                      title="Training calendar"
+
+                    />
+                    <SectionErrorBoundary label="Calendar">
+                      <PerformanceCalendar
+                        days={calendarDays}
+                        metric={calMetric}
+                        onMetric={setCalMetric}
+                        today={today}
+                        unit={displayUnit}
+                        dayMeta={dayMeta}
+                        onOpenWorkout={openWorkout}
+                      />
+                    </SectionErrorBoundary>
+                  </Card>
+
+              <MoreDetail label="Recent workouts">                  <section aria-label="Recent workouts">
+                    
+                    <PlannedVsActualCard
+                      clientId={clientId}
+                      formula={analyticsSettings?.e1rm_formula}
+                      workingRpeMin={analyticsSettings?.working_set_rpe_min}
+                      startDate={filter.start}
+                      endDate={filter.end}
+                      blockId={activeBlockId}
+                    />
+                  </section>
+</MoreDetail>
+            </div>}
+            {view==="strength"&&<div className="space-y-4" data-analytics-view="strength">
+                  {profile === "powerlifting" && (
+                    <Card className="p-4" data-overview-total>
+                      <SectionTitle
+                        title="Performance"
+                        info="Current strength projections, official competition totals and gym records are separate views."
+                      />
+                      <SectionErrorBoundary label="Total">
+                        <SbdDonut
+                          strength={strength}
+                          meets={meets}
+                          results={allResults as any[]}
+                          bodyweights={hideBodyweight ? [] : bodyweightHistory.data?.entries ?? []}
+                          hideBodyweight={hideBodyweight}
+                          periods={blocks.map(b=>({id:"block:"+b.id,name:b.name,start:b.start,end:b.end<today?b.end:today})).filter(b=>!!b.start&&!!b.end&&b.start<=b.end)}
+                          sex={competition.data?.sex ?? null}
+                          today={today}
+                          unit={displayUnit}
+                          onRecords={() => {setRecordSection("gym");changeView("records");}}
+                          onCompetitions={() => {setRecordSection("competitions");changeView("records");}}
+                        />
+                      </SectionErrorBoundary>
+                    </Card>
+                  )}
+                {hasPowerlifting && (
+                  <Card className="p-3 sm:p-4">
+                    <SectionTitle
+                      title="Competition lift trends"
+                      info={
+                        <>
+                          <p>
+                            Your estimated max is the most you could likely lift for one rep,
+                            worked out from your sets: the weight, the reps and how hard they felt
+                            (RPE).
+                          </p>
+                          <p>
+                            Each dot is one workout. The line is your training-day strength: hard
+                            sets move it, lighter sets can only nudge it up, and a tired week or a
+                            deload never pulls it down. Diamonds are meet lifts; a peaked meet runs a
+                            little over a normal training day, so the line sits just under them.
+                          </p>
+                          <p>
+                            Competition PR, best in training and peak estimate are kept apart from
+                            the estimate: each answers a different question.
+                          </p>
+                        </>
+                      }
+                    />
+                    <SectionErrorBoundary label="Competition lifts">
+                      <StrengthTrendChart
+                        strength={strength}
+                        start={startDay}
+                        end={endDay}
+                        unit={displayUnit}
+                        onWiden={filter.preset === "lifetime" ? undefined : widen}
+                      />
+                    </SectionErrorBoundary>
+                  </Card>
+                )}
+
+                <Card className="p-4">
+                  <SectionTitle
+                    title="Exercise metrics"
+                    sub="Pick an exercise to see its progress. Each dot is your best set that day."
+                  />
+                  <SectionErrorBoundary label="Exercise progress">
+                    <LiftProgressCard
+                      history={history}
+                      comparisonHistory={comparisonHistory}
+                      periods={blocks.map(b=>({id:b.id,name:b.name,start:b.start,end:b.end<today?b.end:today}))}
+                      displayUnit={displayUnit}
+                      conv={conv}
+                      onOpenSet={setSelectedDot}
+                      compact
+                      detailed
+                    />
+                  </SectionErrorBoundary>
+                </Card>
+                <div id="analytics-records" className="scroll-mt-20">
+                  <MoreDetail label="Records & competitions" open={recordsOpen} onOpenChange={setRecordsOpen}>
+                    <SectionErrorBoundary label="Records">
+                      <RecordsView initialSection={recordSection} onSectionChange={setRecordSection} lifetime={lifetime} records={records} byExercise={byExercise} meets={meets} unit={displayUnit} bodyweights={hideBodyweight ? [] : bodyweightHistory.data?.entries ?? []} sex={competition.data?.sex ?? null} results={allResults as any[]} today={today} />
+                    </SectionErrorBoundary>
+                  </MoreDetail>
                 </div>
 
-                {activeSeries ? (
-                  <>
-                    <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 sm:flex sm:flex-wrap sm:justify-between">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                          <span
-                            aria-hidden
-                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ background: activeColor }}
-                          />
-                          <span className="truncate">{activeEx}</span>
-                        </div>
-                        <div className="mt-0.5 text-2xl font-black text-foreground">
-                          {fmtNum(conv(activePr?.est_1rm ?? 0))}{" "}
-                          <span className="text-xs font-semibold uppercase text-muted-foreground">
-                            {displayUnit} · PR
-                          </span>
-                        </div>
-                        {activePr?.date && (
-                          <div className="text-xs font-medium text-muted-foreground">
-                            Set on {format(new Date(activePr.date), "MMM d, yyyy")}
-                          </div>
-                        )}
-                      </div>
-                      <div className="shrink-0 text-right text-xs font-semibold text-muted-foreground">
-                        {activeSeries.points.length}{" "}
-                        {activeSeries.points.length === 1 ? "logged set" : "logged sets"}
-                      </div>
-                    </div>
-                    {velocityInsight && (
-                      <div className="mb-4 rounded-xl border border-border bg-muted/20 p-3">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                              Velocity readiness
-                            </div>
-                            <div className="mt-1 text-sm font-bold text-foreground">
-                              {velocityInsight.signal === "faster"
-                                ? "Moving faster than your baseline"
-                                : velocityInsight.signal === "slower"
-                                  ? "Moving slower than your baseline"
-                                  : velocityInsight.signal === "normal"
-                                    ? "Right on your normal baseline"
-                                    : "Building your baseline"}
-                            </div>
-                            <div className="mt-0.5 text-xs text-muted-foreground">
-                              Latest: {Number(velocityInsight.latest.velocity).toFixed(2)} m/s at {fmtNum(velocityInsight.latest.load)} {displayUnit} × {velocityInsight.latest.reps}
-                              {velocityInsight.deltaPct != null && velocityInsight.baseline != null
-                                ? ` · ${velocityInsight.deltaPct >= 0 ? "+" : ""}${velocityInsight.deltaPct.toFixed(1)}% vs ${velocityInsight.comparableCount} matched prior sets`
-                                : " · log this same load/reps a few times for a strength-readiness comparison"}
-                            </div>
-                          </div>
-                          {velocityInsight.predicted1rm != null && (
-                            <div className="shrink-0 text-right">
-                              <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                                Velocity 1RM estimate
-                              </div>
-                              <div className="text-lg font-black text-foreground">
-                                {fmtNum(velocityInsight.predicted1rm)} {displayUnit}
-                              </div>
-                              <div className="text-[10px] text-muted-foreground">
-                                personal load-velocity profile · R² {velocityInsight.r2?.toFixed(2)}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        {velocityInsight.predicted1rm == null && velocityInsight.family && (
-                          <div className="mt-2 text-[11px] text-muted-foreground">
-                            1RM profile needs at least 5 velocity-tracked singles across 3+ loads with a clean load-velocity relationship.
-                            Current profile: {velocityInsight.singlesCount} singles · {velocityInsight.distinctLoads} load levels.
-                          </div>
-                        )}
-                        <div className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-                          Use the same velocity device and setup each time. Mean concentric velocity is most useful here as an athlete-vs-self signal at matched load/reps; it does not replace RPE or competition-specific judgment.
-                        </div>
-                      </div>
-                    )}
-                    {lineData.length === 1 ? (
-                      <div className="flex h-56 flex-col items-center justify-center rounded-lg border border-dashed border-border/70 bg-background/40 px-6 text-center">
-                        <div
-                          className="mb-2 h-3 w-3 rounded-full"
-                          style={{ background: activeColor }}
-                        />
-                        <div className="text-2xl font-black text-foreground">
-                          {lineData[0].est} {displayUnit}
-                        </div>
-                        <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-                          First logged estimate
-                        </div>
-                        <p className="mt-2 max-w-xs text-xs text-muted-foreground">
-                          Log a few more sessions to build a progress trend.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="h-72">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <ComposedChart
-                            data={lineData}
-                            margin={{ top: 12, right: 12, left: -10, bottom: 4 }}
-                            onClick={handleDotClick}
-                            style={{ cursor: "pointer" }}
-                          >
-                            <defs>
-                              <linearGradient
-                                id={`fill-${activeEx.replace(/\W+/g, "")}`}
-                                x1="0" y1="0" x2="0" y2="1"
-                              >
-                                <stop offset="0%" stopColor={activeColor} stopOpacity={0.35} />
-                                <stop offset="100%" stopColor={activeColor} stopOpacity={0} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                            <XAxis
-                              dataKey="date"
-                              stroke={axisColor}
-                              fontSize={11}
-                              tickMargin={6}
-                              interval="preserveStartEnd"
-                              minTickGap={20}
-                            />
-                            <YAxis
-                              stroke={axisColor}
-                              fontSize={11}
-                              tickMargin={4}
-                              domain={chartMetric === "effort" ? [0, 10] : chartMetric === "velocity" ? [0, "auto"] : ["auto", "auto"]}
-                              tickFormatter={(v) => fmtNum(v)}
-                              width={40}
-                            />
-                            <Tooltip
-                              cursor={{
-                                stroke: `color-mix(in oklab, ${activeColor} 50%, transparent)`,
-                                strokeWidth: 1,
-                              }}
-                              wrapperStyle={{ outline: "none" }}
-                              content={({ active, payload }) => {
-                                if (!active || !payload?.length) return null;
-                                const d: any = payload[0].payload;
-                                const metricLabel =
-                                  chartMetric === "est" ? "est 1RM"
-                                  : chartMetric === "load" ? "top set"
-                                  : chartMetric === "velocity" ? "mean concentric velocity"
-                                  : effortLabel.toLowerCase();
-                                const effortDisplay =
-                                  d.effortSource === "RIR"
-                                    ? `${d.rir} RIR`
-                                    : d.effortSource === "RPE"
-                                      ? `RPE ${d.rpe}`
-                                      : "—";
-                                const metricValue = chartMetric === "effort"
-                                  ? effortDisplay
-                                  : chartMetric === "velocity"
-                                    ? (d.velocity != null ? `${Number(d.velocity).toFixed(2)} m/s` : "—")
-                                    : `${fmtNum(d[chartMetric])} ${displayUnit}`;
-                                return (
-                                  <div className="max-w-[220px] rounded-lg border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-xl">
-                                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                      <span
-                                        aria-hidden
-                                        className="h-2 w-2 rounded-full"
-                                        style={{ background: activeColor }}
-                                      />
-                                      {d.fullDate}
-                                      {d.time && (
-                                        <span className="font-medium normal-case tracking-normal">
-                                          · {d.time}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="mt-1 font-extrabold text-foreground">
-                                      {metricValue}{" "}
-                                      <span className="text-xs font-medium text-muted-foreground">
-                                        {metricLabel}
-                                      </span>
-                                    </div>
-                                    <div className="text-xs text-muted-foreground">
-                                      {fmtNum(d.load)} {displayUnit} × {d.reps}
-                                      {chartMetric !== "effort" && (d.effortSource === "RPE"
-                                        ? ` · RPE ${d.rpe}`
-                                        : d.effortSource === "RIR"
-                                          ? ` · ${d.rir} RIR`
-                                          : "")}
-                                    </div>
-                                    {chartMetric === "est" && activePr &&
-                                      d.est === Number(conv(activePr.est_1rm).toFixed(1)) && (
-                                      <div
-                                        className="mt-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
-                                        style={{
-                                          background: `color-mix(in oklab, ${ANALYTICS_COLORS.green} 18%, transparent)`,
-                                          color: ANALYTICS_COLORS.green,
-                                        }}
-                                      >
-                                        Current PR
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              }}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey={chartMetric}
-                              stroke="none"
-                              fill={`url(#fill-${activeEx.replace(/\W+/g, "")})`}
-                              connectNulls
-                            />
-                            <Line
-                              type="monotone"
-                              dataKey={chartMetric}
-                              stroke={activeColor}
-                              strokeWidth={2.5}
-                              dot={{ r: 3.5, fill: activeColor, strokeWidth: 0 }}
-                              activeDot={{ r: 8, strokeWidth: 2, stroke: "var(--background)", fill: activeColor, cursor: "pointer" }}
-                              connectNulls
-                            />
-                            {chartMetric === "est" && activePr && lineData.length > 1 && (
-                              <ReferenceDot
-                                x={lineData.findIndex(
-                                  (d) => d.est === Number(conv(activePr.est_1rm).toFixed(1)),
-                                ) === -1
-                                  ? undefined
-                                  : lineData[
-                                      lineData.findIndex(
-                                        (d) =>
-                                          d.est ===
-                                          Number(conv(activePr.est_1rm).toFixed(1)),
-                                      )
-                                    ]?.date}
-                                y={Number(conv(activePr.est_1rm).toFixed(1))}
-                                r={5}
-                                fill={ANALYTICS_COLORS.green}
-                                stroke="var(--background)"
-                                strokeWidth={2}
-                                ifOverflow="extendDomain"
-                                isFront
-                              />
-                            )}
-                          </ComposedChart>
-                        </ResponsiveContainer>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="py-12 text-center text-sm text-muted-foreground">
-                    Select an exercise to see progress.
-                  </div>
+                {hasSbdInPeriod && (
+                  <MoreDetail label="Squat, bench and deadlift workload">
+                    <SectionTitle
+                      title="Squat, bench and deadlift training"
+                      sub="How much you did of each lift, week by week"
+                      info={
+                        <>
+                          <p>
+                            Sets, reps and total weight lifted (weight × reps, added up) for your
+                            three main lifts.
+                          </p>
+                          <p>
+                            The outline is what your program planned, when there's a plan on file.
+                          </p>
+                        </>
+                      }
+                    />
+                    <SectionErrorBoundary label="Workload">
+                      <SbdWorkloadChart
+                        sets={periodLoadSets}
+                        plan={trainingLoad.plan}
+                        start={startDay}
+                        end={endDay}
+                        today={today}
+                        unit={displayUnit}
+                        envelopes={{
+                          squat: strength.squat.envelope,
+                          bench: strength.bench.envelope,
+                          deadlift: strength.deadlift.envelope,
+                        }}
+                        blocks={blocks.map((b) => ({
+                          id: b.id,
+                          name: b.name,
+                          start: b.start,
+                          end: b.end,
+                        }))}
+                      />
+                    </SectionErrorBoundary>
+                  </MoreDetail>
                 )}
-              </Card>
-            </section>
 
-            <section>
-              <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap sm:justify-between">
-                <h2 className="flex min-w-0 items-center gap-2 truncate text-base font-black uppercase tracking-wider text-foreground">
-                  <Dumbbell className="h-5 w-5 shrink-0 text-primary" />
-                  <span className="truncate">Volume by Muscle Group</span>
-                  <InfoTip label="About volume by muscle group" title="Volume by Muscle Group" align="start">
-                    Working sets per muscle group in this range, based on each
-                    exercise's muscle tag. Exercises without a tag land in
-                    Other — it is not a real muscle group.
-                  </InfoTip>
-                </h2>
-                <span className="shrink-0 text-xs font-semibold text-muted-foreground">{filter.label}</span>
-              </div>
-              {volumeData.length === 0 ? (
-                <Card className="p-6 text-sm text-muted-foreground">
-                  No working sets logged in this period.
-                </Card>
-              ) : (
-                <Card className="border-border/80 bg-card p-4">
-                  <div style={{ height: Math.max(220, volumeData.length * 38) }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={volumeData}
-                        layout="vertical"
-                        margin={{ top: 4, right: 20, left: 4, bottom: 4 }}
-                        barCategoryGap="22%"
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
-                        <XAxis
-                          type="number"
-                          stroke={axisColor}
-                          fontSize={11}
-                          allowDecimals={false}
-                          tickMargin={4}
-                        />
-                        <YAxis
-                          type="category"
-                          dataKey="label"
-                          stroke={axisColor}
-                          fontSize={12}
-                          width={96}
-                          tick={{ fill: "var(--foreground)" }}
-                          interval={0}
-                        />
-                        <Tooltip
-                          cursor={{
-                            fill: "color-mix(in oklab, var(--foreground) 6%, transparent)",
-                          }}
-                          wrapperStyle={{ outline: "none" }}
-                          content={({ active, payload }) => {
-                            if (!active || !payload?.length) return null;
-                            const d: any = payload[0].payload;
-                            const pct = totalVolumeSets > 0
-                              ? Math.round((d.sets / totalVolumeSets) * 100)
-                              : 0;
-                            return (
-                              <div className="max-w-[220px] rounded-lg border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-xl">
-                                <div className="flex items-center gap-2 font-extrabold text-foreground">
-                                  <span
-                                    aria-hidden
-                                    className="h-2 w-2 rounded-full"
-                                    style={{ background: d.color }}
-                                  />
-                                  {d.muscle}
-                                </div>
-                                <div className="text-xs text-muted-foreground">
-                                  {d.sets} {d.sets === 1 ? "set" : "sets"} · {pct}% of total
-                                </div>
-                                {d.muscle === "Other" && (
-                                  <div className="mt-1 text-[11px] text-muted-foreground">
-                                    Exercises without a mapped muscle group.
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          }}
-                        />
-                        <Bar dataKey="sets" radius={[0, 6, 6, 0]}>
-                          {volumeData.map((d, i) => (
-                            <Cell key={i} fill={d.color} />
-                          ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                  {otherVolume && (
-                    <p className="mt-3 text-[11px] text-muted-foreground">
-                      {otherVolume.sets} {otherVolume.sets === 1 ? "set" : "sets"}
-                      {totalVolumeSets > 0 &&
-                        ` (${Math.round((otherVolume.sets / totalVolumeSets) * 100)}%)`}{" "}
-                      in <span className="font-semibold">Other</span> — exercises without a
-                      muscle group tag. Tag exercises in the library to improve this chart.
-                    </p>
+                {coach && blocks.length >= 2 && (
+                  <MoreDetail label="Compare training blocks">
+                    <SectionTitle
+                      title="Compare your training blocks"
+                      sub="See how each block went, side by side"
+                      info={
+                        <p>
+                          A training block is a few weeks of training with one aim, like building
+                          muscle or peaking for a meet. Compare blocks of the same kind: a lighter
+                          block is meant to be lighter.
+                        </p>
+                      }
+                    />
+                    <SectionErrorBoundary label="Blocks">
+                      <BlockComparisonCard rows={blocks} powerlifter={hasPowerlifting} />
+                    </SectionErrorBoundary>
+                  </MoreDetail>
+                )}
+
+                {coach && (
+                  <MoreDetail label="Programming detail (coach)">
+                    <SectionErrorBoundary label="Powerlifting exposure">
+                      <PowerliftingExposureSection
+                        clientId={clientId}
+                        filter={filter}
+                        results={results as any[]}
+                        displayUnit={displayUnit}
+                        blockId={activeBlockId}
+                        admin={coach}
+                        navigateToBuilderHref={`/admin/clients/${clientId}?tab=training`}
+                      />
+                    </SectionErrorBoundary>
+                    <SectionErrorBoundary label="Predicted window">
+                      <PredictedWindowCard
+                        clientId={clientId}
+                        currentBlockId={activeBlockId ?? resolvedCurrentBlockId}
+                      />
+                    </SectionErrorBoundary>
+                  </MoreDetail>
+                )}
+                  {coach && (
+                    <SectionErrorBoundary label="Volume and workload">
+                      <TrainingLoadSection
+                        load={trainingLoad.load}
+                        coach={coach}
+                        unit={displayUnit}
+                        rangeLabel={filter.short}
+                        planLoading={trainingLoad.planLoading}
+                        planError={trainingLoad.planError}
+                        hideInsights={false}
+                        header={
+                          <SectionTitle
+                            title="Programming detail (coach)"
+                            sub="Movement patterns, how heavy, and coach-only notes"
+                          />
+                        }
+                      />
+                    </SectionErrorBoundary>
                   )}
-                </Card>
-              )}
-            </section>
 
-            <SectionErrorBoundary label="Powerlifting exposure">
-            <PowerliftingExposureSection
-              clientId={clientId}
-              filter={filter}
-              results={results as any[]}
-              displayUnit={displayUnit}
-              blockId={activeBlockId}
-            />
-            </SectionErrorBoundary>
+            </div>}
+            {view==="recovery"&&<div className="space-y-4" data-analytics-view="recovery">
+                  <section aria-label="What you logged" id="recovery">
+                    <SectionTitle
+                      title="Sleep, recovery and pain"
+                      sub="What you told us after each workout"
+                    />
+                    <SectionErrorBoundary label="Recovery">
+                      <RecoveryTrendsCard
+                        clientId={clientId}
+                        start={filter.start}
+                        end={filter.end}
+                      />
+                    </SectionErrorBoundary>
+                  </section>
 
-            <SectionErrorBoundary label="Recovery patterns">
-            <RecoveryPatternsCard
-              clientId={clientId}
-              rangeStart={filter.start}
-              rangeEnd={filter.end}
-            />
-            </SectionErrorBoundary>
+                {patterns.length > 0 && (
+                  <MoreDetail label="Recovery patterns">
+                  <section aria-label="Recovery patterns">
+                    <SectionTitle
+                      title="What helps your training"
+                      sub="Patterns in your sleep, effort and recovery"
+                      info={
+                        <p>
+                          Found by comparing your own workouts and the check-ins after them. A
+                          pattern shows up only when there's enough data, and it shows what tends to
+                          go together, not what causes what.
+                        </p>
+                      }
+                    />
+                    <RecoveryPatternList patterns={patterns} />
+                  </section>
+                  </MoreDetail>
+                )}
 
-            <SectionErrorBoundary label="Predicted window">
-            <PredictedWindowCard
-              clientId={clientId}
-              currentBlockId={activeBlockId ?? resolvedCurrentBlockId}
-            />
-            </SectionErrorBoundary>
+                  {!hideBodyweight && (
+                    <SectionErrorBoundary label="Bodyweight trend">
+                      <BodyweightTrendCard
+                        clientId={clientId}
+                        displayUnit={displayUnit}
+                        rangeStart={filter.start}
+                        rangeEnd={filter.end}
+                        rangeLabel={filter.short}
+                      />
+                    </SectionErrorBoundary>
+                  )}
+
+                  <SectionErrorBoundary label="Cardio">
+                    <CardioAnalyticsSection
+                      clientId={clientId}
+                      rangeStart={filter.start}
+                      rangeEnd={filter.end}
+                      rangeLabel={filter.short}
+                    />
+                  </SectionErrorBoundary>
+
+                <SectionErrorBoundary label="Running">
+                  <RunningAnalyticsSection
+                    clientId={clientId}
+                    rangeStart={filter.start}
+                    rangeEnd={filter.end}
+                    rangeLabel={filter.short}
+                  />
+                </SectionErrorBoundary>
+
+
+              <MoreDetail label="Training time">                  <SectionErrorBoundary label="Training time">
+                    <TrainingTimeCard
+                      clientId={clientId}
+                      rangeStart={filter.start}
+                      rangeEnd={filter.end}
+                      rangeLabel={filter.short}
+                      nextMeetDate={nextMeetDate}
+                      canOpenLog={canOpenLog}
+                    />
+                  </SectionErrorBoundary>
+</MoreDetail>
+            </div>}
+
           </>
         )}
       </div>
 
+      <Sheet open={!!muscleExercise} onOpenChange={(open) => { if (!open) setMuscleExercise(null); }}>
+        <SheetContent side="bottom" swipeToClose className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-4">
+          <SheetTitle>{muscleExercise ?? "Exercise"}</SheetTitle>
+          <SheetDescription>{filter.label} · Exercise performance</SheetDescription>
+          {muscleExercise && <LiftProgressCard key={muscleExercise} history={history.filter((h) => h.name === muscleExercise)} comparisonHistory={comparisonHistory} periods={blocks.map(b=>({id:b.id,name:b.name,start:b.start,end:b.end<today?b.end:today}))} displayUnit={displayUnit} conv={conv} onOpenSet={setSelectedDot} compact single />}
+        </SheetContent>
+      </Sheet>
       <GraphDotDetail
         point={selectedDot}
         clientId={clientId}
@@ -1176,101 +1111,28 @@ export function ClientAnalyticsDashboard({
   );
 }
 
-// Recharts is imported but LineChart is unused in this file; keep parity with
-// the original imports so tree-shaking behaves the same.
-void LineChart;
-
-function StatCard({
-  icon, label, value, sublabel, color, tip,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  sublabel?: string;
-  color: string;
-  tip?: React.ReactNode;
-}) {
-  return (
-    <Card
-      className="relative overflow-hidden border-border/80 bg-card p-3"
-      style={{ borderTop: `3px solid ${color}` }}
-    >
-      <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-        <span style={{ color }}>{icon}</span>
-        <span className="truncate">{label}</span>
-        {tip && <span className="ml-auto normal-case">{tip}</span>}
-      </div>
-      <div className="mt-1 truncate text-xl font-black tracking-tight text-foreground">
-        {value}
-      </div>
-      {sublabel && (
-        <div className="truncate text-[11px] font-medium text-muted-foreground">
-          {sublabel}
-        </div>
-      )}
-    </Card>
-  );
+/** Two destinations; historical URLs remain compatible. */
+function AnalyticsTabs({view,onChange}:{view:AnalyticsView;onChange:(v:AnalyticsView)=>void}) {
+  return <nav aria-label="Analytics sections" className="grid grid-cols-3 gap-1 rounded-xl bg-muted/50 p-1" data-analytics-tabs-wrap>
+    {ANALYTICS_VIEWS.map(([v,label])=><button type="button" key={v} aria-current={view===v?"page":undefined} onClick={()=>onChange(v)}
+      className={cn("min-h-11 rounded-lg px-2 text-sm font-medium",view===v?"bg-background text-foreground shadow-sm":"text-muted-foreground")}>{label}</button>)}
+  </nav>;
 }
 
 function AnalyticsEmptyPreview() {
-  const previewStats = [
-    { icon: <Trophy className="h-4 w-4" />, label: "ATPRs · 30d", value: "—", color: ANALYTICS_COLORS.green },
-    { icon: <Flame className="h-4 w-4" />, label: "Sets · 7d", value: "—", color: ANALYTICS_COLORS.red },
-    { icon: <Calendar className="h-4 w-4" />, label: "Workouts", value: "—", color: ANALYTICS_COLORS.blue },
-    { icon: <TrendingUp className="h-4 w-4" />, label: "Top e1RM gain", value: "—", color: ANALYTICS_COLORS.purple },
-  ];
-  const sections = [
-    { icon: <Trophy className="h-5 w-5 text-primary" />, title: "Recent ATPRs", desc: "Every time you beat a previous best, the lift, weight, and gain land here automatically." },
-    { icon: <TrendingUp className="h-5 w-5 text-primary" />, title: "Estimated 1RM progress", desc: "Track strength curves per exercise — your top sets get plotted over time with PR markers." },
-    { icon: <Dumbbell className="h-5 w-5 text-primary" />, title: "Weekly volume by muscle", desc: "See how many sets each muscle group is getting so you can balance your training." },
-    { icon: <Calendar className="h-5 w-5 text-primary" />, title: "Planned vs actual", desc: "Compare what was programmed against what you actually completed, set by set." },
-  ];
   return (
-    <div className="space-y-6">
-      <Card className="border-dashed border-border/70 bg-card/60 p-8 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <Dumbbell className="h-7 w-7" />
-        </div>
-        <h2 className="mt-4 text-xl font-black tracking-tight text-foreground">
-          Analytics will appear here
-        </h2>
-        <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-          Log a working set from any workout and PRs, strength trends, and weekly volume start filling in automatically — no extra setup required.
-        </p>
-      </Card>
-
-      <section aria-label="Preview" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {previewStats.map((s) => (
-          <Card
-            key={s.label}
-            className="relative overflow-hidden border-border/60 bg-card/60 p-3 opacity-70"
-            style={{ borderTop: `3px solid ${s.color}` }}
-          >
-            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              <span style={{ color: s.color }}>{s.icon}</span>
-              <span className="truncate">{s.label}</span>
-            </div>
-            <div className="mt-1 text-xl font-black tracking-tight text-muted-foreground">
-              {s.value}
-            </div>
-          </Card>
-        ))}
-      </section>
-
-      <section className="grid gap-3 md:grid-cols-2">
-        {sections.map((s) => (
-          <Card key={s.title} className="border-border/70 bg-card/60 p-4">
-            <div className="flex items-center gap-2">
-              {s.icon}
-              <h3 className="text-sm font-black uppercase tracking-wider text-foreground">
-                {s.title}
-              </h3>
-            </div>
-            <p className="mt-2 text-sm text-muted-foreground">{s.desc}</p>
-          </Card>
-        ))}
-      </section>
-    </div>
+    <Card className="p-6 text-center" data-analytics-empty>
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+        <Dumbbell className="h-6 w-6" />
+      </div>
+      <h2 className="mt-3 text-lg font-semibold tracking-tight text-foreground">
+        Your analytics start with your first workout
+      </h2>
+      <p className="mx-auto mt-1.5 max-w-md text-sm text-muted-foreground">
+        Log a workout and this page fills in by itself: when you trained, how your strength is
+        changing, which muscles you're training and your records.
+      </p>
+    </Card>
   );
 }
 
