@@ -112,7 +112,7 @@ jobs:
         # before the job's own limit so the next run is still started
         timeout-minutes: 345
         env:
-          VELOCITY_HOOK_URL: ${{ vars.VELOCITY_HOOK_URL || 'https://project--5f1f340c-5afa-4262-90c8-1f9406568c6c.lovable.app/api/public/hooks/velocity-worker' }}
+          VELOCITY_HOOK_URL: ${{ vars.VELOCITY_HOOK_URL || 'https://jfeffect.com/api/public/hooks/velocity-worker' }}
           RUN_MINUTES: ${{ github.event.inputs.minutes || '320' }}
           PAGE_BUNDLE_DIR: /tmp/vw-page
         run: |

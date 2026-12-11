@@ -82,11 +82,12 @@ describe("Resend email sender", () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 
-  it("the queue worker uses Resend when RESEND_API_KEY is set and Lovable otherwise", () => {
+  it("the queue worker sends only through Resend", () => {
     const worker = readFileSync("src/routes/lovable/email/queue/process.ts", "utf8");
     expect(worker).toContain("const resendKey = process.env.RESEND_API_KEY");
-    expect(worker).toContain("if (resendKey) {");
-    expect(worker).toContain("} else await sendLovableEmail(");
+    expect(worker).toContain("await sendResendEmail(");
+    expect(worker).not.toContain("sendLovableEmail");
+    expect(worker).not.toContain("LOVABLE_API_KEY");
   });
 });
 

@@ -1,16 +1,9 @@
 /**
- * Supabase Auth "Send Email" hook, for when the database runs on our own
- * Supabase project instead of Lovable Cloud.
- *
- * On Lovable Cloud, sign-in emails (sign-up, invite, recovery, email change,
- * reauthentication) reach us through Lovable Email's signed webhook
- * (/lovable/email/auth/webhook). On our own project, Supabase Auth calls this
- * hook instead, signed with Standard Webhooks. Both render the same templates
- * and queue onto the same `auth_emails` queue, so the emails look identical
- * and go out through the same sender (Resend).
- *
- * The Lovable route is left untouched until the backend move; it is deleted
- * after cutover.
+ * Supabase Auth "Send Email" hook: sign-in emails (sign-up, invite, recovery,
+ * email change, reauthentication) from our own Supabase project, signed with
+ * Standard Webhooks. They are rendered from the app's templates and queued on
+ * `auth_emails`, then sent through Resend. (Lovable Email's webhook route was
+ * removed after the backend move, 2026-12-11.)
  */
 
 import type { ComponentType } from "react";

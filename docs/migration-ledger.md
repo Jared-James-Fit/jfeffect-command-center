@@ -316,3 +316,12 @@ Lovable Cloud's database (Mini, 1 GB, disk near its 2 GB) stopped answering arou
 - `resign-links`: 9 rows (2 files) re-pointed, 0 rows left naming the old host.
 
 Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since Dec 10 23:43 (resend any the copy lacks), merge of data written to the old database after the export once it answers (old DB stays untouched until Jared says otherwise; its jobs can no longer call the app because the Vault secrets changed).
+
+### Lovable leftovers removed after the cutover (2026-12-11)
+
+- Email: the queue processor sends only through Resend; `@lovable.dev/email-js` and `@lovable.dev/webhooks-js` removed from package.json and both lockfiles (only their own entries; no other version changed). Lovable Email's auth webhook and suppression routes deleted (only Lovable called them; the new project's auth hook is `/api/public/hooks/auth-email`). Resend bounce/complaint handling is a backlog item.
+- The one-off secret copy tool (workflow, hook, libs, tests) deleted; `LINK_SIGNING_KEY` stays on the production Worker.
+- Velocity worker default hook: `https://jfeffect.com/...` (it was still calling Lovable's hosted copy, on the dead database).
+- `.env`, `deploy/cloudflare/worker-settings.json` and `supabase/config.toml` name the own project (`bxenedkkfefgfbenioei`), so PR previews and local builds no longer use Lovable's. `AUTH_STORAGE_KEY` keeps the old ref on purpose (session handover).
+- Site health: a runner without IPv6 no longer fails the check (Cloudflare serves IPv6); hints point at Cloudflare, not Lovable. Release preflight wording no longer mentions Lovable.
+- Still Lovable-related: the Google Calendar connector fallback (until Google sign-in is connected), `LOVABLE_*` Worker secrets (delete after the recovery period), DNS (`notify` NS, `_lovable*` TXT, DMARC `rua`), the old database itself (down; untouched).

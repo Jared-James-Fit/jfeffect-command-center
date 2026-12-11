@@ -5,7 +5,7 @@ Everything else is automated or done by Claude. Each step says where to do it an
 ## Now (nothing changes for users)
 
 1. **GitHub → PR #1682 → approve the merge.** This ships admin-only two-step, texts for phones already on a login, the build without Lovable's package, and the cutover tooling.
-   - Claude then runs `secret-transfer` → `preserve-link-key`, so links already sent keep working after the move.
+   - Done 2026-12-11: `LINK_SIGNING_KEY` preserved on the production Worker before the move (the copy tool was deleted afterwards).
 2. **staging.jfeffect.com → sign in and test** (it runs on the rehearsal copy; don't buy anything).
    - Check sign-in, a workout, messages and a video.
    - Then **GitHub → Settings → Environments → staging** → delete `SUPABASE_BACKEND`.
