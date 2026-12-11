@@ -246,6 +246,8 @@ Founder-only steps: superseded by §16.
 
 The `jfeffect` Worker can't be reached before step 12, so its secrets are confirmed by Cloudflare accepting each write in the same run that wrote staging's (same bytes from one loop), and by step 9 on staging. A fingerprint check on jfeffect.com after step B needs the tool back; if wanted, delay step 11 until after cutover.
 
+- **Two-step codes, 2026-12-11:** sign-in codes now go straight to Resend from the Worker (queue only as fallback), so they arrive even where the database's scheduled jobs are off (the rehearsal copy on staging). Texts move off Lovable: `sms-gateway.server.ts` calls `api.twilio.com` directly with the founder's own Twilio account (Worker secrets `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`; Basic auth), never `connector-gateway.lovable.dev`. Only two-step codes (category `security`) are texted, and only once both secrets are set; until then they're emailed as before. Every other text stays off (`SMS_ENABLED = false`); recovery, setup and invitation links stay on email. The sender number is still `sms_settings.from_phone` (must belong to that Twilio account). `LOVABLE_API_KEY` / `TWILIO_API_KEY` are no longer read for texts.
+
 ### Own Vite config, no Lovable build package (2026-12-11)
 
 - **What `@lovable.dev/vite-tanstack-config` 2.28.0 did outside Lovable's sandbox** (read from its `dist/index.js`):

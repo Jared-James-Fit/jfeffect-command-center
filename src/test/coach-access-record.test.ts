@@ -10,7 +10,9 @@ describe("a coach's access record", () => {
     expect(coachRecordFilter("c1", null)).not.toContain("null");
   });
   it("is on the coach's page, which says what a status does", () => {
-    const page = readFileSync("src/routes/_authenticated/admin/coaches.$id.tsx", "utf8");
+    // the page and the Team list's overlay share one coach workspace
+    expect(readFileSync("src/routes/_authenticated/admin/coaches.$id.tsx", "utf8")).toContain("<CoachWorkspace coachId={id}");
+    const page = readFileSync("src/components/account/coach-workspace.tsx", "utf8");
     expect(page).toMatch(/<CoachAccessRecord/);
     expect(page).toMatch(/data-coach-status-note/);
   });

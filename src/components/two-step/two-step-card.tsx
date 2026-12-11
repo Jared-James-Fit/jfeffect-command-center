@@ -80,7 +80,7 @@ export function TwoStepMethodList({
   const qc = useQueryClient();
   const remove = useServerFn(removeTwoStepMethod);
   const prefer = useServerFn(setTwoStepPreferred);
-  const { kinds, ready } = useAddableKinds();
+  const { kinds, ready } = useAddableKinds(!!status.texts);
   const [adding, setAdding] = useState<TwoStepKind | "choose" | null>(null);
   const [removing, setRemoving] = useState<TwoStepMethod | null>(null);
   const [busy, setBusy] = useState(false);
@@ -446,8 +446,8 @@ export function TwoStepCard() {
         <h3 className="text-base font-semibold">Two-step sign-in</h3>
       </div>
       <p className="text-sm text-muted-foreground">
-        After your password you confirm it's you with one of these. Face ID is easiest. A code
-        can also be emailed to you.
+        After your password you confirm it's you with one of these. Face ID
+        {data?.texts ? " and a text are" : " is"} easiest. A code can also be emailed to you.
       </p>
 
       {status.isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}

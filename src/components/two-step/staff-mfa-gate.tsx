@@ -156,8 +156,9 @@ export function StaffMfaGate({ children }: { children: ReactNode }) {
       email={user?.email}
       onConfirmed={async (c) => {
         const methods = status.data?.methods ?? [];
-        // Only Face ID is offered (texts are off), so only where this device has it.
-        if (needsFasterWay(methods, passkeysPossibleHere()) && passkeysPossibleHere() && !fasterOfferSnoozed(uid)) {
+        // Face ID where this device has it, or a text while the server texts.
+        const canOffer = passkeysPossibleHere() || !!status.data?.texts;
+        if (needsFasterWay(methods, passkeysPossibleHere()) && canOffer && !fasterOfferSnoozed(uid)) {
           setOfferFor(uid);
         }
         await onConfirmed(c);
@@ -211,11 +212,13 @@ function SignOutButton() {
 /** A way on the confirm screen: one of theirs, or the emailed code (the backup). */
 type ConfirmKind = TwoStepKind | "email";
 
-const KIND_NAME = (k: ConfirmKind) =>
+const KIND_NAME = (k: ConfirmKind, texts = false) =>
   k === "passkey"
     ? passkeyTitleHere()
     : k === "sms"
-      ? "Email me a code"
+      ? texts
+        ? "Text me a code"
+        : "Email me a code"
       : k === "email"
         ? "Email me a code"
         : "Authenticator app";
@@ -240,9 +243,10 @@ function ConfirmScreen({
     () => orderMethods(status.methods, status.preferred, passkeyHere),
     [status, passkeyHere],
   );
-  // A phone's code goes to the same inbox now (texts are off): offer email once.
+  // Without texts a phone's code goes to the same inbox: offer email once.
+  const texts = !!status.texts;
   const hasSms = status.methods.some((m) => m.kind === "sms");
-  const emailBackup = status.emailBackup?.ready && !hasSms ? status.emailBackup : null;
+  const emailBackup = status.emailBackup?.ready && (texts || !hasSms) ? status.emailBackup : null;
   const kinds = useMemo<ConfirmKind[]>(
     () => [...kindsInOrder(ordered), ...(emailBackup ? (["email"] as const) : [])],
     [ordered, emailBackup],
@@ -288,7 +292,8 @@ function ConfirmScreen({
             key={sms.id}
             purpose="sign_in"
             methodId={sms.id}
-            to={email ? maskEmail(email) : null}
+            to={texts ? sms.label.replace(/^Text to /, "") : email ? maskEmail(email) : null}
+            texts={texts}
             trust={trust}
             onConfirmed={onConfirmed}
           />
@@ -346,7 +351,7 @@ function ConfirmScreen({
                         setOthers(false);
                       }}
                     >
-                      <Icon className="mr-2.5 h-4 w-4" /> {KIND_NAME(k)}
+                      <Icon className="mr-2.5 h-4 w-4" /> {KIND_NAME(k, texts)}
                     </Button>
                   );
                 })}
@@ -372,7 +377,7 @@ function EnrollScreen({
   onAdded: (c: Confirmed) => Promise<void>;
   onCantSetUp: () => void;
 }) {
-  const { kinds, ready } = useAddableKinds();
+  const { kinds, ready } = useAddableKinds(!!status.texts);
   const [kind, setKind] = useState<TwoStepKind | null>(null);
   const [trust, setTrust] = useState(() => trustByDefault());
   return (
@@ -418,7 +423,7 @@ function EnrollScreen({
 // ── Skip the code next time ─────────────────────────────────────────────────
 /**
  * Right after confirming with only the authenticator app: add Face ID (where
- * this device has it; texts are off, so no phone), made the way asked first, then into the app.
+ * this device has it) or a text (while the server texts), made the way asked first, then into the app.
  * "Not now" keeps it away on this device for 14 days.
  */
 function FasterWayScreen({
@@ -433,7 +438,7 @@ function FasterWayScreen({
   onDone: () => Promise<void>;
 }) {
   const prefer = useServerFn(setTwoStepPreferred);
-  const { kinds, ready } = useAddableKinds();
+  const { kinds, ready } = useAddableKinds(!!status.texts);
   const offer = kinds.filter((k) => k !== "totp");
   const [adding, setAdding] = useState<TwoStepKind | null>(null);
   const passkeyHere = offer.includes("passkey");
@@ -460,9 +465,13 @@ function FasterWayScreen({
         ) : (
           <>
             <p className="text-sm text-muted-foreground">
-              {passkeyHere
-                ? `Add ${passkeyTitleHere()}. Next time you sign in it's one tap, no authenticator app.`
-                : "Next time you sign in, use your authenticator app."}
+              {passkeyHere && offer.includes("sms")
+                ? `Add ${passkeyTitleHere()} or a text message. Next time you sign in it's one tap or a texted code, no authenticator app.`
+                : passkeyHere
+                  ? `Add ${passkeyTitleHere()}. Next time you sign in it's one tap, no authenticator app.`
+                  : offer.includes("sms")
+                    ? "Add a text message. Next time you sign in we text you a code, no authenticator app."
+                    : "Next time you sign in, use your authenticator app."}
             </p>
             {ready ? (
               <WayChoices
@@ -508,8 +517,9 @@ export function StepUpConfirm({ onConfirmed }: { onConfirmed: () => void | Promi
     () => (data ? orderMethods(data.methods, data.preferred, passkeyHere) : []),
     [data, passkeyHere],
   );
+  const texts = !!data?.texts;
   const hasSms = !!data?.methods.some((m) => m.kind === "sms");
-  const emailBackup = data?.emailBackup?.ready && !hasSms ? data.emailBackup : null;
+  const emailBackup = data?.emailBackup?.ready && (texts || !hasSms) ? data.emailBackup : null;
   const kinds = useMemo<ConfirmKind[]>(
     () => [...kindsInOrder(ordered), ...(emailBackup ? (["email"] as const) : [])],
     [ordered, emailBackup],
@@ -532,7 +542,7 @@ export function StepUpConfirm({ onConfirmed }: { onConfirmed: () => void | Promi
     <div className="space-y-4" data-step-up>
       {kind === "passkey" && <PasskeyConfirm trust={false} onConfirmed={done} />}
       {kind === "sms" && sms && (
-        <SmsCodeStep key={sms.id} purpose="sign_in" methodId={sms.id} to={null} trust={false} onConfirmed={done} />
+        <SmsCodeStep key={sms.id} purpose="sign_in" methodId={sms.id} to={texts ? sms.label.replace(/^Text to /, "") : null} texts={texts} trust={false} onConfirmed={done} />
       )}
       {kind === "email" && emailBackup && (
         <SmsCodeStep key="email" channel="email" purpose="sign_in" to={emailBackup.to} trust={false} onConfirmed={done} />
@@ -547,7 +557,7 @@ export function StepUpConfirm({ onConfirmed }: { onConfirmed: () => void | Promi
               const Icon = CONFIRM_ICON(k);
               return (
                 <Button key={k} variant="ghost" size="sm" className="h-10" onClick={() => setPicked(k)}>
-                  <Icon className="mr-2 h-4 w-4" /> {KIND_NAME(k)}
+                  <Icon className="mr-2 h-4 w-4" /> {KIND_NAME(k, texts)}
                 </Button>
               );
             })}

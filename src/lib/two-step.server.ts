@@ -257,7 +257,14 @@ export async function statusFor(db: Db, userId: string, claims: Claims): Promise
         : (methods[0]?.kind ?? null),
     suggestedPhone: team && !hasSms ? await phoneOnFile(db, userId) : null,
     emailBackup,
+    texts: await textsOn(),
   };
+}
+
+/** Whether a phone's code is texted (the account's own Twilio is set on this server). */
+export async function textsOn(): Promise<boolean> {
+  const { securityTextsOn } = await import("@/lib/sms-gateway.server");
+  return securityTextsOn();
 }
 
 /** A device token: 32 random bytes; only its hash is kept. */

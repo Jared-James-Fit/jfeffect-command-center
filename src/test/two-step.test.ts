@@ -171,22 +171,25 @@ describe("wired in", () => {
     }
   });
 
-  it("sends only for team logins, and a phone's code goes to the login's own confirmed email (texts are off)", () => {
+  it("sends only for team logins: a phone's code is texted with the account's own Twilio, else emailed to the login", () => {
     const send = fns.slice(
       fns.indexOf("export const sendTwoStepCode"),
       fns.indexOf("export type ConfirmResult"),
     );
     expect(send).toContain("await s.requireTeam(db, uid)");
-    expect(send).not.toContain("sendSms(");
+    // texts go only through the one gateway, as a security text that's never retried
+    expect(send).toContain("const texting = await s.textsOn();");
+    expect(send).toContain('category: "security"');
+    expect(send).toContain("maxAttempts: 1");
     expect(send).not.toMatch(/twilioFetch|api\.twilio/);
     // a new phone on a login that has a way already needs a confirmed session
     expect(send).toContain(
       "if (hasAny && !(await s.sessionConfirmed(db, uid, context.claims as any)))",
     );
     // ...and no phone can be added while texts are off
-    expect(send).toContain('if (data.purpose === "add_phone") {');
+    expect(send).toContain('if (!texting && data.purpose === "add_phone") {');
     // the address is the login's own confirmed email, never the request's
-    expect(send).toContain("const to = await s.confirmedLoginEmail(db, uid);");
+    expect(send).toContain("const to = texting ? null : await s.confirmedLoginEmail(db, uid);");
     const server = readFileSync("src/lib/two-step.server.ts", "utf8");
     expect(server).toContain("if (!u?.email_confirmed_at");
     // the code is made, limited and checked as before; only the email carries it, never a log

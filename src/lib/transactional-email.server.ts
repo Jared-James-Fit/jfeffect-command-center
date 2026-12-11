@@ -40,6 +40,13 @@ export async function sendTemplateEmail(
     sensitive?: boolean;
     /** Invitations require a working one-click unsubscribe link before enqueue. */
     requireUnsubscribeLink?: boolean;
+    /**
+     * Send now through Resend instead of waiting for the queue; the queue is
+     * the fallback when Resend refuses or RESEND_API_KEY isn't set. For a code
+     * someone is waiting on: it never sits in the database's queue, and it
+     * still goes when the database's scheduled jobs are off (a restored copy).
+     */
+    direct?: boolean;
   },
 ): Promise<TemplateEmailResult> {
   let claimedKey = false;
@@ -116,21 +123,45 @@ export async function sendTemplateEmail(
       status: "pending",
     });
 
+    const payload = {
+      message_id: messageId,
+      to: recipient,
+      ...emailEnvelope(template.identity ?? "support"),
+      subject,
+      html,
+      text,
+      purpose: "transactional",
+      label: opts.template,
+      idempotency_key: opts.idempotencyKey ?? messageId,
+      unsubscribe_token: unsubscribeToken,
+      queued_at: new Date().toISOString(),
+    };
+
+    const resendKey = opts.direct ? process.env.RESEND_API_KEY : undefined;
+    if (resendKey) {
+      try {
+        const { sendResendEmail } = await import("@/lib/email/resend.server");
+        await sendResendEmail(payload, { apiKey: resendKey });
+        await supabaseAdmin.from("email_send_log").insert({
+          message_id: messageId,
+          template_name: opts.template,
+          recipient_email: recipient,
+          status: "sent",
+        });
+        return { sent: true, messageId };
+      } catch (e: any) {
+        // Resend keeps the idempotency key, so the queue's later try can't send it twice.
+        console.warn(
+          "[template-email] direct send failed, queueing",
+          opts.template,
+          opts.sensitive ? `(status ${e?.status ?? "?"})` : (e?.message ?? e),
+        );
+      }
+    }
+
     const { error: enqueueError } = await supabaseAdmin.rpc("enqueue_email", {
       queue_name: "transactional_emails",
-      payload: {
-        message_id: messageId,
-        to: recipient,
-        ...emailEnvelope(template.identity ?? "support"),
-        subject,
-        html,
-        text,
-        purpose: "transactional",
-        label: opts.template,
-        idempotency_key: opts.idempotencyKey ?? messageId,
-        unsubscribe_token: unsubscribeToken,
-        queued_at: new Date().toISOString(),
-      },
+      payload,
     });
     if (enqueueError) {
       await supabaseAdmin.from("email_send_log").insert({
