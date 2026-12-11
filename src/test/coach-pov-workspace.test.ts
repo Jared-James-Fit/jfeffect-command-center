@@ -4,10 +4,10 @@ const read=(p:string)=>readFileSync(p,"utf8");
 describe("real coach workspace wiring",()=>{
  it("the eye enters the linked account; roster remains a different action",()=>{
   const s=read("src/components/account/team-directory.tsx");
-  expect(s).toContain("onClick={() => void viewCoach(coach.id)}");
+  expect(s).toContain("onClick={() => void viewCoach(coach.id, !coach.user_id)}");
   expect(s).toContain("enterCoachPov(grant,user.id)");
   expect(s).toContain("View client roster");
-  expect(s).toContain("!!coach?.user_id");
+  expect(s).toContain("await previewCoach({data:{coachId:id}})");
  });
  it("uses the actor only for authentication and an isolated client for data",()=>{
   expect(read("src/integrations/supabase/auth-attacher.ts")).toContain("actorSupabase.auth.getSession()");
