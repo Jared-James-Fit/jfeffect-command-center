@@ -1,6 +1,8 @@
 name: Backend move (Lovable Cloud to own Supabase)
 
-# Phase 2 of docs/migration/phase-2-plan.md. Step "inventory" reads the Lovable
+# Phase 2 of docs/migration/phase-2-plan.md. Step "restore" does everything
+# "inventory" does, then restores the export into the new Supabase project
+# (scripts/backend-move/restore.sh). Step "inventory" reads the Lovable
 # Cloud database export the founder uploaded to the R2 bucket jfeffect-backups
 # under exports/, and reports what it contains (format, versions, which schemas
 # and tables carry data, whether logins and password hashes are in it), names
@@ -18,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory]
+        options: [inventory, restore]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -42,8 +44,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  inventory:
-    if: inputs.step == 'inventory'
+  run:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -120,21 +121,35 @@ jobs:
           fi
           echo "fetch=yes" >> "$GITHUB_OUTPUT"
 
-      - name: Install the PostgreSQL 17 client
+      - name: Install the PostgreSQL 18 client (matches the export's pg_dump 18)
         if: steps.link.outputs.fetch == 'yes'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-common >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
-          sudo apt-get install -y -qq postgresql-client-17 >/dev/null
-          /usr/lib/postgresql/17/bin/pg_restore --version
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+          /usr/lib/postgresql/18/bin/pg_restore --version
 
       - name: Inventory (names and counts only)
         if: steps.link.outputs.fetch == 'yes'
         env:
-          PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
+          PG_RESTORE: /usr/lib/postgresql/18/bin/pg_restore
         run: repo/scripts/backend-move/inventory.sh "$RUNNER_TEMP/export"
+
+      # Restores into the new Supabase project (NEW_SUPABASE_DB_URL) in one
+      # transaction: on any error nothing is kept. Scheduled jobs and vault
+      # secrets are never restored, queues are re-created empty, so the new
+      # project runs no job and sends nothing.
+      - name: Restore into the new project and check row counts
+        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PG_BIN: /usr/lib/postgresql/18/bin
+          QUEUES: auth_emails auth_emails_dlq transactional_emails transactional_emails_dlq
+        run: |
+          [ -n "$NEW_DB" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
+          repo/scripts/backend-move/restore.sh "$RUNNER_TEMP/export"
 
       - name: Delete the copy
         if: always()
