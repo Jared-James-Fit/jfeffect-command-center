@@ -42,21 +42,26 @@ function fakeAdmin(claim: Claim, opts: { claimError?: string } = {}) {
 }
 
 let fetchSpy: ReturnType<typeof vi.fn>;
+const TEST_SID = "AC" + "0".repeat(32);
 beforeEach(() => {
-  process.env.LOVABLE_API_KEY = "test";
-  process.env.TWILIO_API_KEY = "test";
+  process.env.TWILIO_ACCOUNT_SID = TEST_SID;
+  process.env.TWILIO_AUTH_TOKEN = "test-token";
   fetchSpy = vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ sid: "SM1" }) }));
   vi.stubGlobal("fetch", fetchSpy);
   pushSpy.mockClear();
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env.TWILIO_ACCOUNT_SID;
+  delete process.env.TWILIO_AUTH_TOKEN;
+});
 
 const SEND = { decision: "send", id: "log-1", from: "+18145550100", crossed: null };
 
 describe("texts are switched off (Dec 2026)", () => {
   it("every text comes back sms_disabled, before the database or Twilio", async () => {
     expect(SMS_ENABLED).toBe(false);
-    for (const category of ["session", "reminder", "manual", "bulk", "automation", "payment", "staff_alert", "security", "test"] as const) {
+    for (const category of ["session", "reminder", "manual", "bulk", "automation", "payment", "staff_alert", "test"] as const) {
       const { admin, rpcs } = fakeAdmin(SEND);
       const r = await sendSms(admin, { category, to: "2045551234", body: "hi", key: `k-${category}` });
       expect(r, category).toMatchObject({ status: "skipped", reason: "sms_disabled" });
@@ -66,21 +71,45 @@ describe("texts are switched off (Dec 2026)", () => {
     expect(() => requireSent({ status: "skipped", reason: "sms_disabled", segments: 1 })).toThrow("Texts are switched off");
   });
 
-  it("account security moved to email, so no security text is sent either", async () => {
-    // Two-step codes, recovery, setup and invitation links go by email now.
-    const { admin, rpcs } = fakeAdmin(SEND);
-    const r = await sendSms(admin, { category: "security", to: "2045551234", body: "Tap to set up: https://jfeffect.com/setup?invite=abc.def" });
-    expect(r).toMatchObject({ status: "skipped", reason: "sms_disabled" });
-    expect(rpcs).toEqual([]);
+  it("security texts (two-step codes) go only through the account's own Twilio", async () => {
+    // Without the account's own Twilio on the server, nothing is texted.
+    delete process.env.TWILIO_ACCOUNT_SID;
+    let t = fakeAdmin(SEND);
+    expect(await sendSms(t.admin, { category: "security", to: "2045551234", body: "123456 is your code" })).toMatchObject({
+      status: "skipped",
+      reason: "sms_disabled",
+    });
+    expect(t.rpcs).toEqual([]);
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    // With it, the database still decides (sms_claim) and Twilio is called directly.
+    process.env.TWILIO_ACCOUNT_SID = TEST_SID;
+    t = fakeAdmin(SEND);
+    const r = await sendSms(t.admin, { category: "security", to: "2045551234", body: "123456 is your code" });
+    expect(r).toMatchObject({ status: "sent", sid: "SM1" });
+    expect(t.rpcs.map(([n]) => n)).toEqual(["sms_claim", "sms_finish"]);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe(`https://api.twilio.com/2010-04-01/Accounts/${TEST_SID}/Messages.json`);
+    expect(init.headers.Authorization).toBe(`Basic ${btoa(`${TEST_SID}:test-token`)}`);
+
     const gateway = readFileSync("src/lib/sms-gateway.server.ts", "utf8");
-    expect(gateway).toContain("const SENT_WHILE_DISABLED: readonly SmsCategory[] = [];");
+    expect(gateway).toContain('const SENT_WHILE_DISABLED: readonly SmsCategory[] = ["security"];');
+    expect(gateway).not.toContain("connector-gateway.lovable.dev");
+    expect(gateway).not.toContain("LOVABLE_API_KEY");
+    // Recovery, setup and invitation links stay on email; only two-step codes text.
     for (const f of [
-      "src/lib/two-step.functions.ts",
       "src/lib/account-recovery.functions.ts",
       "src/lib/account-onboarding.server.ts",
       "src/lib/staff-invites.server.ts",
     ]) expect(readFileSync(f, "utf8"), f).not.toContain("sendSms");
+  });
+
+  it("a malformed account id counts as not set", async () => {
+    process.env.TWILIO_ACCOUNT_SID = "not-a-sid";
+    const { twilioConfigured } = await import("@/lib/sms-gateway.server");
+    expect(twilioConfigured()).toBe(false);
+    expect(await twilioFetch("/Messages.json", { form: { To: "+12045551234", Body: "hi" } })).toMatchObject({ ok: false, status: 0 });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("requireSent turns a stopped text into a readable error for the coach", () => {

@@ -268,6 +268,11 @@ export type TwoStepStatus = {
   suggestedPhone: string | null;
   /** Codes by email, a backup (null for a login with no way, or before the database has it). */
   emailBackup: EmailBackup | null;
+  /**
+   * A phone's code is texted (the account's own Twilio is set on the server).
+   * False or missing: it's emailed to the login instead, and no phone can be added.
+   */
+  texts?: boolean;
 };
 
 export type TwoStepGateStep = "pass" | "check" | "verify" | "enroll";

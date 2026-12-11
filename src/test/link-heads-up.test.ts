@@ -49,11 +49,11 @@ describe("texts with an app link say it can take a minute to open", () => {
       expect(read(f), f).toContain("sms-gateway.server");
     }
     // Session reminders and changes, appointment reminders and staff alerts no longer text (Dec 2026: push and email),
-    // nor do password resets, staff invites and two-step codes (email).
+    // nor do password resets and staff invites (email). Two-step codes text without a link.
+    expect(read("src/lib/two-step.functions.ts")).toContain("linkHeadsUp: false");
     for (const f of [
       "src/lib/account-recovery.functions.ts",
       "src/lib/staff-invites.server.ts",
-      "src/lib/two-step.functions.ts",
       "src/lib/pt-session-reminders.server.ts",
       "src/routes/api/public/hooks/appointment-reminders.ts",
       "src/lib/support-alerts.functions.ts",
