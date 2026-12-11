@@ -23,7 +23,8 @@ PGR="$PG_BIN/pg_restore"
 PSQL=("$PG_BIN/psql" "$NEW_DB" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
 case "${MODE:-}" in rehearsal|cutover) ;; *) echo "::error::MODE must be rehearsal or cutover"; exit 1;; esac
 cd "$1"
-dump=$(for f in $(find . -type f); do file -b "$f" | grep -q 'PostgreSQL custom database dump' && echo "$f"; done | head -1)
+# restore.sh leaves its working files here too: test each file, never let a non-match end the loop as an error.
+dump=$(for f in $(find . -type f); do if file -b "$f" | grep -q 'PostgreSQL custom database dump'; then echo "$f"; fi; done | head -1)
 [ -n "$dump" ] || { echo "::error::no custom-format dump found"; exit 1; }
 t0=$(date +%s)
 

@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, copy-files, check-target, wipe]
+        options: [inventory, restore, jobs, copy-files, check-target, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -142,7 +142,7 @@ jobs:
           python3 -I repo/scripts/backend-move/copy-files.py
 
   run:
-    if: inputs.step == 'inventory' || inputs.step == 'restore'
+    if: inputs.step == 'inventory' || inputs.step == 'restore' || inputs.step == 'jobs'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -280,7 +280,7 @@ jobs:
       # Rehearsal: jobs created inactive, Vault empty, the copy's push
       # subscriptions cleared (scripts/backend-move/jobs-and-vault.sh).
       - name: Scheduled jobs (inactive) and rehearsal safety
-        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
+        if: steps.link.outputs.fetch == 'yes' && (inputs.step == 'restore' || inputs.step == 'jobs')
         env:
           NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
           PG_BIN: /usr/lib/postgresql/18/bin
