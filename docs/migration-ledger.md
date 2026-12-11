@@ -325,3 +325,11 @@ Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since D
 - `.env`, `deploy/cloudflare/worker-settings.json` and `supabase/config.toml` name the own project (`bxenedkkfefgfbenioei`), so PR previews and local builds no longer use Lovable's. `AUTH_STORAGE_KEY` keeps the old ref on purpose (session handover).
 - Site health: a runner without IPv6 no longer fails the check (Cloudflare serves IPv6); hints point at Cloudflare, not Lovable. Release preflight wording no longer mentions Lovable.
 - Still Lovable-related: the Google Calendar connector fallback (until Google sign-in is connected), `LOVABLE_*` Worker secrets (delete after the recovery period), DNS (`notify` NS, `_lovable*` TXT, DMARC `rua`), the old database itself (down; untouched).
+
+### Independent backups and the last code leftovers (2026-12-11, evening)
+
+- Nightly database backup independent of Lovable: `.github/workflows/db-backup.yml` (07:41 UTC). `pg_dump` of the own project (`public`, `auth`, `storage`, `drizzle`, `cron`, `pgmq`), manifest with rows per table and SHA-256, uploaded through the OIDC-guarded `/api/public/hooks/db-backup` to `jfeffect-backups/backups/db/<date>/`, read back and checked (SHA-256 and `pg_restore -l`). Never overwrites a day's backup. PR run against the live own project: 40,909,067 bytes in 58 s, 432 tables with rows, 174,153 rows (173,463 at restore; growth since cutover). Files are already mirrored nightly by `storage-backup.yml`.
+- Removed: Lovable's two email preview routes (only Lovable's API called them, gated by `LOVABLE_API_KEY`), the `*.lovable.app` allowance in checkout return URLs, and the stale `@lovable.dev/vite-tanstack-config` entries left in `package-lock.json` (package.json and bun.lock already had none).
+- Kept on purpose: `meet-checklist-sql.ts` still renders the historical migration's Lovable URL (it must match the applied migration; the live job was repointed by `0048`). Applied migrations under `supabase/migrations` keep their historical text.
+- Still Lovable-related in code: the Google Calendar connector fallback and the inert Drive archive code (`drive*.server.ts`, `*-archive*`; their jobs were dropped by `0052`, and both need `LOVABLE_API_KEY`). Both go in one follow-up PR once Google sign-in is connected.
+- Old Lovable database: still unreachable (521 at 20:33 UTC); untouched.
