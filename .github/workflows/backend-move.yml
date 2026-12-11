@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, jobs, copy-files, check-target, jobs-off, wipe]
+        options: [inventory, restore, jobs, copy-files, resign-links, check-target, jobs-off, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -110,6 +110,32 @@ jobs:
           running=$("${PSQL[@]}" -c "select count(*) from cron.job_run_details where status in ('starting','running')")
           echo "Active jobs left: $left; runs still in flight: $running"
           [ "$left" = 0 ] || { echo "::error::$left jobs are still active on the new database"; exit 1; }
+
+  # After copy-files: rows that stored a full signed link on the old project's
+  # host (voice notes, chat sounds) get a link to the same file on the new
+  # project (scripts/backend-move/resign-links.py). DRY_RUN signs nothing.
+  resign-links:
+    if: inputs.step == 'resign-links'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Re-sign stored file links
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          PSQL: /usr/lib/postgresql/18/bin/psql
+        run: python3 -I repo/scripts/backend-move/resign-links.py
 
   # Empties the new project again after a rehearsal (scripts/backend-move/wipe.sh).
   wipe:
