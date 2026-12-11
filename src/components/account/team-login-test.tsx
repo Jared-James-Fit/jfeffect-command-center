@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { endTeamLoginTest, startTeamLoginTest } from "@/lib/account-onboarding.functions";
-import { passwordIsValid } from "@/lib/account-recovery.constants";
+import { ADMIN_PASSWORD_MIN, adminPasswordError } from "@/lib/account-onboarding";
 
 type Props = {
   kind: "coach" | "staff";
@@ -137,16 +137,15 @@ export function TeamLoginTest({ kind, id, testLogin, recipientEmail, onChanged }
                 <PasswordInput
                   required
                   autoComplete="new-password"
-                  minLength={10}
-                  maxLength={72}
+                  minLength={ADMIN_PASSWORD_MIN}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                 />
                 <span className="block text-xs font-normal text-muted-foreground">
-                  Use at least 10 characters, including uppercase, lowercase, a number and a symbol.
+                  Anything you like, at least {ADMIN_PASSWORD_MIN} characters.
                 </span>
               </Label>
-              <Button type="submit" disabled={busy || !passwordIsValid(password)}>
+              <Button type="submit" disabled={busy || !!adminPasswordError(password)}>
                 {busy ? "Creating…" : "Create test login"}
               </Button>
             </form>

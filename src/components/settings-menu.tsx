@@ -3,7 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, LogOut, Settings as SettingsIcon, UserCog, ImageIcon, Mail, FileCheck2, UserPlus } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
-import { requestEmailChange } from "@/lib/account-email.functions";
+import { confirmLoginEmailCode, requestEmailChange, requestLoginEmailCode } from "@/lib/account-email.functions";
+import { isPlaceholderLoginEmail } from "@/lib/account-onboarding";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -177,7 +178,7 @@ export function SettingsMenu({
             <FileCheck2 className="mr-2 h-4 w-4" /> My agreements
           </DropdownMenuItem>}
           <DropdownMenuItem onSelect={(e) => { e.preventDefault(); if (isImpersonating) toast.message("Account security changes are not available in POV."); else setEmailOpen(true); }}>
-            <Mail className="mr-2 h-4 w-4" /> Change email
+            <Mail className="mr-2 h-4 w-4" /> {isPlaceholderLoginEmail(viewerEmail) ? "Add your email" : "Change email"}
           </DropdownMenuItem>
 
           <DropdownMenuSeparator />
@@ -250,6 +251,11 @@ function ChangeEmailDialog({
   currentEmail: string;
 }) {
   const submit = useServerFn(requestEmailChange);
+  const sendCode = useServerFn(requestLoginEmailCode);
+  const confirmCode = useServerFn(confirmLoginEmailCode);
+  // A login the admin made without an email: its address is a placeholder.
+  const adding = isPlaceholderLoginEmail(currentEmail);
+  const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -260,9 +266,24 @@ function ChangeEmailDialog({
       setEmail("");
       setConfirm("");
       setSent(null);
+      setCode("");
       setBusy(false);
     }
   }, [open]);
+
+  const onConfirmCode = async () => {
+    setBusy(true);
+    try {
+      const result = await confirmCode({ data: { code } });
+      await supabase.auth.refreshSession();
+      toast.success("Email added. Your account setup is complete.", { description: `Sign in with ${result.email} from now on.` });
+      onOpenChange(false);
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not confirm the code");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const onSubmit = async () => {
     const next = email.trim().toLowerCase();
@@ -279,6 +300,18 @@ function ChangeEmailDialog({
       return;
     }
     setBusy(true);
+    if (adding) {
+      try {
+        await sendCode({ data: { newEmail: next } });
+        setSent(next);
+        toast.success("Code sent");
+      } catch (e: any) {
+        toast.error(e?.message ?? "Could not send a code");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const redirectTo = typeof window !== "undefined" ? window.location.origin : undefined;
       await submit({ data: { newEmail: next, redirectTo } });
@@ -296,14 +329,39 @@ function ChangeEmailDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Mail className="h-4 w-4" /> Change account email
+            <Mail className="h-4 w-4" /> {adding ? "Add your email" : "Change account email"}
           </DialogTitle>
           <DialogDescription>
-            We'll send a confirmation link to your new address. Your email won't change until you click that link. If you have SMS notifications on, you'll also get a text confirming the request.
+            {adding
+              ? "Add an email to finish setting up your account. We'll send a 6-digit code to confirm it. After that you sign in with this email and your same password."
+              : "We'll send a confirmation link to your new address. Your email won't change until you click that link. If you have SMS notifications on, you'll also get a text confirming the request."}
           </DialogDescription>
         </DialogHeader>
 
-        {sent ? (
+        {sent && adding ? (
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void onConfirmCode(); }}>
+            <p className="text-sm text-muted-foreground">
+              Enter the code we sent to <span className="font-medium text-foreground">{sent}</span>.
+            </p>
+            <Input
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="6-digit code"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="ghost" onClick={() => setSent(null)} disabled={busy}>
+                Use a different email
+              </Button>
+              <Button type="submit" disabled={busy || code.length !== 6}>
+                {busy ? "Checking…" : "Confirm"}
+              </Button>
+            </div>
+          </form>
+        ) : sent ? (
           <div className="space-y-3 text-sm">
             <div className="rounded-md border border-primary/30 bg-primary/5 p-3">
               <div className="font-semibold">Check your inbox</div>
@@ -323,11 +381,11 @@ function ChangeEmailDialog({
             <div>
               <Label className="text-xs text-muted-foreground">Current email</Label>
               <div className="mt-1 truncate rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
-                {currentEmail || "—"}
+                {adding ? "None yet. You sign in with your mobile number." : currentEmail || "—"}
               </div>
             </div>
             <div>
-              <Label htmlFor="new-email">New email</Label>
+              <Label htmlFor="new-email">{adding ? "Email" : "New email"}</Label>
               <Input
                 id="new-email"
                 type="email"
@@ -339,7 +397,7 @@ function ChangeEmailDialog({
               />
             </div>
             <div>
-              <Label htmlFor="confirm-email">Confirm new email</Label>
+              <Label htmlFor="confirm-email">{adding ? "Confirm email" : "Confirm new email"}</Label>
               <Input
                 id="confirm-email"
                 type="email"
@@ -355,7 +413,7 @@ function ChangeEmailDialog({
                 Cancel
               </Button>
               <Button onClick={onSubmit} disabled={busy || !email || !confirm}>
-                {busy ? "Sending…" : "Send confirmation"}
+                {busy ? "Sending…" : adding ? "Send code" : "Send confirmation"}
               </Button>
             </div>
           </div>

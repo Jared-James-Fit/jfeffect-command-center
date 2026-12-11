@@ -51,8 +51,10 @@ describe("separate personal and team sign-ins", () => {
   it("retains real password authentication and never changes roles from the account picker", () => {
     const form = readFileSync("src/components/auth/sign-in-form.tsx", "utf8");
     const auth = readFileSync("src/lib/auth.tsx", "utf8");
-    expect(form).toContain("supabase.auth.signInWithPassword({ email: normalized, password })");
-    expect(form).toContain('setEmail(saved[next] ?? "")');
+    // A typed email is used as is; a mobile number tries its placeholder login (signInEmails).
+    expect(form).toContain("for (const candidate of signInEmails(normalized, kind))");
+    expect(form).toContain("supabase.auth.signInWithPassword({ email: candidate, password })");
+    expect(form).toContain("setEmail(signInDisplay(saved[next]))");
     expect(form).toContain('setPassword("")');
     expect(auth).toContain("rememberSignIn(user?.email, resolvedRole)");
   });
