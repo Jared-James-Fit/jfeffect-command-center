@@ -113,3 +113,56 @@ export async function importExport(
   if (!stored || stored.size !== size) return { error: "size_mismatch" };
   return { key, size, r2Md5: stored.etag, sourceEtag };
 }
+
+/** Where the nightly mirror keeps each Storage file in R2 (storage-mirror.server.ts). */
+export const STORAGE_PREFIX = "storage/";
+export const MAX_LINKS = 200;
+
+export type StorageLinks = {
+  links: { key: string; url: string; size: number; md5: string }[];
+  missing: string[];
+  error?: "bad_key" | "too_many";
+};
+
+/**
+ * Short-lived links to mirrored Storage files, so the backend-move workflow can
+ * load them into the new project without ever holding the R2 keys. Only keys
+ * under storage/, at most MAX_LINKS a call; each comes with R2's size and MD5
+ * (the single-PUT ETag) so the caller can prove what it downloaded.
+ */
+export async function storageLinks(
+  cfg: R2Config,
+  keys: unknown,
+  deps: {
+    list: (cfg: R2Config, prefix: string) => Promise<R2Object[]>;
+    presign: (cfg: R2Config, key: string, seconds: number) => Promise<string>;
+  },
+): Promise<StorageLinks> {
+  if (!Array.isArray(keys) || keys.length === 0)
+    return { links: [], missing: [], error: "bad_key" };
+  if (keys.length > MAX_LINKS) return { links: [], missing: [], error: "too_many" };
+  for (const k of keys)
+    if (
+      typeof k !== "string" ||
+      !k.startsWith(STORAGE_PREFIX) ||
+      k.length > 1024 ||
+      k.split("/").some((part) => part === ".." || part === ".")
+    )
+      return { links: [], missing: [], error: "bad_key" };
+  const stored = new Map((await deps.list(cfg, STORAGE_PREFIX)).map((o) => [o.key, o]));
+  const out: StorageLinks = { links: [], missing: [] };
+  for (const key of keys as string[]) {
+    const o = stored.get(key);
+    if (!o) {
+      out.missing.push(key);
+      continue;
+    }
+    out.links.push({
+      key,
+      url: await deps.presign(cfg, key, LINK_SECONDS),
+      size: o.size,
+      md5: String(o.etag ?? "").replace(/"/g, ""),
+    });
+  }
+  return out;
+}
