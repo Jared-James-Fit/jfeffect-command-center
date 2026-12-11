@@ -34,11 +34,11 @@ describe("who has to set up or enter a code", () => {
     for (const r of ["finance", "coach", "client", "member", "media_manager", null, undefined, ""]) expect(roleRequiresMfa(r as any)).toBe(false);
   });
 
-  it("makes an admin whose only way is an emailed code add Face ID or the app, after confirming", () => {
+  it("lets an admin in once they've confirmed, with a code or any other way: no second setup wall", () => {
     const way = (kind: "passkey" | "totp") => ({ id: "2", kind, label: "", createdAt: null, lastUsedAt: null });
     const strong = (kind: "passkey" | "totp") => ({ verified: true, methods: [...verified.methods, way(kind)] });
     expect(gate({ team: true, required: true, status: unverified })).toBe("verify");
-    expect(gate({ team: true, required: true, status: verified })).toBe("enroll");
+    expect(gate({ team: true, required: true, status: verified })).toBe("pass");
     expect(gate({ team: true, required: true, status: strong("passkey") })).toBe("pass");
     expect(gate({ team: true, required: true, status: strong("totp") })).toBe("pass");
     // a coach who turned two-step on keeps it, emailed code and all, with no setup asked
