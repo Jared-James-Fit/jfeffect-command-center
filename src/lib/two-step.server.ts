@@ -268,7 +268,14 @@ export async function statusFor(db: Db, userId: string, claims: Claims): Promise
     suggestedPhone: team && !hasSms ? await phoneOnFile(db, userId) : null,
     emailBackup,
     texts: await textsOn(),
+    textsOff: roles.includes("admin") ? await textsOffReason() : null,
   };
+}
+
+/** Why a phone's code isn't texted on this server (null while it is). */
+export async function textsOffReason(): Promise<string | null> {
+  const { twilioProblem } = await import("@/lib/sms-gateway.server");
+  return twilioProblem();
 }
 
 /** Whether a phone's code is texted (the account's own Twilio is set on this server). */
