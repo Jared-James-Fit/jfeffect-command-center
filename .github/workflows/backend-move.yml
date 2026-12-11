@@ -269,6 +269,16 @@ jobs:
           [ -n "$NEW_DB" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
           repo/scripts/backend-move/restore.sh "$RUNNER_TEMP/export"
 
+      # Rehearsal: jobs created inactive, Vault empty, the copy's push
+      # subscriptions cleared (scripts/backend-move/jobs-and-vault.sh).
+      - name: Scheduled jobs (inactive) and rehearsal safety
+        if: steps.link.outputs.fetch == 'yes' && inputs.step == 'restore'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PG_BIN: /usr/lib/postgresql/18/bin
+          MODE: rehearsal
+        run: repo/scripts/backend-move/jobs-and-vault.sh "$RUNNER_TEMP/export"
+
       - name: Delete the copy
         if: always()
         run: |
