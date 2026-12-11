@@ -29,13 +29,15 @@ const reads = new Set([
   "business_charges_tax", "filming_status", "nf_form_last_used", "nf_form_library_stats",
   "openipf_status", "pl_client_max_changes_since", "pl_logged_ids", "pl_upcoming_percent_rows",
   "program_gaps", "pt_session_sale_id", "session_balance",
+  "activity_feed", "client_recent_records", "cleo_allowed", "cleo_my_capabilities",
+  "is_assigned_coach", "is_assigned_coach_for_client", "is_client_owner",
 ]);
 
 // Only these handlers run while the browser is in Coach POV. They either
 // manage the grant itself or explicitly use the scoped transport.
 export const COACH_POV_SERVER_FNS = new Set([
   "checkCoachPovFn", "endCoachPovFn", "getCoachPovRosterFn", "readCoachPovRestFn",
-  "listClientsDirectoryFn", "listFormSubmissionsFn", "meetingsBoardFn",
+  "listClientsDirectoryFn", "listFormSubmissionsFn", "getStaffClientIntakeFn", "meetingsBoardFn",
   "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
   "getGoogleConnectionStatus", "listGoogleEventsRange",
   "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "prepareCoachPovClientFn", "getBooksData", "getReceivables",
@@ -43,8 +45,34 @@ export const COACH_POV_SERVER_FNS = new Set([
 
 // Reviewed read handlers that run as the selected coach. requireSupabaseAuth hands each
 // of them the proof-checked, read-only, coach-scoped context (never the administrator's).
-// Only handlers that read, send nothing, write nothing and mint no credentials belong here.
+// Only handlers that read, send nothing, write nothing and hand out no sign-in, setup or invite
+// links belong here (a short-lived link to a file the coach can already read is fine).
+// Shared loaders skip their own bookkeeping writes in this mode (inCoachPovRequest,
+// coach-pov-request.server.ts); handlers with a write of their own check context.povScoped.
+// Left out on purpose: admin-only reads, Stripe/Google/AI calls, release-gated meetings.
 export const COACH_POV_SCOPED_FNS = new Set<string>([
+  // Profile: account, agreements, goals, context, cardio, intel
+  "readAccountOnboarding", "getActivityFeed", "getSignedAgreementUrl", "getIntelFn", "getSourceFactsFn",
+  "previewEndBlockEarlyFn", "getCardioWorkspaceFn", "getNutritionQualityFn", "getCleoAccessFn",
+  "getLifestyleFn", "getPersonalContextFn", "getAccountSetupPrefillFn", "getGoalsServiceScopeFn",
+  "getServiceOrganizationFn", "adminClientAgreementDetail", "getAgreementRecord", "listCoachingPackages",
+  // Meetings home, competition and meet handling
+  "listEnrollments", "getSessionsHomeFn", "nextMeetingFn", "getAssessmentFn", "getCompetitionWorkspaceFn",
+  "getPlanEventsFn", "getRewriteProgressFn", "handlingOpportunitiesFn", "handlingRecapFn", "listHandlingFn",
+  // Forms, documents, services, headshots, health, legal, lifecycle, nutrition
+  "competitionFormsFn", "getDocumentFile", "getClientServicesFn", "listFormTrackerFn", "getClientGoalsFn",
+  "getClientHeadshot", "listHeadshotQueue", "getHealthProfileFn", "previewAcceptanceHistory",
+  "previewLegalStatus", "getAccountHistory", "getAccountReview", "previewMembershipAgreement",
+  "getFoodHistoryFn", "getManualNutritionPromptFn", "listNutritionRequestsFn",
+  // Roadmap, targets, pain, plan, training quality, recovery, schedule, weight
+  "getClientRoadmapFn", "roadmapBoardFn", "getCoachAssignedMealPlan", "getMemberTargetsForUser",
+  "getClientPainFn", "adminGetClientPlan", "getProgramQualityFn", "getPtSessionCreditEvents",
+  "getClientRecoveryFn", "getClientSchedule", "getClientCalendarSyncStatus", "getClientFeedLink",
+  "getWeightManagementFn",
+  // Call prep, competition evidence, training pattern, program rules, schedule manager
+  "getCallPrep", "getCompetitionPrepEvidenceFn", "getCompetitionPrepVideoFn", "readAttemptConfirmationFn",
+  "getClientTrainingPatternFn", "listProgramRulesFn", "getMoveContext", "getScheduleHistory",
+  "getSchedulableWorkouts", "listScheduledWorkouts", "listSessionSaleProducts",
 ]);
 
 export type CoachPovRestRequest = {

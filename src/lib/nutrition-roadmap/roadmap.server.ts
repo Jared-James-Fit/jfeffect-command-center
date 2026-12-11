@@ -109,7 +109,8 @@ export async function coachRoadmapView(sb: any, admin: any, clientId: string): P
   let loaded = await loadRoadmap(sb, clientId, { accessDb: admin });
   if (!loaded) return null;
   const first = buildRoadmap(loaded.ctx);
-  if (!loaded.active && !loaded.pending && first.fresh.goal && first.fresh.startKg != null && !loaded.archived) {
+  // Viewing as the coach (Coach POV) shows the roadmap as it stands; the first draft stays the coach's to make.
+  if (!loaded.active && !loaded.pending && first.fresh.goal && first.fresh.startKg != null && !loaded.archived && !(await (await import("@/lib/pov/coach-pov-request.server")).inCoachPovRequest())) {
     await evaluateRoadmap(admin, clientId, { trigger: "coach" });
     loaded = await loadRoadmap(sb, clientId, { accessDb: admin });
     if (!loaded) return null;

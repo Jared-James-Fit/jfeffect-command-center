@@ -33,7 +33,7 @@ describe("real coach workspace wiring",()=>{
   expect(s).toContain("{coachPov && <CoachPovChrome />}");
   expect(s.indexOf("<CoachPovChrome />")).toBeLessThan(s.indexOf("<AppShell"));
   expect(read("src/components/pov/coach-pov-chrome.tsx")).toContain("Coach POV · View only");
-  expect(read("src/lib/pov/coach-pov-browser.ts")).toContain('window.location.replace("/admin/clients?kind=team")');
+  expect(read("src/lib/pov/coach-pov-browser.ts")).toContain(': "/admin/clients?kind=team");');
  });
  it("shares the client POV red frame, safe-area measurement and exit chrome",()=>{
   const client=read("src/components/client-pov-banner.tsx");

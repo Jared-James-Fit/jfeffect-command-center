@@ -163,8 +163,10 @@ export const getClientHeadshot = createServerFn({ method: "GET" })
     await assertStaffFor(supabase, userId, data.clientId);
     const db = await admin();
     const s = await import("./headshots.server");
-    await s.recoverPendingHeadshot(db, await s.clientById(db, data.clientId));
-    const view = await s.staffView(db, data.clientId, userId);
+    // Coach POV: nothing is applied and no view is recorded under the coach's name.
+    const povView = !!(context as any).povScoped;
+    if (!povView) await s.recoverPendingHeadshot(db, await s.clientById(db, data.clientId));
+    const view = await s.staffView(db, data.clientId, userId, { logView: !povView });
     const c = await s.clientById(db, data.clientId);
     return { ...view, applies: s.headshotApplies(c), hasLogin: !!c?.user_id, isAdmin: await isAdmin(supabase, userId) };
   });

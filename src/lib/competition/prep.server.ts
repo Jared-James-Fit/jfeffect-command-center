@@ -256,7 +256,9 @@ export async function loadPrep(
       athleteConfirmed: !!approved?.athlete_confirmed_at,
       openCritical: readiness.openCritical,
     });
-    if (!opts.readOnly && status !== handlingRow.status) {
+    // Coach POV reads the derived status without saving it (the toolbar still shows).
+    const persist = !opts.readOnly && !(await (await import("@/lib/pov/coach-pov-request.server")).inCoachPovRequest());
+    if (persist && status !== handlingRow.status) {
       await sb
         .from("competition_handling")
         .update({
@@ -265,7 +267,7 @@ export async function loadPrep(
           ...(payment && payment !== handlingRow.payment ? { payment } : {}),
         })
         .eq("id", handlingRow.id);
-    } else if (!opts.readOnly && payment && payment !== handlingRow.payment) {
+    } else if (persist && payment && payment !== handlingRow.payment) {
       await sb.from("competition_handling").update({ payment }).eq("id", handlingRow.id);
     }
     handling = {

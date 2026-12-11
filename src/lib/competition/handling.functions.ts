@@ -703,6 +703,7 @@ export const handlingRecapFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ competitionId: uuid, save: z.boolean().default(false), message: z.string().max(4000).optional() }).parse(d))
   .handler(async ({ data, context }) => {
     const { sb, comp } = await reachCompetition(context, data.competitionId);
+    if (data.save && (context as any).povScoped) throw new Error("This action is unavailable in read-only Coach POV.");
     const { loadPrep } = await import("./prep.server");
     const prep = await loadPrep(sb, comp.id, { coach: true });
     const results = (prep.competition as any).results;
