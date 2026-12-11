@@ -234,3 +234,70 @@ export async function r2List(
   } while (token);
   return out;
 }
+
+/**
+ * A query-string-signed URL (SigV4 presign): lets a caller fetch one object for
+ * `expiresSeconds` without holding the R2 keys. `path` is already encoded.
+ */
+export async function presignV4(req: {
+  method: string;
+  host: string;
+  path: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region: string;
+  amzDate: string; // YYYYMMDDTHHMMSSZ
+  expiresSeconds: number;
+  service?: string;
+}): Promise<string> {
+  const service = req.service ?? "s3";
+  const date = req.amzDate.slice(0, 8);
+  const scope = `${date}/${req.region}/${service}/aws4_request`;
+  const params: Record<string, string> = {
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${req.accessKeyId}/${scope}`,
+    "X-Amz-Date": req.amzDate,
+    "X-Amz-Expires": String(req.expiresSeconds),
+    "X-Amz-SignedHeaders": "host",
+  };
+  const canonicalQuery = Object.entries(params)
+    .map(([k, v]) => [s3Encode(k), s3Encode(v)])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("&");
+  const canonical = [
+    req.method,
+    req.path,
+    canonicalQuery,
+    `host:${req.host}\n`,
+    "host",
+    UNSIGNED_PAYLOAD,
+  ].join("\n");
+  const toSign = ["AWS4-HMAC-SHA256", req.amzDate, scope, await sha256Hex(canonical)].join("\n");
+  let key = await hmac(enc.encode(`AWS4${req.secretAccessKey}`), date);
+  key = await hmac(key, req.region);
+  key = await hmac(key, service);
+  key = await hmac(key, "aws4_request");
+  const signature = hex(await hmac(key, toSign));
+  return `https://${req.host}${req.path}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+}
+
+/** A short-lived GET URL for one object in the backup bucket. */
+export function r2PresignGet(
+  cfg: R2Config,
+  key: string,
+  expiresSeconds: number,
+  amzDate = amzNow(),
+): Promise<string> {
+  const url = new URL(cfg.endpoint);
+  return presignV4({
+    method: "GET",
+    host: url.host,
+    path: `/${s3Encode(cfg.bucket)}/${s3Encode(key, true)}`,
+    accessKeyId: cfg.accessKeyId,
+    secretAccessKey: cfg.secretAccessKey,
+    region: cfg.region,
+    amzDate,
+    expiresSeconds,
+  });
+}

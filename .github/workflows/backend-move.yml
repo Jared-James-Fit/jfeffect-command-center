@@ -1,0 +1,92 @@
+name: Backend move (Lovable Cloud to own Supabase)
+
+# Phase 2 of docs/migration/phase-2-plan.md. Step "inventory" reads the Lovable
+# Cloud database export the founder uploaded to the R2 bucket jfeffect-backups
+# under exports/, and reports what it contains (format, versions, which schemas
+# and tables carry data, whether logins and password hashes are in it), names
+# and counts only, never row contents. The app hands this job a 15-minute link
+# to that one file after checking its GitHub OIDC token (this repository, this
+# workflow, main): no R2 key is stored here. The copy is deleted at the end.
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: 'What to run'
+        type: choice
+        options: [inventory]
+        default: inventory
+      export_key:
+        description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: backend-move
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    if: inputs.step == 'inventory'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      APP: https://jfeffect.com
+      EXPORT_KEY: ${{ inputs.export_key }}
+      WORK: ${{ runner.temp }}/export
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: List exports and fetch a link
+        id: link
+        run: |
+          set -euo pipefail
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-backend-move" | jq -r .value)
+          echo "::add-mask::$token"
+          body=$(jq -n --arg k "$EXPORT_KEY" 'if $k == "" then {} else {key: $k} end')
+          code=$(curl -sS -o out.json -w '%{http_code}' --max-time 120 -X POST "$APP/api/public/hooks/backend-export" \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$body")
+          echo "Exports in R2 (key, bytes):"
+          jq -r '.exports[]? | "  \(.key)\t\(.size)"' out.json
+          if [ "$code" != 200 ]; then echo "::error::backend-export answered $code: $(jq -c 'del(.exports, .url)' out.json)"; exit 1; fi
+          if [ -z "$EXPORT_KEY" ]; then echo "No export_key given: listed only."; echo "fetch=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          err=$(jq -r '.error // empty' out.json)
+          if [ -n "$err" ]; then echo "::error::$err"; exit 1; fi
+          url=$(jq -r .url out.json)
+          echo "::add-mask::$url"
+          mkdir -p "$WORK"
+          name=$(basename "$EXPORT_KEY")
+          start=$(date +%s)
+          curl -fsS --retry 3 -o "$WORK/$name" "$url"
+          rm -f out.json
+          echo "Downloaded $(stat -c %s "$WORK/$name") bytes in $(( $(date +%s) - start ))s; sha256 $(sha256sum "$WORK/$name" | cut -c1-64)"
+          echo "fetch=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Install the PostgreSQL 17 client
+        if: steps.link.outputs.fetch == 'yes'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-17 >/dev/null
+          /usr/lib/postgresql/17/bin/pg_restore --version
+
+      - name: Inventory (names and counts only)
+        if: steps.link.outputs.fetch == 'yes'
+        env:
+          PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
+        run: repo/scripts/backend-move/inventory.sh "$WORK"
+
+      - name: Delete the copy
+        if: always()
+        run: |
+          [ -d "$WORK" ] && find "$WORK" -type f -exec shred -u {} + || true
+          rm -rf "$WORK" out.json
