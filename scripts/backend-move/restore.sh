@@ -16,11 +16,12 @@ PSQL=("$PG_BIN/psql" "$NEW_DB" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
 cd "$1"
 dump=$(for f in $(find . -type f); do file -b "$f" | grep -q 'PostgreSQL custom database dump' && echo "$f"; done | head -1)
 [ -n "$dump" ] || { echo "::error::no custom-format dump found"; exit 1; }
-t0=$(date +%s); lap() { echo "  ($(( $(date +%s) - t0 ))s)"; t0=$(date +%s); }
+t0=$(date +%s); lap() { echo "  [timing] $1: $(( $(date +%s) - t0 ))s"; t0=$(date +%s); }
 
 echo "== Target"
 "${PSQL[@]}" -At -c "select json_build_object(
   'version', current_setting('server_version'),
+  'version_num', current_setting('server_version_num')::int,
   'schemas', coalesce((select json_agg(nspname) from pg_namespace), '[]'),
   'tables', coalesce((select json_agg(n.nspname||'.'||c.relname) from pg_class c join pg_namespace n on n.oid=c.relnamespace
               where c.relkind in ('r','p') and n.nspname not in ('pg_catalog','information_schema')), '[]'),
@@ -37,10 +38,12 @@ import json, sys
 t = json.load(open(sys.argv[1]))
 print(f"  PostgreSQL {t['version']}; extensions: {', '.join(sorted(t['extensions']))}")
 print(f"  public tables {t['public_tables']}, auth.users {t['auth_users']}, pg_cron installed: {bool(t['cron_on'])}")
+if t["version_num"] // 10000 != 17:
+    sys.exit(f"::error::the new project runs PostgreSQL {t['version']}, not 17; refusing to restore")
 if t["public_tables"] or t["auth_users"]:
     sys.exit("::error::the new project is not empty; refusing to restore over it")
 PY
-lap
+lap 'target check'
 
 echo "== Plan"
 "$PGR" -l "$dump" > toc.txt
@@ -60,7 +63,7 @@ echo "  $(wc -l < expected.txt) tables carry rows: $(awk '{s+=$2} END {print s+0
   for q in ${QUEUES:-}; do echo "SELECT pgmq.create('$q');"; done
   echo "RESET session_replication_role;"
 } > post.sql
-lap
+lap 'plan (filter + script + counts)'
 
 echo "== Restore (one transaction)"
 if ! "${PSQL[@]}" -1 -f pre.sql -f restore.sql -f post.sql 2> err.txt; then
@@ -72,7 +75,7 @@ if ! "${PSQL[@]}" -1 -f pre.sql -f restore.sql -f post.sql 2> err.txt; then
   done
   exit 1
 fi
-lap
+lap 'restore (one transaction)'
 
 echo "== Verify"
 : > counts.sql
@@ -81,6 +84,8 @@ while read -r t n; do echo "SELECT '$t', count(*) FROM $t;" >> counts.sql; done 
 bad=$(diff <(sort expected.txt) <(sort actual.txt) | grep '^[<>]' || true)
 if [ -n "$bad" ]; then echo "::error::row counts differ:"; echo "$bad" | head -40; exit 1; fi
 echo "  row counts: $(wc -l < expected.txt) of $(wc -l < expected.txt) tables match the export"
+echo "-- restored rows per table (for the live comparison):"
+sort actual.txt | sed 's/^/  ROWS /'
 "${PSQL[@]}" -At -F ': ' -c "
 select 'logins', count(*) from auth.users
 union all select 'logins with a password hash', count(*) from auth.users where encrypted_password like '\$2%'
@@ -96,4 +101,4 @@ union all select 'app migrations recorded', count(*) from drizzle.__drizzle_migr
 union all select 'queues', count(*) from pgmq.meta
 union all select 'scheduled jobs (must be 0)', count(*) from cron.job
 union all select 'vault secrets (re-added at cutover)', count(*) from vault.secrets" | sed 's/^/  /'
-lap
+lap 'verify'
