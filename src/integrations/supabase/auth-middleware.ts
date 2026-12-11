@@ -3,11 +3,12 @@ import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { createClient } from '@supabase/supabase-js'
 import type { Database } from './types'
+import { COACH_POV_HEADER, COACH_POV_SCOPED_FNS } from '@/lib/pov/coach-pov-transport'
 
 
 
 export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server(
-  async ({ next }) => {
+  async ({ next, serverFnMeta }) => {
     
     const SUPABASE_URL = process.env.SUPABASE_URL;
     const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
@@ -67,6 +68,23 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
 
     if (!data.claims.sub) {
       throw new Error('Unauthorized: No user ID found in token');
+    }
+
+    // Coach POV: a reviewed read handler runs as the selected coach, through the
+    // proof-checked read-only transport, never with the administrator's reads.
+    // Every other handler is refused before this point (coachPovGuard, src/start.ts).
+    const coachPovGrant = request.headers.get(COACH_POV_HEADER);
+    if (coachPovGrant && COACH_POV_SCOPED_FNS.has(serverFnMeta?.name ?? '')) {
+      const { scopeCoachPovRead } = await import('@/lib/pov/coach-pov-read-context.server');
+      const { context } = await scopeCoachPovRead({ supabase, userId: data.claims.sub }, coachPovGrant, authHeader);
+      return next({
+        context: {
+          supabase: context.supabase,
+          userId: context.userId,
+          claims: { sub: context.userId, role: 'authenticated' } as typeof data.claims,
+          povScoped: true as const,
+        },
+      });
     }
 
     return next({

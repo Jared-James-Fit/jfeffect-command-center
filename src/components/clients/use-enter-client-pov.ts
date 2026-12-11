@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -34,12 +34,15 @@ export function scheduledWorkoutHref(dayId: string, instanceId: string | null, m
 }
 
 export function useEnterClientPov() {
-  const { role, viewOnly } = useAuth();
+  const { role, viewOnly, coachPov } = useAuth();
   const impersonation = useClientImpersonation();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
+  // Viewing a coach's workspace: client view hands off to the administrator's own
+  // client view (the coach view closes first; views never nest).
+  const coachHandoff = coachPov?.targetRole === "coach";
   // A view-only login (or a team preview) can't open client view: the server refuses it.
-  const canPov = (role === "admin" || role === "coach") && !viewOnly;
+  const canPov = ((role === "admin" || role === "coach") && !viewOnly) || coachHandoff;
 
   const enter = async (
     clientId: string,
@@ -47,6 +50,12 @@ export function useEnterClientPov() {
   ) => {
     if (busy || !canPov) return;
     setBusy(true);
+    if (coachHandoff) {
+      queueClientViewHandoff({ clientId, to: opts.to, name: opts.fallbackName ?? null, mode: opts.mode });
+      const { exitCoachPov } = await import("@/lib/pov/coach-pov-browser");
+      await exitCoachPov("/admin/clients");
+      return;
+    }
     try {
       // One tap, nothing asked: the server decides (an admin any account, a coach only their
       // assigned clients; a refusal is on the access record) and it opens view-only.
@@ -79,4 +88,44 @@ export function useEnterClientPov() {
   };
 
   return { enter, busy, canPov };
+}
+
+/** A client view asked for from inside a coach view, opened once the administrator's own app is back. */
+const HANDOFF_KEY = "jfeffect.clientViewHandoff";
+const HANDOFF_MAX_AGE_MS = 2 * 60_000;
+type ClientViewHandoff = { clientId: string; to?: string; name: string | null; mode?: PovMode; at: number };
+
+export function queueClientViewHandoff(h: Omit<ClientViewHandoff, "at">) {
+  try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ ...h, at: Date.now() })); } catch { /* the coach view still closes */ }
+}
+
+/** Read once and cleared: only this tab, only fresh, only a well-formed client id. */
+export function takeClientViewHandoff(now = Date.now()): ClientViewHandoff | null {
+  try {
+    const raw = sessionStorage.getItem(HANDOFF_KEY);
+    if (raw === null) return null;
+    sessionStorage.removeItem(HANDOFF_KEY);
+    const h = JSON.parse(raw) as ClientViewHandoff;
+    if (!h || typeof h.clientId !== "string" || !/^[0-9a-f-]{36}$/i.test(h.clientId)) return null;
+    if (!Number.isFinite(h.at) || now - h.at > HANDOFF_MAX_AGE_MS || h.at > now + 5_000) return null;
+    if (h.to !== undefined && (typeof h.to !== "string" || !h.to.startsWith("/portal/"))) return null;
+    if (h.mode !== undefined && h.mode !== "view" && h.mode !== "edit") return null;
+    return h;
+  } catch {
+    return null;
+  }
+}
+
+/** Mounted in the administrator's own staff app: finishes a hand-off from a coach view. */
+export function useClientViewHandoff() {
+  const { role, viewOnly, coachPov, loading } = useAuth();
+  const pov = useEnterClientPov();
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || loading || coachPov || viewOnly || role !== "admin") return;
+    const h = takeClientViewHandoff();
+    if (!h) return;
+    started.current = true;
+    void pov.enter(h.clientId, { to: h.to, fallbackName: h.name, mode: h.mode });
+  }, [loading, coachPov, viewOnly, role, pov]);
 }

@@ -15,6 +15,7 @@ import { FullPageLoader } from "@/components/full-page-loader";
 import { ViewOnlyStrip } from "@/components/view-only-strip";
 import { TeamPreviewBanner } from "@/components/team-preview-banner";
 import { CoachPovChrome } from "@/components/pov/coach-pov-chrome";
+import { useClientViewHandoff } from "@/components/clients/use-enter-client-pov";
 import { TeamRequirementGate } from "@/components/requirements/team-requirements";
 
 /**
@@ -43,6 +44,8 @@ function AdminLayout() {
   // Cleo is the admin's, and the finance login's or coaches' only while switched on (Settings → AI & Cleo).
   const cleoOn = useCleoAccess();
   const navigate = useNavigate();
+  // "View as" a client from inside a coach view: opened here, back in the admin's own app.
+  useClientViewHandoff();
   useEffect(() => {
     if (loading || !role) return;
     if (role === "admin" || role === "coach") return;

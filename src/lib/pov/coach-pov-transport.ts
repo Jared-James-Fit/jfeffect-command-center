@@ -24,6 +24,11 @@ const reads = new Set([
   "community_suggestions", "community_people_search", "community_follow_back",
   "community_post_activity", "community_reports_open", "community_moderation_settings_get",
   "crew_people", "chat_blocked_people", "task_team_members", "has_permission", "books_labels", "books_open_sales",
+  // The client workspace (directory row, profile tabs, workout quick view). Each is
+  // STABLE in its latest migration and decides by auth.uid(), so it answers as the coach.
+  "business_charges_tax", "filming_status", "nf_form_last_used", "nf_form_library_stats",
+  "openipf_status", "pl_client_max_changes_since", "pl_logged_ids", "pl_upcoming_percent_rows",
+  "program_gaps", "pt_session_sale_id", "session_balance",
 ]);
 
 // Only these handlers run while the browser is in Coach POV. They either
@@ -34,6 +39,12 @@ export const COACH_POV_SERVER_FNS = new Set([
   "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
   "getGoogleConnectionStatus", "listGoogleEventsRange",
   "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "prepareCoachPovClientFn", "getBooksData", "getReceivables",
+]);
+
+// Reviewed read handlers that run as the selected coach. requireSupabaseAuth hands each
+// of them the proof-checked, read-only, coach-scoped context (never the administrator's).
+// Only handlers that read, send nothing, write nothing and mint no credentials belong here.
+export const COACH_POV_SCOPED_FNS = new Set<string>([
 ]);
 
 export type CoachPovRestRequest = {
