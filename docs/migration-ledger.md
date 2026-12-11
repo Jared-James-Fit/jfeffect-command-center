@@ -288,4 +288,14 @@ The `jfeffect` Worker can't be reached before step 12, so its secrets are confir
   - Editor framing on non-production hosts.
   - Preview-host checks, and the dead "Use Lovable AI" toggle.
 - **Founder-only steps:** now one ordered list, `docs/migration/founder-checklist.md`.
-- **Still on Lovable until the cutover:** the database, auth, realtime and storage; Lovable Email's auth hook (`notify.jfeffect.com`); the `/lovable/email` routes and their two packages; and the Gmail, Drive and Calendar connector fallbacks.
+- **Still on Lovable until the cutover:** the database, auth, realtime and storage; Lovable Email's auth hook (`notify.jfeffect.com`); the `/lovable/email` routes and their two packages; and the Calendar connector fallback.
+
+### Gmail and Drive connectors gone, own migration runner (2026-12-11)
+
+- **Gmail connector:** the four admin emails (billing alerts, coaching applications, sender test, missing maxes) send only through Resend. With no `RESEND_API_KEY` they fail loudly instead of calling Lovable.
+- **Drive connector:** the code that called it now refuses with "no longer connected"; R2 holds the copies. No UI reaches it, `lift_videos` is empty and no progress photo has a Drive id.
+- **Guard:** the only `connector-gateway.lovable.dev` caller allowed in `src/lib` and `src/routes` is `google-cal.server.ts`, until Google sign-in is connected under Admin → Calendar → Booking.
+- **Migrations without Lovable:** `scripts/release/migrate.sh` + `.github/workflows/db-migrate.yml` (environment `database`, secret `NEW_SUPABASE_DB_URL`). Preflight against the live ledger, exact approved queue, one transaction with the ledger rows, preflight again. `drizzle.config.ts` reads `DATABASE_URL`, not `LOVABLE_DB_MIGRATION_URL`.
+  - Evidence (backend-move `migrations-check`, rehearsal copy): 53 ledger rows, `0052_retire_drive_archive_jobs` pending because the copy predates it, and the runner refused because that wasn't the approved queue.
+  - `db-migrate.yml` can only be dispatched once it's on `main` (#1682).
+- **Release check:** `site-health` no longer asks for "the SHA shown in the Lovable editor"; `docs/PRODUCTION_RELEASE.md` now describes Cloudflare deploys and the runner.
