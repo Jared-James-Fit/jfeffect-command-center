@@ -62,6 +62,7 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     );
 
     const { data, error } = await supabase.auth.getClaims(token);
+    type AuthContext = { supabase: typeof supabase; userId: string; claims: NonNullable<typeof data>['claims']; povScoped?: true };
     if (error || !data?.claims) {
       throw new Error('Unauthorized: Invalid token');
     }
@@ -77,22 +78,16 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     if (coachPovGrant && COACH_POV_SCOPED_FNS.has(serverFnMeta?.name ?? '')) {
       const { scopeCoachPovRead } = await import('@/lib/pov/coach-pov-read-context.server');
       const { context } = await scopeCoachPovRead({ supabase, userId: data.claims.sub }, coachPovGrant, authHeader);
-      return next({
-        context: {
-          supabase: context.supabase,
-          userId: context.userId,
-          claims: { sub: context.userId, role: 'authenticated' } as typeof data.claims,
-          povScoped: true as const,
-        },
-      });
+      const scoped: AuthContext = {
+        supabase: context.supabase as typeof supabase,
+        userId: context.userId,
+        claims: { sub: context.userId, role: 'authenticated' } as typeof data.claims,
+        povScoped: true,
+      };
+      return next({ context: scoped });
     }
 
-    return next({
-      context: {
-        supabase,
-        userId: data.claims.sub,
-        claims: data.claims,
-      },
-    });
+    const own: AuthContext = { supabase, userId: data.claims.sub, claims: data.claims };
+    return next({ context: own });
   },
 );
