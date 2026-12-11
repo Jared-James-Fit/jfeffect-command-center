@@ -97,3 +97,31 @@ Checked, nothing to do:
 - **Backend switch per environment** (`deploy-cloudflare.yml` step "Backend selection", `prepare-wrangler.mjs` `backend` option): set the GitHub *environment* variable `SUPABASE_BACKEND=own` (on `staging` for rehearsal 2, on `production` at cutover) and the next deploy builds the browser app with the new project's URL and public key, sets the Worker's `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` vars, and uploads its service key with the same Worker version (`--secrets-file`), all fetched from the Management API, never printed. **Going back is a Worker version rollback**, not a redeploy: deploys never delete secrets, so a redeploy without the variable would pair Lovable's URL with the new project's service key. Rolling back to the version before the switch restores URL, public key and service key together (seen on Dec 10, when a rollback restored that version's secrets). Note each environment's live version id before switching it.
 
 Rehearsal 2 order: merge → `backend-move` restore (rehearsal sign-in settings, jobs inactive, push subscriptions cleared) → `copy-files` → note staging's live version → `SUPABASE_BACKEND=own` on the staging environment → deploy staging → sign-in tests on staging.jfeffect.com (no billing actions) → roll staging back to the noted version and remove the variable → `wipe`.
+
+## Cutover plan (draft for Gate 3, 2026-12-11)
+
+Checked read-only on the live database for this plan: PostgreSQL 17.6; the `postgres` role (what the no-credit SQL tool runs as) owns the database and has ADMIN on `authenticator` (the login role behind every browser and server API call), but not on `supabase_auth_admin` or `supabase_storage_admin`. 69 scheduled jobs, 68 active (`forms-scheduled-send-worker` is the one off); 29 of them write with SQL only (no call to the app), so a maintenance page alone does not stop writes.
+
+**Write freeze (old project), all plain SQL through the no-credit tool, all reversible:**
+1. Worker maintenance mode on `jfeffect.com` (to build): every page and server call answers 503 with Retry-After, except the OIDC-guarded backend-move hooks. Stripe retries 503s for days, so webhooks wait for the new backend instead of landing on the old one.
+2. `update cron.job set active = false where active` (68 jobs).
+3. `alter role authenticator nologin` and end its open connections: no API read or write reaches the old database from browsers, installed apps or the Worker.
+   - Not covered: sign-ins and direct file uploads (Auth and Storage use roles the tool can't lock). With the app showing maintenance, only an already-open page could do either. Sign-ins only cost that person a fresh sign-in later. Uploads are caught by a straggler sweep after the switch (old `storage.objects` newer than the export → copy from the old project).
+4. Founder starts Lovable's export (about 14 minutes). Lovable allows one export a day, so the cutover can't be within 24 hours of a rehearsal export.
+
+**Move:** copy the export to R2, then:
+- `restore`: 6–17 minutes measured.
+- `copy-files`: 52 minutes measured for all 1,483 files with read-back. To be made parallel before the cutover; the target is under 15 minutes.
+- `jobs` in cutover mode with `JOBS_OFF=forms-scheduled-send-worker`.
+- `auth-config` in cutover mode: sign-up setting to read from Lovable first.
+- `SUPABASE_BACKEND=own` on the production environment, then a production deploy (about 5 minutes).
+- Smoke test: sign-in, a workout save, a message, a video, a scheduled-job run, a password-reset email.
+- Then lift maintenance.
+
+**Old project afterwards:** stays frozen (authenticator locked, jobs off) for the 14–30 day recovery window. An un-updated page or app still pointing at it can't write anything there. The workout queue keeps failed saves in the browser and retries every 10 seconds until the new build loads, then the session handover moves the person to the new backend with the same account.
+
+**Rollback:**
+- **Before maintenance lifts:** `alter role authenticator login`, re-enable the 68 jobs by name, turn maintenance off. Nothing was written anywhere new.
+- **After it lifts:** Worker version rollback to the pre-switch version plus the same unfreeze. Writes made on the new backend in between would have to be copied back by hand, so the smoke test happens before maintenance lifts.
+
+**Window estimate from measured steps:** about 75 minutes with a parallel file copy, 1h50 without. To be confirmed by one timed rehearsal of the whole sequence, which needs its own export day.
