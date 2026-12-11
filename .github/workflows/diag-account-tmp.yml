@@ -1,0 +1,46 @@
+name: Temporary account diagnosis (read-only)
+on:
+  pull_request:
+    paths: ['.github/workflows/diag-account-tmp.yml']
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: One coach login, flags and counts only
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          U: 37afb12e-8b02-4d9f-817a-aec383308d33
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -A -F ' | ' -v ON_ERROR_STOP=0 -v u="$U" <<'SQL'
+          begin read only;
+          select 'login exists', count(*) from auth.users where id = :'u';
+          select 'confirmed / banned_until / deleted', (email_confirmed_at is not null), banned_until, deleted_at from auth.users where id = :'u';
+          select 'last_sign_in / updated', last_sign_in_at, updated_at from auth.users where id = :'u';
+          select 'password hash kind', left(encrypted_password, 4) from auth.users where id = :'u';
+          select 'identities', count(*), string_agg(provider, ',') from auth.identities where user_id = :'u';
+          select 'sessions since cutover', count(*) from auth.sessions where user_id = :'u' and created_at > '2026-12-11 19:07+00';
+          select 'refresh tokens since cutover', count(*), count(*) filter (where revoked) from auth.refresh_tokens where user_id::text = :'u' and created_at > '2026-12-11 19:07+00';
+          select 'supabase mfa factors', count(*), string_agg(factor_type::text || ':' || status::text, ',') from auth.mfa_factors where user_id = :'u';
+          select 'app two-step methods', kind, (phone is not null) has_phone, removed_at is null active, last_used_at from public.two_step_methods where user_id = :'u';
+          select 'two-step preferred', preferred from public.two_step_settings where user_id = :'u';
+          select 'two-step codes since cutover', count(*), count(*) filter (where used_at is not null), count(*) filter (where dead_at is not null), max(attempts) from public.two_step_codes where user_id = :'u' and created_at > '2026-12-11 19:07+00';
+          select 'two-step sessions since cutover', count(*), string_agg(method, ',') from public.two_step_sessions where user_id = :'u' and verified_at > '2026-12-11 19:07+00';
+          select 'roles', string_agg(role::text, ','), bool_or(is_primary) from public.user_roles where user_id = :'u';
+          select 'coach rows', count(*) from public.coaches where user_id = :'u';
+          select 'profile rows', count(*) from public.profiles where id = :'u';
+          select 'auth audit since cutover', count(*), string_agg(distinct payload->>'action', ',') from auth.audit_log_entries where payload->>'actor_id' = :'u' and created_at > '2026-12-11 19:07+00';
+          select 'emails to login since cutover (status)', status, count(*) from public.email_send_log where recipient_email = (select email from auth.users where id = :'u') and created_at > '2026-12-11 19:07+00' group by status;
+          select 'email queues', queue_name, (select count(*) from pgmq.meta) from pgmq.meta;
+          select 'email_send_log since cutover', status, count(*) from public.email_send_log where created_at > '2026-12-11 19:07+00' group by status;
+          select 'support alerts since cutover', count(*) from public.support_alerts where created_at > '2026-12-11 19:07+00';
+          rollback;
+          SQL
