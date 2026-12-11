@@ -14,7 +14,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 PGR="$PG_BIN/pg_restore"
 PSQL=("$PG_BIN/psql" "$NEW_DB" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
 cd "$1"
-dump=$(for f in $(find . -type f); do file -b "$f" | grep -q 'PostgreSQL custom database dump' && echo "$f"; done | head -1)
+dump=$(for f in $(find . -type f); do if file -b "$f" | grep -q 'PostgreSQL custom database dump'; then echo "$f"; fi; done | head -1)
 [ -n "$dump" ] || { echo "::error::no custom-format dump found"; exit 1; }
 t0=$(date +%s); lap() { echo "  [timing] $1: $(( $(date +%s) - t0 ))s"; t0=$(date +%s); }
 
