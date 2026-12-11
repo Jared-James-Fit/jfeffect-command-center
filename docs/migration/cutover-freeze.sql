@@ -22,6 +22,8 @@ select (select count(*) from cron.job where active) as jobs_active,
        (select count(*) from pg_stat_activity where usename = 'authenticator') as api_connections;
 
 -- 3. UNDO (rollback only: puts the old project back exactly as in step 0).
+--    FIRST run backend-move step `jobs-off` (new database's jobs off), so the
+--    two backends never run scheduled jobs at the same time.
 alter role authenticator login;
 select count(cron.alter_job(jobid, active := true)) as jobs_switched_on
 from cron.job where not active and jobname <> all (string_to_array('forms-scheduled-send-worker', ','));

@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, jobs, copy-files, check-target, wipe]
+        options: [inventory, restore, jobs, copy-files, check-target, jobs-off, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -80,6 +80,36 @@ jobs:
           print(f"  raw @ : / # ? in password (must be %-encoded): {bool(re.search(r'[@:/#?]', pw))}")
           print(f"  surrounding spaces or quotes: {s != s.strip() or s[:1] in chr(39) + chr(34)}")
           PY
+
+  # Rollback, first step: stops every scheduled job on the NEW database before the
+  # old one is unfrozen (docs/migration/cutover-freeze.sql step 3), so the two
+  # backends never run jobs at the same time. Touches nothing but cron.job.active.
+  jobs-off:
+    if: inputs.step == 'jobs-off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Turn off every scheduled job on the new database
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          PSQL=(/usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
+          if [ "$("${PSQL[@]}" -c "select to_regclass('cron.job') is not null")" != t ]; then
+            echo "No pg_cron on the new database: nothing to turn off."; exit 0
+          fi
+          echo "Turned off: $("${PSQL[@]}" -c "select count(cron.alter_job(jobid, active := false)) from cron.job where active")"
+          left=$("${PSQL[@]}" -c "select count(*) from cron.job where active")
+          running=$("${PSQL[@]}" -c "select count(*) from cron.job_run_details where status in ('starting','running')")
+          echo "Active jobs left: $left; runs still in flight: $running"
+          [ "$left" = 0 ] || { echo "::error::$left jobs are still active on the new database"; exit 1; }
 
   # Empties the new project again after a rehearsal (scripts/backend-move/wipe.sh).
   wipe:

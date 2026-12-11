@@ -104,14 +104,14 @@ Checked read-only on the live database for this plan: PostgreSQL 17.6; the `post
 
 **Write freeze (old project), all plain SQL through the no-credit tool, all reversible:**
 1. Worker maintenance mode on `jfeffect.com` (to build): every page and server call answers 503 with Retry-After, except the OIDC-guarded backend-move hooks. Stripe retries 503s for days, so webhooks wait for the new backend instead of landing on the old one.
-2. `update cron.job set active = false where active` (68 jobs).
+2. Every active job off with `cron.alter_job` (68 jobs; `docs/migration/cutover-freeze.sql`).
 3. `alter role authenticator nologin` and end its open connections: no API read or write reaches the old database from browsers, installed apps or the Worker.
    - Not covered: sign-ins and direct file uploads (Auth and Storage use roles the tool can't lock). With the app showing maintenance, only an already-open page could do either. Sign-ins only cost that person a fresh sign-in later. Uploads are caught by a straggler sweep after the switch (old `storage.objects` newer than the export → copy from the old project).
 4. Founder starts Lovable's export (about 14 minutes). Lovable allows one export a day, so the cutover can't be within 24 hours of a rehearsal export.
 
 **Move:** copy the export to R2, then:
 - `restore`: 6–17 minutes measured.
-- `copy-files`: 52 minutes measured for all 1,483 files with read-back. To be made parallel before the cutover; the target is under 15 minutes.
+- `copy-files`: 52 minutes measured for all 1,483 files with read-back, one at a time. Now copies 6 at once (`WORKERS`); to be timed in the next rehearsal, target under 15 minutes.
 - `jobs` in cutover mode with `JOBS_OFF=forms-scheduled-send-worker`.
 - `auth-config` in cutover mode: sign-up setting to read from Lovable first.
 - `SUPABASE_BACKEND=own` on the production environment, then a production deploy (about 5 minutes).
@@ -120,8 +120,15 @@ Checked read-only on the live database for this plan: PostgreSQL 17.6; the `post
 
 **Old project afterwards:** stays frozen (authenticator locked, jobs off) for the 14–30 day recovery window. An un-updated page or app still pointing at it can't write anything there. The workout queue keeps failed saves in the browser and retries every 10 seconds until the new build loads, then the session handover moves the person to the new backend with the same account.
 
-**Rollback:**
-- **Before maintenance lifts:** `alter role authenticator login`, re-enable the 68 jobs by name, turn maintenance off. Nothing was written anywhere new.
-- **After it lifts:** Worker version rollback to the pre-switch version plus the same unfreeze. Writes made on the new backend in between would have to be copied back by hand, so the smoke test happens before maintenance lifts.
+**Rollback (same order every time, so the two backends never run jobs together):**
+1. `backend-move` step `jobs-off`: every scheduled job on the new database off, checked at 0 active. Skip it if the `jobs` step hasn't run yet.
+2. If production was already switched: Worker version rollback to the pre-switch version (35 s; restores Lovable's URL, public key and service key together). Note that version id before the switch.
+3. `cutover-freeze.sql` step 3 on the old database: `authenticator` login back, the 68 jobs back on by name.
+4. Maintenance off (`deploy-cloudflare`, target production, maintenance `off`).
+- Before maintenance lifts nothing was written anywhere new, so this loses nothing. After it lifts, writes made on the new backend in between would have to be copied back by hand, which is why the smoke test happens first.
+
+**Also in place for the window:**
+- A deploy made while maintenance is on is still health-checked: the maintenance page names the build it came from (`jf-release-revision`), and the static files (`sw.js` included) are served before the Worker runs, so they stay 200.
+- Signed links already sent (invites, booking, setup, activation, intel and handling links, swap receipts, Google sign-in state) keep working: before the switch, `secret-transfer` action `preserve-link-key` stores today's signing key as `LINK_SIGNING_KEY` on both Workers, and the code prefers it over the new project's service key.
 
 **Window estimate from measured steps:** about 75 minutes with a parallel file copy, 1h50 without. To be confirmed by one timed rehearsal of the whole sequence, which needs its own export day.
