@@ -123,6 +123,9 @@ jobs:
           "${PSQL[@]}" -c "select 'refresh_tokens', session_id, count(*), min(created_at), max(updated_at), bool_or(revoked) from auth.refresh_tokens where user_id='$A' and updated_at > now() - interval '6 hours' group by session_id order by 4" || true
           curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/bxenedkkfefgfbenioei/config/auth" \
             | jq -r 'to_entries[] | select(.key | test("session|refresh|jwt_exp|mfa"; "i")) | select(.key | test("secret|key"; "i") | not) | "auth_config \(.key)=\(.value)"' || echo "auth config unreadable"
+          # League for the current month, computed live from workouts (read-only).
+          "${PSQL[@]}" -c "select 'league', rank, total_points, workouts_completed, qualified, client_id from public.league_month_scores(date_trunc('month', now())::date, now()) order by rank limit 15"
+          "${PSQL[@]}" -c "select 'league_john', rank, total_points, workouts_completed, qualified from public.league_month_scores(date_trunc('month', now())::date, now()) where client_id='$J'"
           "${PSQL[@]}" -c "select 'john', (select count(*) from public.pl_blocks where client_id='$J'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'), (select count(*) from public.pl_day_completions where client_id='$J'), (select string_agg(id::text||' '||name||' visible='||client_visible||' '||status||' key='||coalesce(source_template_block_key,'-'), '; ') from public.pl_blocks where client_id='$J')"
 
       - name: Fetch the payload
