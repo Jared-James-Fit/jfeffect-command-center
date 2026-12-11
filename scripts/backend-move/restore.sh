@@ -47,6 +47,9 @@ lap 'target check'
 
 echo "== Plan"
 "$PGR" -l "$dump" > toc.txt
+# Object names only (the TOC holds no row data), kept in the log so the
+# filter can be re-checked offline.
+grep -v '^;' toc.txt | sed 's/^/  TOC /'
 python3 -I "$HERE/restore-filter.py" toc.txt target.json list.txt
 "$PGR" --no-owner -L list.txt -f restore.sql "$dump"
 echo "  restore script: $(wc -l < restore.sql) lines"
