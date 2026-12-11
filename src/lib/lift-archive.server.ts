@@ -103,10 +103,6 @@ export async function archiveLiftVideoToDrive(videoId: string): Promise<{
     form.append("file", bytes, fileName);
     const res = await fetch(url, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.LOVABLE_API_KEY}`,
-        "X-Connection-Api-Key": process.env.GOOGLE_DRIVE_API_KEY ?? "",
-      },
       body: form,
     });
     if (!res.ok) throw new Error(`Drive copy failed ${res.status}: ${(await res.text()).slice(0, 300)}`);

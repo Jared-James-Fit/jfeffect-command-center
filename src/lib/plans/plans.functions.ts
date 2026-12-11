@@ -206,7 +206,7 @@ export function safeOrigin(raw: string | undefined | null): string {
     const u = new URL(String(raw ?? ""));
     const host = u.hostname.toLowerCase();
     const ok =
-      (u.protocol === "https:" && (host === "jfeffect.com" || host.endsWith(".jfeffect.com") || host.endsWith(".lovable.app"))) ||
+      (u.protocol === "https:" && (host === "jfeffect.com" || host.endsWith(".jfeffect.com"))) ||
       (u.protocol === "http:" && (host === "localhost" || host === "127.0.0.1"));
     return ok ? u.origin : "https://jfeffect.com";
   } catch {

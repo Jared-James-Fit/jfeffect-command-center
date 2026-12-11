@@ -182,7 +182,6 @@ import { Route as ChallengesSlugIndexRouteImport } from './routes/challenges.$sl
 import { Route as ChallengesSlugDisplayRouteImport } from './routes/challenges.$slug.display'
 import { Route as ChallengesSlugJoinRouteImport } from './routes/challenges.$slug.join'
 import { Route as ChallengesSlugRunRouteImport } from './routes/challenges.$slug.run'
-import { Route as LovableEmailSuppressionRouteImport } from './routes/lovable/email/suppression'
 import { Route as AuthenticatedAdminAgreementsNativeIndexRouteImport } from './routes/_authenticated/admin/agreements-native.index'
 import { Route as AuthenticatedAdminAgreementsNativePackageIdRouteImport } from './routes/_authenticated/admin/agreements-native.$packageId'
 import { Route as AuthenticatedAdminAgreementsNativeNewRouteImport } from './routes/_authenticated/admin/agreements-native.new'
@@ -294,7 +293,6 @@ import { Route as ApiPublicHooksDailyVisualsTickRouteImport } from './routes/api
 import { Route as ApiPublicHooksDocumentsPurgeRouteImport } from './routes/api/public/hooks/documents-purge'
 import { Route as ApiPublicHooksAuthEmailRouteImport } from './routes/api/public/hooks/auth-email'
 import { Route as ApiPublicHooksBackendExportRouteImport } from './routes/api/public/hooks/backend-export'
-import { Route as ApiPublicHooksDriveMirrorRouteImport } from './routes/api/public/hooks/drive-mirror'
 import { Route as ApiPublicHooksEmailCheckRouteImport } from './routes/api/public/hooks/email-check'
 import { Route as ApiPublicHooksFeedCopiesTickRouteImport } from './routes/api/public/hooks/feed-copies-tick'
 import { Route as ApiPublicHooksFilloutRouteImport } from './routes/api/public/hooks/fillout'
@@ -326,11 +324,11 @@ import { Route as ApiPublicHooksProgressArchiveTickRouteImport } from './routes/
 import { Route as ApiPublicHooksScheduleSyncRouteImport } from './routes/api/public/hooks/schedule-sync'
 import { Route as ApiPublicHooksScheduledMessagesWorkerRouteImport } from './routes/api/public/hooks/scheduled-messages-worker'
 import { Route as ApiPublicHooksScheduledSendWorkerRouteImport } from './routes/api/public/hooks/scheduled-send-worker'
-import { Route as ApiPublicHooksSecretTransferRouteImport } from './routes/api/public/hooks/secret-transfer'
 import { Route as ApiPublicHooksSessionBookingsTickRouteImport } from './routes/api/public/hooks/session-bookings-tick'
 import { Route as ApiPublicHooksSmsRemindersRouteImport } from './routes/api/public/hooks/sms-reminders'
 import { Route as ApiPublicHooksStorageMirrorRouteImport } from './routes/api/public/hooks/storage-mirror'
 import { Route as ApiPublicHooksStorageVerifyRouteImport } from './routes/api/public/hooks/storage-verify'
+import { Route as ApiPublicHooksDbBackupRouteImport } from './routes/api/public/hooks/db-backup'
 import { Route as ApiPublicHooksStripePortalConfigRouteImport } from './routes/api/public/hooks/stripe-portal-config'
 import { Route as ApiPublicHooksStripeSyncRouteImport } from './routes/api/public/hooks/stripe-sync'
 import { Route as ApiPublicHooksSummerVoiceCheckRouteImport } from './routes/api/public/hooks/summer-voice-check'
@@ -339,10 +337,7 @@ import { Route as ApiPublicHooksVelocityWorkerRouteImport } from './routes/api/p
 import { Route as ApiPublicHooksWearablesSyncRouteImport } from './routes/api/public/hooks/wearables-sync'
 import { Route as ApiPublicPushSubscriptionChangeRouteImport } from './routes/api/public/push/subscription-change'
 import { Route as ChallengesSlugRCodeRouteImport } from './routes/challenges.$slug.r.$code'
-import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
-import { Route as LovableEmailAuthWebhookRouteImport } from './routes/lovable/email/auth/webhook'
 import { Route as LovableEmailQueueProcessRouteImport } from './routes/lovable/email/queue/process'
-import { Route as LovableEmailTransactionalPreviewRouteImport } from './routes/lovable/email/transactional/preview'
 import { Route as LovableEmailTransactionalSendRouteImport } from './routes/lovable/email/transactional/send'
 import { Route as AuthenticatedAdminChallengesIdIndexRouteImport } from './routes/_authenticated/admin/challenges.$id.index'
 import { Route as AuthenticatedAdminChallengesIdEditRouteImport } from './routes/_authenticated/admin/challenges.$id.edit'
@@ -1330,11 +1325,6 @@ const ChallengesSlugRunRoute = ChallengesSlugRunRouteImport.update({
   path: '/challenges/$slug/run',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LovableEmailSuppressionRoute = LovableEmailSuppressionRouteImport.update({
-  id: '/lovable/email/suppression',
-  path: '/lovable/email/suppression',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AuthenticatedAdminAgreementsNativeIndexRoute =
   AuthenticatedAdminAgreementsNativeIndexRouteImport.update({
     id: '/agreements-native/',
@@ -1999,12 +1989,6 @@ const ApiPublicHooksBackendExportRoute =
     path: '/api/public/hooks/backend-export',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiPublicHooksDriveMirrorRoute =
-  ApiPublicHooksDriveMirrorRouteImport.update({
-    id: '/api/public/hooks/drive-mirror',
-    path: '/api/public/hooks/drive-mirror',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiPublicHooksEmailCheckRoute =
   ApiPublicHooksEmailCheckRouteImport.update({
     id: '/api/public/hooks/email-check',
@@ -2190,12 +2174,6 @@ const ApiPublicHooksScheduledSendWorkerRoute =
     path: '/api/public/hooks/scheduled-send-worker',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiPublicHooksSecretTransferRoute =
-  ApiPublicHooksSecretTransferRouteImport.update({
-    id: '/api/public/hooks/secret-transfer',
-    path: '/api/public/hooks/secret-transfer',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiPublicHooksSessionBookingsTickRoute =
   ApiPublicHooksSessionBookingsTickRouteImport.update({
     id: '/api/public/hooks/session-bookings-tick',
@@ -2267,26 +2245,63 @@ const ChallengesSlugRCodeRoute = ChallengesSlugRCodeRouteImport.update({
   path: '/challenges/$slug/r/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LovableEmailAuthPreviewRoute = LovableEmailAuthPreviewRouteImport.update({
-  id: '/lovable/email/auth/preview',
-  path: '/lovable/email/auth/preview',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LovableEmailAuthWebhookRoute = LovableEmailAuthWebhookRouteImport.update({
-  id: '/lovable/email/auth/webhook',
-  path: '/lovable/email/auth/webhook',
+const ApiPublicHooksDbBackupRoute =
+  ApiPublicHooksDbBackupRouteImport.update({
+    id: '/api/public/hooks/db-backup',
+    path: '/api/public/hooks/db-backup',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStripePortalConfigRoute =
+  ApiPublicHooksStripePortalConfigRouteImport.update({
+    id: '/api/public/hooks/stripe-portal-config',
+    path: '/api/public/hooks/stripe-portal-config',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStripeSyncRoute =
+  ApiPublicHooksStripeSyncRouteImport.update({
+    id: '/api/public/hooks/stripe-sync',
+    path: '/api/public/hooks/stripe-sync',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksSummerVoiceCheckRoute =
+  ApiPublicHooksSummerVoiceCheckRouteImport.update({
+    id: '/api/public/hooks/summer-voice-check',
+    path: '/api/public/hooks/summer-voice-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksTrainingRoadmapTickRoute =
+  ApiPublicHooksTrainingRoadmapTickRouteImport.update({
+    id: '/api/public/hooks/training-roadmap-tick',
+    path: '/api/public/hooks/training-roadmap-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksVelocityWorkerRoute =
+  ApiPublicHooksVelocityWorkerRouteImport.update({
+    id: '/api/public/hooks/velocity-worker',
+    path: '/api/public/hooks/velocity-worker',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksWearablesSyncRoute =
+  ApiPublicHooksWearablesSyncRouteImport.update({
+    id: '/api/public/hooks/wearables-sync',
+    path: '/api/public/hooks/wearables-sync',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicPushSubscriptionChangeRoute =
+  ApiPublicPushSubscriptionChangeRouteImport.update({
+    id: '/api/public/push/subscription-change',
+    path: '/api/public/push/subscription-change',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ChallengesSlugRCodeRoute = ChallengesSlugRCodeRouteImport.update({
+  id: '/challenges/$slug/r/$code',
+  path: '/challenges/$slug/r/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LovableEmailQueueProcessRoute =
   LovableEmailQueueProcessRouteImport.update({
     id: '/lovable/email/queue/process',
     path: '/lovable/email/queue/process',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const LovableEmailTransactionalPreviewRoute =
-  LovableEmailTransactionalPreviewRouteImport.update({
-    id: '/lovable/email/transactional/preview',
-    path: '/lovable/email/transactional/preview',
     getParentRoute: () => rootRouteImport,
   } as any)
 const LovableEmailTransactionalSendRoute =
@@ -2593,7 +2608,6 @@ export interface FileRoutesByFullPath {
   '/challenges/$slug/display': typeof ChallengesSlugDisplayRoute
   '/challenges/$slug/join': typeof ChallengesSlugJoinRoute
   '/challenges/$slug/run': typeof ChallengesSlugRunRoute
-  '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/admin/': typeof AuthenticatedAdminIndexRoute
   '/m/': typeof AuthenticatedMIndexRoute
   '/portal/': typeof AuthenticatedPortalIndexRoute
@@ -2689,7 +2703,6 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
   '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
   '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
-  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
@@ -2721,11 +2734,11 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/schedule-sync': typeof ApiPublicHooksScheduleSyncRoute
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
-  '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -2734,10 +2747,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
   '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
-  '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/admin/agreements-native/': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/admin/agreements/': typeof AuthenticatedAdminAgreementsIndexRoute
@@ -2946,7 +2956,6 @@ export interface FileRoutesByTo {
   '/challenges/$slug/display': typeof ChallengesSlugDisplayRoute
   '/challenges/$slug/join': typeof ChallengesSlugJoinRoute
   '/challenges/$slug/run': typeof ChallengesSlugRunRoute
-  '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/admin': typeof AuthenticatedAdminIndexRoute
   '/m': typeof AuthenticatedMIndexRoute
   '/portal': typeof AuthenticatedPortalIndexRoute
@@ -3042,7 +3051,6 @@ export interface FileRoutesByTo {
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
   '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
   '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
-  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
@@ -3074,11 +3082,11 @@ export interface FileRoutesByTo {
   '/api/public/hooks/schedule-sync': typeof ApiPublicHooksScheduleSyncRoute
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
-  '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3087,10 +3095,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
   '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
-  '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/admin/agreements-native': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/admin/agreements': typeof AuthenticatedAdminAgreementsIndexRoute
@@ -3305,7 +3310,6 @@ export interface FileRoutesById {
   '/challenges/$slug/display': typeof ChallengesSlugDisplayRoute
   '/challenges/$slug/join': typeof ChallengesSlugJoinRoute
   '/challenges/$slug/run': typeof ChallengesSlugRunRoute
-  '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/_authenticated/admin/': typeof AuthenticatedAdminIndexRoute
   '/_authenticated/m/': typeof AuthenticatedMIndexRoute
   '/_authenticated/portal/': typeof AuthenticatedPortalIndexRoute
@@ -3401,7 +3405,6 @@ export interface FileRoutesById {
   '/api/public/hooks/documents-purge': typeof ApiPublicHooksDocumentsPurgeRoute
   '/api/public/hooks/auth-email': typeof ApiPublicHooksAuthEmailRoute
   '/api/public/hooks/backend-export': typeof ApiPublicHooksBackendExportRoute
-  '/api/public/hooks/drive-mirror': typeof ApiPublicHooksDriveMirrorRoute
   '/api/public/hooks/email-check': typeof ApiPublicHooksEmailCheckRoute
   '/api/public/hooks/feed-copies-tick': typeof ApiPublicHooksFeedCopiesTickRoute
   '/api/public/hooks/fillout': typeof ApiPublicHooksFilloutRoute
@@ -3433,11 +3436,11 @@ export interface FileRoutesById {
   '/api/public/hooks/schedule-sync': typeof ApiPublicHooksScheduleSyncRoute
   '/api/public/hooks/scheduled-messages-worker': typeof ApiPublicHooksScheduledMessagesWorkerRoute
   '/api/public/hooks/scheduled-send-worker': typeof ApiPublicHooksScheduledSendWorkerRoute
-  '/api/public/hooks/secret-transfer': typeof ApiPublicHooksSecretTransferRoute
   '/api/public/hooks/session-bookings-tick': typeof ApiPublicHooksSessionBookingsTickRoute
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3446,10 +3449,7 @@ export interface FileRoutesById {
   '/api/public/hooks/wearables-sync': typeof ApiPublicHooksWearablesSyncRoute
   '/api/public/push/subscription-change': typeof ApiPublicPushSubscriptionChangeRoute
   '/challenges/$slug/r/$code': typeof ChallengesSlugRCodeRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
-  '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/lovable/email/queue/process': typeof LovableEmailQueueProcessRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/lovable/email/transactional/send': typeof LovableEmailTransactionalSendRoute
   '/_authenticated/admin/agreements-native/': typeof AuthenticatedAdminAgreementsNativeIndexRoute
   '/_authenticated/admin/agreements/': typeof AuthenticatedAdminAgreementsIndexRoute
@@ -3664,7 +3664,6 @@ export interface FileRouteTypes {
     | '/challenges/$slug/display'
     | '/challenges/$slug/join'
     | '/challenges/$slug/run'
-    | '/lovable/email/suppression'
     | '/admin/'
     | '/m/'
     | '/portal/'
@@ -3760,7 +3759,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/documents-purge'
     | '/api/public/hooks/auth-email'
     | '/api/public/hooks/backend-export'
-    | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
@@ -3792,11 +3790,11 @@ export interface FileRouteTypes {
     | '/api/public/hooks/schedule-sync'
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
-    | '/api/public/hooks/secret-transfer'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/db-backup'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -3805,10 +3803,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
     | '/challenges/$slug/r/$code'
-    | '/lovable/email/auth/preview'
-    | '/lovable/email/auth/webhook'
     | '/lovable/email/queue/process'
-    | '/lovable/email/transactional/preview'
     | '/lovable/email/transactional/send'
     | '/admin/agreements-native/'
     | '/admin/agreements/'
@@ -4017,7 +4012,6 @@ export interface FileRouteTypes {
     | '/challenges/$slug/display'
     | '/challenges/$slug/join'
     | '/challenges/$slug/run'
-    | '/lovable/email/suppression'
     | '/admin'
     | '/m'
     | '/portal'
@@ -4113,7 +4107,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/documents-purge'
     | '/api/public/hooks/auth-email'
     | '/api/public/hooks/backend-export'
-    | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
@@ -4145,11 +4138,11 @@ export interface FileRouteTypes {
     | '/api/public/hooks/schedule-sync'
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
-    | '/api/public/hooks/secret-transfer'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/db-backup'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4158,10 +4151,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
     | '/challenges/$slug/r/$code'
-    | '/lovable/email/auth/preview'
-    | '/lovable/email/auth/webhook'
     | '/lovable/email/queue/process'
-    | '/lovable/email/transactional/preview'
     | '/lovable/email/transactional/send'
     | '/admin/agreements-native'
     | '/admin/agreements'
@@ -4375,7 +4365,6 @@ export interface FileRouteTypes {
     | '/challenges/$slug/display'
     | '/challenges/$slug/join'
     | '/challenges/$slug/run'
-    | '/lovable/email/suppression'
     | '/_authenticated/admin/'
     | '/_authenticated/m/'
     | '/_authenticated/portal/'
@@ -4471,7 +4460,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/documents-purge'
     | '/api/public/hooks/auth-email'
     | '/api/public/hooks/backend-export'
-    | '/api/public/hooks/drive-mirror'
     | '/api/public/hooks/email-check'
     | '/api/public/hooks/feed-copies-tick'
     | '/api/public/hooks/fillout'
@@ -4503,11 +4491,11 @@ export interface FileRouteTypes {
     | '/api/public/hooks/schedule-sync'
     | '/api/public/hooks/scheduled-messages-worker'
     | '/api/public/hooks/scheduled-send-worker'
-    | '/api/public/hooks/secret-transfer'
     | '/api/public/hooks/session-bookings-tick'
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/db-backup'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4516,10 +4504,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/wearables-sync'
     | '/api/public/push/subscription-change'
     | '/challenges/$slug/r/$code'
-    | '/lovable/email/auth/preview'
-    | '/lovable/email/auth/webhook'
     | '/lovable/email/queue/process'
-    | '/lovable/email/transactional/preview'
     | '/lovable/email/transactional/send'
     | '/_authenticated/admin/agreements-native/'
     | '/_authenticated/admin/agreements/'
@@ -4618,7 +4603,6 @@ export interface RootRouteChildren {
   ChallengesSlugDisplayRoute: typeof ChallengesSlugDisplayRoute
   ChallengesSlugJoinRoute: typeof ChallengesSlugJoinRoute
   ChallengesSlugRunRoute: typeof ChallengesSlugRunRoute
-  LovableEmailSuppressionRoute: typeof LovableEmailSuppressionRoute
   ChallengesSlugIndexRoute: typeof ChallengesSlugIndexRoute
   ApiPublicHooksAccountDeletionsPurgeRoute: typeof ApiPublicHooksAccountDeletionsPurgeRoute
   ApiPublicHooksActionCentreTickRoute: typeof ApiPublicHooksActionCentreTickRoute
@@ -4644,7 +4628,6 @@ export interface RootRouteChildren {
   ApiPublicHooksDocumentsPurgeRoute: typeof ApiPublicHooksDocumentsPurgeRoute
   ApiPublicHooksAuthEmailRoute: typeof ApiPublicHooksAuthEmailRoute
   ApiPublicHooksBackendExportRoute: typeof ApiPublicHooksBackendExportRoute
-  ApiPublicHooksDriveMirrorRoute: typeof ApiPublicHooksDriveMirrorRoute
   ApiPublicHooksEmailCheckRoute: typeof ApiPublicHooksEmailCheckRoute
   ApiPublicHooksFeedCopiesTickRoute: typeof ApiPublicHooksFeedCopiesTickRoute
   ApiPublicHooksFilloutRoute: typeof ApiPublicHooksFilloutRoute
@@ -4676,11 +4659,11 @@ export interface RootRouteChildren {
   ApiPublicHooksScheduleSyncRoute: typeof ApiPublicHooksScheduleSyncRoute
   ApiPublicHooksScheduledMessagesWorkerRoute: typeof ApiPublicHooksScheduledMessagesWorkerRoute
   ApiPublicHooksScheduledSendWorkerRoute: typeof ApiPublicHooksScheduledSendWorkerRoute
-  ApiPublicHooksSecretTransferRoute: typeof ApiPublicHooksSecretTransferRoute
   ApiPublicHooksSessionBookingsTickRoute: typeof ApiPublicHooksSessionBookingsTickRoute
   ApiPublicHooksSmsRemindersRoute: typeof ApiPublicHooksSmsRemindersRoute
   ApiPublicHooksStorageMirrorRoute: typeof ApiPublicHooksStorageMirrorRoute
   ApiPublicHooksStorageVerifyRoute: typeof ApiPublicHooksStorageVerifyRoute
+  ApiPublicHooksDbBackupRoute: typeof ApiPublicHooksDbBackupRoute
   ApiPublicHooksStripePortalConfigRoute: typeof ApiPublicHooksStripePortalConfigRoute
   ApiPublicHooksStripeSyncRoute: typeof ApiPublicHooksStripeSyncRoute
   ApiPublicHooksSummerVoiceCheckRoute: typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -4689,10 +4672,7 @@ export interface RootRouteChildren {
   ApiPublicHooksWearablesSyncRoute: typeof ApiPublicHooksWearablesSyncRoute
   ApiPublicPushSubscriptionChangeRoute: typeof ApiPublicPushSubscriptionChangeRoute
   ChallengesSlugRCodeRoute: typeof ChallengesSlugRCodeRoute
-  LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
-  LovableEmailAuthWebhookRoute: typeof LovableEmailAuthWebhookRoute
   LovableEmailQueueProcessRoute: typeof LovableEmailQueueProcessRoute
-  LovableEmailTransactionalPreviewRoute: typeof LovableEmailTransactionalPreviewRoute
   LovableEmailTransactionalSendRoute: typeof LovableEmailTransactionalSendRoute
   ApiPublicGoogleOauthCallbackRoute: typeof ApiPublicGoogleOauthCallbackRoute
   ApiPublicWearablesOuraCallbackRoute: typeof ApiPublicWearablesOuraCallbackRoute
@@ -5911,13 +5891,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChallengesSlugRunRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/lovable/email/suppression': {
-      id: '/lovable/email/suppression'
-      path: '/lovable/email/suppression'
-      fullPath: '/lovable/email/suppression'
-      preLoaderRoute: typeof LovableEmailSuppressionRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_authenticated/admin/agreements-native/': {
       id: '/_authenticated/admin/agreements-native/'
       path: '/agreements-native'
@@ -6695,13 +6668,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksBackendExportRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/public/hooks/drive-mirror': {
-      id: '/api/public/hooks/drive-mirror'
-      path: '/api/public/hooks/drive-mirror'
-      fullPath: '/api/public/hooks/drive-mirror'
-      preLoaderRoute: typeof ApiPublicHooksDriveMirrorRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/public/hooks/email-check': {
       id: '/api/public/hooks/email-check'
       path: '/api/public/hooks/email-check'
@@ -6919,13 +6885,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksScheduledSendWorkerRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/public/hooks/secret-transfer': {
-      id: '/api/public/hooks/secret-transfer'
-      path: '/api/public/hooks/secret-transfer'
-      fullPath: '/api/public/hooks/secret-transfer'
-      preLoaderRoute: typeof ApiPublicHooksSecretTransferRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/public/hooks/session-bookings-tick': {
       id: '/api/public/hooks/session-bookings-tick'
       path: '/api/public/hooks/session-bookings-tick'
@@ -6952,6 +6911,13 @@ declare module '@tanstack/react-router' {
       path: '/api/public/hooks/storage-verify'
       fullPath: '/api/public/hooks/storage-verify'
       preLoaderRoute: typeof ApiPublicHooksStorageVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/db-backup': {
+      id: '/api/public/hooks/db-backup'
+      path: '/api/public/hooks/db-backup'
+      fullPath: '/api/public/hooks/db-backup'
+      preLoaderRoute: typeof ApiPublicHooksDbBackupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/stripe-portal-config': {
@@ -7010,32 +6976,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChallengesSlugRCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/lovable/email/auth/preview': {
-      id: '/lovable/email/auth/preview'
-      path: '/lovable/email/auth/preview'
-      fullPath: '/lovable/email/auth/preview'
-      preLoaderRoute: typeof LovableEmailAuthPreviewRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/lovable/email/auth/webhook': {
-      id: '/lovable/email/auth/webhook'
-      path: '/lovable/email/auth/webhook'
-      fullPath: '/lovable/email/auth/webhook'
-      preLoaderRoute: typeof LovableEmailAuthWebhookRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/lovable/email/queue/process': {
       id: '/lovable/email/queue/process'
       path: '/lovable/email/queue/process'
       fullPath: '/lovable/email/queue/process'
       preLoaderRoute: typeof LovableEmailQueueProcessRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/lovable/email/transactional/preview': {
-      id: '/lovable/email/transactional/preview'
-      path: '/lovable/email/transactional/preview'
-      fullPath: '/lovable/email/transactional/preview'
-      preLoaderRoute: typeof LovableEmailTransactionalPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/lovable/email/transactional/send': {
@@ -7954,7 +7899,6 @@ const rootRouteChildren: RootRouteChildren = {
   ChallengesSlugDisplayRoute: ChallengesSlugDisplayRoute,
   ChallengesSlugJoinRoute: ChallengesSlugJoinRoute,
   ChallengesSlugRunRoute: ChallengesSlugRunRoute,
-  LovableEmailSuppressionRoute: LovableEmailSuppressionRoute,
   ChallengesSlugIndexRoute: ChallengesSlugIndexRoute,
   ApiPublicHooksAccountDeletionsPurgeRoute:
     ApiPublicHooksAccountDeletionsPurgeRoute,
@@ -7992,7 +7936,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksDocumentsPurgeRoute: ApiPublicHooksDocumentsPurgeRoute,
   ApiPublicHooksAuthEmailRoute: ApiPublicHooksAuthEmailRoute,
   ApiPublicHooksBackendExportRoute: ApiPublicHooksBackendExportRoute,
-  ApiPublicHooksDriveMirrorRoute: ApiPublicHooksDriveMirrorRoute,
   ApiPublicHooksEmailCheckRoute: ApiPublicHooksEmailCheckRoute,
   ApiPublicHooksFeedCopiesTickRoute: ApiPublicHooksFeedCopiesTickRoute,
   ApiPublicHooksFilloutRoute: ApiPublicHooksFilloutRoute,
@@ -8031,12 +7974,12 @@ const rootRouteChildren: RootRouteChildren = {
     ApiPublicHooksScheduledMessagesWorkerRoute,
   ApiPublicHooksScheduledSendWorkerRoute:
     ApiPublicHooksScheduledSendWorkerRoute,
-  ApiPublicHooksSecretTransferRoute: ApiPublicHooksSecretTransferRoute,
   ApiPublicHooksSessionBookingsTickRoute:
     ApiPublicHooksSessionBookingsTickRoute,
   ApiPublicHooksSmsRemindersRoute: ApiPublicHooksSmsRemindersRoute,
   ApiPublicHooksStorageMirrorRoute: ApiPublicHooksStorageMirrorRoute,
   ApiPublicHooksStorageVerifyRoute: ApiPublicHooksStorageVerifyRoute,
+  ApiPublicHooksDbBackupRoute: ApiPublicHooksDbBackupRoute,
   ApiPublicHooksStripePortalConfigRoute: ApiPublicHooksStripePortalConfigRoute,
   ApiPublicHooksStripeSyncRoute: ApiPublicHooksStripeSyncRoute,
   ApiPublicHooksSummerVoiceCheckRoute: ApiPublicHooksSummerVoiceCheckRoute,
@@ -8046,10 +7989,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksWearablesSyncRoute: ApiPublicHooksWearablesSyncRoute,
   ApiPublicPushSubscriptionChangeRoute: ApiPublicPushSubscriptionChangeRoute,
   ChallengesSlugRCodeRoute: ChallengesSlugRCodeRoute,
-  LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,
-  LovableEmailAuthWebhookRoute: LovableEmailAuthWebhookRoute,
   LovableEmailQueueProcessRoute: LovableEmailQueueProcessRoute,
-  LovableEmailTransactionalPreviewRoute: LovableEmailTransactionalPreviewRoute,
   LovableEmailTransactionalSendRoute: LovableEmailTransactionalSendRoute,
   ApiPublicGoogleOauthCallbackRoute: ApiPublicGoogleOauthCallbackRoute,
   ApiPublicWearablesOuraCallbackRoute: ApiPublicWearablesOuraCallbackRoute,

@@ -123,12 +123,9 @@ def check_address(host: str, ip: str) -> None:
         return
     except OSError as e:
         if family == socket.AF_INET6 and "unreachable" in str(e).lower():
-            failures.append(
-                f"**{host} has an IPv6 address ({ip}) this check can't reach.** The app's host "
-                f"serves IPv4 only; an AAAA record sends iPhones on IPv6 networks (most cellular) "
-                f"somewhere else. Remove the AAAA record at the domain's DNS unless the host asked for it."
-            )
-            say(f"  {ip}: IPv6 not reachable from this runner")
+            # GitHub's runners have no IPv6 route. Cloudflare's proxy serves
+            # jfeffect.com on IPv6 itself, so this says nothing about the site.
+            say(f"  {ip}: IPv6 not reachable from this runner (not checked)")
             return
         failures.append(f"**{host} at {ip} doesn't answer on HTTPS** ({e}).")
         say(f"  {ip}: NO ANSWER ({e})")
@@ -141,7 +138,7 @@ def check_address(host: str, ip: str) -> None:
         failures.append(
             f"**{host}'s certificate at {ip} runs out in {days} days ({expires:%b %d}).** Renewal "
             f"isn't happening; once it runs out every phone shows \"This Connection Is Not Private\". "
-            f"Check the custom domain in Lovable (Project settings → Domains)."
+            f"Check the domain's edge certificate in Cloudflare (SSL/TLS → Edge Certificates)."
         )
 
 
@@ -182,8 +179,8 @@ def check_host(host: str, required: bool) -> None:
         else:
             warnings.append(
                 f"{host} doesn't exist in DNS, so anyone who types it gets \"server can't be found\". "
-                f"Optional: add it in Lovable (Project settings → Domains) with an A record to the same "
-                f"address as {APEX}, so it redirects."
+                f"Optional: add it in Cloudflare DNS as a proxied record like {APEX}'s, "
+                f"so it reaches the app."
             )
         return
     sets = {frozenset(v) for v in answers.values() if v}

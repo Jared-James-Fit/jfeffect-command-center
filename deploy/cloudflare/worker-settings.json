@@ -6,7 +6,7 @@
     "limits": { "cpu_ms": 300000 },
     "observability": { "enabled": true, "head_sampling_rate": 1 },
     "vars": {
-      "SUPABASE_URL": "https://ojrsinmwkqfuukfmtryx.supabase.co",
+      "SUPABASE_URL": "https://bxenedkkfefgfbenioei.supabase.co",
       "SUPABASE_PUBLISHABLE_KEY": "from-.env",
       "TZ": "UTC"
     }
