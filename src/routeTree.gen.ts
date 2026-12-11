@@ -329,6 +329,7 @@ import { Route as ApiPublicHooksSessionBookingsTickRouteImport } from './routes/
 import { Route as ApiPublicHooksSmsRemindersRouteImport } from './routes/api/public/hooks/sms-reminders'
 import { Route as ApiPublicHooksStorageMirrorRouteImport } from './routes/api/public/hooks/storage-mirror'
 import { Route as ApiPublicHooksStorageVerifyRouteImport } from './routes/api/public/hooks/storage-verify'
+import { Route as ApiPublicHooksDbBackupRouteImport } from './routes/api/public/hooks/db-backup'
 import { Route as ApiPublicHooksStripePortalConfigRouteImport } from './routes/api/public/hooks/stripe-portal-config'
 import { Route as ApiPublicHooksStripeSyncRouteImport } from './routes/api/public/hooks/stripe-sync'
 import { Route as ApiPublicHooksSummerVoiceCheckRouteImport } from './routes/api/public/hooks/summer-voice-check'
@@ -2253,6 +2254,59 @@ const ChallengesSlugRCodeRoute = ChallengesSlugRCodeRouteImport.update({
   path: '/challenges/$slug/r/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicHooksDbBackupRoute =
+  ApiPublicHooksDbBackupRouteImport.update({
+    id: '/api/public/hooks/db-backup',
+    path: '/api/public/hooks/db-backup',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStripePortalConfigRoute =
+  ApiPublicHooksStripePortalConfigRouteImport.update({
+    id: '/api/public/hooks/stripe-portal-config',
+    path: '/api/public/hooks/stripe-portal-config',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksStripeSyncRoute =
+  ApiPublicHooksStripeSyncRouteImport.update({
+    id: '/api/public/hooks/stripe-sync',
+    path: '/api/public/hooks/stripe-sync',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksSummerVoiceCheckRoute =
+  ApiPublicHooksSummerVoiceCheckRouteImport.update({
+    id: '/api/public/hooks/summer-voice-check',
+    path: '/api/public/hooks/summer-voice-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksTrainingRoadmapTickRoute =
+  ApiPublicHooksTrainingRoadmapTickRouteImport.update({
+    id: '/api/public/hooks/training-roadmap-tick',
+    path: '/api/public/hooks/training-roadmap-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksVelocityWorkerRoute =
+  ApiPublicHooksVelocityWorkerRouteImport.update({
+    id: '/api/public/hooks/velocity-worker',
+    path: '/api/public/hooks/velocity-worker',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksWearablesSyncRoute =
+  ApiPublicHooksWearablesSyncRouteImport.update({
+    id: '/api/public/hooks/wearables-sync',
+    path: '/api/public/hooks/wearables-sync',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicPushSubscriptionChangeRoute =
+  ApiPublicPushSubscriptionChangeRouteImport.update({
+    id: '/api/public/push/subscription-change',
+    path: '/api/public/push/subscription-change',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ChallengesSlugRCodeRoute = ChallengesSlugRCodeRouteImport.update({
+  id: '/challenges/$slug/r/$code',
+  path: '/challenges/$slug/r/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LovableEmailAuthPreviewRoute = LovableEmailAuthPreviewRouteImport.update({
   id: '/lovable/email/auth/preview',
   path: '/lovable/email/auth/preview',
@@ -2705,6 +2759,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3055,6 +3110,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3411,6 +3467,7 @@ export interface FileRoutesById {
   '/api/public/hooks/sms-reminders': typeof ApiPublicHooksSmsRemindersRoute
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
+  '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3767,6 +3824,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/db-backup'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4117,6 +4175,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/db-backup'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4472,6 +4531,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sms-reminders'
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
+    | '/api/public/hooks/db-backup'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4642,6 +4702,7 @@ export interface RootRouteChildren {
   ApiPublicHooksSmsRemindersRoute: typeof ApiPublicHooksSmsRemindersRoute
   ApiPublicHooksStorageMirrorRoute: typeof ApiPublicHooksStorageMirrorRoute
   ApiPublicHooksStorageVerifyRoute: typeof ApiPublicHooksStorageVerifyRoute
+  ApiPublicHooksDbBackupRoute: typeof ApiPublicHooksDbBackupRoute
   ApiPublicHooksStripePortalConfigRoute: typeof ApiPublicHooksStripePortalConfigRoute
   ApiPublicHooksStripeSyncRoute: typeof ApiPublicHooksStripeSyncRoute
   ApiPublicHooksSummerVoiceCheckRoute: typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -6900,6 +6961,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksStorageVerifyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/db-backup': {
+      id: '/api/public/hooks/db-backup'
+      path: '/api/public/hooks/db-backup'
+      fullPath: '/api/public/hooks/db-backup'
+      preLoaderRoute: typeof ApiPublicHooksDbBackupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/stripe-portal-config': {
       id: '/api/public/hooks/stripe-portal-config'
       path: '/api/public/hooks/stripe-portal-config'
@@ -7974,6 +8042,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksSmsRemindersRoute: ApiPublicHooksSmsRemindersRoute,
   ApiPublicHooksStorageMirrorRoute: ApiPublicHooksStorageMirrorRoute,
   ApiPublicHooksStorageVerifyRoute: ApiPublicHooksStorageVerifyRoute,
+  ApiPublicHooksDbBackupRoute: ApiPublicHooksDbBackupRoute,
   ApiPublicHooksStripePortalConfigRoute: ApiPublicHooksStripePortalConfigRoute,
   ApiPublicHooksStripeSyncRoute: ApiPublicHooksStripeSyncRoute,
   ApiPublicHooksSummerVoiceCheckRoute: ApiPublicHooksSummerVoiceCheckRoute,

@@ -301,3 +301,23 @@ export function r2PresignGet(
     expiresSeconds,
   });
 }
+
+/** A short-lived PUT URL for one object in the backup bucket (body unsigned, so any size the client streams). */
+export function r2PresignPut(
+  cfg: R2Config,
+  key: string,
+  expiresSeconds: number,
+  amzDate = amzNow(),
+): Promise<string> {
+  const url = new URL(cfg.endpoint);
+  return presignV4({
+    method: "PUT",
+    host: url.host,
+    path: `/${s3Encode(cfg.bucket)}/${s3Encode(key, true)}`,
+    accessKeyId: cfg.accessKeyId,
+    secretAccessKey: cfg.secretAccessKey,
+    region: cfg.region,
+    amzDate,
+    expiresSeconds,
+  });
+}
