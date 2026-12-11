@@ -284,6 +284,8 @@ export type TwoStepStatus = {
    * False or missing: it's emailed to the login instead, and no phone can be added.
    */
   texts?: boolean;
+  /** For an admin while texts are off: why, in words (names of what's missing, never a value). */
+  textsOff?: string | null;
 };
 
 export type TwoStepGateStep = "pass" | "check" | "verify" | "enroll";
