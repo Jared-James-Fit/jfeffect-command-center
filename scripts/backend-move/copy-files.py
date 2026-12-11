@@ -42,6 +42,7 @@ LIMIT = int(os.environ.get("LIMIT", "0") or 0)
 BATCH = 20
 STORAGE = os.environ.get("STORAGE_URL") or f"https://{REF}.supabase.co/storage/v1"
 MGMT = os.environ.get("MGMT_URL", "https://api.supabase.com")
+UA = "jfeffect-backend-move/1 (+https://github.com/Jared-James-Fit/jfeffect-command-center)"
 EXPORT_BUCKET = r"^database_export_[0-9_]+$"
 MIN_FILE_LIMIT = 500 * 1024 * 1024  # largest file today is 369 MiB
 
@@ -64,6 +65,8 @@ def sql(query, *, json_out=False):
 
 def api(method, url, *, token, body=None):
     req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode())
+    # Cloudflare's bot protection on jfeffect.com refuses Python's default User-Agent (403).
+    req.add_header("User-Agent", UA)
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(req, timeout=120) as r:
@@ -73,6 +76,7 @@ def api(method, url, *, token, body=None):
 def oidc():
     url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=jfeffect-backend-move"
     req = urllib.request.Request(url)
+    req.add_header("User-Agent", UA)
     req.add_header("Authorization", "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])
     with urllib.request.urlopen(req, timeout=30) as r:
         tok = json.loads(r.read())["value"]

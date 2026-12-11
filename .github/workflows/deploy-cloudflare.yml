@@ -24,7 +24,7 @@ on:
         type: choice
         options: [staging, production]
       rollback:
-        description: "Roll production back instead of deploying (works even with CF_PRODUCTION_ENABLED off)"
+        description: "Roll the target Worker back instead of deploying (production works even with CF_PRODUCTION_ENABLED off)"
         type: boolean
         default: false
       version_id:
@@ -80,21 +80,25 @@ jobs:
 
   rollback:
     needs: plan
-    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback == 'true' && needs.plan.outputs.target == 'production'
+    if: needs.plan.outputs.enabled == 'true' && needs.plan.outputs.rollback == 'true'
     runs-on: ubuntu-latest
-    environment: production
+    environment: ${{ needs.plan.outputs.target }}
     steps:
       - name: Roll back to the previous version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           VERSION_ID: ${{ inputs.version_id }}
+          WORKER: ${{ needs.plan.outputs.target == 'production' && 'jfeffect' || 'jfeffect-staging' }}
         run: |
           if [ -n "$VERSION_ID" ] && ! echo "$VERSION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
             echo "::error::version_id must be a Worker version id (UUID)"; exit 1
           fi
-          npx --yes wrangler@4 rollback $VERSION_ID --name jfeffect --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
-          npx --yes wrangler@4 deployments status --name jfeffect
+          echo "Live before the rollback:"
+          npx --yes wrangler@4 deployments status --name "$WORKER"
+          npx --yes wrangler@4 rollback $VERSION_ID --name "$WORKER" --message "rollback from GitHub Actions run ${{ github.run_id }}" -y
+          echo "Live after the rollback:"
+          npx --yes wrangler@4 deployments status --name "$WORKER"
 
   deploy:
     needs: plan

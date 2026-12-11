@@ -17,6 +17,7 @@ NEW_DB, SB_TOKEN, REF = os.environ["NEW_DB"], os.environ["SB_TOKEN"], os.environ
 PSQL = os.environ.get("PSQL", "psql")
 STORAGE = os.environ.get("STORAGE_URL") or f"https://{REF}.supabase.co/storage/v1"
 MGMT = os.environ.get("MGMT_URL", "https://api.supabase.com")
+UA = "jfeffect-backend-move/1 (+https://github.com/Jared-James-Fit/jfeffect-command-center)"
 t0 = time.time()
 
 
@@ -28,6 +29,8 @@ def sql(q):
 
 def call(method, url, token, body=None):
     req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode())
+    # Cloudflare's bot protection on jfeffect.com refuses Python's default User-Agent (403).
+    req.add_header("User-Agent", UA)
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("apikey", token)
     req.add_header("Content-Type", "application/json")
