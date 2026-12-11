@@ -1,0 +1,35 @@
+name: Temporary check of a coach program save (read-only)
+on:
+  pull_request:
+    paths: ['.github/workflows/verify-coach-save-tmp.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Matt's blocks since the cutover (flags, counts, times only)
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          U: 37afb12e-8b02-4d9f-817a-aec383308d33
+          BLOCK: 836752ad-9ff0-4aee-bc9c-5822c9ba7cbe
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -A -F ' | ' -v ON_ERROR_STOP=0 -v u="$U" -v b="$BLOCK" <<'SQL'
+          begin read only;
+          select 'original block week updated at', max(updated_at) from public.pl_weeks where block_id = :'b';
+          select 'block', bl.id = :'b' as original, bl.created_at, bl.updated_at, bl.created_by = :'u' as by_coach, bl.created_by is null as no_creator,
+                 (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = bl.id) as rows,
+                 (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = bl.id and greatest(r.created_at, coalesce(r.updated_at, r.created_at)) > '2026-12-11 22:09+00') as rows_since_fix,
+                 (select max(greatest(r.created_at, coalesce(r.updated_at, r.created_at))) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = bl.id) as latest_row
+            from public.pl_blocks bl where bl.client_id = (select client_id from public.pl_blocks where id = :'b') order by bl.created_at;
+          select 'coach last sign-in / refresh since fix', last_sign_in_at > '2026-12-11 22:09+00',
+                 (select count(*) from auth.refresh_tokens where user_id::text = :'u' and updated_at > '2026-12-11 22:09+00') from auth.users where id = :'u';
+          rollback;
+          SQL
