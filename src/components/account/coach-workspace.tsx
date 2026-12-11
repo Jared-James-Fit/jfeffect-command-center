@@ -215,7 +215,7 @@ export function CoachWorkspace({ coachId, onClose }: { coachId: string; onClose?
               <AccountOnboarding kind="coach" id={coach.id} onChanged={refreshCoach} />
               {coach.status === "Active" && !coach.user_id && (
                 <p className="mt-3 text-[13px] text-muted-foreground">
-                  To use this account before {first} joins, set a test password above. Once {first} accepts the invitation, View as opens from the top of this page.
+                  No email needed to get {first} in: Set password above and {first} signs in with their mobile number. Add their email later to finish setup.
                 </p>
               )}
             </Card>

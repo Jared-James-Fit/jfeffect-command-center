@@ -11,11 +11,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PasswordInput } from "@/components/ui/password-input";
-import { passwordIsValid } from "@/lib/account-recovery.constants";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { prepareAccount, startTeamLoginTest } from "@/lib/account-onboarding.functions";
-import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from "@/lib/account-onboarding";
+import { prepareAccount, setAccountPassword } from "@/lib/account-onboarding.functions";
+import { ADMIN_PASSWORD_MIN, adminPasswordError, CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from "@/lib/account-onboarding";
+import { normalizePhoneToE164 } from "@/lib/phone-e164";
 import { STAFF_ROLE_INFO } from "@/lib/staff-roles";
 import {
   invitationContactError,
@@ -42,7 +42,7 @@ export function AddTeamAccountDialog({
   const [localKind, setKind] = useState(initialKind);
   const kind = personHeader ? initialKind : localKind;
   const create = useServerFn(prepareAccount);
-  const startTest = useServerFn(startTeamLoginTest);
+  const savePassword = useServerFn(setAccountPassword);
   const openAccount = useOpenPreparedAccount(openStaff);
   const sendInvitation = useSendAfterCreation();
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
@@ -54,7 +54,7 @@ export function AddTeamAccountDialog({
     firstName: localFirst, setFirstName: setLocalFirst, lastName: localLast, setLastName: setLocalLast,
     email: localEmail, setEmail: setLocalEmail, phone: localPhone, setPhone: setLocalPhone,
   };
-  const [access, setAccess] = useState<"later" | "test" | "invite">("later");
+  const [access, setAccess] = useState<"later" | "password" | "invite">("later");
   const [password, setPassword] = useState("");
   const sendNow = access === "invite";
   const [busy, setBusy] = useState(false);
@@ -70,7 +70,11 @@ export function AddTeamAccountDialog({
     if (!firstName.trim()) return toast.error("First name is required.");
     const contactError = sendNow && invitationContactError(kind, email, phone);
     if (contactError) return toast.error(contactError);
-    if (access === "test" && !passwordIsValid(password)) return toast.error("Choose a stronger test password.");
+    if (access === "password") {
+      const problem = adminPasswordError(password);
+      if (problem) return toast.error(problem);
+      if (!email.trim() && !normalizePhoneToE164(phone)) return toast.error("Add a mobile number or email. It’s what they sign in with.");
+    }
     setBusy(true);
     try {
       const result = await create({
@@ -84,15 +88,13 @@ export function AddTeamAccountDialog({
           phone,
         },
       });
-      let testUserId: string | undefined;
       if (result.existing) toast.message("This person already has an account. Opening it for you.");
-      else if (access === "test") {
+      else if (access === "password") {
         try {
-          const login = await startTest({ data: { kind, id: result.id, password } });
-          testUserId = login.userId;
-          toast.success("Test login ready", { description: login.email });
+          const login = await savePassword({ data: { kind, id: result.id, password } });
+          toast.success("Account ready", { description: `They sign in with ${login.signIn} and the password you set.` });
         } catch (error) {
-          toast.warning(error instanceof Error ? error.message : "Profile saved. Retry the test login from access setup.");
+          toast.warning(error instanceof Error ? error.message : "Profile saved. Set the password again from access setup.");
         }
       } else await sendInvitation({ kind, id: result.id }, sendNow);
       close();
@@ -102,7 +104,7 @@ export function AddTeamAccountDialog({
       setPhone("");
       setRequestId(crypto.randomUUID());
       onCreated();
-      void openAccount(testUserId && kind === "staff" ? { kind: "team", id: testUserId } : result);
+      void openAccount(result);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create account.");
     } finally {
@@ -167,22 +169,22 @@ export function AddTeamAccountDialog({
               setPassword("");
             }} className="mt-1.5 block h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
               <option value="later">Set up later</option>
-              <option value="test">Test before inviting</option>
+              <option value="password">Set a password now</option>
               <option value="invite">Send invitation now</option>
             </select>
           </Label>
-          {access === "test" && <Label className="block space-y-2">
-            <span>Test password</span>
-            <PasswordInput required minLength={10} maxLength={72} autoComplete="new-password"
+          {access === "password" && <Label className="block space-y-2">
+            <span>Password</span>
+            <PasswordInput required minLength={ADMIN_PASSWORD_MIN} autoComplete="new-password"
               value={password} onChange={event => setPassword(event.target.value)} />
-            <span className="block text-xs font-normal text-muted-foreground">Use at least 10 characters, including uppercase, lowercase, a number and a symbol. You’ll get a temporary sign-in email.</span>
+            <span className="block text-xs font-normal text-muted-foreground">Anything you like, at least {ADMIN_PASSWORD_MIN} characters. No email needed: without one they sign in with their mobile number.</span>
           </Label>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={close} disabled={busy}>
               Cancel
             </Button>
             <Button type="submit" disabled={busy}>
-              {busy ? "Creating…" : access === "test" ? "Create test login" : sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL}
+              {busy ? "Creating…" : access === "password" ? CREATE_ACCOUNT_LABEL : sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL}
             </Button>
           </DialogFooter>
         </form>

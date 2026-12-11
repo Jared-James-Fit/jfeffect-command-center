@@ -27,8 +27,8 @@ describe("a coach's profile opens over the Team list like a client's", () => {
     const ws = read("src/components/account/coach-workspace.tsx");
     expect(ws).toContain('[["summary", "Summary"], ["clients", "Clients"], ["details", "Details"], ["record", "History"]]');
     expect(ws).toMatch(/data-coach-access-setup>\s*<AccountOnboarding kind="coach"/);
-    // before they're in: the test login (offered for an active coach with no login) or the invitation
-    expect(ws).toMatch(/coach\.status === "Active" && !coach\.user_id && \([\s\S]*?set a test password above/);
+    // before they're in: an admin-set password (no email needed) or the invitation
+    expect(ws).toMatch(/coach\.status === "Active" && !coach\.user_id && \([\s\S]*?Set password above/);
     expect(ws).toContain("WorkspaceIdentityHeader");
     // View as only with the coach's own active login; the server checks again
     expect(ws).toMatch(/const canViewAs = coach\.status === "Active" && !!coach\.user_id && !protectedAccount/);

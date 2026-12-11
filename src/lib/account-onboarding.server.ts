@@ -1,11 +1,16 @@
 import { clientSetupScope, requireOwnClientSetup } from "./client-setup-scope.server";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   accessContact,
   ACCOUNT_KINDS,
+  adminPasswordError,
+  isPlaceholderLoginEmail,
+  isTeamKind,
   onboardingSummary,
+  phoneLoginEmail,
+  signInDisplay,
   type AccountKind,
   type AccountRef,
   type PreparedAccount,
@@ -121,7 +126,22 @@ export async function prepare(
     _actor: context.userId,
   });
   if (error) throw new Error(scope.admin ? error.message : "Could not create this client. Review the details or ask your team admin.");
-  const result = data as Match & { existing: boolean };
+  let result = data as Match & { existing: boolean };
+  // A coach or team member can be the same person as a client or member: the
+  // team login is separate. Create the team record, then give it those details.
+  if (scope.admin && isTeamKind(kind) && result.existing && (result.kind === "client" || result.kind === "member")) {
+    const contact = contactValues(input);
+    if (!(await teamDuplicate({ kind, id: input.id }, contact.email, contact.phone))) {
+      const again = await supabaseAdmin.rpc("prepare_account", {
+        _kind: kind, _fields: { ...prepared, email: null, phone: null } as never, _actor: context.userId,
+      });
+      if (again.error) throw new Error(again.error.message);
+      result = again.data as Match & { existing: boolean };
+      if (result.kind === kind && result.id === input.id) {
+        await saveTeamContact({ kind, id: input.id }, await rowFor({ kind, id: input.id }), contact, null, null);
+      }
+    }
+  }
   if (!scope.admin) {
     // Never disclose a duplicate login or record outside the coach's roster.
     if (result.kind !== "client") throw new Error("These details may belong to an existing account. Ask your team admin.");
@@ -200,8 +220,21 @@ export async function readOnboarding(context: DbContext, ref: AccountRef) {
       (!row.onboarding &&
         (row.invite_sent_at || row.setup_token || row.status === "Pending Invite"))
     );
+  // What the person signs in with, and whether it is still a mobile-number placeholder.
+  let signIn: string | null = null;
+  let emailNeeded = false;
+  if (linkedLogin && !test && scope.admin) {
+    const { data: auth } = await supabaseAdmin.auth.admin.getUserById(linkedLogin);
+    if (auth.user) {
+      signIn = signInDisplay(auth.user.email);
+      emailNeeded = isPlaceholderLoginEmail(auth.user.email);
+    }
+  }
   return {
     ...onboardingSummary({ kind: ref.kind, email: contactEmail, phone: row.phone, active, pending }),
+    signIn,
+    emailNeeded,
+    canSetPassword: scope.admin && !test && !row.prepared_member_id && (!!linkedLogin || !restricted(row)),
     email: contactEmail,
     phone: row.phone,
     canEditContact: scope.admin,
@@ -431,8 +464,224 @@ export async function saveContact(
     _first: ref.firstName ?? null,
     _last: ref.lastName || null,
   } as never);
-  if (error) throw new Error(error.message);
+  if (error) {
+    // The database refuses contact details any other account uses. A team
+    // login is separate from a personal one, so a coach may share them with
+    // their own client or member record; only another team record blocks.
+    if (!isTeamKind(ref.kind) || !error.message.includes("already in use")) throw new Error(error.message);
+    if (await teamDuplicate(ref, patch.email, patch.phone)) throw new Error(error.message);
+    await saveTeamContact(ref, row, patch, ref.firstName ?? null, ref.lastName || null);
+  }
   return { revoked: changed && !!row.onboarding?.key };
+}
+
+function phoneVariants(phone: string | null) {
+  const e164 = normalizePhoneToE164(phone ?? "");
+  if (!e164) return phone ? [phone] : [];
+  const digits = e164.slice(1);
+  const local = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : null;
+  return [...new Set([phone!, e164, digits, ...(local
+    ? [local, `(${local.slice(0, 3)}) ${local.slice(3, 6)}-${local.slice(6)}`, `${local.slice(0, 3)}-${local.slice(3, 6)}-${local.slice(6)}`]
+    : [])])];
+}
+
+function likeEmail(email: string) {
+  return email.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/** Another coach, pending team invitation or team login already uses these details. */
+export async function teamDuplicate(ref: AccountRef, email: string | null, phone: string | null) {
+  const phones = phoneVariants(phone);
+  const checks: Array<PromiseLike<{ data: Array<Record<string, unknown>> | null; error: unknown }>> = [];
+  for (const table of ["coaches", "staff_invites"] as const) {
+    const self = (table === "coaches" ? "coach" : "staff") === ref.kind ? ref.id : null;
+    const base = () => {
+      let q = supabaseAdmin.from(table).select(table === "staff_invites" ? "id, email, status, onboarding" : "id, email");
+      if (self) q = q.neq("id", self);
+      return q;
+    };
+    if (email) checks.push(base().ilike("email", likeEmail(email)) as never);
+    if (phones.length) checks.push(base().in("phone", phones) as never);
+  }
+  const results = await Promise.all(checks);
+  for (const { data, error } of results) {
+    if (error) throw new Error("Could not check for duplicate accounts. Try again.");
+    for (const r of data ?? []) {
+      if ("status" in r && !(r.status === "pending" || (r.status === "draft" && r.onboarding))) continue;
+      return true;
+    }
+  }
+  const logins = new Set<string>();
+  if (email) {
+    const id = await loginForEmail(supabaseAdmin as never, email);
+    if (id) logins.add(id);
+  }
+  if (phones.length) {
+    const { data, error } = await supabaseAdmin.from("profiles").select("id").in("phone", phones);
+    if (error) throw new Error("Could not check for duplicate accounts. Try again.");
+    for (const p of data ?? []) logins.add(p.id as string);
+  }
+  if (!logins.size) return false;
+  const { data: roles, error } = await supabaseAdmin.from("user_roles").select("user_id")
+    .in("user_id", [...logins]).neq("role", "client").limit(1);
+  if (error) throw new Error("Could not check for duplicate accounts. Try again.");
+  return !!roles?.length;
+}
+
+// Same checks as save_prepared_account_contact, without the cross-account match.
+async function saveTeamContact(ref: AccountRef, row: Row, patch: { email: string | null; phone: string | null },
+  first: string | null, last: string | null) {
+  const table = ref.kind === "coach" ? "coaches" : "staff_invites";
+  const names = ref.kind === "staff" && first !== null ? { first_name: first, last_name: last } : {};
+  let query = supabaseAdmin.from(table).update({ email: patch.email, phone: patch.phone, ...names } as never).eq("id", ref.id)
+    .is(ref.kind === "staff" ? "redeemed_user_id" : "user_id", null);
+  query = row.onboarding ? query.eq("onboarding", JSON.stringify(row.onboarding)) : query.is("onboarding", null);
+  query = row.email === null ? query.is("email", null) : query.eq("email", row.email);
+  query = row.phone === null ? query.is("phone", null) : query.eq("phone", row.phone);
+  const { data, error } = await query.select("id").maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("Account setup changed. Refresh and try again.");
+}
+
+async function isBusinessOwner(userId: string) {
+  const { data, error } = await supabaseAdmin.from("business_owners").select("user_id").eq("user_id", userId).maybeSingle();
+  if (error) throw new Error("Could not check this login. Try again.");
+  return !!data;
+}
+
+function authPasswordError(message: string) {
+  return /password/i.test(message) ? message : "Could not save the password. Try again.";
+}
+
+function sideOf(kind: AccountKind) {
+  return isTeamKind(kind) ? "team" : "personal";
+}
+
+/**
+ * The admin sets this person's password: a new login when they have none yet,
+ * otherwise a reset of the login they have. No email is needed: without one
+ * they sign in with their mobile number, and the account reads "Email needed"
+ * until an email is added (addLoginEmail, or the person's own Settings).
+ */
+export async function setPassword(context: DbContext, ref: AccountRef, password: string) {
+  await assertAdmin(context);
+  const problem = adminPasswordError(password);
+  if (problem) throw new Error(problem);
+  const row = await rowFor(ref);
+  if (row.onboarding?.testLogin) throw new Error("Finish testing before setting this person’s password.");
+  if (row.prepared_member_id) throw new Error("Set the password on the linked membership.");
+  const existing = login(row);
+  if (existing) {
+    if (existing !== context.userId && await isBusinessOwner(existing)) {
+      throw new Error("Only the business owner can change the owner’s password.");
+    }
+    const { data: current, error: readError } = await supabaseAdmin.auth.admin.getUserById(existing);
+    if (readError || !current.user) throw new Error("Could not read this login. Refresh and try again.");
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(existing, { password });
+    if (error) throw new Error(authPasswordError(error.message));
+    return { created: false, signIn: signInDisplay(current.user.email), emailNeeded: isPlaceholderLoginEmail(current.user.email) };
+  }
+  if (restricted(row)) throw new Error("Review this account’s access restrictions first.");
+
+  const team = isTeamKind(ref.kind);
+  // Their own email signs them in when nothing else uses it; otherwise their mobile number does.
+  const contactEmail = cleanInviteEmail(row.email);
+  let loginEmail: string | null = null;
+  if (contactEmail && !(await loginForEmail(supabaseAdmin as never, contactEmail))) {
+    const { data: match, error } = await supabaseAdmin.rpc("prepared_account_match", {
+      _email: contactEmail, _phone: null, _kind: ref.kind, _id: ref.id,
+    } as never);
+    if (error) throw new Error(error.message);
+    if (!match) loginEmail = contactEmail;
+  }
+  loginEmail ??= phoneLoginEmail(row.phone, sideOf(ref.kind));
+  if (!loginEmail) throw new Error("Add a mobile number or email first. It’s what they sign in with.");
+  if (isPlaceholderLoginEmail(loginEmail) && await loginForEmail(supabaseAdmin as never, loginEmail)) {
+    throw new Error("That mobile number already signs in to another account. Add an email instead.");
+  }
+
+  const id = crypto.randomUUID();
+  const key = crypto.randomUUID();
+  const created = await supabaseAdmin.auth.admin.createUser({
+    id, email: loginEmail, password, email_confirm: true,
+    app_metadata: { prepared_account: ref.id, ...(team ? { account_kind: "staff" } : {}), password_set_by: context.userId },
+    user_metadata: { full_name: row.full_name || [row.first_name, row.last_name].filter(Boolean).join(" ") },
+  });
+  if (created.error || created.data.user?.id !== id) {
+    throw new Error(created.error ? authPasswordError(created.error.message) : "Could not create the login. Try again.");
+  }
+  try {
+    await write(ref, row, { onboarding: { ...row.onboarding, key, verificationEmail: loginEmail,
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() } });
+    const { error } = await supabaseAdmin.rpc("activate_prepared_account", {
+      _kind: ref.kind, _id: ref.id, _invite: key, _user: id,
+    });
+    if (error) throw new Error(error.message);
+  } catch (error) {
+    const current = await rowFor(ref).catch(() => null);
+    if (!current || login(current) !== id) {
+      const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(id);
+      if (deleteError) await supabaseAdmin.auth.admin.updateUserById(id, { ban_duration: "876000h" }).catch(() => {});
+      if (current?.onboarding?.key === key) {
+        await write(ref, current, { onboarding: { ...row.onboarding, key: undefined, verificationEmail: undefined, expiresAt: undefined } }).catch(() => {});
+      }
+      throw error;
+    }
+  }
+  // Activation copies the login address onto the record; a placeholder must
+  // never become the address JF Effect writes to.
+  if (isPlaceholderLoginEmail(loginEmail)) await restoreContactEmail(ref, id, row.email);
+  if (row.phone) await supabaseAdmin.from("profiles").update({ phone: row.phone }).eq("id", id).is("phone", null);
+  if (team) {
+    const { applyPreparedTeamPhoto } = await import("@/lib/team-profile-photo.server");
+    await applyPreparedTeamPhoto(ref.kind as "coach" | "staff", ref.id, id).catch(() => {});
+  }
+  return { created: true, signIn: signInDisplay(loginEmail), emailNeeded: isPlaceholderLoginEmail(loginEmail) };
+}
+
+async function restoreContactEmail(ref: AccountRef, userId: string, email: string | null) {
+  const results = ref.kind === "staff"
+    ? [await supabaseAdmin.from("staff_invites").update({ email }).eq("id", ref.id).eq("redeemed_user_id", userId)]
+    : ref.kind === "member"
+      ? [await supabaseAdmin.from("app_members").update({ email }).eq("id", ref.id).eq("user_id", userId),
+        await supabaseAdmin.from("clients").update({ email }).eq("prepared_member_id", ref.id).eq("user_id", userId)]
+      : [await supabaseAdmin.from(tables[ref.kind]).update({ email }).eq("id", ref.id).eq("user_id", userId)];
+  if (results.some((r) => r.error)) console.warn("Could not restore the contact email after setting a password");
+}
+
+/** Gives a login made without an email its real one, which completes its setup. */
+export async function addLoginEmail(context: DbContext, ref: AccountRef, typed: string) {
+  await assertAdmin(context);
+  const email = cleanInviteEmail(typed);
+  if (!email) throw new Error("Enter a valid email address.");
+  const row = await rowFor(ref);
+  const userId = login(row);
+  if (!userId || row.onboarding?.testLogin) throw new Error("This account has no login yet. Set a password first.");
+  const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (error || !data.user) throw new Error("Could not read this login. Refresh and try again.");
+  if (!isPlaceholderLoginEmail(data.user.email)) throw new Error("This login already has an email.");
+  await finishLoginEmail(userId, email);
+  return { email };
+}
+
+/** Shared by the admin and the person’s own Settings. */
+export async function finishLoginEmail(userId: string, email: string) {
+  const owner = await loginForEmail(supabaseAdmin as never, email);
+  if (owner && owner !== userId) {
+    throw new Error("That email already signs in to another JF Effect account. Each login needs its own email.");
+  }
+  const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, { email, email_confirm: true });
+  if (error) throw new Error(/already/i.test(error.message)
+    ? "That email already signs in to another JF Effect account. Each login needs its own email."
+    : "Could not save the email. Try again.");
+  // Records with no contact email take the login's.
+  await Promise.all([
+    supabaseAdmin.from("profiles").update({ email }).eq("id", userId),
+    supabaseAdmin.from("clients").update({ email }).eq("user_id", userId).is("email", null),
+    supabaseAdmin.from("app_members").update({ email }).eq("user_id", userId).is("email", null),
+    supabaseAdmin.from("coaches").update({ email }).eq("user_id", userId).is("email", null),
+    supabaseAdmin.from("staff_invites").update({ email }).eq("redeemed_user_id", userId).is("email", null),
+  ]);
 }
 
 function signature(payload: string) {
@@ -713,4 +962,74 @@ export async function activateInvitation(token: string, code: string) {
     newLogin: data.user.app_metadata.prepared_account === ref.id,
     staff: ref.kind === "coach" || ref.kind === "staff",
   };
+}
+
+// The person adds their own email from Settings. Auth's own email change
+// would also need the placeholder address confirmed, which can never receive
+// mail, so a code sent to the new address proves it instead.
+const LOGIN_EMAIL_CODE_MINUTES = 15;
+const LOGIN_EMAIL_TRIES = 5;
+
+function loginEmailCodeHash(userId: string, email: string, code: string) {
+  return signature(`login-email:${userId}:${email}:${code}`);
+}
+
+async function placeholderLogin(userId: string) {
+  const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (error || !data.user) throw new Error("Sign in again, then retry.");
+  if (!isPlaceholderLoginEmail(data.user.email)) throw new Error("Your login already has an email. Use Change email instead.");
+  return data.user;
+}
+
+export async function requestOwnLoginEmail(userId: string, typed: string) {
+  const email = cleanInviteEmail(typed);
+  if (!email) throw new Error("Enter a valid email address.");
+  const user = await placeholderLogin(userId);
+  const sentAt = user.app_metadata?.login_email_sent_at;
+  if (typeof sentAt === "string" && Date.now() - Date.parse(sentAt) < waitMs) {
+    throw new Error("A code was just sent. Check your inbox or try again in a minute.");
+  }
+  const owner = await loginForEmail(supabaseAdmin as never, email);
+  if (owner && owner !== userId) {
+    throw new Error("That email already signs in to another JF Effect account. Each login needs its own email.");
+  }
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    app_metadata: { login_email: email, login_email_code: loginEmailCodeHash(userId, email, code),
+      login_email_sent_at: new Date().toISOString(), login_email_tries: 0 },
+  });
+  if (error) throw new Error("Could not send a code. Try again.");
+  const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
+  const sent = await sendTemplateEmail(supabaseAdmin, {
+    template: "account-setup-code",
+    to: email,
+    data: { siteName: "JF Effect", token: code },
+    sensitive: true,
+  });
+  if (!sent.sent) throw new Error("The code email could not be sent. Try again in a minute.");
+  return { emailHint: maskEmail(email) };
+}
+
+export async function confirmOwnLoginEmail(userId: string, code: string) {
+  const user = await placeholderLogin(userId);
+  const meta = user.app_metadata ?? {};
+  const email = typeof meta.login_email === "string" ? meta.login_email : null;
+  const hash = typeof meta.login_email_code === "string" ? meta.login_email_code : null;
+  const sentAt = typeof meta.login_email_sent_at === "string" ? Date.parse(meta.login_email_sent_at) : NaN;
+  const tries = typeof meta.login_email_tries === "number" ? meta.login_email_tries : 0;
+  if (!email || !hash || !(Date.now() - sentAt < LOGIN_EMAIL_CODE_MINUTES * 60_000)) {
+    throw new Error("That code expired. Send a new one.");
+  }
+  if (tries >= LOGIN_EMAIL_TRIES) throw new Error("Too many attempts. Send a new code.");
+  const expected = Buffer.from(hash);
+  const actual = Buffer.from(loginEmailCodeHash(userId, email, code.trim()));
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+    await supabaseAdmin.auth.admin.updateUserById(userId, { app_metadata: { login_email_tries: tries + 1 } });
+    throw new Error("That code isn’t right. Check the email and try again.");
+  }
+  await finishLoginEmail(userId, email);
+  await supabaseAdmin.auth.admin.updateUserById(userId, {
+    app_metadata: { login_email: null, login_email_code: null, login_email_sent_at: null, login_email_tries: null },
+  });
+  return { email };
 }
