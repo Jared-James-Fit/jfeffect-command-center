@@ -12,7 +12,6 @@ import { TeamLifecycleMenu } from "@/components/account/team-lifecycle-menu";
 import { TeamProfilePhoto } from "@/components/account/team-profile-photo";
 import { teamSetupSteps } from "@/lib/team-account-setup";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { resetTeammateTwoStep } from "@/lib/mfa-recovery.functions";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -290,7 +289,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   // Team agreements and engagement are the admin's to see and set (never the view-only login's); the owner signs nothing to himself.
   const showAgreements = role === "admin" && !viewOnly && !m.owner;
   const tabs: [string, string][] = [["summary", "Summary"], ["account", "Account details"], ["access", "Roles & access"], ...(showAgreements ? [["agreements", "Agreements"] as [string, string]] : [])];
-  const fields = [["Team login", m.email || "Not recorded"], ["Name", m.name || "Not recorded"], ["Phone", d.phone || "Not recorded"], ["Created", fmt(d.createdAt)], ["Last sign-in", fmt(d.lastSignInAt)], ["Email verification", d.emailConfirmed ? "Confirmed" : "Not confirmed"], ["Two-step sign-in", d.twoStepEnrolled == null ? "Check status" : d.twoStepEnrolled ? "Configured" : "Not configured"]];
+  const fields = [["Team login", m.email || "Not recorded"], ["Name", m.name || "Not recorded"], ["Phone", d.phone || "Not recorded"], ["Created", fmt(d.createdAt)], ["Last sign-in", fmt(d.lastSignInAt)], ["Email verification", d.emailConfirmed ? "Confirmed" : "Not confirmed"]];
   return <>
     <WorkspaceIdentityHeader identity={{ avatarUrl: m.avatar_url, name: m.name || m.email || "Team member", badges: [...m.roles.map(r => ({ label: m.owner && r === "admin" ? "Owner" : staffRoleLabel(r) })), ...(d.testAccount ? [{ label: "Test login" }] : [])], meta: d.testAccount ? [] : [m.email] }} onClose={onClose}
       primaryAction={canViewCoach && coach ? (
@@ -356,28 +355,17 @@ function TeamAccountControls({ m, onChanged }: { m: TeamMember; onChanged: () =>
     navigate({ to: "/admin/finance" as any });
   };
   const [busy, setBusy] = useState(false);
-  // A teammate who lost their phone and has no other way left: the owner turns
-  // their two-step off and they set it up again at their next sign-in.
   const { user } = useAuth();
   const removeOneRole = useServerFn(removeStaffRole);
   const [roleToRemove, setRoleToRemove] = useState<"finance" | "media_manager" | null>(null);
   const removableRoles = role === "admin" && !viewOnly && !m.owner && user?.id !== m.user_id && m.roles.length > 1
     ? (["finance", "media_manager"] as const).filter(r => m.roles.includes(r)) : [];
-  const resetTwoStep = useServerFn(resetTeammateTwoStep);
-  const canResetTwoStep = role === "admin" && !viewOnly && m.user_id !== user?.id && !m.roles.includes("admin");
-  const [confirmReset, setConfirmReset] = useState(false);
 
   return (
     <Card className="flex flex-wrap items-center gap-2 p-4"><h3 className="w-full text-sm font-semibold">Account actions</h3>
       {canViewAs && (
         <Button size="sm" variant="outline" className="h-9 shrink-0 px-2.5" onClick={viewAs} aria-label={`View as ${m.name || m.email || "this team member"}`}>
           <Eye className="h-4 w-4" /><span className="ml-1 text-xs">View as</span>
-        </Button>
-      )}
-      {canResetTwoStep && (
-        <Button size="sm" variant="ghost" className="shrink-0" disabled={busy} onClick={() => setConfirmReset(true)}
-          data-reset-two-step>
-          Reset two-step
         </Button>
       )}
       {role === "admin" && !viewOnly && !m.owner && user?.id !== m.user_id && (
@@ -403,29 +391,6 @@ function TeamAccountControls({ m, onChanged }: { m: TeamMember; onChanged: () =>
                 toast.error(error instanceof Error ? error.message : "Couldn’t remove this role.");
               } finally { setBusy(false); }
             }}>Remove role</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Reset {m.name || "this person"}'s two-step sign-in?</AlertDialogTitle>
-            <AlertDialogDescription>
-              For a lost phone. Every way they confirm with (texts, Face ID, an authenticator, trusted
-              devices) stops working and they're signed out everywhere. They sign in with their password and set up two-step on their new phone. Only do this
-              once you've confirmed it's really them.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={async () => {
-              setBusy(true);
-              try {
-                const r = await resetTwoStep({ data: { userId: m.user_id } });
-                toast.success(r.removed ? "Two-step reset. They'll set it up again when they sign in." : "Two-step reset completed."); onChanged();
-              } catch (e: any) { toast.error(e?.message ?? "Couldn't reset it"); }
-              finally { setBusy(false); }
-            }}>Reset</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

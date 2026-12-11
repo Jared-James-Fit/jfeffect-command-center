@@ -13,7 +13,6 @@ import { ThemeAccountSync } from "@/lib/theme-account-sync";
 import { CoachingAgreementProvider } from "@/components/coaching-agreement/agreement-provider";
 import { AccountLifecycleGate } from "@/components/account/account-lifecycle";
 import { SetVideoResume } from "@/lib/set-videos/resume";
-import { StaffMfaGate } from "@/components/two-step/staff-mfa-gate";
 import { MembershipReminderGate } from "@/components/legal/membership-reminder";
 
 // Module-level warm session: once the guard has validated a user this app
@@ -165,11 +164,8 @@ export const Route = createFileRoute("/_authenticated")({
 
 function AuthenticatedLayout() {
   const {coachPov}=useAuth();
-  return (
-    // Two-step sign-in first (admin logins, and anyone who turned two-step on):
-    // nothing behind it renders until the session has had its code.
-    <StaffMfaGate>
-      {coachPov ? (
+  // No two-step screen: a password signs in (mfa-rules.ts TWO_STEP_ENABLED).
+  return coachPov ? (
         // The outer AuthProvider verifies the administrator's delegated grant.
         // The target has no auth session; never run its account lifecycle or writes.
         <CoachingAgreementProvider>
@@ -193,7 +189,5 @@ function AuthenticatedLayout() {
           <SetVideoResume />
         </CoachingAgreementProvider>
       </AccountLifecycleGate>
-      )}
-    </StaffMfaGate>
   );
 }

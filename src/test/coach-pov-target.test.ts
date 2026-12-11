@@ -39,10 +39,11 @@ describe("coach POV target authorization", () => {
     db.rows("user_roles")[0].role = "finance";
     await expect(requireCoachPovTarget(ctx, coachId)).rejects.toThrow();
   });
-  it("refuses a session without verified MFA even if a role row exists", async () => {
+  it("lets an admin session in without a second step (two-step is off)", async () => {
     const { ctx } = fixture();
     confirm.mockResolvedValue(false);
-    await expect(requireCoachPovTarget(ctx, coachId)).rejects.toThrow();
+    await expect(requireCoachPovTarget(ctx, coachId)).resolves.toMatchObject({ coachUserId: target });
+    expect(confirm).not.toHaveBeenCalled();
   });
   it("uses the signed actor MFA and does not require target login verification", async () => {
     const { ctx } = fixture();

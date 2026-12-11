@@ -8,7 +8,6 @@ import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { AccountProfileSettings } from "@/components/account-profile-settings";
 import { PushNotificationCard } from "@/components/push/push-notification-card";
 import { AppearanceSection } from "@/components/appearance-section";
-import { TwoStepCard } from "@/components/two-step/two-step-card";
 import { TeamAgreementsCard } from "@/components/requirements/team-requirements";
 
 export const Route = createFileRoute("/_authenticated/admin/account")({
@@ -45,8 +44,6 @@ function AdminAccountPage() {
         <PushNotificationCard showCoachingApps />
 
         <ChangePasswordCard />
-
-        <TwoStepCard />
       </div>
     </>
   );
