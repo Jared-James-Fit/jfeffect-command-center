@@ -1,0 +1,56 @@
+name: Database migrations
+
+# Applies the Drizzle migrations in drizzle/migrations to JF Effect's own
+# Supabase database (NEW_SUPABASE_DB_URL), replacing Lovable's managed runner
+# (scripts/release/migrate.sh). Dry run by default; `apply` writes the exact
+# approved queue in one transaction and records it in the Drizzle ledger.
+# Before the backend cutover NEW_SUPABASE_DB_URL is the rehearsal copy.
+
+on:
+  workflow_dispatch:
+    inputs:
+      expect_pending:
+        description: 'The approved pending migrations, in order, comma-separated (e.g. 0053_x,0054_y), or none'
+        required: true
+        default: none
+      apply:
+        description: 'Write them (unticked: dry run, nothing written)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-migrate
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Add required reviewers to this environment in GitHub to make every
+    # migration wait for an approval click.
+    environment: database
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Check, then apply if asked
+        env:
+          DB_URL: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PSQL: /usr/lib/postgresql/18/bin/psql
+          EXPECT_PENDING: ${{ inputs.expect_pending }}
+          APPLY: ${{ inputs.apply && '1' || '0' }}
+        run: |
+          [ -n "$DB_URL" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
+          [[ "$EXPECT_PENDING" =~ ^(none|[0-9a-z_,]+)$ ]] || { echo "::error::expect_pending: tags and commas only"; exit 1; }
+          scripts/release/migrate.sh
