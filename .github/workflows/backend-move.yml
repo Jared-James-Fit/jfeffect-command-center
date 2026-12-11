@@ -37,7 +37,6 @@ jobs:
     env:
       APP: https://jfeffect.com
       EXPORT_KEY: ${{ inputs.export_key }}
-      WORK: ${{ runner.temp }}/export
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +46,7 @@ jobs:
         id: link
         run: |
           set -euo pipefail
+          WORK="$RUNNER_TEMP/export"
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-backend-move" | jq -r .value)
           echo "::add-mask::$token"
@@ -83,10 +83,11 @@ jobs:
         if: steps.link.outputs.fetch == 'yes'
         env:
           PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
-        run: repo/scripts/backend-move/inventory.sh "$WORK"
+        run: repo/scripts/backend-move/inventory.sh "$RUNNER_TEMP/export"
 
       - name: Delete the copy
         if: always()
         run: |
+          WORK="$RUNNER_TEMP/export"
           [ -d "$WORK" ] && find "$WORK" -type f -exec shred -u {} + || true
           rm -rf "$WORK" out.json
