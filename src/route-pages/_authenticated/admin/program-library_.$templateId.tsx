@@ -53,7 +53,7 @@ import { ProgramStatusStrip } from "@/components/program-editor/program-check-pa
 import { applyPatches, type CheckInput, type CompletenessGap, type Patch, type ProgramStyle } from "@/lib/program-check";
 import type { BuilderAthlete } from "@/lib/builder-athlete";
 import { feedback } from "@/lib/feedback";
-import { ProgressAcrossWeeksSheet } from "@/components/program-editor/progress-across-weeks";
+import { ProgressAcrossWeeksSheet, effortField } from "@/components/program-editor/progress-across-weeks";
 import { rowAtSlot } from "@/lib/program-sheet";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -2337,22 +2337,34 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
           }
           setWeeksData(next);
           const hit = new Set(changed);
-          showRowScopeToast(`${words} in ${weekNumbersWords(changed.map((j) => weekNo(beforeAll, j)))} too`, {
-            duration: 6000,
-            action: {
-              label: "Undo",
-              // puts back only those weeks' day, as it was before
-              onClick: () => setWeeksData(latestWeeks.current.map((w: any, j: number) => {
-                if (!hit.has(j)) return w;
-                const di = (w.days ?? []).findIndex((d: any) => Number(d?.day_index) === dayIndex);
-                const was = (beforeAll[j]?.days ?? []).find((d: any) => Number(d?.day_index) === dayIndex);
-                if (di < 0 || !was) return w;
-                const days = [...w.days];
-                days[di] = was;
-                return { ...w, days };
-              })),
-            },
-          });
+          // puts back only those weeks' day, as it was before
+          const undoCopies = () => setWeeksData(latestWeeks.current.map((w: any, j: number) => {
+            if (!hit.has(j)) return w;
+            const di = (w.days ?? []).findIndex((d: any) => Number(d?.day_index) === dayIndex);
+            const was = (beforeAll[j]?.days ?? []).find((d: any) => Number(d?.day_index) === dayIndex);
+            if (di < 0 || !was) return w;
+            const days = [...w.days];
+            days[di] = was;
+            return { ...w, days };
+          }));
+          const message = `${words} in ${weekNumbersWords(changed.map((j) => weekNo(beforeAll, j)))} too`;
+          // A new exercise carried into later weeks has the same effort in each
+          // one; a coach usually wants it to climb (RPE 7, 7.5, 8). Offer the
+          // week-by-week fill right here instead of editing every week by hand.
+          const pos = op.kind === "add" || op.kind === "duplicate" ? applyRowOp(before, op)?.added[0] : undefined;
+          const newRow = pos != null ? rowAtSlot(next[wi], { dayIndex, pos }) : null;
+          if (pos != null && newRow) {
+            showRowScopeToast(message, {
+              duration: 10000,
+              cancel: { label: "Undo", onClick: undoCopies },
+              action: {
+                label: `${effortField(newRow) === "rir" ? "RIR" : "RPE"} by week`,
+                onClick: () => setProgressAt({ week: wi, dayIndex, pos }),
+              },
+            });
+          } else {
+            showRowScopeToast(message, { duration: 6000, action: { label: "Undo", onClick: undoCopies } });
+          }
         },
       },
     });
