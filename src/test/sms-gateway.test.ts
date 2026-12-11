@@ -104,12 +104,34 @@ describe("texts are switched off (Dec 2026)", () => {
     ]) expect(readFileSync(f, "utf8"), f).not.toContain("sendSms");
   });
 
-  it("a malformed account id counts as not set", async () => {
-    process.env.TWILIO_ACCOUNT_SID = "not-a-sid";
-    const { twilioConfigured } = await import("@/lib/sms-gateway.server");
+  it("says why texts are off, and a pasted value with quotes or spaces still counts", async () => {
+    const { twilioConfigured, twilioProblem } = await import("@/lib/sms-gateway.server");
+    // A slash or other URL character can't be an Account SID: not set, and Twilio is never called.
+    process.env.TWILIO_ACCOUNT_SID = "AC/../x";
     expect(twilioConfigured()).toBe(false);
+    expect(twilioProblem()).toContain("TWILIO_ACCOUNT_SID has characters");
     expect(await twilioFetch("/Messages.json", { form: { To: "+12045551234", Body: "hi" } })).toMatchObject({ ok: false, status: 0 });
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    delete process.env.TWILIO_AUTH_TOKEN;
+    process.env.TWILIO_ACCOUNT_SID = TEST_SID;
+    expect(twilioProblem()).toBe("TWILIO_AUTH_TOKEN isn't set on the server.");
+    delete process.env.TWILIO_ACCOUNT_SID;
+    expect(twilioProblem()).toBe("TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN aren't set on the server.");
+
+    // Pasted with quotes and a newline: still the account, and Twilio gets the clean values.
+    process.env.TWILIO_ACCOUNT_SID = ` "${TEST_SID}"\n`;
+    process.env.TWILIO_AUTH_TOKEN = "test-token\n";
+    expect(twilioProblem()).toBeNull();
+    await twilioFetch("/Messages.json", { form: { To: "+12045551234", Body: "hi" } });
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe(`https://api.twilio.com/2010-04-01/Accounts/${TEST_SID}/Messages.json`);
+    expect(init.headers.Authorization).toBe(`Basic ${btoa(`${TEST_SID}:test-token`)}`);
+  });
+
+  it("an admin's Two-step card shows why texts are off", () => {
+    expect(readFileSync("src/lib/two-step.server.ts", "utf8")).toContain('textsOff: roles.includes("admin") ? await textsOffReason() : null');
+    expect(readFileSync("src/components/two-step/two-step-card.tsx", "utf8")).toContain("data-two-step-texts-off");
   });
 
   it("requireSent turns a stopped text into a readable error for the coach", () => {

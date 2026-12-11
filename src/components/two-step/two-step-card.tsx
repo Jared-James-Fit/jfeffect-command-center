@@ -457,6 +457,11 @@ export function TwoStepCard() {
         </p>
       )}
 
+      {data?.textsOff && (
+        <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400" data-two-step-texts-off>
+          Texts are off, so phone codes go by email. {data.textsOff}
+        </p>
+      )}
       {data && <TwoStepMethodList status={data} onChanged={() => void status.refetch()} />}
       {has && data?.emailBackup && (
         <EmailBackupRow backup={data.emailBackup} onChanged={() => void status.refetch()} />

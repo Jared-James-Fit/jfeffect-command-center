@@ -284,6 +284,8 @@ export type TwoStepStatus = {
    * False or missing: it's emailed to the login instead, and no phone can be added.
    */
   texts?: boolean;
+  /** For an admin while texts are off: why, in words (names of what's missing, never a value). */
+  textsOff?: string | null;
 };
 
 export type TwoStepGateStep = "pass" | "check" | "verify" | "enroll";
@@ -311,8 +313,10 @@ export function twoStepGateStep(input: {
   if (input.status) {
     if (input.status.methods.length === 0) return input.required ? "enroll" : "pass";
     if (!input.status.verified) return "verify";
-    // An admin confirmed with a backup (an emailed code) still adds Face ID or the app.
-    return input.required && !hasStrongMethod(input.status.methods) ? "enroll" : "pass";
+    // Confirmed is confirmed, whichever way they used: an admin who got in with a code
+    // goes straight in. Face ID / Touch ID or the app is offered after (skippable),
+    // never a second wall (Dec 11 2026: the founder was locked out right after a valid code).
+    return "pass";
   }
   if (input.verifiedFactors > 0 && input.aal === "aal2") return "pass";
   if (input.rememberedVerified) return "pass";
@@ -401,6 +405,6 @@ export const KIND_TITLE: Record<TwoStepKind, string> = {
 
 export const KIND_BLURB: Record<TwoStepKind, string> = {
   passkey: "Confirm with your face, fingerprint or device lock. The fastest.",
-  sms: "We email you a 6-digit code.",
+  sms: "We text you a 6-digit code.",
   totp: "A code from an app like Google Authenticator or the iPhone's Passwords app.",
 };

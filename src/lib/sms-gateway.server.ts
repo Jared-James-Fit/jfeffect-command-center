@@ -85,10 +85,30 @@ export type SmsResult =
   | { status: "failed"; error: string; code?: number | null; id?: string; segments: number }
   | { status: "skipped"; reason: string; id?: string; segments: number };
 
+/** Strips what a paste can carry along: spaces, quotes, a trailing newline. */
+function secretValue(name: string): string {
+  return String(process.env[name] ?? "").trim().replace(/^["']|["']$/g, "").trim();
+}
+
+/**
+ * Why texts are off on this server, or null when the account's own Twilio is
+ * set. Names only, never a value: the Account settings show it to an admin.
+ * A SID that isn't an Account SID (AC…) still counts as set; Twilio's own
+ * answer then says what's wrong instead of codes silently going by email.
+ */
+export function twilioProblem(): string | null {
+  const sid = secretValue("TWILIO_ACCOUNT_SID");
+  const token = secretValue("TWILIO_AUTH_TOKEN");
+  if (!sid && !token) return "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN aren't set on the server.";
+  if (!sid) return "TWILIO_ACCOUNT_SID isn't set on the server.";
+  if (!token) return "TWILIO_AUTH_TOKEN isn't set on the server.";
+  if (!/^[A-Za-z0-9]+$/.test(sid)) return "TWILIO_ACCOUNT_SID has characters an Account SID can't have.";
+  return null;
+}
+
 function twilioAccount(): { sid: string; token: string } | null {
-  const sid = (process.env.TWILIO_ACCOUNT_SID ?? "").trim();
-  const token = (process.env.TWILIO_AUTH_TOKEN ?? "").trim();
-  return /^AC[0-9a-f]{32}$/i.test(sid) && token ? { sid, token } : null;
+  if (twilioProblem()) return null;
+  return { sid: secretValue("TWILIO_ACCOUNT_SID"), token: secretValue("TWILIO_AUTH_TOKEN") };
 }
 
 /** The account's own Twilio is set on this Worker. */
