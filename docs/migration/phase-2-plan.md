@@ -131,4 +131,9 @@ Checked read-only on the live database for this plan: PostgreSQL 17.6; the `post
 - A deploy made while maintenance is on is still health-checked: the maintenance page names the build it came from (`jf-release-revision`), and the static files (`sw.js` included) are served before the Worker runs, so they stay 200.
 - Signed links already sent (invites, booking, setup, activation, intel and handling links, swap receipts, Google sign-in state) keep working: before the switch, `secret-transfer` action `preserve-link-key` stores today's signing key as `LINK_SIGNING_KEY` on both Workers, and the code prefers it over the new project's service key.
 
+**After the switch:**
+- `resign-links`: the 9 rows that stored a full signed link on the old host (voice notes, chat sounds) point at the same files on the new project. Tested on the rehearsal copy: 9 rows, 2 files, 0 left on the old host.
+- File reconciliation: `cutover-freeze.sql` step 5 on both databases (count, bytes and a fingerprint per bucket must match), then step 4 for anything uploaded to the old project during the window.
+- **Staging afterwards** points at the same new project as production, behind Access, exactly as it shares Lovable's database today: `SUPABASE_BACKEND=own` on the staging environment, set at cutover. A separate staging database would be a new cost (a second project or Supabase branching); deferred, not needed for independence. The rehearsal copy is wiped before the cutover restore, which reuses the same project.
+
 **Window estimate from measured steps:** about 75 minutes with a parallel file copy, 1h50 without. To be confirmed by one timed rehearsal of the whole sequence, which needs its own export day.
