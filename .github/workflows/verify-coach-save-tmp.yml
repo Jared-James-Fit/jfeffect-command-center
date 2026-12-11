@@ -1,0 +1,35 @@
+name: Temporary check of whose program save this was (read-only)
+on:
+  pull_request:
+    paths: ['.github/workflows/verify-coach-save-tmp.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Owner of one saved row (flags only)
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          U: 37afb12e-8b02-4d9f-817a-aec383308d33
+          ROW: bec206ab-af12-445a-9e09-4ea672b0e36f
+          MATT: 7e7f2e48-4945-4d58-ad8f-72e1c624e215
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -A -F ' | ' -v ON_ERROR_STOP=0 -v u="$U" -v r="$ROW" -v m="$MATT" <<'SQL'
+          begin read only;
+          select 'block made by this coach / for the same client', bl.created_by = :'u', bl.client_id = :'m'
+            from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id
+            join public.pl_blocks bl on bl.id = w.block_id where r.id = :'r';
+          select 'coach blocks touched since the fix', count(distinct bl.id)
+            from public.pl_blocks bl join public.pl_weeks w on w.block_id = bl.id
+           where bl.created_by = :'u' and w.updated_at > '2026-12-11 22:09+00';
+          select 'coach last sign-in after the fix', last_sign_in_at > '2026-12-11 22:09+00' from auth.users where id = :'u';
+          rollback;
+          SQL
