@@ -7,6 +7,10 @@ name: Backend move (Lovable Cloud to own Supabase)
 # and counts only, never row contents. The app hands this job a 15-minute link
 # to that one file after checking its GitHub OIDC token (this repository, this
 # workflow, main): no R2 key is stored here. The copy is deleted at the end.
+# With import_source (a file in a Lovable Cloud database_export_* Storage
+# bucket), the app first copies that file server to server into
+# exports/<bucket>/<path>, and this job checks the copy byte for byte: its MD5
+# against R2's ETag, and its multipart ETag against the source's.
 
 on:
   workflow_dispatch:
@@ -18,6 +22,14 @@ on:
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
+        required: false
+        default: ''
+      import_source:
+        description: 'Copy this Lovable export into R2 first, e.g. database_export_10_12_26/jfeffect-command-center_261210.backup'
+        required: false
+        default: ''
+      import_size:
+        description: 'Expected size in bytes of import_source'
         required: false
         default: ''
 
@@ -37,7 +49,8 @@ jobs:
     env:
       APP: https://jfeffect.com
       EXPORT_KEY: ${{ inputs.export_key }}
-      WORK: ${{ runner.temp }}/export
+      IMPORT_SOURCE: ${{ inputs.import_source }}
+      IMPORT_SIZE: ${{ inputs.import_size }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,9 +60,23 @@ jobs:
         id: link
         run: |
           set -euo pipefail
+          WORK="$RUNNER_TEMP/export"
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-backend-move" | jq -r .value)
           echo "::add-mask::$token"
+          if [ -n "$IMPORT_SOURCE" ]; then
+            ibody=$(jq -n --arg s "$IMPORT_SOURCE" --arg z "$IMPORT_SIZE" \
+              '{import: $s} + (if $z == "" then {} else {size: ($z | tonumber)} end)')
+            start=$(date +%s)
+            code=$(curl -sS -o imp.json -w '%{http_code}' --max-time 900 -X POST "$APP/api/public/hooks/backend-export" \
+              -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$ibody")
+            echo "Import answered $code in $(( $(date +%s) - start ))s: $(jq -c . imp.json)"
+            if [ "$code" != 200 ] || [ -n "$(jq -r '.error // empty' imp.json)" ]; then echo "::error::import failed"; exit 1; fi
+            EXPORT_KEY=$(jq -r .key imp.json)
+            jq -r '.r2Md5' imp.json > "$RUNNER_TEMP/r2md5"
+            jq -r '.sourceEtag' imp.json > "$RUNNER_TEMP/srcetag"
+            rm -f imp.json
+          fi
           body=$(jq -n --arg k "$EXPORT_KEY" 'if $k == "" then {} else {key: $k} end')
           code=$(curl -sS -o out.json -w '%{http_code}' --max-time 120 -X POST "$APP/api/public/hooks/backend-export" \
             -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$body")
@@ -67,6 +94,30 @@ jobs:
           curl -fsS --retry 3 -o "$WORK/$name" "$url"
           rm -f out.json
           echo "Downloaded $(stat -c %s "$WORK/$name") bytes in $(( $(date +%s) - start ))s; sha256 $(sha256sum "$WORK/$name" | cut -c1-64)"
+          if [ -n "$IMPORT_SOURCE" ]; then
+            f="$WORK/$name"; size=$(stat -c %s "$f"); md5=$(md5sum "$f" | cut -c1-32)
+            r2md5=$(cat "$RUNNER_TEMP/r2md5"); src=$(cat "$RUNNER_TEMP/srcetag")
+            [ -z "$IMPORT_SIZE" ] || [ "$size" = "$IMPORT_SIZE" ] || { echo "::error::size $size, expected $IMPORT_SIZE"; exit 1; }
+            [ "$md5" = "$r2md5" ] || { echo "::error::download MD5 $md5 != R2 ETag $r2md5"; exit 1; }
+            echo "MD5 $md5 = R2 ETag"
+            if [[ "$src" == *-* ]]; then
+              parts=${src##*-}; match=""
+              for mib in 5 6 8 10 16 25 32 50 64 100; do
+                ps=$(( mib * 1048576 )); n=$(( (size + ps - 1) / ps )); [ "$n" = "$parts" ] || continue
+                et=$(python3 -I -c 'import hashlib,sys
+          ps=int(sys.argv[2]); h=b""
+          with open(sys.argv[1],"rb") as f:
+              while (c := f.read(ps)): h += hashlib.md5(c).digest()
+          print(hashlib.md5(h).hexdigest())' "$f" "$ps")
+                [ "$et-$n" = "$src" ] && { match=$mib; break; }
+              done
+              [ -n "$match" ] || { echo "::error::no part size reproduces source ETag $src"; exit 1; }
+              echo "Multipart ETag $src reproduced from the copy ($match MiB parts): identical to the source"
+            else
+              [ "$md5" = "$src" ] || { echo "::error::MD5 $md5 != source ETag $src"; exit 1; }
+              echo "MD5 matches the source ETag"
+            fi
+          fi
           echo "fetch=yes" >> "$GITHUB_OUTPUT"
 
       - name: Install the PostgreSQL 17 client
@@ -83,10 +134,11 @@ jobs:
         if: steps.link.outputs.fetch == 'yes'
         env:
           PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
-        run: repo/scripts/backend-move/inventory.sh "$WORK"
+        run: repo/scripts/backend-move/inventory.sh "$RUNNER_TEMP/export"
 
       - name: Delete the copy
         if: always()
         run: |
+          WORK="$RUNNER_TEMP/export"
           [ -d "$WORK" ] && find "$WORK" -type f -exec shred -u {} + || true
-          rm -rf "$WORK" out.json
+          rm -rf "$WORK" out.json imp.json "$RUNNER_TEMP/r2md5" "$RUNNER_TEMP/srcetag"

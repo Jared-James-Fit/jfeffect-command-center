@@ -53,12 +53,18 @@ type StorageApi = {
   };
 };
 
-/** Every file in every bucket (folders walked recursively, 1,000 entries a page). */
+/** Lovable Cloud's database export buckets, e.g. `database_export_10_12_26`. */
+export const isDatabaseExportBucket = (id: string) => /^database_export_[0-9_]+$/.test(id);
+
+/** Every file in every bucket but database exports (folders walked recursively, 1,000 entries a page). */
 export async function listAllFiles(storage: StorageApi): Promise<StoredFile[]> {
   const { data: buckets, error } = await storage.listBuckets();
   if (error) throw new Error(`listBuckets: ${String((error as Error).message ?? error)}`);
   const out: StoredFile[] = [];
   for (const b of buckets ?? []) {
+    // Database exports are copied once to exports/ by the backend-move workflow
+    // (src/lib/backend-move/export-access.server.ts), never into the nightly mirror.
+    if (isDatabaseExportBucket(b.id)) continue;
     const folders = [""];
     while (folders.length) {
       const prefix = folders.pop()!;

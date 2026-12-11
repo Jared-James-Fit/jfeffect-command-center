@@ -39,3 +39,77 @@ export async function exportAccess(
   if (!exports.some((o) => o.key === requested)) return { exports, error: "not_found" };
   return { exports, key: requested, url: await deps.presign(cfg, requested, LINK_SECONDS) };
 }
+
+export type ExportImport = {
+  key: string;
+  size: number;
+  /** R2's ETag for a single PUT: the MD5 of the bytes it stored. */
+  r2Md5: string;
+  /** The source's ETag in Supabase Storage (multipart `<md5>-<parts>` for large uploads). */
+  sourceEtag: string;
+  error?: never;
+};
+
+/**
+ * Copies one Lovable Cloud database export from Supabase Storage straight into
+ * R2 under exports/<bucket>/<path> (server to server: the file never passes
+ * through GitHub or a laptop), then reads back what R2 stored.
+ */
+export async function importExport(
+  source: string,
+  expectSize: number | undefined,
+  deps: {
+    cfg: R2Config;
+    supabaseUrl: string;
+    serviceKey: string;
+    isExportBucket: (bucket: string) => boolean;
+    put: (
+      cfg: R2Config,
+      key: string,
+      body: ReadableStream,
+      opts: { contentType: string; contentLength: number },
+    ) => Promise<void>;
+    list: (cfg: R2Config, prefix: string) => Promise<R2Object[]>;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<ExportImport | { error: "bad_source" | "read_failed" | "size_mismatch" }> {
+  const slash = source.indexOf("/");
+  const bucket = source.slice(0, slash);
+  const path = source.slice(slash + 1);
+  if (
+    slash < 1 ||
+    !path ||
+    path.includes("..") ||
+    source.length > 300 ||
+    !deps.isExportBucket(bucket)
+  )
+    return { error: "bad_source" };
+  const f = deps.fetchImpl ?? fetch;
+  const src = await f(
+    `${deps.supabaseUrl.replace(/\/$/, "")}/storage/v1/object/authenticated/${encodeURIComponent(bucket)}/${path
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`,
+    { headers: { Authorization: `Bearer ${deps.serviceKey}`, apikey: deps.serviceKey } },
+  );
+  if (!src.ok || !src.body) return { error: "read_failed" };
+  const header = src.headers.get("content-length");
+  const size = header != null ? Number(header) : (expectSize ?? NaN);
+  if (!Number.isSafeInteger(size) || size <= 0) {
+    await src.body.cancel().catch(() => {});
+    return { error: "read_failed" };
+  }
+  if (expectSize != null && size !== expectSize) {
+    await src.body.cancel().catch(() => {});
+    return { error: "size_mismatch" };
+  }
+  const sourceEtag = (src.headers.get("etag") ?? "").replace(/"/g, "");
+  const key = `${EXPORT_PREFIX}${bucket}/${path}`;
+  await deps.put(deps.cfg, key, src.body, {
+    contentType: "application/octet-stream",
+    contentLength: size,
+  });
+  const stored = (await deps.list(deps.cfg, key)).find((o) => o.key === key);
+  if (!stored || stored.size !== size) return { error: "size_mismatch" };
+  return { key, size, r2Md5: stored.etag, sourceEtag };
+}
