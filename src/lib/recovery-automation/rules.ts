@@ -191,6 +191,11 @@ function localOffsetMinutes(at: number, tz: string): number {
   }
 }
 
+/** An instant's local day (YYYY-MM-DD) in a zone, Manitoba as it really is; an unknown zone reads as UTC. */
+export function localDayOf(at: number, tz: string): string {
+  return new Date(at + localOffsetMinutes(at, tz) * 60_000).toISOString().slice(0, 10);
+}
+
 /** A wall-clock time in a zone as an instant (twice round, so a clock change is honoured). */
 export function localToInstant(day: string, minute: number, tz: string): Date {
   const wall = Date.parse(`${day}T00:00:00Z`) + minute * 60_000;
