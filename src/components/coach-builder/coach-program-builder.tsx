@@ -4,11 +4,11 @@
  * a program built from the exercise library, swaps per block, then Create.
  * No AI: the same answers always build the same program.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowLeftRight, Loader2, Minus, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Loader2, Minus, Plus, RotateCcw, Search, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
@@ -23,11 +23,11 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { useBuilderExerciseLibrary } from "@/lib/builder-exercise-library";
 import { clientTrainingScheduleKey } from "@/lib/use-client-training-schedule";
-import { coachBuildProgramFn } from "@/lib/coach-builder/coach-builder.functions";
+import { coachBuildProgramFn, coachGeneratorProfileFn } from "@/lib/coach-builder/coach-builder.functions";
 import {
   BLOCK_FOCUSES, FOCUS_LABEL, LIFTS, LIFT_LABEL, LIMITS,
-  buildPlan, defaultDays, defaultSetup, indexLibrary, normalizeSetup, prescribe, setupProblems, swapInPlan, swapOptions,
-  type BlockSpec, type CoachBuilderSetup, type CoachPlan, type DaySpec, type LibraryExercise, type Lift, type PlanExercise,
+  buildPlan, cleanReps, defaultDays, defaultSetup, indexLibrary, normalizeSetup, setupProblems, smartDay, swapInPlan, swapOptions, withSmartRx,
+  type AthleteProfile, type BlockSpec, type CoachBuilderSetup, type CoachPlan, type DaySpec, type ExerciseRx, type LibraryExercise, type Lift, type PlanExercise,
 } from "@/lib/coach-builder/build";
 
 function nextMonday(): string {
@@ -38,6 +38,24 @@ function nextMonday(): string {
 }
 
 const ROLE_LABEL: Record<PlanExercise["role"], string> = { Competition: "Main", Variation: "Variation", Accessory: "Accessory" };
+
+const GOAL_LABEL: Record<NonNullable<AthleteProfile["goal"]>, string> = { strength: "strength", muscle: "muscle", both: "strength and muscle", general: "general fitness" };
+
+/** What on the client's account the optimal prescriptions were set from, as short facts. */
+export function profileFacts(p: AthleteProfile | null | undefined): string[] {
+  if (!p) return [];
+  const out: string[] = [];
+  if (p.level) out.push(p.level);
+  if (p.goal) out.push(`goal: ${GOAL_LABEL[p.goal]}`);
+  if (p.age != null) out.push(`age ${p.age}`);
+  if (p.sessionMinutes) out.push(`${p.sessionMinutes}-min sessions`);
+  if (p.weeksToMeet != null) out.push(`${p.meetName ?? "meet"} in ${p.weeksToMeet} wk`);
+  if (p.painAreas.length) out.push(`recent ${p.painAreas.join(", ").replace(/_/g, " ")} pain`);
+  return out;
+}
+
+const rxLine = (rx: ExerciseRx | undefined) =>
+  rx ? `${rx.sets} × ${rx.reps}${rx.rpe != null ? ` @ RPE ${rx.rpe}` : rx.rir != null ? ` · ${rx.rir} RIR` : ""}` : "";
 
 function Stepper({ value, min, max, onChange, label }: { value: number; min: number; max: number; onChange: (n: number) => void; label: string }) {
   return (
@@ -83,6 +101,12 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
     queryFn: async () => (await supabase.from("clients").select("id, full_name").eq("id", clientId).maybeSingle()).data,
   });
   const index = useMemo(() => indexLibrary((library ?? []) as LibraryExercise[]), [library]);
+  const loadProfile = useServerFn(coachGeneratorProfileFn);
+  const { data: profile, isLoading: profileLoading } = useQuery({
+    queryKey: ["coach-generator-profile", clientId],
+    queryFn: () => loadProfile({ data: { clientId } }),
+    staleTime: 60_000,
+  });
 
   const [setup, setSetup] = useState<CoachBuilderSetup>(defaultSetup);
   const [startDate, setStartDate] = useState(nextMonday);
@@ -91,6 +115,15 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
   const [swapAt, setSwapAt] = useState<{ block: number; day: number; index: number } | null>(null);
   const [overlap, setOverlap] = useState<{ name: string; until: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [editAt, setEditAt] = useState<{ block: number; day: number; index: number } | null>(null);
+  const touched = useRef(false);
+  // their training days from Goals & Setup, until the coach picks a number
+  useEffect(() => {
+    const n = profile?.daysPerWeek;
+    if (touched.current || !n) return;
+    setSetup((s) => ({ ...s, days: defaultDays(Math.min(LIMITS.days[1], Math.max(LIMITS.days[0], n))) }));
+  }, [profile?.daysPerWeek]);
+  const totalWeeks = setup.blocks.reduce((n, b) => n + b.weeks, 0);
 
   const problems = setupProblems(normalizeSetup(setup));
   const backTo = `/admin/clients/${clientId}?tab=training`;
@@ -98,18 +131,20 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
 
   const setDay = (i: number, patch: Partial<DaySpec>) => setSetup((s) => ({ ...s, days: s.days.map((d, di) => (di === i ? { ...d, ...patch } : d)) }));
   const setBlock = (i: number, patch: Partial<BlockSpec>) => setSetup((s) => ({ ...s, blocks: s.blocks.map((b, bi) => (bi === i ? { ...b, ...patch } : b)) }));
-  const setDayCount = (n: number) =>
+  const setDayCount = (n: number) => {
+    touched.current = true;
     setSetup((s) => {
       const fresh = defaultDays(n);
       return { ...s, days: fresh.map((d, i) => s.days[i] ?? d) };
     });
+  };
   const toggleLift = (i: number, lift: Lift) => {
     const d = setup.days[i];
     setDay(i, { lifts: d.lifts.includes(lift) ? d.lifts.filter((l) => l !== lift) : LIFTS.filter((l) => l === lift || d.lifts.includes(l)) });
   };
 
   const runBuild = () => {
-    const next = buildPlan(setup, index);
+    const next = withSmartRx(buildPlan(setup, index), profile ?? null);
     setPlan(next);
     setBlockTab(0);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -149,10 +184,14 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
           </div>
         </Card>
 
+        <ProfileCard profile={profile} loading={profileLoading} first={first} totalWeeks={totalWeeks} lastFocus={setup.blocks[setup.blocks.length - 1]?.focus} />
+
         <Card className="space-y-3 p-4">
           <div>
             <h2 className="text-base font-bold">Training days per week</h2>
-            <p className="text-xs text-muted-foreground">Workouts land on {first}'s committed training days.</p>
+            <p className="text-xs text-muted-foreground">
+              {profile?.daysPerWeek ? `${first} said ${profile.daysPerWeek} in Goals & Setup. ` : ""}Workouts land on their committed training days.
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             {Array.from({ length: LIMITS.days[1] - LIMITS.days[0] + 1 }, (_, i) => i + LIMITS.days[0]).map((n) => (
@@ -241,7 +280,14 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 pb-28">
       <PageHeader title={plan.programName || "Program generator"} subtitle={`Review · ${client?.full_name ?? ""}`} onBack={() => setPlan(null)} backLabel="Questions" />
-      <p className="px-1 text-sm text-muted-foreground">Tap any exercise to swap it, in this block or every block. Going back to the questions rebuilds it.</p>
+      <Card className="space-y-1 border-primary/30 bg-primary/5 p-3">
+        <div className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="h-4 w-4 text-primary" /> Sets, reps and RPE are set optimally for {first}</div>
+        <p className="text-xs text-muted-foreground">
+          {profileFacts(profile).length ? `From their account: ${profileFacts(profile).join(" · ")}. ` : "Nothing on their account changes them yet, so they follow the block's focus. "}
+          Tap any exercise to adjust it or swap it. Effort builds week to week from what you set.
+        </p>
+      </Card>
+      <p className="px-1 text-xs text-muted-foreground">Going back to the questions rebuilds the program.</p>
 
       {plan.blocks.length > 1 && (
         <div className="flex gap-2 overflow-x-auto px-1 pb-1" role="tablist">
@@ -262,18 +308,19 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
           </div>
           <ul className="divide-y divide-border">
             {d.exercises.map((e, ei) => {
-              const rx = prescribe(e.role, block.focus, block.weeks, block.deloadLastWeek);
               return (
                 <li key={ei}>
-                  <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/60" onClick={() => setSwapAt({ block: blockTab, day: di, index: ei })}>
+                  <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/60" onClick={() => setEditAt({ block: blockTab, day: di, index: ei })} data-testid="cb-row">
                     <div className="min-w-0 flex-1">
                       <div className={cn("truncate text-sm font-semibold", !e.exerciseId && "text-amber-600")}>{e.name}</div>
                       <div className="text-xs tabular-nums text-muted-foreground">
-                        {ROLE_LABEL[e.role]} · {rx.sets} × {rx.reps}{rx.rpe ? ` @ RPE ${rx.rpe}` : rx.rir ? ` · ${rx.rir} RIR` : ""}
+                        {ROLE_LABEL[e.role]} · {rxLine(e.rx)}
                         {!e.exerciseId ? " · not in your library, swap it" : ""}
                       </div>
                     </div>
-                    <ArrowLeftRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", e.rx?.edited ? "bg-muted text-foreground" : "bg-primary/10 text-primary")}>
+                      {e.rx?.edited ? "Edited" : "Optimal"}
+                    </span>
                   </button>
                 </li>
               );
@@ -289,6 +336,24 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
           </Button>
         </div>
       </div>
+
+      <ExerciseSheet
+        at={editAt}
+        plan={plan}
+        profile={profile ?? null}
+        first={first}
+        onClose={() => setEditAt(null)}
+        onSave={(rx) => {
+          if (!editAt) return;
+          const at = editAt;
+          setPlan((p) => p && ({
+            ...p,
+            blocks: p.blocks.map((b, bi) => bi !== at.block ? b : { ...b, days: b.days.map((d, di) => di !== at.day ? d : { ...d, exercises: d.exercises.map((x, xi) => (xi === at.index ? { ...x, rx } : x)) }) }),
+          }));
+          setEditAt(null);
+        }}
+        onSwap={() => { setSwapAt(editAt); setEditAt(null); }}
+      />
 
       <SwapSheet
         open={!!swapping}
@@ -373,6 +438,118 @@ function SwapSheet({
             ))}
           </ul>
         )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function ProfileCard({ profile, loading, first, totalWeeks, lastFocus }: { profile: AthleteProfile | undefined; loading: boolean; first: string; totalWeeks: number; lastFocus: string | undefined }) {
+  if (loading) return <Card className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Reading {first}'s account…</Card>;
+  const facts = profileFacts(profile);
+  const meetSoon = profile?.weeksToMeet != null && profile.weeksToMeet <= totalWeeks + 1;
+  return (
+    <Card className="space-y-2 p-4" data-testid="cb-profile">
+      <div className="flex items-center gap-2 text-sm font-bold"><Sparkles className="h-4 w-4 text-primary" /> Set for {first}</div>
+      <p className="text-xs text-muted-foreground">
+        {facts.length
+          ? `Sets, reps and RPE will be set from their account: ${facts.join(" · ")}. You can change any of them after it builds.`
+          : `Their Goals & Setup is empty, so sets, reps and RPE follow each block's focus. You can change any of them after it builds.`}
+      </p>
+      {profile?.injuries && <p className="text-xs text-muted-foreground">Injuries they listed: {profile.injuries}</p>}
+      {meetSoon && lastFocus !== "peak" && (
+        <p className="text-xs font-medium text-amber-700 dark:text-amber-400">{profile?.meetName ?? "Their meet"} is {profile?.weeksToMeet} weeks out. Make the last block a Peak.</p>
+      )}
+    </Card>
+  );
+}
+
+const RPE_CHOICES = [5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+
+function ExerciseSheet({
+  at, plan, profile, first, onClose, onSave, onSwap,
+}: {
+  at: { block: number; day: number; index: number } | null;
+  plan: CoachPlan;
+  profile: AthleteProfile | null;
+  first: string;
+  onClose: () => void;
+  onSave: (rx: ExerciseRx) => void;
+  onSwap: () => void;
+}) {
+  const block = at ? plan.blocks[at.block] : null;
+  const day = at && block ? block.days[at.day] : null;
+  const ex = at && day ? day.exercises[at.index] : null;
+  const optimal = useMemo(() => (at && block && day ? smartDay(day.exercises, block.focus, profile)[at.index] : null), [at, block, day, profile]);
+  const [sets, setSets] = useState(3);
+  const [reps, setReps] = useState("");
+  const [effort, setEffort] = useState<"rpe" | "rir">("rpe");
+  const [rpe, setRpe] = useState(7);
+  const [rir, setRir] = useState("2");
+  useEffect(() => {
+    const rx = ex?.rx ?? optimal;
+    if (!rx) return;
+    setSets(rx.sets);
+    setReps(rx.reps);
+    setEffort(rx.rpe != null ? "rpe" : "rir");
+    setRpe(rx.rpe ?? 7);
+    setRir(rx.rir ?? "2");
+  }, [ex, optimal]);
+  const repsOk = cleanReps(reps);
+  const draft: ExerciseRx = { sets, reps: repsOk ?? reps, rpe: effort === "rpe" ? rpe : null, rir: effort === "rir" ? rir : null, edited: true };
+  const same = optimal && draft.sets === optimal.sets && draft.reps === optimal.reps && draft.rpe === optimal.rpe && draft.rir === optimal.rir;
+
+  return (
+    <Sheet open={!!ex} onOpenChange={(v) => !v && onClose()}>
+      <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-[24px] pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:mx-auto sm:max-w-lg">
+        <SheetHeader className="mb-3 text-left">
+          <SheetTitle>{ex?.name}</SheetTitle>
+          <SheetDescription>{block ? `${block.name} · Day ${(at?.day ?? 0) + 1} · week 1` : ""}</SheetDescription>
+        </SheetHeader>
+        {optimal && (
+          <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+            <div className="font-semibold text-foreground">Optimal for {first}: {rxLine(optimal)}</div>
+            <div className="mt-0.5 text-muted-foreground">{optimal.why.length ? optimal.why.join("; ") : `the ${FOCUS_LABEL[block!.focus].toLowerCase()} block's standard`}</div>
+          </div>
+        )}
+        <div className="space-y-4">
+          <Stepper label="Sets" value={sets} min={1} max={10} onChange={setSets} />
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="cb-reps" className="text-sm font-normal">Reps</Label>
+            <Input id="cb-reps" inputMode="numeric" className="h-10 w-28 text-center" value={reps} onChange={(e) => setReps(e.target.value)} aria-invalid={!repsOk} placeholder="8-10" />
+          </div>
+          {!repsOk && <p role="alert" className="-mt-2 text-xs text-destructive">A number, or a range like 8-10.</p>}
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <Chip active={effort === "rpe"} onClick={() => setEffort("rpe")}>RPE</Chip>
+              <Chip active={effort === "rir"} onClick={() => setEffort("rir")}>Reps in reserve</Chip>
+            </div>
+            {effort === "rpe" ? (
+              <div className="flex flex-wrap gap-1.5">
+                {RPE_CHOICES.map((n) => (
+                  <button key={n} type="button" aria-pressed={rpe === n} onClick={() => setRpe(n)} className={cn("h-9 min-w-[44px] rounded-lg border px-2 text-sm tabular-nums", rpe === n ? "border-primary bg-primary text-primary-foreground" : "border-border")}>{n}</button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {["0", "1", "2", "3", "4", "5"].map((n) => (
+                  <button key={n} type="button" aria-pressed={rir === n} onClick={() => setRir(n)} className={cn("h-9 min-w-[44px] rounded-lg border px-2 text-sm tabular-nums", rir === n ? "border-primary bg-primary text-primary-foreground" : "border-border")}>{n}</button>
+                ))}
+              </div>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">Week 1. The weeks after build from it{block?.deloadLastWeek && block.weeks >= 3 ? ", with the last week a deload" : ""}.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Button type="button" variant="outline" className="min-h-[44px]" disabled={!optimal || !ex?.rx?.edited} onClick={() => optimal && onSave({ sets: optimal.sets, reps: optimal.reps, rpe: optimal.rpe, rir: optimal.rir, edited: false })}>
+              <RotateCcw className="mr-2 h-4 w-4" /> Use optimal
+            </Button>
+            <Button type="button" variant="outline" className="min-h-[44px]" onClick={onSwap}>
+              <ArrowLeftRight className="mr-2 h-4 w-4" /> Swap exercise
+            </Button>
+          </div>
+          <Button type="button" className="min-h-[48px] w-full" disabled={!repsOk} onClick={() => onSave(same ? { ...draft, edited: false } : draft)} data-testid="cb-rx-save">
+            Save
+          </Button>
+        </div>
       </SheetContent>
     </Sheet>
   );

@@ -29,7 +29,9 @@ export type BlockSpec = { name: string; weeks: number; focus: BlockFocus; deload
 export type CoachBuilderSetup = { programName: string; blocks: BlockSpec[]; days: DaySpec[] };
 
 export type Role = "Competition" | "Variation" | "Accessory";
-export type PlanExercise = { exerciseId: string | null; name: string; role: Role; lift: Lift | null };
+/** One exercise's week-1 prescription. `edited`: the coach changed it from the optimal one. */
+export type ExerciseRx = { sets: number; reps: string; rpe: number | null; rir: string | null; edited: boolean };
+export type PlanExercise = { exerciseId: string | null; name: string; role: Role; lift: Lift | null; rx?: ExerciseRx };
 export type PlanDay = { title: string; exercises: PlanExercise[] };
 export type PlanBlock = BlockSpec & { days: PlanDay[] };
 export type CoachPlan = { programName: string; blocks: PlanBlock[] };
@@ -312,6 +314,29 @@ export function swapOptions(ix: LibraryIndex, ex: PlanExercise, limit = 24): Lib
 
 // ---------------------------------------------------------------- prescriptions
 
+/**
+ * What the client's account says that changes a prescription: Goals & Setup
+ * (experience, goal, session length, injuries), their age, a meet coming up,
+ * and pain they've reported lately. Every field can be missing.
+ */
+export type AthleteProfile = {
+  firstName: string | null;
+  level: "beginner" | "intermediate" | "advanced" | null;
+  goal: "strength" | "muscle" | "both" | "general" | null;
+  goalWhy: string | null;
+  age: number | null;
+  sessionMinutes: number | null;
+  daysPerWeek: number | null;
+  weeksToMeet: number | null;
+  meetName: string | null;
+  painAreas: string[];
+  injuries: string | null;
+};
+
+export const EMPTY_PROFILE: AthleteProfile = {
+  firstName: null, level: null, goal: null, goalWhy: null, age: null, sessionMinutes: null, daysPerWeek: null, weeksToMeet: null, meetName: null, painAreas: [], injuries: null,
+};
+
 type Rx = { sets: number; reps: string; rpe?: [number, number]; rir?: string; rest: number };
 const RX: Record<BlockFocus, Record<Role, Rx>> = {
   hypertrophy: {
@@ -331,32 +356,151 @@ const RX: Record<BlockFocus, Record<Role, Rx>> = {
   },
 };
 
-const half = (n: number) => String(Math.round(n * 2) / 2);
+const half = (n: number) => Math.round(n * 2) / 2;
+const clampN = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
-/** One exercise's prescription across its block: effort climbs week to week, a deload week drops volume and effort. */
-export function prescribe(role: Role, focus: BlockFocus, weeks: number, deloadLastWeek: boolean): Pick<BuiltExercise, "sets" | "reps" | "rpe" | "rir" | "rest_seconds" | "weeks"> {
+/** Which lift a pain area loads most (knee: squat; low back / hip: deadlift, then squat; shoulder, elbow, wrist, chest: bench). */
+const PAIN_LIFTS: Array<[RegExp, Lift[]]> = [
+  [/knee|quad|patell/, ["squat"]],
+  [/low(er)?_?back|lumbar|si_?joint|hip|glute|hamstring/, ["deadlift", "squat"]],
+  [/shoulder|elbow|wrist|pec|chest|tricep/, ["bench"]],
+];
+export function painLifts(areas: readonly string[]): Set<Lift> {
+  const out = new Set<Lift>();
+  for (const a of areas) for (const [re, lifts] of PAIN_LIFTS) if (re.test(a.toLowerCase())) lifts.forEach((l) => out.add(l));
+  return out;
+}
+
+/** Reps as the coach wrote them: "5", "8-10" (any dash), at most 30. Null when it isn't reps. */
+export function cleanReps(raw: string): string | null {
+  const t = String(raw ?? "").replace(/[–—]/g, "-").replace(/\s+/g, "");
+  const m = /^(\d{1,2})(?:-(\d{1,2}))?$/.exec(t);
+  if (!m) return null;
+  const a = Number(m[1]), b = m[2] ? Number(m[2]) : null;
+  if (a < 1 || a > 30 || (b != null && (b <= a || b > 30))) return null;
+  return b ? `${a}-${b}` : String(a);
+}
+
+const shiftReps = (reps: string, by: number) => reps.split("-").map((n) => String(Math.max(1, Number(n) + by))).join("-");
+
+/**
+ * The optimal week-1 prescription for one exercise for this client, with the
+ * reasons. Starts from the block's focus and the exercise's role, then:
+ * experience sets the effort and the main-lift volume, the goal moves
+ * variation and accessory reps, age 40+ keeps the top end a little lower,
+ * recent pain on the lift it loads eases it.
+ */
+export function smartRx(role: Role, focus: BlockFocus, lift: Lift | null, profile: AthleteProfile | null): ExerciseRx & { why: string[] } {
+  const base = RX[focus][role];
+  const p = profile ?? EMPTY_PROFILE;
+  let sets = base.sets;
+  let reps = base.reps;
+  let rpe = base.rpe ? base.rpe[0] : null;
+  let rir = base.rir ?? null;
+  const why: string[] = [];
+  if (p.level === "beginner") {
+    if (rpe != null) rpe -= 0.5;
+    if (role === "Competition" && focus !== "peak") { sets = Math.max(3, sets - 1); reps = shiftReps(reps, 1); }
+    if (role === "Accessory") rir = "3";
+    why.push("new to training: lower effort, crisp practice reps");
+  } else if (p.level === "advanced") {
+    if (role === "Competition" && focus !== "peak") sets += 1;
+    if (rpe != null) rpe += 0.5;
+    why.push("advanced: more main-lift volume, closer to the top end");
+  }
+  if (p.goal === "muscle" && focus !== "peak") {
+    if (role === "Variation") reps = shiftReps(reps, 2);
+    if (role === "Accessory") { sets += 1; reps = focus === "hypertrophy" ? "10-15" : "8-12"; }
+    why.push("goal is muscle: more accessory volume, higher reps");
+  } else if (p.goal === "strength" && role === "Variation" && focus === "hypertrophy") {
+    reps = shiftReps(reps, -2);
+    why.push("goal is strength: heavier variation work");
+  }
+  if (p.age != null && p.age >= 40) {
+    if (rpe != null) rpe -= 0.5;
+    why.push(`age ${p.age}: a little further from failure`);
+  }
+  if (lift && painLifts(p.painAreas).has(lift) && role !== "Accessory") {
+    if (rpe != null) rpe -= 0.5;
+    sets = Math.max(2, sets - 1);
+    why.push(`recent ${p.painAreas.join(", ").replace(/_/g, " ")} pain: eased`);
+  }
+  return { sets: clampN(sets, 1, 10), reps, rpe: rpe == null ? null : clampN(half(rpe), 5, 9.5), rir, edited: false, why };
+}
+
+/** Roughly how long a day takes: each set's work plus its rest, and 10 minutes to warm up. */
+export function dayMinutes(rows: Array<{ role: Role; sets: number }>, focus: BlockFocus): number {
+  const secs = rows.reduce((n, r) => n + r.sets * (RX[focus][r.role].rest + 40), 0);
+  return Math.round(secs / 60) + 10;
+}
+
+/**
+ * Every exercise's optimal prescription for a day, fitted to the client's
+ * session length: over it, accessory sets come off first, then variation sets,
+ * never below 2 (main lifts are left alone).
+ */
+export function smartDay(exercises: readonly PlanExercise[], focus: BlockFocus, profile: AthleteProfile | null): Array<ExerciseRx & { why: string[] }> {
+  const out = exercises.map((e) => smartRx(e.role, focus, e.lift, profile));
+  const limit = profile?.sessionMinutes;
+  if (!limit || limit < 20) return out;
+  const time = () => dayMinutes(exercises.map((e, i) => ({ role: e.role, sets: out[i].sets })), focus);
+  let trimmed = false;
+  for (const role of ["Accessory", "Variation"] as Role[]) {
+    for (let pass = 0; pass < 3 && time() > limit; pass++) {
+      for (let i = out.length - 1; i >= 0 && time() > limit; i--) {
+        if (exercises[i].role === role && out[i].sets > 2) { out[i] = { ...out[i], sets: out[i].sets - 1 }; trimmed = true; }
+      }
+    }
+  }
+  if (trimmed) out.forEach((r, i) => { if (exercises[i].role !== "Competition") r.why.push(`trimmed to fit ${limit}-minute sessions`); });
+  return out;
+}
+
+/** Fill in the optimal prescription wherever the coach hasn't set one; theirs are kept. */
+export function withSmartRx(plan: CoachPlan, profile: AthleteProfile | null, opts: { reset?: boolean } = {}): CoachPlan {
+  return {
+    ...plan,
+    blocks: plan.blocks.map((b) => ({
+      ...b,
+      days: b.days.map((d) => {
+        const smart = smartDay(d.exercises, b.focus, profile);
+        return { ...d, exercises: d.exercises.map((e, i) => (e.rx?.edited && !opts.reset ? e : { ...e, rx: { sets: smart[i].sets, reps: smart[i].reps, rpe: smart[i].rpe, rir: smart[i].rir, edited: false } })) };
+      }),
+    })),
+  };
+}
+
+/** The progression from a week-1 prescription: effort climbs to the focus's top end, a deload week drops volume and effort. */
+export function progression(start: { sets: number; reps: string; rpe: number | null; rir: string | null }, role: Role, focus: BlockFocus, weeks: number, deloadLastWeek: boolean): Pick<BuiltExercise, "sets" | "reps" | "rpe" | "rir" | "rest_seconds" | "weeks"> {
   const rx = RX[focus][role];
   const deload = deloadLastWeek && weeks >= 3;
   const build = deload ? weeks - 1 : weeks;
-  const rpeAt = (w: number) => (rx.rpe ? rx.rpe[0] + (build > 1 ? ((rx.rpe[1] - rx.rpe[0]) * (w - 1)) / (build - 1) : 0) : null);
+  const ramp = rx.rpe ? rx.rpe[1] - rx.rpe[0] : 0;
+  const top = start.rpe != null ? Math.min(focus === "peak" ? 9.5 : 9, Math.max(start.rpe, start.rpe + ramp)) : null;
+  const rpeAt = (w: number) => (start.rpe != null && top != null ? start.rpe + (build > 1 ? ((top - start.rpe) * (w - 1)) / (build - 1) : 0) : null);
   const list: BuiltExercise["weeks"] = [];
   for (let w = 2; w <= weeks; w++) {
     if (deload && w === weeks) {
-      list.push({ week: w, sets: Math.max(1, Math.ceil(rx.sets * 0.6)), ...(rx.rpe ? { rpe: half(rx.rpe[0] - 0.5) } : { rir: "3" }), notes: "Deload week: lighter, crisp reps." });
-    } else if (rx.rpe) {
-      list.push({ week: w, rpe: half(rpeAt(w)!) });
-    } else if (w === build && build > 2) {
-      list.push({ week: w, rir: "1" });
+      list.push({ week: w, sets: Math.max(1, Math.ceil(start.sets * 0.6)), ...(start.rpe != null ? { rpe: String(half(Math.max(5, start.rpe - 0.5))) } : { rir: "3" }), notes: "Deload week: lighter, crisp reps." });
+    } else if (start.rpe != null) {
+      list.push({ week: w, rpe: String(half(rpeAt(w)!)) });
+    } else if (w === build && build > 2 && start.rir != null && Number(start.rir) > 0) {
+      list.push({ week: w, rir: String(Math.max(0, Number(start.rir) - 1)) });
     }
   }
   return {
-    sets: rx.sets,
-    reps: rx.reps,
-    rpe: rx.rpe ? half(rx.rpe[0]) : null,
-    rir: rx.rpe ? null : rx.rir ?? null,
+    sets: start.sets,
+    reps: start.reps,
+    rpe: start.rpe != null ? String(start.rpe) : null,
+    rir: start.rpe != null ? null : start.rir,
     rest_seconds: rx.rest,
     weeks: list,
   };
+}
+
+/** One exercise's prescription across its block with no client data: the block's focus and the exercise's role. */
+export function prescribe(role: Role, focus: BlockFocus, weeks: number, deloadLastWeek: boolean): Pick<BuiltExercise, "sets" | "reps" | "rpe" | "rir" | "rest_seconds" | "weeks"> {
+  return progression(smartRx(role, focus, null, null), role, focus, weeks, deloadLastWeek);
 }
 
 /** The final plan as a program the draft writer saves, with every prescription made here. */
@@ -384,7 +528,7 @@ export function planToBuiltProgram(plan: CoachPlan, fallbackName: string): Built
         notes: null,
         progression: null,
         substitutions: [],
-        ...prescribe(e.role, b.focus, b.weeks, b.deloadLastWeek),
+        ...(e.rx ? progression(e.rx, e.role, b.focus, b.weeks, b.deloadLastWeek) : prescribe(e.role, b.focus, b.weeks, b.deloadLastWeek)),
       })),
     })),
   }));
