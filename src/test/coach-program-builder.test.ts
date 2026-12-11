@@ -11,6 +11,12 @@ import {
   indexLibrary,
   planToBuiltProgram,
   prescribe,
+  progression,
+  smartDay,
+  smartRx,
+  withSmartRx,
+  cleanReps,
+  EMPTY_PROFILE,
   setupProblems,
   swapInPlan,
   swapOptions,
@@ -149,10 +155,68 @@ describe("who gets what", () => {
     expect(tab).not.toContain("Build a new block");
   });
 
-  it("the builder's server function lets the client's coach in and makes prescriptions itself", () => {
+  it("the builder's server function lets the client's coach in and keeps the coach's numbers in range", () => {
     const fn = read("src/lib/coach-builder/coach-builder.functions.ts");
     expect(fn).toContain('rpc("is_assigned_coach", { _client_id: clientId })');
     expect(fn).toContain("const program = planToBuiltProgram(plan,");
-    expect(fn).not.toMatch(/sets:\s*z\./);
+    expect(fn).toContain("sets: z.number().int().min(1).max(10)");
+    expect(fn).toContain("rpe: z.number().min(5).max(10).multipleOf(0.5).nullable()");
+    // the profile it reads is the coach's own session, after the same check
+    expect(fn).toMatch(/coachGeneratorProfileFn[\s\S]*?await assertCanBuild\(context, data\.clientId\);\s*const sb = context\.supabase/);
+  });
+});
+
+describe("optimal prescriptions from the client's account", () => {
+  const P = (x: Partial<typeof EMPTY_PROFILE>) => ({ ...EMPTY_PROFILE, ...x });
+
+  it("with nothing on file it's the block's standard", () => {
+    expect(smartRx("Competition", "hypertrophy", "squat", null)).toMatchObject({ sets: 4, reps: "6", rpe: 6.5, edited: false });
+  });
+
+  it("experience, goal, age and pain each move it, and say why", () => {
+    const beginner = smartRx("Competition", "strength", "squat", P({ level: "beginner" }));
+    expect(beginner).toMatchObject({ sets: 3, reps: "5", rpe: 6.5 });
+    expect(smartRx("Competition", "strength", "bench", P({ level: "advanced" }))).toMatchObject({ sets: 5, rpe: 7.5 });
+    expect(smartRx("Accessory", "hypertrophy", null, P({ goal: "muscle" }))).toMatchObject({ sets: 4, reps: "10-15" });
+    expect(smartRx("Competition", "strength", "deadlift", P({ age: 45 })).rpe).toBe(6.5);
+    const knee = smartRx("Competition", "strength", "squat", P({ painAreas: ["knee"] }));
+    expect(knee).toMatchObject({ sets: 3, rpe: 6.5 });
+    expect(knee.why.join(" ")).toMatch(/knee pain/);
+    expect(smartRx("Competition", "strength", "bench", P({ painAreas: ["knee"] })).sets).toBe(4);
+  });
+
+  it("a day over their session length loses accessory sets first, never main-lift sets", () => {
+    const exercises = buildPlan({ programName: "", blocks: [{ name: "A", weeks: 4, focus: "hypertrophy", deloadLastWeek: true }], days: [{ lifts: ["squat", "bench"], variations: 2, accessories: 4 }, { lifts: ["deadlift"], variations: 1, accessories: 3 }] }, lib).blocks[0].days[0].exercises;
+    const full = smartDay(exercises, "hypertrophy", P({}));
+    const short = smartDay(exercises, "hypertrophy", P({ sessionMinutes: 60 }));
+    exercises.forEach((e, i) => {
+      if (e.role === "Competition") expect(short[i].sets).toBe(full[i].sets);
+      else expect(short[i].sets).toBeGreaterThanOrEqual(2);
+    });
+    expect(short.reduce((n, r) => n + r.sets, 0)).toBeLessThan(full.reduce((n, r) => n + r.sets, 0));
+  });
+
+  it("the coach's own numbers are kept when it fills the rest", () => {
+    const plan = withSmartRx(buildPlan(defaultSetup(), lib), null);
+    expect(plan.blocks[0].days[0].exercises.every((e) => e.rx && !e.rx.edited)).toBe(true);
+    plan.blocks[0].days[0].exercises[0].rx = { sets: 5, reps: "3", rpe: 8, rir: null, edited: true };
+    const again = withSmartRx(plan, { ...EMPTY_PROFILE, level: "advanced" });
+    expect(again.blocks[0].days[0].exercises[0].rx).toMatchObject({ sets: 5, reps: "3", rpe: 8, edited: true });
+    expect(again.blocks[0].days[0].exercises[1].rx?.edited).toBe(false);
+  });
+
+  it("the weeks build from what the coach set", () => {
+    const p = progression({ sets: 5, reps: "3", rpe: 7, rir: null }, "Competition", "strength", 4, true);
+    expect(p).toMatchObject({ sets: 5, reps: "3", rpe: "7" });
+    expect(p.weeks.map((w) => w.rpe)).toEqual(["8", "8.5", "6.5"]);
+    expect(p.weeks[2].sets).toBe(3);
+    expect(planToBuiltProgram({ programName: "X", blocks: [{ name: "A", weeks: 4, focus: "strength", deloadLastWeek: true, days: [{ title: "S", exercises: [{ exerciseId: "s", name: "Competition Squat", role: "Competition", lift: "squat", rx: { sets: 5, reps: "3", rpe: 7, rir: null, edited: true } }] }] }] }, "X").blocks[0].days[0].exercises[0]).toMatchObject({ sets: 5, reps: "3", rpe: "7" });
+  });
+
+  it("reps are a number or a range", () => {
+    expect(cleanReps("8 – 10")).toBe("8-10");
+    expect(cleanReps("5")).toBe("5");
+    expect(cleanReps("10-8")).toBeNull();
+    expect(cleanReps("amrap")).toBeNull();
   });
 });
