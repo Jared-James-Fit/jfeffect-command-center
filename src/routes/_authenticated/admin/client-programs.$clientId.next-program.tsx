@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ProgramIntelAdminOnly } from "@/components/program-intel/admin-only";
 import { NextProgramWorkstation } from "@/components/program-intel/generator/workstation";
 import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 
@@ -24,5 +25,9 @@ export const Route = createFileRoute("/_authenticated/admin/client-programs/$cli
 function NextProgramRoute() {
   const { clientId } = Route.useParams();
   const prefill = Route.useSearch();
-  return <NextProgramWorkstation clientId={clientId} prefill={prefill.notes || prefill.weeks || prefill.days || prefill.duration ? prefill : undefined} />;
+  return (
+    <ProgramIntelAdminOnly clientId={clientId}>
+      <NextProgramWorkstation clientId={clientId} prefill={prefill.notes || prefill.weeks || prefill.days || prefill.duration ? prefill : undefined} />
+    </ProgramIntelAdminOnly>
+  );
 }

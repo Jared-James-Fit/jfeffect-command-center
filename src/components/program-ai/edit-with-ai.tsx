@@ -42,6 +42,7 @@ import { durationWords, editEta } from "@/lib/program-intel/run-eta";
 import { useCoachVoice, VoiceButton, VoiceStatus } from "./coach-voice";
 import { programIntelAiAccessFn } from "@/lib/program-intel/intel.functions";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
+import { useAuth } from "@/lib/auth";
 
 /** What the coach was looking at, sent ahead of their words ("this day" means it). */
 const CONTEXT_PREFIX = /^\[Looking at: ([^\]\n]{1,200})\]\n/;
@@ -551,6 +552,7 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
   savedRules: Set<string>;
   target: ProgramAiTarget;
 }) {
+  const isAdmin = useAuth().role === "admin";
   const r = turn.result ?? {};
   const changes: ResolvedChange[] = r.changes ?? [];
   const interactive = latest && turn.status === "ready";
@@ -592,7 +594,7 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
               ))}
             </ul>
           )}
-          {r.generate && clientId && (
+          {r.generate && clientId && isAdmin && (
             <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
               <p className="font-medium">That's a new program, not an edit.</p>
               <p className="text-muted-foreground">It'll be written from their whole history by Generate Next Program, audited, and saved as a hidden draft you review before they see it.</p>

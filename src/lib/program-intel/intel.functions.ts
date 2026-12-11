@@ -48,13 +48,25 @@ const queueSchema = z
   .refine((d) => d.kind === "interpret" || !!d.options.setup, { message: "A setup is required to generate" })
   .refine((d) => !d.options.engine || (d.kind === "generate" && d.scope.kind === "history" && !d.options.strategy && !d.options.strategyJobId), { message: "History continuation requires a fresh generation run" });
 
-async function assertCoach(ctx: { supabase: unknown; userId: string }, clientId: string): Promise<"admin" | "coach"> {
+/**
+ * Program Intelligence is the admin's alone (Dec 10 2026). Coaches build programs
+ * from their own spec in the program builder (coach-builder), which needs no AI.
+ * `clientId` stays in the signature: every caller is about one client.
+ */
+/**
+ * Program Intelligence is the JF Effect admin's. The one exception is the
+ * AI-availability preflight Cleo (Edit with AI) runs for any coach of the
+ * client: it only reads whether the client allows AI.
+ */
+async function assertCoach(ctx: { supabase: unknown; userId: string }, clientId: string, opts: { cleoPreflight?: boolean } = {}): Promise<"admin" | "coach"> {
   const db = ctx.supabase as any;
   const { data: admin } = await db.rpc("has_role", { _user_id: ctx.userId, _role: "admin" });
   if (admin) return "admin";
-  const { data: assigned } = await db.rpc("is_assigned_coach", { _client_id: clientId });
-  if (!assigned) throw new Error("Only this client's coach (or an admin) can use Program Intelligence.");
-  return "coach";
+  if (opts.cleoPreflight) {
+    const { data: assigned } = await db.rpc("is_assigned_coach", { _client_id: clientId });
+    if (assigned) return "coach";
+  }
+  throw new Error("Program Intelligence is for the JF Effect admin. Use the program builder to build this client's program.");
 }
 
 /** Coach-scoped preflight: never reads or returns private client records. */
@@ -62,7 +74,7 @@ export const programIntelAiAccessFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ clientId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
-    await assertCoach(context, data.clientId);
+    await assertCoach(context, data.clientId, { cleoPreflight: true });
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const access = await clientAllowsAi(data.clientId);
     return { allowed: access.ok };
@@ -229,7 +241,7 @@ export const assignIntelDraftFn = createServerFn({ method: "POST" })
  * The program record an assigned draft's blocks go under, titled with its name. Best effort: the
  * assign stands without it (the blocks are then read as a program of their own, as before).
  */
-async function nameAssignedProgram(
+export async function nameAssignedProgram(
   sb: any,
   x: { clientId: string; userId: string; name: string | null; blocks: Array<{ id: string; prep_id?: string | null }>; start: string; end: string; weeks: number },
 ): Promise<string | null> {
