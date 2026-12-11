@@ -267,3 +267,25 @@ The `jfeffect` Worker can't be reached before step 12, so its secrets are confir
 - **Registry:** `bun.lock` and `package-lock.json` no longer reference Lovable's private npm mirror. Same tarballs, same integrity hashes, from registry.npmjs.org. The seven CI workflows no longer rewrite the lockfile.
 - **Guard:** `src/test/lovable-independence.test.ts` fails if a Lovable import, package or mirror URL comes back.
 - **Still to remove (after the backend cutover):** `@lovable.dev/email-js` and `@lovable.dev/webhooks-js`, used only by the `/lovable/email/*` routes that Lovable Email calls while auth still runs on Lovable Cloud.
+
+### Cutover risks closed, editor hooks removed, founder checklist (2026-12-11)
+
+- **Maintenance-mode health checks:** the 503 page carries `jf-release-revision`, and the deploy check reads it without `curl -f`. Static files, `sw.js` included, are served before the Worker and stay 200.
+- **Scheduled-job rollback:** `backend-move` step `jobs-off` turns the new database's jobs off, and fails unless 0 are left. The rollback order is now jobs-off, then Worker rollback, then old-database unfreeze, then maintenance off.
+- **Stored signed links:** `resign-links` was run on the rehearsal copy: 9 rows (2 files) now point at the new project, 0 left on the old host.
+- **Signed links already sent:** `LINK_SIGNING_KEY`, preserved from today's service key by `secret-transfer` → `preserve-link-key` before the switch.
+- **Storage reconciliation:** `file-summary` on the new database, against the same query on the old one (`cutover-freeze.sql` step 5).
+  - The fingerprint uses name and size: the new project computes different eTags for large uploads.
+  - The copy matched live except for 4 files uploaded after the Dec 10 export (2 headshots, 1 avatar, 1 community post).
+- **Staging after the cutover:** it shares the new project behind Access, as it shares Lovable's database today. A separate staging database is deferred (it's a new cost).
+- **Two-step (founder's call):**
+  - Required for admins only, and only Face ID or an authenticator app counts.
+  - A phone already on a login is texted again through the account's own Twilio, and Twilio's error is shown when a text fails.
+  - Admins without a strong way: Jared. Non-admins with two-step on: Jarrett Simard (coach). His setup is untouched pending Jared's decision.
+- **Lovable editor hooks removed:**
+  - The preview auth broker became `browser-storage.ts`: same localStorage and same key on our hosts.
+  - The `__lovableEvents` error hook.
+  - Editor framing on non-production hosts.
+  - Preview-host checks, and the dead "Use Lovable AI" toggle.
+- **Founder-only steps:** now one ordered list, `docs/migration/founder-checklist.md`.
+- **Still on Lovable until the cutover:** the database, auth, realtime and storage; Lovable Email's auth hook (`notify.jfeffect.com`); the `/lovable/email` routes and their two packages; and the Gmail, Drive and Calendar connector fallbacks.
