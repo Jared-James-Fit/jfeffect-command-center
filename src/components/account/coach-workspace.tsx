@@ -10,8 +10,9 @@ import { cn } from "@/lib/utils";
 import { listTeam } from "@/lib/staff-invites.functions";
 import { assignClientToCoach, setCoachStatus } from "@/lib/coaches.functions";
 import { startCoachPovFn, endCoachPovFn } from "@/lib/pov/coach-pov-session.functions";
+import { startCoachPreviewFn } from "@/lib/account-onboarding.functions";
 import { enterCoachPov } from "@/lib/pov/coach-pov-browser";
-import { onboardingSummary, type PreparedAccount } from "@/lib/account-onboarding";
+import { onboardingSummary, setupBehindPreview, type PreparedAccount } from "@/lib/account-onboarding";
 import { AccountOnboarding } from "@/components/account/account-onboarding";
 import { TeamLifecycleMenu } from "@/components/account/team-lifecycle-menu";
 import { TeamProfilePhoto } from "@/components/account/team-profile-photo";
@@ -34,12 +35,20 @@ export function useViewAsCoach() {
   const { user } = useAuth();
   const openPov = useServerFn(startCoachPovFn);
   const closePov = useServerFn(endCoachPovFn);
+  const preview = useServerFn(startCoachPreviewFn);
+  const qc = useQueryClient();
   const [working, setWorking] = useState("");
-  const viewCoach = async (coachId: string) => {
+  /** `noLogin`: the coach hasn't set up yet, so View as opens on a preview login first. */
+  const viewCoach = async (coachId: string, noLogin = false) => {
     if (working || !user?.id) return;
     setWorking(coachId);
     let opened: string | undefined;
     try {
+      if (noLogin) {
+        await preview({ data: { coachId } });
+        void qc.invalidateQueries({ queryKey: ["coaches"] });
+        void qc.invalidateQueries({ queryKey: ["coach", coachId] });
+      }
       const grant = await openPov({ data: { coachId } });
       opened = grant.id;
       enterCoachPov(grant, user.id);
@@ -140,18 +149,21 @@ export function CoachWorkspace({ coachId, onClose }: { coachId: string; onClose?
     <div className="space-y-2 p-6"><p className="text-sm">This coaching profile is no longer active.</p></div>
   );
 
-  const member = team.data?.members.find((m) => m.user_id === coach.user_id);
-  const protectedAccount = !!coach.user_id && (!team.isSuccess || user?.id === coach.user_id || !!member?.owner);
+  // A View as preview holds the login slot until the coach sets up; read past it.
+  const previewing = !!(coach.onboarding as PreparedAccount | null)?.testLogin?.preview;
+  const ownLogin = previewing ? null : coach.user_id;
+  const member = ownLogin ? team.data?.members.find((m) => m.user_id === ownLogin) : undefined;
+  const protectedAccount = !!ownLogin && (!team.isSuccess || user?.id === ownLogin || !!member?.owner);
   const roles = member?.roles ?? ["coach"];
-  // Mirrors the Team list: View as needs the coach's own active login (the server checks again).
-  const canViewAs = coach.status === "Active" && !!coach.user_id && !protectedAccount &&
+  // Mirrors the Team list. Before they set up, View as opens on a preview login (the server checks again).
+  const canViewAs = coach.status === "Active" && !protectedAccount &&
     !roles.some((r) => r === "admin" || r === "finance" || r === "media_manager");
-  const setup = coach.onboarding as PreparedAccount | null;
+  const setup = setupBehindPreview(coach.onboarding as PreparedAccount | null);
   const access = onboardingSummary({
     kind: "coach",
     email: coach.email,
     phone: coach.phone,
-    active: !!(setup?.activatedAt || (coach.user_id && coach.status !== "Pending Invite")),
+    active: !!(setup?.activatedAt || (ownLogin && coach.status !== "Pending Invite")),
     pending: !!(setup?.key || (!setup && coach.status === "Pending Invite")),
   });
   const activeClients = assigned.filter((c) => ACTIVE_CLIENT.has(c.status ?? "")).length;
@@ -191,7 +203,7 @@ export function CoachWorkspace({ coachId, onClose }: { coachId: string; onClose?
         onClose={onClose}
         primaryAction={canViewAs ? (
           <Button variant="outline" size="sm" className="h-10 gap-1.5 px-2.5 sm:h-8 sm:px-3" disabled={!!working}
-            aria-label={`View as ${coach.full_name}`} onClick={() => void viewCoach(coach.id)} data-coach-view-as>
+            aria-label={`View as ${coach.full_name}`} onClick={() => void viewCoach(coach.id, !coach.user_id)} data-coach-view-as>
             {working ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
             <span className="hidden sm:inline">View as</span>
           </Button>
@@ -213,9 +225,9 @@ export function CoachWorkspace({ coachId, onClose }: { coachId: string; onClose?
             {/* Access first: inviting them, or a test login to try their account before they're in. */}
             <Card className="p-4" data-coach-access-setup>
               <AccountOnboarding kind="coach" id={coach.id} onChanged={refreshCoach} />
-              {coach.status === "Active" && !coach.user_id && (
+              {coach.status === "Active" && !ownLogin && (
                 <p className="mt-3 text-[13px] text-muted-foreground">
-                  No email needed to get {first} in: Set password above and {first} signs in with their mobile number. Add their email later to finish setup.
+                  Use View as to open {first}’s account now, before {first} has signed in.
                 </p>
               )}
             </Card>

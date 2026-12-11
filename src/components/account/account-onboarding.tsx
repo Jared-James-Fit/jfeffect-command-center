@@ -161,6 +161,8 @@ export function AccountOnboarding({
     );
   if (!data) return <p className="text-sm text-muted-foreground">Loading access setup…</p>;
   const active = data.status === "Active";
+  // No email or phone yet: the setup link is the way in, and the person adds their own details.
+  const noContact = data.action === "Set up access";
   return (
     <section className="space-y-3" aria-label="Access setup">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -202,18 +204,30 @@ export function AccountOnboarding({
                   {[data.email, data.phone].filter(Boolean).join(" · ")}
                 </p>
               )}
-              {data.action === "Set up access" && data.canEditContact === false && <p className="text-xs text-muted-foreground">Ask your team admin to add or correct the invitation contact details.</p>}
+              {noContact && !data.restricted && (
+                <p className="text-sm text-muted-foreground">
+                  Send them this link. They add their own email or mobile number and choose a password.
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  disabled={busy || (data.restricted && data.action !== "Set up access") || (data.action === "Set up access" && data.canEditContact === false)}
-                  onClick={() => {
-                    if (data.action === "Set up access") setEditing(true);
-                    else void run(data.action === "Resend invitation" ? "resend" : "send");
-                  }}
-                >
-                  {data.action}
-                </Button>
+                {noContact ? (
+                  <Button size="sm" disabled={busy || data.restricted} onClick={() => void run("copy")} data-copy-setup-link>
+                    Copy setup link
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={busy || data.restricted}
+                    onClick={() => void run(data.action === "Resend invitation" ? "resend" : "send")}
+                  >
+                    {data.action}
+                  </Button>
+                )}
+                {noContact && data.canEditContact !== false && (
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(true)}>
+                    Add email or phone
+                  </Button>
+                )}
                 {data.action !== "Set up access" && data.canEditContact !== false && (
                   <Button
                     size="sm"
@@ -234,7 +248,7 @@ export function AccountOnboarding({
                     Copy setup link
                   </Button>
                 )}
-                {data.canSetPassword && (
+                {data.canSetPassword && !noContact && (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSettingPassword(true)}>
                     Set password
                   </Button>
@@ -345,7 +359,7 @@ function ContactDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {current.status === "Not invited" ? "Set up access" : "Edit contact details"}
+            {current.email || current.phone ? "Edit contact details" : "Add email or phone"}
           </DialogTitle>
         </DialogHeader>
         <form
@@ -411,7 +425,7 @@ function ContactDialog({
           {!hasAccessContact && (
             <p className="text-xs text-muted-foreground">
               {refData.kind === "coach" || refData.kind === "staff"
-                ? "Add a mobile number to set their password now, or an email to send an invitation."
+                ? "Add an email to send the invitation, or a mobile number to set their password. Or close this and copy the setup link: they add their own."
                 : "Add an email or mobile number to set their password or send an invitation."}
             </p>
           )}
