@@ -66,7 +66,7 @@ async function assertCoach(ctx: { supabase: unknown; userId: string }, clientId:
     const { data: assigned } = await db.rpc("is_assigned_coach", { _client_id: clientId });
     if (assigned) return "coach";
   }
-  throw new Error("Program Intelligence is for the JF Effect admin. Use the program builder to build this client's program.");
+  throw new Error("Program Intelligence is for the JF Effect admin. Use the program generator for this client's program.");
 }
 
 /** Coach-scoped preflight: never reads or returns private client records. */

@@ -138,7 +138,7 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
   if (!plan) {
     return (
       <div className="mx-auto w-full max-w-2xl space-y-4 pb-28">
-        <PageHeader title="Program builder" subtitle={client?.full_name ?? ""} backTo={backTo} backLabel="Training" />
+        <PageHeader title="Program generator" subtitle={client?.full_name ?? ""} backTo={backTo} backLabel="Training" />
 
         <Card className="space-y-3 p-4">
           <Label htmlFor="cb-name">Program name</Label>
@@ -240,7 +240,7 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 pb-28">
-      <PageHeader title={plan.programName || "Program builder"} subtitle={`Review · ${client?.full_name ?? ""}`} onBack={() => setPlan(null)} backLabel="Questions" />
+      <PageHeader title={plan.programName || "Program generator"} subtitle={`Review · ${client?.full_name ?? ""}`} onBack={() => setPlan(null)} backLabel="Questions" />
       <p className="px-1 text-sm text-muted-foreground">Tap any exercise to swap it, in this block or every block. Going back to the questions rebuilds it.</p>
 
       {plan.blocks.length > 1 && (

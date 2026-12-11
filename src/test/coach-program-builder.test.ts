@@ -133,10 +133,20 @@ describe("who gets what", () => {
     for (const p of ["src/routes/_authenticated/admin/client-programs.$clientId.intelligence.tsx", "src/routes/_authenticated/admin/client-programs.$clientId.next-program.tsx"]) {
       expect(read(p)).toContain("<ProgramIntelAdminOnly clientId={clientId}>");
     }
-    expect(read("src/components/program-intel/admin-only.tsx")).toContain('if (role !== "admin") return <Navigate to="/admin/client-programs/$clientId/builder"');
+    expect(read("src/components/program-intel/admin-only.tsx")).toContain('if (role !== "admin") return <Navigate to="/admin/client-programs/$clientId/generator"');
     const tab = read("src/components/clients/client-training-tab.tsx");
     expect(tab.match(/isAdmin \? \(/g)?.length).toBeGreaterThanOrEqual(3);
     expect(read("src/components/program-ai/edit-with-ai.tsx")).toContain("{r.generate && clientId && isAdmin && (");
+  });
+
+  it("two ways in: Build a program (blank, straight into the builder) and Generate a program", () => {
+    const tab = read("src/components/clients/client-training-tab.tsx");
+    expect(tab).toContain('title="Build a program" text="Start blank and go straight into the program builder." onClick={onNew}');
+    // the admin's Generate is Program Intelligence; a coach's is the question-led generator
+    expect(tab).toContain('title="Generate a program" text="From their training so far');
+    expect(tab).toContain('title="Generate a program" text="Answer a few questions');
+    expect(tab).toContain('to: "/admin/client-programs/$clientId/generator"');
+    expect(tab).not.toContain("Build a new block");
   });
 
   it("the builder's server function lets the client's coach in and makes prescriptions itself", () => {

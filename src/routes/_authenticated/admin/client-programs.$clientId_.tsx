@@ -105,8 +105,8 @@ function ClientProgramsPage() {
               <Button variant="outline" data-testid="open-program-intelligence"><LineChart className="mr-2 h-4 w-4" /> Program Intelligence</Button>
             </Link>
           ) : (
-            <Link to="/admin/client-programs/$clientId/builder" params={{ clientId }}>
-              <Button variant="outline"><LineChart className="mr-2 h-4 w-4" /> Program builder</Button>
+            <Link to="/admin/client-programs/$clientId/generator" params={{ clientId }}>
+              <Button variant="outline"><LineChart className="mr-2 h-4 w-4" /> Program generator</Button>
             </Link>
           )}
         </div>
