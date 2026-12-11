@@ -245,3 +245,23 @@ Founder-only steps: superseded by §16.
 | 12 | Both | DNS step A, rehearsal on `staging.jfeffect.com`, step B (runbook). | runbook checks |
 
 The `jfeffect` Worker can't be reached before step 12, so its secrets are confirmed by Cloudflare accepting each write in the same run that wrote staging's (same bytes from one loop), and by step 9 on staging. A fingerprint check on jfeffect.com after step B needs the tool back; if wanted, delay step 11 until after cutover.
+
+### Own Vite config, no Lovable build package (2026-12-11)
+
+- **What `@lovable.dev/vite-tanstack-config` 2.28.0 did outside Lovable's sandbox** (read from its `dist/index.js`):
+  - Plugins in this order: Tailwind, tsconfig paths, TanStack Start (with import protection), Nitro (build only, `defaultPreset: "cloudflare-module"`), React.
+  - `VITE_*` values defined as `import.meta.env.*`, lightningcss, the `@` alias, the React/Query dedupe, optimizeDeps, and a dev server on `::`:8080 with a watch debounce.
+  - Everything else in it is gated on Lovable's sandbox (`LOVABLE_SANDBOX` / `DEV_SERVER__PROJECT_PATH`) or on the dev server only.
+- **`vite.config.ts`** now builds exactly that with the plain plugins (`jfeffectViteConfig`). Both configs resolve to the same plugin list, defines, aliases, dedupe, CSS transformer and build options.
+- **Build evidence** (`APP_BUILD_ID=parity`, same route tree, local machine):
+  - Lovable config: 270 s. Own config: 248 s.
+  - Both produce **3,430 files with byte-identical content** once content hashes and the source fingerprint are normalised.
+  - The only differences are Nitro's build date and file mtimes inside the server bundle. A second own-config build differs from the first in exactly those two files, so that is build-to-build noise.
+  - An earlier comparison showed 11 files differing. That came from `routeTree.gen.ts` being re-sorted by the first build, not from the config.
+- **Packages:**
+  - `@lovable.dev/vite-tanstack-config` removed, along with its 29 now-unused sub-dependencies (devtools-vite, oxc-parser and others). No other resolved version changed.
+  - `lightningcss@1.32.0` is now a direct dev dependency (same version as before).
+  - `bunfig.toml`'s age-check exemption for the Lovable package is gone.
+- **Registry:** `bun.lock` and `package-lock.json` no longer reference Lovable's private npm mirror. Same tarballs, same integrity hashes, from registry.npmjs.org. The seven CI workflows no longer rewrite the lockfile.
+- **Guard:** `src/test/lovable-independence.test.ts` fails if a Lovable import, package or mirror URL comes back.
+- **Still to remove (after the backend cutover):** `@lovable.dev/email-js` and `@lovable.dev/webhooks-js`, used only by the `/lovable/email/*` routes that Lovable Email calls while auth still runs on Lovable Cloud.

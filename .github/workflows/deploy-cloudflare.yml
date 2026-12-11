@@ -161,12 +161,9 @@ jobs:
         with:
           bun-version: '1.4.4'
 
-      # Same install as web-build-check.yml: bun.lock's tarballs point at
-      # Lovable's private npm mirror; the identical files (same integrity
-      # hashes) are on the public registry.
+      # Same install as web-build-check.yml: exactly the versions in bun.lock.
       - name: Install dependencies (exactly as locked)
         run: |
-          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
           bun install --frozen-lockfile --ignore-scripts
 
       - name: Unit tests for the deploy config
