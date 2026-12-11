@@ -108,7 +108,7 @@ def main():
     queues = set()
     out = []
     lines = [l.rstrip("\n") for l in open(toc_path)]
-    known = set(target["schemas"]) | {"-"}
+    known = set(target["schemas"]) | MANAGED
     for line in lines:
         if line and not line.startswith(";"):
             typ, schema, name, _ = parse(line)
