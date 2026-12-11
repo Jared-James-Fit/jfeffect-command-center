@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import {
   activateAccountInvitation,
+  activateAccountInvitationWithPhone,
   emailAccountSetupCode,
   peekAccountInvitation,
 } from "@/lib/account-onboarding.functions";
@@ -21,6 +22,7 @@ export function ActivateAccountInvitation({ token, preview = false }: Invitation
   const peek = useServerFn(peekAccountInvitation);
   const send = useServerFn(emailAccountSetupCode);
   const activate = useServerFn(activateAccountInvitation);
+  const activateWithPhone = useServerFn(activateAccountInvitationWithPhone);
   const { data: invitation, isPending } = useQuery({
     queryKey: ["account-invitation", token],
     enabled: !preview,
@@ -29,7 +31,7 @@ export function ActivateAccountInvitation({ token, preview = false }: Invitation
     gcTime: 0,
   });
   const data = preview
-    ? { valid: true, emailHint: "a•••@example.com", codeRequested: false, emailEditable: true }
+    ? { valid: true, emailHint: "a•••@example.com", codeRequested: false, emailEditable: true, phoneAllowed: false }
     : invitation;
   const [complete, setComplete] = useState(false);
   const [email, setEmail] = useState("");
@@ -38,6 +40,9 @@ export function ActivateAccountInvitation({ token, preview = false }: Invitation
   const [busy, setBusy] = useState(false);
   const [editingEmail, setEditingEmail] = useState(false);
   const [password, setPassword] = useState("");
+  // Team setup with no email on file can finish with a mobile number instead.
+  const [usePhone, setUsePhone] = useState(false);
+  const [phone, setPhone] = useState("");
   const [verified, setVerified] = useState<{
     email: string;
     staff: boolean;
@@ -131,6 +136,25 @@ export function ActivateAccountInvitation({ token, preview = false }: Invitation
     }
   }
 
+  async function finishWithPhone() {
+    if (!token) return;
+    setBusy(true);
+    try {
+      const result = await activateWithPhone({ data: { token, phone, password } });
+      const { error } = await supabase.auth.setSession({
+        access_token: result.access_token,
+        refresh_token: result.refresh_token,
+      });
+      if (error) throw new Error(`Your account is ready. Sign in with ${result.signIn}.`);
+      toast.success("You’re in", { description: `Sign in next time with ${result.signIn}.` });
+      finish(true, null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not finish setup.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (complete) return <p role="status" className="text-sm">Setup complete. The client would now see their portal.</p>;
   if (verified)
     return (
@@ -173,6 +197,50 @@ export function ActivateAccountInvitation({ token, preview = false }: Invitation
       </div>
     );
   const codeStep = !editingEmail && (!!sentTo || data.codeRequested);
+  const phoneAllowed = "phoneAllowed" in data && !!data.phoneAllowed;
+  if (phoneAllowed && usePhone)
+    return (
+      <form
+        className="w-full space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void finishWithPhone();
+        }}
+      >
+        <h2 className="text-xl font-semibold">Set up with your mobile number</h2>
+        <p className="text-sm text-muted-foreground">
+          You’ll sign in with this number and password. Add your email later in Settings.
+        </p>
+        <Label>
+          Mobile number
+          <Input
+            type="tel"
+            name="username"
+            autoComplete="tel"
+            required
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
+          />
+        </Label>
+        <Label>
+          Password
+          <PasswordInput
+            autoComplete="new-password"
+            required
+            minLength={8}
+            maxLength={72}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </Label>
+        <Button type="submit" className="w-full" disabled={busy}>
+          {busy ? "Setting up…" : "Finish setup"}
+        </Button>
+        <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={() => setUsePhone(false)}>
+          Use my email instead
+        </Button>
+      </form>
+    );
   return (
     <form
       className="w-full space-y-4"
@@ -181,7 +249,12 @@ export function ActivateAccountInvitation({ token, preview = false }: Invitation
         void (codeStep ? verifyCode() : requestCode());
       }}
     >
-      <h2 className="text-xl font-semibold">Verify your email</h2>
+      <h2 className="text-xl font-semibold">{phoneAllowed && !codeStep ? "Add your email" : "Verify your email"}</h2>
+      {phoneAllowed && !codeStep && (
+        <p className="text-sm text-muted-foreground">
+          This is your team login, separate from any client account you have. Use an email your client login doesn’t, or your mobile number.
+        </p>
+      )}
       {!editingEmail && (sentTo || data.emailHint) && (
         <p className="text-sm text-muted-foreground">
           {codeStep ? "Enter the code sent to " : "We’ll send a code to "}
@@ -225,6 +298,11 @@ export function ActivateAccountInvitation({ token, preview = false }: Invitation
           onClick={() => void requestCode()}
         >
           Send another code
+        </Button>
+      )}
+      {phoneAllowed && !codeStep && (
+        <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={() => setUsePhone(true)}>
+          Use my mobile number instead
         </Button>
       )}
       {codeStep && data.emailEditable && (

@@ -12,8 +12,24 @@ export type PreparedAccount = {
   verificationAt?: string;
   verificationEmail?: string;
   activatedAt?: string;
-  testLogin?: { userId: string; email: string; recipientEmail: string | null };
+  /**
+   * A temporary team login. A preview (View as before the person has set up)
+   * is made without a password anyone knows and keeps the invitation state it
+   * replaced in `restore`, so it can step aside when the real setup starts.
+   */
+  testLogin?: {
+    userId: string;
+    email: string;
+    recipientEmail: string | null;
+    preview?: boolean;
+    restore?: Omit<PreparedAccount, "testLogin">;
+  };
 };
+
+/** The invitation state a coach record really has, under any View as preview login. */
+export function setupBehindPreview(setup: PreparedAccount | null | undefined) {
+  return setup?.testLogin?.preview ? (setup.testLogin.restore ?? {}) : (setup ?? null);
+}
 
 export function accessContact(kind: AccountKind, email?: string | null, phone?: string | null) {
   if (cleanInviteEmail(email)) return "email";
