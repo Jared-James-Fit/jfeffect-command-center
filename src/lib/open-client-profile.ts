@@ -33,6 +33,7 @@ export function useOpenClientProfile() {
         search: (prev: Record<string, unknown>) => ({
           ...prev,
           teamUserId: undefined,
+          teamCoachId: undefined,
           memberId: undefined,
           memberTab: undefined,
           clientId,
@@ -53,7 +54,23 @@ export function useOpenTeamProfile() {
     navigate({
       to: ".",
       search: (prev: Record<string, unknown>) => ({
-        ...prev, clientId: undefined, clientTab: undefined, memberId: undefined, memberTab: undefined, teamUserId,
+        ...prev, clientId: undefined, clientTab: undefined, memberId: undefined, memberTab: undefined, teamCoachId: undefined, teamUserId,
+      }),
+      replace: false,
+      resetScroll: false,
+    } as any);
+  }, [navigate]);
+}
+
+/** A coach's profile in the same overlay, by their coach record (a coach without a login has no user id). */
+export function useOpenTeamCoach() {
+  const navigate = useNavigate();
+  return useCallback((teamCoachId: string) => {
+    captureClientDirectoryPlace();
+    navigate({
+      to: ".",
+      search: (prev: Record<string, unknown>) => ({
+        ...prev, clientId: undefined, clientTab: undefined, memberId: undefined, memberTab: undefined, teamUserId: undefined, teamCoachId,
       }),
       replace: false,
       resetScroll: false,
@@ -67,7 +84,7 @@ export function useCloseClientProfile() {
     navigate({
       to: ".",
       search: (prev: Record<string, unknown>) => {
-        const { clientId: _c, clientTab: _t, teamUserId: _staff, ...rest } = prev ?? {};
+        const { clientId: _c, clientTab: _t, teamUserId: _staff, teamCoachId: _coach, ...rest } = prev ?? {};
         return rest;
       },
       replace: false,
@@ -92,7 +109,7 @@ export function useSetOverlayClientTab() {
   );
 }
 
-export function useOverlayClientId(): { clientId?: string; clientTab?: string; teamUserId?: string } {
+export function useOverlayClientId(): { clientId?: string; clientTab?: string; teamUserId?: string; teamCoachId?: string } {
   // Read raw location search to avoid depending on parent-route validateSearch typing.
   const search = useRouterState({
     select: (s) => s.location.search as Record<string, unknown>,
@@ -100,5 +117,6 @@ export function useOverlayClientId(): { clientId?: string; clientTab?: string; t
   const clientId = typeof search?.clientId === "string" ? (search.clientId as string) : undefined;
   const clientTab = typeof search?.clientTab === "string" ? (search.clientTab as string) : undefined;
   const teamUserId = typeof search?.teamUserId === "string" ? search.teamUserId : undefined;
-  return { clientId, clientTab, teamUserId };
+  const teamCoachId = typeof search?.teamCoachId === "string" ? search.teamCoachId : undefined;
+  return { clientId, clientTab, teamUserId, teamCoachId };
 }

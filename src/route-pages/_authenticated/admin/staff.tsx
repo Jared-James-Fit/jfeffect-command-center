@@ -5,6 +5,9 @@ import { WorkspaceIdentityHeader } from "@/components/workspace";
 import { WORKSPACE_CONTAINER_CLASS } from "@/components/workspace/workspace-container";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { TeamDirectory, useTeamCoaches } from "@/components/account/team-directory";
+import { useViewAsCoach } from "@/components/account/coach-workspace";
+import { useOpenTeamCoach } from "@/lib/open-client-profile";
+import { supabase } from "@/integrations/supabase/client";
 import { TeamLifecycleMenu } from "@/components/account/team-lifecycle-menu";
 import { TeamProfilePhoto } from "@/components/account/team-profile-photo";
 import { teamSetupSteps } from "@/lib/team-account-setup";
@@ -257,9 +260,20 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const [chosenTab, setTab] = useState<string | null>(null);
   const { role, viewOnly } = useAuth();
   const coaches = useTeamCoaches(role === "admin" && !viewOnly);
+  const coachLoad = useQuery({
+    queryKey: ["clients-for-coach-workload"],
+    enabled: role === "admin" && !viewOnly,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("clients").select("assigned_coach_id,status").eq("archived", false).eq("service_tier", "coaching");
+      if (error) throw error;
+      return data;
+    },
+  });
   const member = team.data?.members.find(item => item.user_id === userId);
   const coach = role === "admin" && !viewOnly ? coaches.data?.find(item => item.user_id === userId && !item.archived) : undefined;
   const m = member && { ...member, name: member.name || coach?.full_name || null, avatar_url: member.avatar_url || coach?.profile_picture_url || null };
+  const openCoachProfile = useOpenTeamCoach();
+  const { viewCoach, working } = useViewAsCoach();
   const refresh = () => { void qc.invalidateQueries({ queryKey: TEAM_KEY }); void qc.invalidateQueries({ queryKey: ["team-account-details", userId] }); };
   if (team.isError || details.isError) return <div className="p-6 space-y-3"><p>Couldn't load this team account.</p><Button onClick={refresh}>Retry</Button></div>;
   if (team.isPending || details.isPending) return <div className="p-6 text-sm text-muted-foreground">Loading account…</div>;
@@ -267,6 +281,10 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const d = details.data;
   const tab = chosenTab ?? (d.testAccount && role === "admin" && !viewOnly ? "account" : "summary");
   const steps = teamSetupSteps(d);
+  // Same rule as the Team list's eye: the coach's own active login, never the owner or another admin's.
+  const canViewCoach = !!coach && role === "admin" && !viewOnly && coach.status === "Active" && !!coach.user_id && !m.owner &&
+    !m.roles.some(r => r === "admin" || r === "finance" || r === "media_manager");
+  const coachClients = coach ? (coachLoad.data ?? []).filter(c => c.assigned_coach_id === coach.id).length : 0;
   const completed = steps.filter(s => s.state === "Completed").length;
   const fmt = (value: string | null) => value ? new Date(value).toLocaleString() : "Not recorded";
   // Team agreements and engagement are the admin's to see and set (never the view-only login's); the owner signs nothing to himself.
@@ -274,7 +292,12 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const tabs: [string, string][] = [["summary", "Summary"], ["account", "Account details"], ["access", "Roles & access"], ...(showAgreements ? [["agreements", "Agreements"] as [string, string]] : [])];
   const fields = [["Team login", m.email || "Not recorded"], ["Name", m.name || "Not recorded"], ["Phone", d.phone || "Not recorded"], ["Created", fmt(d.createdAt)], ["Last sign-in", fmt(d.lastSignInAt)], ["Email verification", d.emailConfirmed ? "Confirmed" : "Not confirmed"], ["Two-step sign-in", d.twoStepEnrolled == null ? "Check status" : d.twoStepEnrolled ? "Configured" : "Not configured"]];
   return <>
-    <WorkspaceIdentityHeader identity={{ avatarUrl: m.avatar_url, name: m.name || m.email || "Team member", badges: [...m.roles.map(r => ({ label: m.owner && r === "admin" ? "Owner" : staffRoleLabel(r) })), ...(d.testAccount ? [{ label: "Test login" }] : [])], meta: d.testAccount ? [] : [m.email] }} onClose={onClose} />
+    <WorkspaceIdentityHeader identity={{ avatarUrl: m.avatar_url, name: m.name || m.email || "Team member", badges: [...m.roles.map(r => ({ label: m.owner && r === "admin" ? "Owner" : staffRoleLabel(r) })), ...(d.testAccount ? [{ label: "Test login" }] : [])], meta: d.testAccount ? [] : [m.email] }} onClose={onClose}
+      primaryAction={canViewCoach && coach ? (
+        <Button variant="outline" size="sm" className="h-10 gap-1.5 px-2.5 sm:h-8 sm:px-3" disabled={!!working} aria-label={`View as ${m.name || "coach"}`} onClick={() => void viewCoach(coach.id)} data-team-view-as>
+          {working ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}<span className="hidden sm:inline">View as</span>
+        </Button>
+      ) : undefined} />
     <div className={cn(WORKSPACE_CONTAINER_CLASS, "px-3 py-3 md:px-6 md:py-4")}>
       <Tabs value={tab} onValueChange={setTab}>
         <div className="mb-4 bg-background" data-team-workspace-tabs>
@@ -284,6 +307,12 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
           </nav>
         </div>
         <TabsContent value="summary" className="space-y-4">
+          {coach && (
+            <Card className="flex flex-wrap items-center justify-between gap-3 p-4" data-team-coaching-card>
+              <div><p className="text-xs text-muted-foreground">Coaching</p><p className="text-sm font-semibold">{coachClients} client{coachClients === 1 ? "" : "s"} · {coach.status}</p><p className="text-xs text-muted-foreground">Their clients, assignments and access record.</p></div>
+              <Button size="sm" variant="outline" onClick={() => openCoachProfile(coach.id)}>Coaching profile</Button>
+            </Card>
+          )}
           <Card className="space-y-3 p-4">
             <div><h3 className="text-sm font-semibold">Account setup <span className="font-normal text-muted-foreground">{completed}/{steps.length}</span></h3><p className="text-xs text-muted-foreground">Saved staff account requirements.</p></div>
             <ul className="divide-y divide-border">{steps.map(step => <li key={step.label}><button type="button" onClick={() => setTab(step.tab)} className="flex min-h-10 w-full items-center justify-between gap-3 py-2 text-left text-sm"><span className={cn(step.state === "Completed" && "line-through text-muted-foreground")}>{step.label}</span><span className={cn("shrink-0 text-xs",step.state === "Completed" ? "text-emerald-500" : "text-muted-foreground")}>{step.state === "Completed" ? "✓ Completed" : step.state + " ›"}</span></button></li>)}</ul>

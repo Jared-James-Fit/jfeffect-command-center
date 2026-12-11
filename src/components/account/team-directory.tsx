@@ -8,7 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { startCoachPovFn, startFinancePovFn, endCoachPovFn } from "@/lib/pov/coach-pov-session.functions";
 import { enterCoachPov } from "@/lib/pov/coach-pov-browser";
-import { useOpenTeamProfile } from "@/lib/open-client-profile";
+import { useOpenTeamCoach, useOpenTeamProfile } from "@/lib/open-client-profile";
 import { listInactiveTeam, type InactiveTeamPerson } from "@/lib/team-lifecycle.functions";
 import { staffRoleLabel } from "@/lib/staff-roles";
 import { teamDirectory, type TeamCoach } from "@/lib/team-directory";
@@ -141,7 +141,8 @@ export function TeamDirectory({
       setWorking("");
     }
   }
-  const openCoach = (id: string) => void navigate({ to: "/admin/coaches/$id", params: { id } });
+  // A coach opens over the list like a client does (one without a login has no team account yet).
+  const openCoach = useOpenTeamCoach();
   const viewCoachRoster = (id: string) => void navigate({ to: "/admin/clients", search: { kind: "clients", coachId: id, service: "all", page: 1, lifecycle: "active" } });
   const needle = search.trim().toLocaleLowerCase();
   const inactivePeople = canManage ? (inactive.data?.people ?? []) : [];
@@ -235,6 +236,16 @@ export function TeamDirectory({
       );
       if (pending) displayedPending.add(`${pending.kind}-${pending.id}`);
       const setup = coach?.onboarding as PreparedAccount | null;
+      // A coach without an active login of their own yet: what the admin does next.
+      const coachAccess = coach && !m && (coach.status === "Active" || coach.status === "Pending Invite")
+        ? onboardingSummary({
+            kind: "coach",
+            email: coach.email,
+            phone: coach.phone,
+            active: !!(setup?.activatedAt || (coach.user_id && coach.status !== "Pending Invite")),
+            pending: !!(setup?.key || (!setup && coach.status === "Pending Invite")),
+          })
+        : null;
       const state = pending
         ? "Change in progress"
         : testLogin
@@ -246,17 +257,8 @@ export function TeamDirectory({
                 ? "Invited"
                 : "Not invited"
             : coach && !m
-              ? coach.status === "Active" || coach.status === "Pending Invite"
-                ? onboardingSummary({
-                    kind: "coach",
-                    email: coach.email,
-                    phone: coach.phone,
-                    active: !!(
-                      setup?.activatedAt ||
-                      (coach.user_id && coach.status !== "Pending Invite")
-                    ),
-                    pending: !!(setup?.key || (!setup && coach.status === "Pending Invite")),
-                  }).status
+              ? coachAccess
+                ? coachAccess.status
                 : coach.status
               : "Active";
       const assigned =
@@ -338,6 +340,14 @@ export function TeamDirectory({
                   disabled={!!working} aria-label={`View as ${name}`} title="Open coach POV" onClick={() => void viewCoach(coach.id)}>
                   {working===coach.id?<Loader2 className="h-4 w-4 animate-spin" aria-hidden />:<Eye className="h-4 w-4" aria-hidden />}
                   <span className="hidden sm:inline">View as</span><span className="sr-only sm:hidden">View as</span>
+                </Button>
+              )}
+              {/* View as needs the coach's own login: until they accept, the next step sits where it will be. */}
+              {canManage && !canViewCoach && !pending && coachAccess && coachAccess.status !== "Active" && coach && (
+                <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 px-3"
+                  onClick={() => openCoach(coach.id)} data-team-setup-access
+                  title="View as opens once they accept the invitation">
+                  {coachAccess.action}
                 </Button>
               )}
               {canViewFinance && m && (

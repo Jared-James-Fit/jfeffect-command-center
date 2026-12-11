@@ -5,12 +5,13 @@ import { StaffPage } from "@/route-pages/_authenticated/admin/staff";
 
 type TabKey = "people" | "staff-media";
 export const Route = createFileRoute("/_authenticated/admin/team")({
-  validateSearch: (raw: Record<string, unknown>): { tab: TabKey; addCoach?: boolean; staffDraft?: string; teamUserId?: string } => {
+  validateSearch: (raw: Record<string, unknown>): { tab: TabKey; addCoach?: boolean; staffDraft?: string; teamUserId?: string; teamCoachId?: string } => {
     const t = raw?.tab;
     if (t === "people" || t === "staff-media") return { tab: t,
       ...(t === "people" && raw.addCoach === true ? { addCoach: true } : {}),
       ...(t === "staff-media" && typeof raw.staffDraft === "string" ? { staffDraft: raw.staffDraft } : {}),
       ...(typeof raw.teamUserId === "string" ? { teamUserId: raw.teamUserId } : {}),
+      ...(typeof raw.teamCoachId === "string" ? { teamCoachId: raw.teamCoachId } : {}),
     };
     return { tab: "people" };
   },

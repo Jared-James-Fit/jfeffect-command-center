@@ -50,7 +50,7 @@ describe("account profile overlay preserves the underlying directory", () => {
   it("never resets scroll when opening, closing or changing profile tabs", () => {
     const src = read("src/lib/open-client-profile.ts");
     const calls = src.match(/navigate\(\{[\s\S]*?\} as any\)/g) ?? [];
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
     for (const call of calls) expect(call).toContain("resetScroll: false");
   });
 
