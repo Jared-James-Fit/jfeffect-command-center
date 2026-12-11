@@ -65,7 +65,8 @@ export const getIntelFn = createServerFn({ method: "POST" })
     const s = await import("./intel.server");
     // a source that waited for AI permission is read once it's given (the worker checks every 10 minutes
     // too; opening the card checks now), queued and touched so the worker takes it
-    await (await import("./worker.server")).recheckConsent(sb, { clientId: data.clientId }).catch(() => 0);
+    // Coach POV only reads: the worker's own 10-minute check picks waiting sources up.
+    if (!(context as any).povScoped) await (await import("./worker.server")).recheckConsent(sb, { clientId: data.clientId }).catch(() => 0);
     return s.loadIntel(sb, data.clientId, data.competitionId ?? null, { staffView: true });
   });
 

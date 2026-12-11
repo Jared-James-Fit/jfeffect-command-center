@@ -3,11 +3,12 @@ import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { createClient } from '@supabase/supabase-js'
 import type { Database } from './types'
+import { COACH_POV_HEADER, COACH_POV_SCOPED_FNS } from '@/lib/pov/coach-pov-transport'
 
 
 
 export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server(
-  async ({ next }) => {
+  async ({ next, serverFnMeta }) => {
     
     const SUPABASE_URL = process.env.SUPABASE_URL;
     const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
@@ -61,6 +62,7 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     );
 
     const { data, error } = await supabase.auth.getClaims(token);
+    type AuthContext = { supabase: typeof supabase; userId: string; claims: NonNullable<typeof data>['claims']; povScoped?: true };
     if (error || !data?.claims) {
       throw new Error('Unauthorized: Invalid token');
     }
@@ -69,12 +71,23 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
       throw new Error('Unauthorized: No user ID found in token');
     }
 
-    return next({
-      context: {
-        supabase,
-        userId: data.claims.sub,
-        claims: data.claims,
-      },
-    });
+    // Coach POV: a reviewed read handler runs as the selected coach, through the
+    // proof-checked read-only transport, never with the administrator's reads.
+    // Every other handler is refused before this point (coachPovGuard, src/start.ts).
+    const coachPovGrant = request.headers.get(COACH_POV_HEADER);
+    if (coachPovGrant && COACH_POV_SCOPED_FNS.has(serverFnMeta?.name ?? '')) {
+      const { scopeCoachPovRead } = await import('@/lib/pov/coach-pov-read-context.server');
+      const { context } = await scopeCoachPovRead({ supabase, userId: data.claims.sub }, coachPovGrant, authHeader);
+      const scoped: AuthContext = {
+        supabase: context.supabase as typeof supabase,
+        userId: context.userId,
+        claims: { sub: context.userId, role: 'authenticated' } as typeof data.claims,
+        povScoped: true,
+      };
+      return next({ context: scoped });
+    }
+
+    const own: AuthContext = { supabase, userId: data.claims.sub, claims: data.claims };
+    return next({ context: own });
   },
 );

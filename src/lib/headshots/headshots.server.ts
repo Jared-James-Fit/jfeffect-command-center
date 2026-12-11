@@ -811,7 +811,7 @@ export type StaffHeadshotView = {
   events: { at: string; kind: string; actor: string | null; detail: { [k: string]: Json } }[];
 };
 
-export async function staffView(db: Admin, clientId: string, viewer: string): Promise<StaffHeadshotView> {
+export async function staffView(db: Admin, clientId: string, viewer: string, opts: { logView?: boolean } = {}): Promise<StaffHeadshotView> {
   const c = await clientById(db, clientId);
   if (!c) throw new Error("That client isn't there any more.");
   const [req, { data: pendingRow }, { data: accepted }, { data: ev }, { data: client2 }] = await Promise.all([
@@ -832,7 +832,7 @@ export async function staffView(db: Admin, clientId: string, viewer: string): Pr
       .eq("actor", viewer)
       .eq("kind", "evidence_viewed")
       .gte("at", new Date(Date.now() - 30 * 60_000).toISOString());
-    if (!count) await logHeadshotEvent(db, { clientId, headshotId: pendingRow.id, actor: viewer, kind: "evidence_viewed" });
+    if (!count && opts.logView !== false) await logHeadshotEvent(db, { clientId, headshotId: pendingRow.id, actor: viewer, kind: "evidence_viewed" });
   }
   return {
     clientId,

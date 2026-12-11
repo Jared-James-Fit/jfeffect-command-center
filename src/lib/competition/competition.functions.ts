@@ -124,10 +124,13 @@ export const getCompetitionWorkspaceFn = createServerFn({ method: "POST" })
     await assertReach(context.supabase, context.userId, data.clientId);
     const { loadWorkspace } = await import("./workspace.server");
     const db = await admin();
-    const { importCompetitionChatFiles } = await import("./cleo-attachment-intake.server");
-    await importCompetitionChatFiles(db, context.userId, data.clientId, data.competitionId ?? undefined).catch(error => {
-      console.warn("[competition] Cleo attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error");
-    });
+    // Coach POV reads only: the coach's own Cleo attachments are imported when they open it.
+    if (!(context as any).povScoped) {
+      const { importCompetitionChatFiles } = await import("./cleo-attachment-intake.server");
+      await importCompetitionChatFiles(db, context.userId, data.clientId, data.competitionId ?? undefined).catch(error => {
+        console.warn("[competition] Cleo attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error");
+      });
+    }
     return loadWorkspace(db, data.clientId, data.competitionId ?? null);
   });
 
@@ -430,9 +433,12 @@ export const getAssessmentFn = createServerFn({ method: "POST" })
     z.object({ assessmentId: uuid, markOpened: z.boolean().default(true), linkedWork: z.boolean().optional() }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    // Coach POV: never the owner's linked work, and opening it isn't the coach opening it.
+    const povView = !!(context as any).povScoped;
+    if (povView && data.linkedWork) throw new Error("This screen is not available in Coach POV yet.");
     const { sb } = await reachInboxAssessment(context, data.assessmentId, data.linkedWork);
     const { markOpened } = await import("./release.server");
-    const row = data.markOpened
+    const row = data.markOpened && !povView
       ? await markOpened(sb, data.assessmentId, context.userId)
       : (await sb.from("competition_assessments").select("*").eq("id", data.assessmentId).maybeSingle()).data;
     if (!row) return row;

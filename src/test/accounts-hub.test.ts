@@ -204,7 +204,8 @@ describe("Clients page: every account in one place", () => {
 
   it("a view-only login (or a preview) gets no client view, which the server would refuse", () => {
     // Client rows, the mobile card and the session sheet all enter client view through one hook.
-    expect(read("src/components/clients/use-enter-client-pov.ts")).toContain('const canPov = (role === "admin" || role === "coach") && !viewOnly;');
+    // (inside a coach view it hands off to the administrator's own client view instead)
+    expect(read("src/components/clients/use-enter-client-pov.ts")).toContain('const canPov = ((role === "admin" || role === "coach") && !viewOnly) || coachHandoff;');
     for (const f of ["src/components/clients/client-row.tsx", "src/components/clients-mobile-card.tsx", "src/components/schedule/session-actions-sheet.tsx"]) {
       expect(read(f)).toContain("useEnterClientPov()");
     }

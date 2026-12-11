@@ -1221,7 +1221,8 @@ export async function goalsView(sb: Db, clientId: string, opts: { refresh?: bool
   const stale = goals0.some((g) => OPEN_STATUSES.includes(g.status) && (!g.assessed_at || Date.now() - Date.parse(g.assessed_at) > 60 * 60_000 || (g.feasibility?.projection?.source === "meet_forecast" && !g.data_hash?.startsWith("forecast-evidence-v2|"))));
   let goals = goals0;
   let loaded: LoadedGoalContext | null = null;
-  if (stale || opts.refresh) {
+  // Viewing as the coach (Coach POV) reads the goals as last assessed; reassessing writes.
+  if ((stale || opts.refresh) && !(await (await import("@/lib/pov/coach-pov-request.server")).inCoachPovRequest())) {
     const r = await assessClient(sb, clientId, { force: !!opts.refresh }).catch((e) => {
       console.warn("[goal-intel] read failed", e?.message);
       return null;

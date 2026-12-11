@@ -56,7 +56,7 @@ export function enterCoachPov(grant: CoachPovGrant, actorId:string) {
   window.location.replace(grant.targetRole==="finance"?"/admin/finance":"/admin/community");
 }
 
-export async function exitCoachPov() {
+export async function exitCoachPov(next?: unknown) {
   const boot=getCoachPovBoot();
   // Close on the server when possible. The grant also expires and is tied to
   // the administrator's verified login. Even if offline, the local view ends.
@@ -70,6 +70,7 @@ export async function exitCoachPov() {
     }
   } catch { /* expiry is the fallback */ }
   try { sessionStorage.removeItem(KEY); } finally {
-    window.location.replace("/admin/clients?kind=team");
+    // Only an in-app admin path; anything else (a click event from signOut) goes to the Team list.
+    window.location.replace(typeof next === "string" && /^\/admin\/[^/]/.test(next) ? next : "/admin/clients?kind=team");
   }
 }

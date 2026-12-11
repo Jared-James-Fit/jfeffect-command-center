@@ -217,6 +217,8 @@ export async function clientGoogleReady(admin: Admin): Promise<boolean> {
   const age = prev ? Date.now() - Date.parse(prev.checkedAt) : Infinity;
   const keysChanged = !prev || prev.clientId !== googleClientCreds().clientId || prev.redirectUri !== buildOAuthRedirectUri(oauthOrigin());
   const due = keysChanged || age > (prev?.ok ? RECHECK_OK_MS : RECHECK_FAILED_MS);
+  // A Coach POV read never runs the setup check (Google calls, settings and alert writes).
+  if (due && (await (await import("@/lib/pov/coach-pov-request.server")).inCoachPovRequest())) return prev?.ok ?? false;
   const check = due ? await runGoogleSetupCheck(admin) : prev!;
   return check.ok;
 }

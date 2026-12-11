@@ -48,7 +48,9 @@ export async function getSessionsHome(c: Caller, data: any) {
     ? await sb.from("coaching_sessions").select("id, pt_session_id").in("pt_session_id", calls.map((x: any) => x.id))
     : { data: [] as any[] };
   const byPt = new Map(((linked ?? []) as any[]).map((r) => [r.pt_session_id, r.id]));
-  for (const call of calls.filter((x: any) => !byPt.has(x.id)).slice(0, 2)) {
+  // Coach POV only reads: a call without a plan shows as one (the worker prepares it within a minute).
+  const povView = await (await import("@/lib/pov/coach-pov-request.server")).inCoachPovRequest();
+  for (const call of povView ? [] : calls.filter((x: any) => !byPt.has(x.id)).slice(0, 2)) {
     try {
       const id = await autoPrepare(supabase, sb, call, { coachUserId: null, includeTests: !!c.trusted });
       if (id) byPt.set(call.id, id);

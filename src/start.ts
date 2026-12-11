@@ -9,7 +9,7 @@ import { POV_MODE_HEADER, POV_OWN_FNS, POV_SESSION_HEADER, POV_VIEW_ONLY_MESSAGE
 import { povHeaders } from "@/lib/pov/pov-store";
 import { isNative } from "@/platform";
 import { coachPovHeaders } from "@/lib/pov/coach-pov-browser";
-import { COACH_POV_HEADER, COACH_POV_SERVER_FNS, COACH_POV_REFUSAL } from "@/lib/pov/coach-pov-transport";
+import { COACH_POV_HEADER, COACH_POV_SERVER_FNS, COACH_POV_SCOPED_FNS, COACH_POV_REFUSAL } from "@/lib/pov/coach-pov-transport";
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -91,7 +91,8 @@ const coachPovGuard = createMiddleware({type:"function"})
   .client(async({next})=>next({headers:coachPovHeaders()}))
   .server(async({next,serverFnMeta})=>{
     const {getRequest}=await import("@tanstack/react-start/server");
-    if(getRequest()?.headers.get(COACH_POV_HEADER) && !COACH_POV_SERVER_FNS.has(serverFnMeta?.name??""))throw new Error(COACH_POV_REFUSAL);
+    const fnName=serverFnMeta?.name??"";
+    if(getRequest()?.headers.get(COACH_POV_HEADER) && !COACH_POV_SERVER_FNS.has(fnName) && !COACH_POV_SCOPED_FNS.has(fnName))throw new Error(COACH_POV_REFUSAL);
     return next();
   });
 

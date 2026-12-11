@@ -19,6 +19,9 @@ export async function trackPlanChanges(sb: any, clientId: string, domain: Change
     if (prev && sameFingerprint(prev, next)) return trimChanges(logged, today);
     const fresh = prev && prev.v === next.v && (!o.comparable || o.comparable(prev)) ? diffFingerprints(domain, prev, next, today) : [];
     const changes = trimChanges([...fresh, ...logged], today);
+    // An administrator viewing as the coach sees the changes; the baseline stays the coach's to move.
+    const { inCoachPovRequest } = await import("@/lib/pov/coach-pov-request.server");
+    if (await inCoachPovRequest()) return changes;
     const { error: we } = await sb
       .from("plan_quality_baselines")
       .upsert({ client_id: clientId, domain, fingerprint: next, changes, seen_at: new Date().toISOString() }, { onConflict: "client_id,domain" });
