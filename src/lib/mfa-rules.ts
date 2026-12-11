@@ -16,6 +16,16 @@
 // Pure: no Supabase, no React, so the rules are tested on their own.
 
 /**
+ * Two-step sign-in is off for every login (founder's call, Dec 11 2026): a
+ * password signs in. The server guard and "View as" a coach ask for nothing
+ * more, the app shows no confirm screen, and the database's checks agree
+ * (drizzle/migrations/0054_two_step_off.sql). Stored methods are kept, so
+ * turning it back on is this flag, the gate in _authenticated/route.tsx, the
+ * Account card and the earlier database definitions.
+ */
+export const TWO_STEP_ENABLED = false;
+
+/**
  * Account roles that must have a strong way to confirm (two-step.ts
  * STRONG_KINDS) before the app opens: admins only (founder's call, Dec 2026).
  */

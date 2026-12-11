@@ -21,6 +21,7 @@ import {
   decodeJwtClaims,
   MFA_NEEDED_MESSAGE,
   serverRefusesForMfa,
+  TWO_STEP_ENABLED,
 } from "@/lib/mfa-rules";
 
 const TTL_MS = 60_000;
@@ -93,6 +94,7 @@ export async function sessionConfirmedLive(
 
 /** Throws MFA_NEEDED_MESSAGE when this request's session must be confirmed first. */
 export async function checkStaffMfa(authorization: string | null | undefined): Promise<void> {
+  if (!TWO_STEP_ENABLED) return;
   const claims = decodeJwtClaims(bearerToken(authorization));
   if (!claims?.sub || claims.aal === "aal2") return;
   if (!serverRefusesForMfa(claims, await enrolledLogins())) return;
