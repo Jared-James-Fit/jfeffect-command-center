@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowLeftRight, Loader2, Minus, Plus, RotateCcw, Search, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Loader2, Minus, Plus, RotateCcw, Search, Target, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
@@ -281,7 +281,7 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
     <div className="mx-auto w-full max-w-2xl space-y-4 pb-28">
       <PageHeader title={plan.programName || "Program generator"} subtitle={`Review · ${client?.full_name ?? ""}`} onBack={() => setPlan(null)} backLabel="Questions" />
       <Card className="space-y-1 border-primary/30 bg-primary/5 p-3">
-        <div className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="h-4 w-4 text-primary" /> Sets, reps and RPE are set optimally for {first}</div>
+        <div className="flex items-center gap-2 text-sm font-semibold"><Target className="h-4 w-4 text-primary" /> Sets, reps and RPE are set optimally for {first}</div>
         <p className="text-xs text-muted-foreground">
           {profileFacts(profile).length ? `From their account: ${profileFacts(profile).join(" · ")}. ` : "Nothing on their account changes them yet, so they follow the block's focus. "}
           Tap any exercise to adjust it or swap it. Effort builds week to week from what you set.
@@ -449,7 +449,7 @@ function ProfileCard({ profile, loading, first, totalWeeks, lastFocus }: { profi
   const meetSoon = profile?.weeksToMeet != null && profile.weeksToMeet <= totalWeeks + 1;
   return (
     <Card className="space-y-2 p-4" data-testid="cb-profile">
-      <div className="flex items-center gap-2 text-sm font-bold"><Sparkles className="h-4 w-4 text-primary" /> Set for {first}</div>
+      <div className="flex items-center gap-2 text-sm font-bold"><Target className="h-4 w-4 text-primary" /> Set for {first}</div>
       <p className="text-xs text-muted-foreground">
         {facts.length
           ? `Sets, reps and RPE will be set from their account: ${facts.join(" · ")}. You can change any of them after it builds.`
