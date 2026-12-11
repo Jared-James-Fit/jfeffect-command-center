@@ -136,7 +136,7 @@ function main() {
   const unmatchedRecords = ledger?.filter(({ when, sha256 }) =>
     !journal.some((entry) => entry.when === when && entry.sha256 === sha256)) ?? [];
   const skippedJournal = ledger ? journal.filter(({ when }) => when <= latest && !appliedByTime.has(when)) : [];
-  for (const entry of skippedJournal) problems.push(`Lovable will skip the unrecorded older journal entry ${entry.path}.`);
+  for (const entry of skippedJournal) problems.push(`The runner would skip the unrecorded older journal entry ${entry.path}.`);
   const report = {
     commit, since, sourceFingerprint,
     liveLedgerChecked: !!ledger,

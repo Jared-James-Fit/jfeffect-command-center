@@ -152,7 +152,7 @@ export async function driveMultipartUpload(params: {
   }
   return (await res.json()) as { id: string; name: string; mimeType: string; size?: string; webViewLink?: string; thumbnailLink?: string };
 }
-/** Size, MD5 and type of a file, for the R2 backup (drive-mirror.server.ts). */
+/** Size, MD5 and type of a file, for the R2 backup. */
 export async function driveFileMeta(fileId: string) {
   const f = await driveJson<{ size?: string; md5Checksum?: string; mimeType?: string }>(
     `/drive/v3/files/${encodeURIComponent(fileId)}?fields=size,md5Checksum,mimeType&supportsAllDrives=true`,

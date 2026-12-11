@@ -20,7 +20,7 @@ on:
       step:
         description: 'What to run'
         type: choice
-        options: [inventory, restore, cutover, jobs, copy-files, resign-links, file-summary, migrations-check, check-target, jobs-off, wipe]
+        options: [inventory, restore, cutover, jobs, merge-plan, merge, copy-files, resign-links, file-summary, migrations-check, check-target, jobs-off, wipe]
         default: inventory
       export_key:
         description: 'Export to read, e.g. exports/lovable-2026-12-11.dump (blank: list the exports)'
@@ -227,7 +227,7 @@ jobs:
           python3 -I repo/scripts/backend-move/copy-files.py
 
   run:
-    if: inputs.step == 'inventory' || inputs.step == 'restore' || inputs.step == 'cutover' || inputs.step == 'jobs'
+    if: inputs.step == 'inventory' || inputs.step == 'restore' || inputs.step == 'cutover' || inputs.step == 'jobs' || inputs.step == 'merge-plan' || inputs.step == 'merge'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -361,6 +361,19 @@ jobs:
         run: |
           [ -n "$NEW_DB" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
           repo/scripts/backend-move/restore.sh "$RUNNER_TEMP/export"
+
+      # Rows a later Lovable export holds that the live database lacks (written
+      # between the Dec 10 export and the Dec 11 outage). merge-plan: counts only,
+      # rolled back. merge: the same, committed (founder approval first). Never
+      # deletes; never overwrites a row changed after the cutover; no triggers fire.
+      - name: Merge a later export (plan or apply)
+        if: steps.link.outputs.fetch == 'yes' && (inputs.step == 'merge-plan' || inputs.step == 'merge')
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PG_BIN: /usr/lib/postgresql/18/bin
+          CUTOVER: '2026-12-11T19:07:00+00:00'
+          MODE: ${{ inputs.step == 'merge' && 'apply' || 'plan' }}
+        run: repo/scripts/backend-move/merge.sh "$RUNNER_TEMP/export"
 
       # Rehearsal: jobs created inactive, Vault empty, the copy's push
       # subscriptions cleared (scripts/backend-move/jobs-and-vault.sh).

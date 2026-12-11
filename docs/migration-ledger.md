@@ -299,3 +299,37 @@ The `jfeffect` Worker can't be reached before step 12, so its secrets are confir
   - Evidence (backend-move `migrations-check`, rehearsal copy): 53 ledger rows, `0052_retire_drive_archive_jobs` pending because the copy predates it, and the runner refused because that wasn't the approved queue.
   - `db-migrate.yml` can only be dispatched once it's on `main` (#1682).
 - **Release check:** `site-health` no longer asks for "the SHA shown in the Lovable editor"; `docs/PRODUCTION_RELEASE.md` now describes Cloudflare deploys and the runner.
+
+### Backend cutover under outage (2026-12-11, founder-approved)
+
+Lovable Cloud's database (Mini, 1 GB, disk near its 2 GB) stopped answering around 18:00 UTC: sign-in and data API 522, Lovable's SQL tool "database_unreachable", no restart option, no public incident. Jared chose the fallback: production onto the own project from the Dec 10 23:43 UTC export, accepting that later data is missing until merged.
+
+- 18:30 #1682 merged (maintenance mode, cutover tooling, two-step for admins, build without Lovable); deployed `33b1c13`.
+- 18:33 `wipe` of the rehearsal copy: 0 tables, logins, files left (files deleted through the Storage API, 28 s; DB 141 s).
+- 18:37 `preserve-link-key`: production Worker stored `LINK_SIGNING_KEY` (old service key); staging failed (Cloudflare 10215; behind Access, no users).
+- 18:39 maintenance on (503 page).
+- 18:39–18:57 `cutover` (new backend-move step): restore 990 s, 649/649 tables match the export (173,463 rows); 71 jobs created, 70 active (`forms-scheduled-send-worker` off), fresh `cron_hook_secret` / `payment_reminder_hook_secret` / `email_queue_service_role_key` in Vault; auth site URL jfeffect.com, sign-ups open (accounts are created server-side; open matches Lovable), send-email hook → `https://jfeffect.com/api/public/hooks/auth-email`, `SEND_EMAIL_HOOK_SECRET` written to the Worker in the same run.
+- 18:58 `db-migrate` applied `0052` on the new DB (53 → 54 ledger rows, nothing pending).
+- 18:59 #1684: deploys use the own project unless `SUPABASE_BACKEND=lovable` (GitHub variables can't be set from the session). Deploy `0a8b64d` built against `bxenedkkfefgfbenioei`; secrets inherited (`JF_MAINTENANCE` survived). Its health check failed only because curl didn't ask for HTML during maintenance; fixed (Accept: text/html).
+- 19:07 maintenance off: `/`, `/auth`, `/sw.js` 200; the browser bundle names only `bxenedkkfefgfbenioei.supabase.co`; Stripe webhook answers 401 to an unsigned request.
+- 19:11 `copy-files` from R2: 1,483/1,483 files, 12,442,233,594 bytes, read back, 0 failed, 795 s.
+- `resign-links`: 9 rows (2 files) re-pointed, 0 rows left naming the old host.
+
+Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since Dec 10 23:43 (resend any the copy lacks), merge of data written to the old database after the export once it answers (old DB stays untouched until Jared says otherwise; its jobs can no longer call the app because the Vault secrets changed).
+
+### Lovable leftovers removed after the cutover (2026-12-11)
+
+- Email: the queue processor sends only through Resend; `@lovable.dev/email-js` and `@lovable.dev/webhooks-js` removed from package.json and both lockfiles (only their own entries; no other version changed). Lovable Email's auth webhook and suppression routes deleted (only Lovable called them; the new project's auth hook is `/api/public/hooks/auth-email`). Resend bounce/complaint handling is a backlog item.
+- The one-off secret copy tool (workflow, hook, libs, tests) deleted; `LINK_SIGNING_KEY` stays on the production Worker.
+- Velocity worker default hook: `https://jfeffect.com/...` (it was still calling Lovable's hosted copy, on the dead database).
+- `.env`, `deploy/cloudflare/worker-settings.json` and `supabase/config.toml` name the own project (`bxenedkkfefgfbenioei`), so PR previews and local builds no longer use Lovable's. `AUTH_STORAGE_KEY` keeps the old ref on purpose (session handover).
+- Site health: a runner without IPv6 no longer fails the check (Cloudflare serves IPv6); hints point at Cloudflare, not Lovable. Release preflight wording no longer mentions Lovable.
+- Still Lovable-related: the Google Calendar connector fallback (until Google sign-in is connected), `LOVABLE_*` Worker secrets (delete after the recovery period), DNS (`notify` NS, `_lovable*` TXT, DMARC `rua`), the old database itself (down; untouched).
+
+### Independent backups and the last code leftovers (2026-12-11, evening)
+
+- Nightly database backup independent of Lovable: `.github/workflows/db-backup.yml` (07:41 UTC). `pg_dump` of the own project (`public`, `auth`, `storage`, `drizzle`, `cron`, `pgmq`), manifest with rows per table and SHA-256, uploaded through the OIDC-guarded `/api/public/hooks/db-backup` to `jfeffect-backups/backups/db/<date>/`, read back and checked (SHA-256 and `pg_restore -l`). Never overwrites a day's backup. PR run against the live own project: 40,909,067 bytes in 58 s, 432 tables with rows, 174,153 rows (173,463 at restore; growth since cutover). Files are already mirrored nightly by `storage-backup.yml`.
+- Removed: Lovable's two email preview routes (only Lovable's API called them, gated by `LOVABLE_API_KEY`), the `*.lovable.app` allowance in checkout return URLs, and the stale `@lovable.dev/vite-tanstack-config` entries left in `package-lock.json` (package.json and bun.lock already had none).
+- Kept on purpose: `meet-checklist-sql.ts` still renders the historical migration's Lovable URL (it must match the applied migration; the live job was repointed by `0048`). Applied migrations under `supabase/migrations` keep their historical text.
+- Still Lovable-related in code: the Google Calendar connector fallback and the inert Drive archive code (`drive*.server.ts`, `*-archive*`; their jobs were dropped by `0052`, and both need `LOVABLE_API_KEY`). Both go in one follow-up PR once Google sign-in is connected.
+- Old Lovable database: still unreachable (521 at 20:33 UTC); untouched.

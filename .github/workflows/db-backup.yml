@@ -1,0 +1,172 @@
+name: Database backup to R2
+
+# Nightly logical backup of JF Effect's own Supabase database
+# (NEW_SUPABASE_DB_URL) into the R2 bucket jfeffect-backups, independent of
+# Lovable and of Supabase's own daily backups:
+#   1. pg_dump (custom format, PostgreSQL 18 client) of the app's schemas;
+#   2. a manifest read from the dump itself: rows per table, size, SHA-256;
+#   3. upload both to backups/db/<UTC date>/ through 15-minute links from the
+#      app (/api/public/hooks/db-backup, GitHub OIDC: this repository, this
+#      workflow, main), so this job never holds the R2 keys;
+#   4. read the dump back from R2 and check its SHA-256 and that pg_restore
+#      can read its table of contents.
+# The dump is the same kind of file the backend move restored into this
+# project (scripts/backend-move/restore.sh), which is the restore procedure.
+# The log is public: counts only, never row contents.
+#
+# On a pull request that changes this file: steps 1-2 only (nothing uploaded).
+
+on:
+  schedule:
+    - cron: '41 7 * * *' # ~02:41 Toronto; GitHub may run it late
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/db-backup.yml'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      APP: https://jfeffect.com
+      UPLOAD: ${{ github.event_name != 'pull_request' && 'yes' || 'no' }}
+    steps:
+      - name: Install the PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+
+      # Read-only: the live database must not depend on Lovable. Fails the run if
+      # any scheduled job, database function, stored setting or the sign-in email
+      # hook still names a Lovable host. Prints counts only, never row contents.
+      - name: No Lovable references in the live database
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: bxenedkkfefgfbenioei
+          PG_BIN: /usr/lib/postgresql/18/bin
+        run: |
+          set -euo pipefail
+          [ -n "$NEW_DB" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
+          pat='lovable\.(app|dev|cloud)|lovableproject\.com|ojrsinmwkqfuukfmtryx'
+          out=$("$PG_BIN/psql" "$NEW_DB" -X -A -t -F ' ' -v ON_ERROR_STOP=1 -v pat="$pat" <<'SQL'
+          select 'scheduled_jobs', count(*) from cron.job where command ~* :'pat';
+          select 'functions', count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname not in ('pg_catalog','information_schema') and p.prosrc ~* :'pat';
+          select 'vault_secrets', count(*) from vault.decrypted_secrets where decrypted_secret ~* :'pat';
+          select 'triggers_webhooks', count(*) from pg_trigger t where not t.tgisinternal
+            and encode(t.tgargs, 'escape') ~* :'pat';
+          SQL
+          )
+          echo "$out" | sed 's/^/  /'
+          bad=$(echo "$out" | awk '$2 > 0' | wc -l)
+          hook=$(curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/config/auth" \
+            | jq -r '[.hook_send_email_uri, .site_url, .uri_allow_list] | map(tostring) | join(" ")') || hook="unreadable"
+          if echo "$hook" | grep -Eqi "$pat"; then echo "  auth settings: name a Lovable host"; bad=$((bad + 1)); \
+            elif [ "$hook" = unreadable ]; then echo "  auth settings: (management API refused)"; else echo "  auth settings: 0"; fi
+          [ "$bad" = 0 ] || { echo "::error::The live database still references Lovable ($bad place(s))"; exit 1; }
+          echo "NO LOVABLE REFERENCES"
+
+      - name: Dump
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          PG_BIN: /usr/lib/postgresql/18/bin
+        run: |
+          set -euo pipefail
+          [ -n "$NEW_DB" ] || { echo "::error::NEW_SUPABASE_DB_URL is not set"; exit 1; }
+          umask 077
+          W="$RUNNER_TEMP/db"; mkdir -p "$W"
+          t0=$(date +%s)
+          "$PG_BIN/pg_dump" "$NEW_DB" -Fc -Z 6 -f "$W/jfeffect.dump" \
+            -n public -n auth -n storage -n drizzle -n cron -n pgmq
+          echo "Dumped $(stat -c %s "$W/jfeffect.dump") bytes in $(( $(date +%s) - t0 ))s"
+
+      - name: Manifest (from the dump itself)
+        env:
+          PG_BIN: /usr/lib/postgresql/18/bin
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/db"; cd "$W"
+          "$PG_BIN/pg_restore" -l jfeffect.dump > toc.txt
+          # Rows per table, counted from the dump's COPY blocks, streamed (no data kept on disk).
+          "$PG_BIN/pg_restore" -a -f - jfeffect.dump \
+            | awk '/^COPY / { t=$2; n=0; inblk=1; next } inblk && /^\\\.$/ { print t, n; inblk=0; next } inblk { n++ }' > rows.txt
+          python3 -I - <<'PY'
+          import hashlib, json, os, datetime
+          w = os.environ["RUNNER_TEMP"] + "/db"
+          h = hashlib.sha256()
+          with open(f"{w}/jfeffect.dump", "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                  h.update(chunk)
+          rows = {}
+          for line in open(f"{w}/rows.txt"):
+              t, n = line.rsplit(" ", 1)
+              rows[t] = int(n)
+          toc = [l for l in open(f"{w}/toc.txt") if not l.startswith(";")]
+          m = {
+              "made_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "commit": os.environ.get("GITHUB_SHA"),
+              "bytes": os.path.getsize(f"{w}/jfeffect.dump"),
+              "sha256": h.hexdigest(),
+              "toc_entries": len(toc),
+              "tables_with_rows": sum(1 for v in rows.values() if v),
+              "rows_total": sum(rows.values()),
+              "rows": rows,
+          }
+          json.dump(m, open(f"{w}/manifest.json", "w"), indent=1, sort_keys=True)
+          for k in ("bytes", "toc_entries", "tables_with_rows", "rows_total"):
+              print(f"  {k}: {m[k]}")
+          for t in ("auth.users", "public.profiles", "public.messages", "public.workout_logs", "storage.objects", "drizzle.__drizzle_migrations"):
+              if t in rows:
+                  print(f"  {t}: {rows[t]}")
+          PY
+          rm -f rows.txt toc.txt
+
+      - name: Upload to R2 and read back
+        if: env.UPLOAD == 'yes'
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/db"; cd "$W"
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-db-backup" | jq -r .value)
+          echo "::add-mask::$token"
+          ask() { curl -sS --max-time 60 -X POST "$APP/api/public/hooks/db-backup" -A "jfeffect-db-backup/1" \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$1"; }
+          for f in jfeffect.dump manifest.json; do
+            out=$(ask "{\"action\":\"upload\",\"name\":\"$f\"}")
+            err=$(echo "$out" | jq -r '.error // empty')
+            [ -z "$err" ] || { echo "::error::$f: $err"; exit 1; }
+            url=$(echo "$out" | jq -r .url); key=$(echo "$out" | jq -r .key)
+            echo "::add-mask::$url"
+            curl -fsS --retry 3 -X PUT -T "$f" "$url" -o /dev/null
+            echo "Uploaded $key"
+            [ "$f" = jfeffect.dump ] && echo "$key" > dump.key
+          done
+          out=$(ask "{\"action\":\"get\",\"key\":\"$(cat dump.key)\"}")
+          url=$(echo "$out" | jq -r '.url // empty'); [ -n "$url" ] || { echo "::error::read-back link: $out"; exit 1; }
+          echo "::add-mask::$url"
+          curl -fsS --retry 3 -o back.dump "$url"
+          want=$(jq -r .sha256 manifest.json); got=$(sha256sum back.dump | cut -c1-64)
+          [ "$want" = "$got" ] || { echo "::error::read-back SHA-256 differs"; exit 1; }
+          /usr/lib/postgresql/18/bin/pg_restore -l back.dump > /dev/null
+          echo "BACKUP VERIFIED: R2 holds $(cat dump.key), SHA-256 $got, readable by pg_restore"
+          ask '{"action":"list"}' | jq -r '"Backups in R2: \([.backups[]? | select(.key | endswith("jfeffect.dump"))] | length) dumps"'
+
+      - name: Delete local copies
+        if: always()
+        run: |
+          W="$RUNNER_TEMP/db"
+          [ -d "$W" ] && find "$W" -type f -exec shred -u {} + || true
+          rm -rf "$W"

@@ -13,6 +13,7 @@ const ALLOWED = [
   "/api/public/hooks/auth-email",
   "/api/public/hooks/storage-mirror",
   "/api/public/hooks/storage-verify",
+  "/api/public/hooks/db-backup",
 ];
 export const MAINTENANCE_RETRY_AFTER_S = 600;
 

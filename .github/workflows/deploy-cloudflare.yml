@@ -293,7 +293,7 @@ jobs:
             # No -f: in maintenance mode the page is a 503 that still names the
             # build it came from (src/lib/maintenance.ts), so a deploy made
             # during the backend move is checked the same way.
-            html=$(curl -sS --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
+            html=$(curl -sS --max-time 20 -H "Accept: text/html" -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/" || true)
             if echo "$html" | grep -q "name=\"jf-release-revision\" content=\"$SHA\""; then
               echo "Healthy: $URL serves $SHA"
               curl -fsS -o /dev/null --max-time 20 -H "CF-Access-Client-Id: $ACCESS_ID" -H "CF-Access-Client-Secret: $ACCESS_SECRET" "$URL/sw.js"
