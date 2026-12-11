@@ -58,11 +58,11 @@ echo "  $(wc -l < expected.txt) tables carry rows: $(awk '{s+=$2} END {print s+0
   echo "SET lock_timeout = 0;"
   echo "SET client_min_messages = warning;"
   echo "SET session_replication_role = replica;"
-} > pre.sql
-{
+  # Queues first (empty), so the app's triggers on queue tables can be made.
+  echo "CREATE EXTENSION IF NOT EXISTS pgmq;"
   for q in ${QUEUES:-}; do echo "SELECT pgmq.create('$q');"; done
-  echo "RESET session_replication_role;"
-} > post.sql
+} > pre.sql
+echo "RESET session_replication_role;" > post.sql
 lap 'plan (filter + script + counts)'
 
 echo "== Restore (one transaction)"

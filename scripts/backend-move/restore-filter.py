@@ -25,7 +25,7 @@ import sys
 from collections import Counter
 
 TYPES = sorted(
-    """TABLE DATA|FK CONSTRAINT|CHECK CONSTRAINT|SEQUENCE SET|SEQUENCE OWNED BY|
+    """TABLE DATA|TABLE ATTACH|INDEX ATTACH|FK CONSTRAINT|CHECK CONSTRAINT|SEQUENCE SET|SEQUENCE OWNED BY|
 ROW SECURITY|DEFAULT ACL|PUBLICATION TABLES IN SCHEMA|PUBLICATION TABLE|
 EVENT TRIGGER|MATERIALIZED VIEW DATA|MATERIALIZED VIEW|FOREIGN TABLE|
 TEXT SEARCH DICTIONARY|TEXT SEARCH CONFIGURATION|PROCEDURAL LANGUAGE|
@@ -40,7 +40,9 @@ MANAGED = {
     "graphql_public", "net", "pgsodium", "pgsodium_masks", "supabase_functions",
     "pgbouncer", "pgmq", "pg_catalog", "_realtime", "_analytics", "-",
 }
-APP_SCHEMAS_CREATED = {"drizzle", "supabase_migrations", "pgmq"}
+# pgmq's schema comes with the extension, which restore.sh creates (with the
+# queues) before the restore, so the app's triggers on queue tables apply.
+APP_SCHEMAS_CREATED = {"drizzle", "supabase_migrations"}
 AUTH_SKIP_DATA = {"schema_migrations", "instances"}
 STORAGE_DATA = {"buckets", "objects", "prefixes"}
 
@@ -105,12 +107,20 @@ def main():
     managed_kept = []
     queues = set()
     out = []
-    for line in open(toc_path):
-        line = line.rstrip("\n")
+    lines = [l.rstrip("\n") for l in open(toc_path)]
+    known = set(target["schemas"]) | {"-"}
+    for line in lines:
+        if line and not line.startswith(";"):
+            typ, schema, name, _ = parse(line)
+            if typ == "SCHEMA":
+                known.add(name)
+    for line in lines:
         if not line or line.startswith(";"):
             out.append(line)
             continue
         typ, schema, name, _owner = parse(line)
+        if schema not in known:
+            raise SystemExit(f"unparsed TOC entry (schema {schema!r}): {typ} ...")
         if schema == "pgmq" and typ == "TABLE" and name.startswith("q_"):
             queues.add(name[2:])
         keep, why = decide(typ, schema, name, target)
