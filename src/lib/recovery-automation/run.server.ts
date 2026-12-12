@@ -18,7 +18,7 @@
  * checked again when it comes due. Every step goes on the record. A failure
  * leaves the athlete's report exactly as it was.
  */
-import { classifyRecovery, followUpStillRelevant, localToInstant, planFollowUp, routeItem, type AutomationCategory, type Risk, type UpcomingSession } from "@/lib/recovery-automation/rules";
+import { classifyRecovery, followUpStillRelevant, localDayOf, localToInstant, planFollowUp, routeItem, type AutomationCategory, type Risk, type UpcomingSession } from "@/lib/recovery-automation/rules";
 import { checkinReplyRead, isFallbackRecap, messageTypeFor, missedSessionRead, progressReplyRead, pushesCoach, videoReplyRead, workoutReplyRead } from "@/lib/recovery-automation/categories";
 import { userHasFeature } from "@/lib/cleo-capabilities.server";
 
@@ -117,12 +117,9 @@ async function loadClient(admin: any, item: Item) {
   return ok ? client : null;
 }
 
+/** The client's today, by the same zone rules as localToInstant (a runtime's older Manitoba rules would put it an hour off). */
 function todayIn(tz: string | null): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "America/Winnipeg", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
+  return localDayOf(Date.now(), tz || "America/Winnipeg");
 }
 
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);

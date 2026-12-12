@@ -5,6 +5,7 @@ import {
   classifyRecovery,
   effectiveMode,
   followUpStillRelevant,
+  localDayOf,
   localToInstant,
   modeAllowed,
   planFollowUp,
@@ -130,6 +131,17 @@ describe("follow-ups", () => {
     expect(localToInstant("2026-07-01", 18 * 60, "America/Toronto").toISOString()).toBe("2026-07-01T22:00:00.000Z");
     expect(localToInstant("2026-12-01", 18 * 60, "America/Toronto").toISOString()).toBe("2026-12-01T23:00:00.000Z");
     expect(localToInstant("2026-12-01", 18 * 60, "America/Regina").toISOString()).toBe("2026-12-02T00:00:00.000Z");
+  });
+
+  it("a client's today turns at their midnight, by the same rules as their local times", () => {
+    const at = (iso: string) => Date.parse(iso);
+    // Manitoba kept UTC-5 from Nov 1 2026, whatever a runtime's zone data says
+    expect(localDayOf(at("2026-12-11T04:59:00Z"), "America/Winnipeg")).toBe("2026-12-10");
+    expect(localDayOf(at("2026-12-11T05:00:00Z"), "America/Winnipeg")).toBe("2026-12-11");
+    expect(localDayOf(localToInstant("2026-12-11", 0, "America/Winnipeg").getTime(), "America/Winnipeg")).toBe("2026-12-11");
+    expect(localDayOf(at("2026-07-15T04:59:00Z"), "America/Winnipeg")).toBe("2026-07-14");
+    expect(localDayOf(at("2026-12-10T11:00:00Z"), "Pacific/Auckland")).toBe("2026-12-11");
+    expect(localDayOf(at("2026-12-11T05:10:00Z"), "Not/AZone")).toBe("2026-12-11");
   });
 
   it("stops once they report that area again, asks first once the coach has written himself", () => {

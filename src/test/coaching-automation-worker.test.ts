@@ -4,8 +4,9 @@
  * weekly check-ins, missed sessions, set videos and progress check-ins. Model calls and pushes are stubbed; the
  * routing rules, the checks and the writes are the real ones.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memorySb } from "../../scripts/replay/memory-sb";
+import { localParts } from "@/lib/posts-schedule";
 
 const calls: { system: string; prompt: string }[] = [];
 /** Runs while the model is "writing" (to change the world under the worker). */
@@ -47,8 +48,34 @@ const OWNER = "00000000-0000-0000-0000-0000000000a1";
 const COACH_ROW = "c0a0";
 const MARC = "c1e01";
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
-const dayIn = (tz: string, offsetDays = 0) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() + offsetDays * 86_400_000));
+// Manitoba as it really is (fixed UTC-5 from Nov 2026), whatever this runtime's zone data says
+const dayIn = (tz: string, offsetDays = 0) => localParts(new Date(Date.now() + offsetDays * 86_400_000), tz).day;
+
+/**
+ * Every group runs at each of these clocks (Marc is in Winnipeg: UTC-5 from Nov 1 2026, CDT before),
+ * so nothing depends on when the suite happens to run. Fixtures are minutes old, so near his
+ * midnight they land on the day before.
+ */
+const CLOCKS = [
+  "2026-12-11T17:00:00Z", // noon
+  "2026-12-11T04:55:00Z", // 23:55
+  "2026-12-11T05:10:00Z", // 00:10 (videos 40 minutes old were sent yesterday)
+  "2026-12-11T05:45:00Z", // 00:45
+  "2026-07-15T05:10:00Z", // 00:10 CDT
+  "2027-01-01T05:20:00Z", // 00:20 on New Year's Day
+];
+/** A group of tests, once per clock; the clock is set before anything is built. */
+const describeAtClocks = (name: string, fn: () => void) =>
+  describe.each(CLOCKS)(`${name} (at %s)`, (now) => {
+    beforeEach(() => {
+      // only Date: the worker's awaits stay real, and time still moves while a test runs
+      vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+      vi.setSystemTime(new Date(now));
+      reset();
+    });
+    afterEach(() => void vi.useRealTimers());
+    fn();
+  });
 
 let tables: Record<string, any[]>;
 let db: any;
@@ -72,7 +99,8 @@ function makeDb() {
     },
     rpc: async (fn: string, args: any) => {
       if (fn === "coach_automation_claim") {
-        const it = tables.coach_automation_items.find((i) => i.status === "queued" && (!args._id || i.id === args._id));
+        // as the database does: only what's due (a parked item waits)
+        const it = tables.coach_automation_items.find((i) => i.status === "queued" && Date.parse(i.due_at) <= Date.now() && (!args._id || i.id === args._id));
         if (!it) return { data: [], error: null };
         Object.assign(it, { status: "working", locked_at: new Date().toISOString(), attempts: (it.attempts ?? 0) + 1 });
         return { data: [{ ...it }], error: null };
@@ -93,7 +121,7 @@ function queue(category: string, sourceId: string, extra: Record<string, unknown
   return item;
 }
 
-beforeEach(() => {
+function reset() {
   calls.length = 0;
   pushes.length = 0;
   modes = {};
@@ -123,14 +151,14 @@ beforeEach(() => {
     coach_automation_events: [],
   };
   db = makeDb();
-});
+}
 
 async function tick() {
   const { runAutomationTick } = await import("@/lib/recovery-automation/run.server");
   return runAutomationTick(db, { budgetMs: 5_000 });
 }
 
-describe("workout reviews", () => {
+describeAtClocks("workout reviews", () => {
   const review = (note: string | null, rating = 4) =>
     tables.pl_workout_feedback.push({ id: "fb1", client_id: MARC, completion_id: "comp1", day_id: "day1", overall_rating: rating, session_rpe: 8, pain: false, client_note: note, created_at: iso(5 * 60_000), review_updated_by: "u-marc" });
 
@@ -275,7 +303,7 @@ describe("workout reviews", () => {
   });
 });
 
-describe("weekly check-ins", () => {
+describeAtClocks("weekly check-ins", () => {
   const checkin = (analysis: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     tables.messenger_checkins.push({ id: "ci1", client_id: MARC, status: "completed", ai_status: "ready", ai_analysis: { urgency: "normal", red_flags: [], summary: "solid week", wins: ["4 of 4 workouts"], suggested_response: "good week man. 4 for 4, keep the steps up and we push bench a little.", ...analysis }, answers: {}, submitted_at: iso(30 * 60_000), reviewed_at: null, superseded_at: null, ...extra });
 
@@ -363,7 +391,7 @@ describe("weekly check-ins", () => {
   });
 });
 
-describe("missed sessions", () => {
+describeAtClocks("missed sessions", () => {
   // nothing trained or logged since yesterday unless a test says so
   beforeEach(() => {
     tables.pl_row_results = [];
@@ -438,11 +466,9 @@ describe("missed sessions", () => {
   });
 });
 
-describe("set videos", () => {
-  // The local day the videos were sent (40 minutes ago), not today: between local
-  // midnight and 00:40 those are different days, and the worker rightly looks at
-  // the item's day only (Winnipeg is UTC-5 all year from tzdata 2026e).
-  const day = () => dayIn("America/Winnipeg", -(40 * 60_000) / 86_400_000);
+describeAtClocks("set videos", () => {
+  /** As the database stamps it: the day the (first) video was sent, in his zone, not the day it's read. */
+  const day = () => localParts(tables.messages[0].created_at, "America/Winnipeg").day;
   const video = (id: string, body: string, opts: Record<string, any> = {}) => {
     tables.messages.push({ id: `m-${id}`, client_id: MARC, sender_id: "u-marc", sender_role: "client", body, is_automated: false, is_internal_note: false, deleted_at: null, created_at: iso(opts.ago ?? 40 * 60_000) });
     tables.pl_set_videos.push({ id, client_id: MARC, message_id: `m-${id}`, origin: "set", exercise_name: "Competition Squat", label: "x", set_index: 1, warmup_id: null, deleted_at: null, created_at: iso(opts.ago ?? 40 * 60_000), ...opts.row });
@@ -511,7 +537,7 @@ describe("set videos", () => {
   });
 });
 
-describe("progress check-ins", () => {
+describeAtClocks("progress check-ins", () => {
   const submit = (extra: Record<string, any> = {}) => {
     tables.progress_submissions.push({ id: "ps1", client_id: MARC, user_id: "u-marc", owner_type: "client", review_status: "awaiting_review", reviewed_at: null, submitted_at: iso(15 * 60_000), submission_type: "photo", check_in_label: "Week 4 check-in", notes: null, ...extra });
     for (const angle of ["front", "side", "back"]) tables.progress_media.push({ submission_id: "ps1", angle, media_type: "photo", upload_status: "uploaded" });
@@ -572,7 +598,7 @@ describe("progress check-ins", () => {
   });
 });
 
-describe("when AI is down", () => {
+describeAtClocks("when AI is down", () => {
   const review = () =>
     tables.pl_workout_feedback.push({ id: "fb1", client_id: MARC, completion_id: "comp1", day_id: "day1", overall_rating: 4, session_rpe: 8, pain: false, client_note: "felt strong today, top set flew", created_at: iso(5 * 60_000), review_updated_by: "u-marc" });
 
