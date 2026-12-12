@@ -49,6 +49,18 @@ describe("league rules stay in sync", () => {
     for (const old of ["6.25", "2.5", "62.5", "bonus_points"]) expect(sql).not.toContain(old);
   });
 
+  it("counts a client's workout points once a day from December 2026", () => {
+    const note = (month: string) => leagueRulesFor(month, "2027-01-01").filter((r) => r.key === "workout" || r.key === "logging").map((r) => ("note" in r ? r.note : undefined));
+    expect(note("2026-12-01")).toEqual(["1 a day", "1 a day"]);
+    expect(note("2026-11-01")).toEqual([undefined, undefined]);
+    const cap = readFileSync("drizzle/migrations/0057_league_one_workout_a_day.sql", "utf8");
+    expect(cap).toContain("create or replace function public.league_award_steps(_month date, _now timestamptz, _client uuid default null)");
+    // the day: the earlier of started and scheduled; one per day only from December 2026
+    expect(cap).toContain("coalesce(sw.scheduled_date, d.scheduled_date)) train_day");
+    expect(cap).toContain("case when b.month_start >= date '2026-12-01' then w.train_day end");
+    expect(cap).toContain("revoke all on function public.league_award_steps(date, timestamptz, uuid) from public, anon, authenticated;");
+  });
+
   it("counts each award once (deduped workouts, one bodyweight per day)", () => {
     expect(sql).toContain("count(distinct e.source_id) filter(where e.event_type='workout_completed'");
     expect(sql).toContain("count(distinct e.source_id) filter(where e.event_type='workout_fully_logged'");

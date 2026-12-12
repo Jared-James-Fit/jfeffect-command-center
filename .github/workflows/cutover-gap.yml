@@ -38,7 +38,7 @@ on:
         description: 'apply: passphrase for the payload (one-off, random)'
         default: ''
       migration:
-        description: 'preview: a drizzle/migrations file to run inside a transaction that is rolled back'
+        description: 'preview: drizzle/migrations files (space-separated, in order) to run inside a transaction that is rolled back'
         default: ''
       files:
         description: 'files: JSON list of {bucket, path, url, md5, mime, owner}'
@@ -116,16 +116,17 @@ jobs:
           MIGRATION: ${{ inputs.migration }}
         run: |
           set -euo pipefail
-          case "$MIGRATION" in drizzle/migrations/[0-9][0-9][0-9][0-9]_*.sql) ;; *) echo "::error::not a migration file"; exit 1 ;; esac
-          [ -f "$MIGRATION" ] || { echo "::error::$MIGRATION not found"; exit 1; }
+          for f in $MIGRATION; do
+            case "$f" in drizzle/migrations/[0-9][0-9][0-9][0-9]_*.sql) ;; *) echo "::error::not a migration file: $f"; exit 1 ;; esac
+            [ -f "$f" ] || { echo "::error::$f not found"; exit 1; }
+          done
           M="date_trunc('month', now() at time zone public.league_tz())::date"
           {
             echo "begin;"
             echo "set local lock_timeout = '5s'; set local statement_timeout = '120s';"
             echo "create temp table _before on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
             echo "create temp table _nov_before on commit drop as select client_id, total_points from public.league_month_scores((($M) - interval '1 month')::date, now());"
-            cat "$MIGRATION"
-            echo ";"
+            for f in $MIGRATION; do cat "$f"; echo ";"; done
             echo "create temp table _after on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
             echo "select 'month', $M, (select count(*) from _before), (select count(*) from _after);"
             echo "select 'changed', left(coalesce(a.client_id, b.client_id)::text, 8), b.rank, a.rank, b.total_points, a.total_points, b.workouts_completed, a.workouts_completed, b.fully_logged, a.fully_logged, b.qualified, a.qualified from _before b full join _after a using (client_id) where row(b.rank, b.total_points, b.workouts_completed, b.fully_logged, b.qualified) is distinct from row(a.rank, a.total_points, a.workouts_completed, a.fully_logged, a.qualified) order by a.rank nulls last;"
