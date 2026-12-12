@@ -36,6 +36,9 @@ export const BUILDER_EXERCISE_COLUMNS = [
   "counts_toward_volume",
   "volume_multiplier",
   "default_measurement_type",
+  // whose it is: the App Library (null owner), My exercises or Coach exercises
+  "library",
+  "owner_user_id",
 ].join(", ");
 
 export const BUILDER_EXERCISE_LIBRARY_KEY = ["exercises-min"] as const;

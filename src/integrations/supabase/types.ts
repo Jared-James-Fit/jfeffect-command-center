@@ -17345,6 +17345,7 @@ export type Database = {
           competition_lift_type: string | null
           counts_toward_volume: boolean
           created_at: string
+          deleted_at: string | null
           cues: string | null
           default_load_type: string | null
           default_load_unit: string | null
@@ -17357,10 +17358,12 @@ export type Database = {
           id: string
           is_competition_lift: boolean
           is_powerlifting: boolean
+          library: string
           legacy_youtube_url: string | null
           lift_family: string | null
           movement_family: string | null
           muscle_group: string | null
+          owner_user_id: string | null
           muscle_groups: string[]
           name: string
           needs_muscle_review: boolean
@@ -17404,6 +17407,7 @@ export type Database = {
           competition_lift_type?: string | null
           counts_toward_volume?: boolean
           created_at?: string
+          deleted_at?: string | null
           cues?: string | null
           default_load_type?: string | null
           default_load_unit?: string | null
@@ -17416,10 +17420,12 @@ export type Database = {
           id?: string
           is_competition_lift?: boolean
           is_powerlifting?: boolean
+          library?: string
           legacy_youtube_url?: string | null
           lift_family?: string | null
           movement_family?: string | null
           muscle_group?: string | null
+          owner_user_id?: string | null
           muscle_groups?: string[]
           name: string
           needs_muscle_review?: boolean
@@ -17462,6 +17468,7 @@ export type Database = {
           competition_lift_type?: string | null
           counts_toward_volume?: boolean
           created_at?: string
+          deleted_at?: string | null
           cues?: string | null
           default_load_type?: string | null
           default_load_unit?: string | null
@@ -17474,10 +17481,12 @@ export type Database = {
           id?: string
           is_competition_lift?: boolean
           is_powerlifting?: boolean
+          library?: string
           legacy_youtube_url?: string | null
           lift_family?: string | null
           movement_family?: string | null
           muscle_group?: string | null
+          owner_user_id?: string | null
           muscle_groups?: string[]
           name?: string
           needs_muscle_review?: boolean
@@ -43424,6 +43433,7 @@ export type Database = {
       }
       current_coach_id: { Args: Record<PropertyKey, never>; Returns: string }
       current_member_id: { Args: Record<PropertyKey, never>; Returns: string }
+      delete_own_exercise: { Args: { _exercise: string }; Returns: string }
       delete_email: {
         Args: { message_id: number; queue_name: string }
         Returns: boolean

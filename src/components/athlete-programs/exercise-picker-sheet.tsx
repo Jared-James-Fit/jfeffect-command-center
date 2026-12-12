@@ -20,6 +20,10 @@ import { HighlightedExerciseName } from "@/components/exercise-search-highlight"
 import { typedExerciseTerms } from "@/lib/exercise-search";
 import { MAX_EXERCISES, sameMuscleGroup, topMuscleGroups } from "@/lib/athlete-program-draft";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
+import { EXERCISE_SOURCE_TAG, exerciseSource, pickableExercises, type ExerciseSource } from "@/lib/exercise-source";
+import { QuickAddExerciseDialog } from "@/components/quick-add-exercise-dialog";
+import { normalizeText } from "@/lib/exercise-search";
 
 const BROWSE_LIMIT = 120;
 
@@ -55,13 +59,23 @@ export function ExercisePickerSheet({
   }, [open, initialSearch]);
   const [group, setGroup] = useState<string | null>(null);
   const [picked, setPicked] = useState<ExerciseLite[]>([]);
-  const { data: library = [], isLoading, isError, refetch } = useExerciseLibraryLite(open);
+  const [source, setSource] = useState<ExerciseSource | null>(null);
+  const [creating, setCreating] = useState<string | null>(null);
+  const { user } = useAuth();
+  const me = user?.id ?? null;
+  const { data: everything = [], isLoading, isError, refetch } = useExerciseLibraryLite(open);
+  // Your own program: the App Library, your exercises and your coach's.
+  const library = useMemo(() => pickableExercises(everything, me), [everything, me]);
+  const sources = useMemo(() => {
+    const has = new Set(library.map((e) => exerciseSource(e, me)));
+    return (["mine", "coach"] as const).filter((s) => has.has(s));
+  }, [library, me]);
 
   const groups = useMemo(() => topMuscleGroups(library, 10), [library]);
-  const pool = useMemo(
-    () => (group ? library.filter((e) => sameMuscleGroup(e.muscle_group, group)) : library),
-    [library, group],
-  );
+  const pool = useMemo(() => {
+    const bySource = source ? library.filter((e) => exerciseSource(e, me) === source) : library;
+    return group ? bySource.filter((e) => sameMuscleGroup(e.muscle_group, group)) : bySource;
+  }, [library, group, source, me]);
   const { local, described, describeState } = useExerciseSearch(pool, search, { limit: 60 });
   const results = useMemo(() => {
     if (local) {
@@ -75,6 +89,7 @@ export function ExercisePickerSheet({
   const reset = () => {
     setSearch("");
     setGroup(null);
+    setSource(null);
     setPicked([]);
   };
   const close = (next: boolean) => {
@@ -108,7 +123,7 @@ export function ExercisePickerSheet({
   const row = (ex: ExerciseLite, titleTerms: readonly string[], hint?: string) => {
     const order = picked.findIndex((p) => p.id === ex.id);
     const on = order >= 0;
-    const metadata = [ex.muscle_group, ex.equipment].filter(Boolean).join(" · ");
+    const metadata = [EXERCISE_SOURCE_TAG[exerciseSource(ex, me)], ex.muscle_group, ex.equipment].filter(Boolean).join(" · ");
     return (
       <button
         type="button"
@@ -150,6 +165,25 @@ export function ExercisePickerSheet({
     onPick(picked);
     close(false);
   };
+
+  // Nothing goes by this exact name: offer to make it (an imported plan's own name included).
+  const query = search.trim();
+  const canCreate =
+    query.length >= 2 && !isLoading && !isError && !library.some((e) => normalizeText(e.name) === normalizeText(query));
+  const createRow = canCreate ? (
+    <button
+      type="button"
+      onClick={() => setCreating(query)}
+      data-create-exercise
+      className="flex min-h-[56px] w-full items-center gap-3 rounded-xl border border-dashed border-border bg-card px-3 py-2.5 text-left transition active:scale-[0.99]"
+    >
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[15px] font-medium">Create “{query}”</div>
+        <div className="truncate text-[12px] text-muted-foreground">Saved to your exercises</div>
+      </div>
+      <span className="shrink-0 text-[13px] font-medium text-muted-foreground">New</span>
+    </button>
+  ) : null;
 
   const browsingHint =
     search.trim().length < 2 && !group && library.length > BROWSE_LIMIT
@@ -204,9 +238,14 @@ export function ExercisePickerSheet({
           </div>
           {groups.length ? (
             <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <GroupChip selected={!group} onClick={() => setGroup(null)}>
+              <GroupChip selected={!group && !source} onClick={() => { setGroup(null); setSource(null); }}>
                 All
               </GroupChip>
+              {sources.map((s) => (
+                <GroupChip key={s} selected={source === s} onClick={() => setSource(source === s ? null : s)}>
+                  {s === "mine" ? "My exercises" : "Coach exercises"}
+                </GroupChip>
+              ))}
               {groups.map((g) => (
                 <GroupChip
                   key={g}
@@ -233,9 +272,11 @@ export function ExercisePickerSheet({
               </Button>
             </div>
           ) : results.length === 0 && described.length === 0 && describeState !== "loading" ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">
-              Nothing matches that. Try another word.
-            </p>
+            createRow ?? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                Nothing matches that. Try another word.
+              </p>
+            )
           ) : (
             <ul className="space-y-1.5">
               <li>
@@ -252,6 +293,7 @@ export function ExercisePickerSheet({
               {results.map(({ exercise, highlights }) => (
                 <li key={exercise.id}>{row(exercise, highlights)}</li>
               ))}
+              {createRow ? <li>{createRow}</li> : null}
             </ul>
           )}
           {browsingHint && !isLoading ? (
@@ -286,6 +328,16 @@ export function ExercisePickerSheet({
           </div>
         ) : null}
       </SheetContent>
+      <QuickAddExerciseDialog
+        open={creating != null}
+        onOpenChange={(o) => { if (!o) setCreating(null); }}
+        defaultName={creating ?? undefined}
+        onCreated={(id, name) => {
+          setCreating(null);
+          setSearch("");
+          toggle(everything.find((e) => e.id === id) ?? { id, name, muscle_group: null, equipment: null, category: null });
+        }}
+      />
     </Sheet>
   );
 }

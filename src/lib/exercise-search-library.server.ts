@@ -4,9 +4,10 @@
  * so a model finds an exercise the way a person does: any word order, gym
  * shorthand, plurals, a slip of spelling, the library's own aliases.
  *
- * Read page by page with the caller's own session (RLS decides; every
- * signed-in person can read the library) and kept for 10 minutes per server.
- * The library is the same for everyone, so one copy serves every caller.
+ * Read page by page with the caller's own session and kept for 10 minutes per
+ * server. One copy serves every caller, so it is the App Library only: never
+ * anyone's own or coach exercises (library = 'app'), which the caller's
+ * session could also see.
  */
 import type { SearchableExercise } from "@/lib/exercise-search";
 
@@ -38,6 +39,7 @@ async function load(db: Db): Promise<LibraryRow[]> {
       .from("exercises")
       .select(COLS)
       .eq("archived", false)
+      .eq("library", "app")
       .order("name")
       .order("id")
       .range(from, from + PAGE - 1);

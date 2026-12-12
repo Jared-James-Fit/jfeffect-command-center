@@ -51,6 +51,7 @@ import { MOVEMENT_PATTERN_LABELS, VARIATION_LABELS } from "@/lib/volume";
 import { useExerciseVideoSetGlobal, setExerciseVideoSetGlobal } from "@/hooks/use-exercise-video-set";
 import { ExerciseLibraryControlCenter } from "@/components/exercises/library/exercise-library-control-center";
 import { useAuth } from "@/lib/auth";
+import { MyExercisesPanel } from "@/components/exercises/my-exercises-panel";
 
 export function ExercisesRedirect() {
   const navigate = useNavigate();
@@ -104,6 +105,10 @@ export function ExercisesAdmin({ embedded = false }: { embedded?: boolean } = {}
     queryFn: fetchExerciseLibrary,
   });
 
+  const appLibrary = useMemo(
+    () => (exercises as any[]).filter((e) => !e.library || e.library === "app"),
+    [exercises],
+  );
   const archiveFn = useServerFn(setExerciseArchived);
   const deleteFn = useServerFn(deleteExercisePermanently);
   const referencesFn = useServerFn(getExerciseReferenceCounts);
@@ -177,8 +182,10 @@ export function ExercisesAdmin({ embedded = false }: { embedded?: boolean } = {}
         <NewExerciseDialog onClose={() => setOpen(false)} onCreated={() => { void invalidateExerciseLibrary(qc); qc.invalidateQueries({ queryKey: ["exercise-aliases"] }); }} />
       </Dialog>
 
+      {/* A coach's own exercises (and their clients'); the library below is the App Library only. */}
+      {role !== "admin" && <MyExercisesPanel className="mx-3 mt-3 sm:mx-6 md:mx-8" />}
       <ExerciseLibraryControlCenter
-        exercises={exercises as any[]}
+        exercises={appLibrary}
         isAdmin={role === "admin"}
         actions={{
           onAdd: () => setOpen(true),

@@ -7,6 +7,8 @@ import { useIsCoarsePointer } from "@/hooks/use-touch-viewport";
 import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import { pickableExercises } from "@/lib/exercise-source";
 import { findCanonicalExerciseMatch } from "@/lib/exercise-search";
 import { MOVEMENT_FAMILIES, MOVEMENT_FAMILY_COLOR_NAME, MOVEMENT_FAMILY_LABEL } from "@/lib/exercise-family";
 import {
@@ -61,6 +63,8 @@ export function ExerciseQuickCreateForm({
   librarySetup?: boolean;
 }) {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const me = user?.id ?? null;
   // Touch devices never auto-focus: Android Chrome pops the soft keyboard +
   // autofill strip while Radix is still moving focus, which leaves the field
   // unable to receive keystrokes. Desktop keeps the convenience.
@@ -86,11 +90,12 @@ export function ExerciseQuickCreateForm({
 
   // Live duplicate guard: canonical names AND aliases, as the coach types.
   const { data: lookup = [] } = useQuery({
-    queryKey: ["exercise-create-lookup"],
+    queryKey: ["exercise-create-lookup", me],
     staleTime: 60_000,
     queryFn: async () => {
-      const { data } = await supabase.from("exercises").select("id,name,archived,exercise_family,equipment,muscle_group,primary_muscle_group,category" as any).eq("archived", false).limit(5000);
-      return (data ?? []) as unknown as LibraryExercise[];
+      const { data } = await supabase.from("exercises").select("id,name,archived,exercise_family,equipment,muscle_group,primary_muscle_group,category,library,owner_user_id" as any).eq("archived", false).limit(5000);
+      // A coach also reads every client's own exercises; only suggest the ones they can use.
+      return pickableExercises((data ?? []) as any[], me) as unknown as LibraryExercise[];
     },
   });
   const { data: aliases = [] } = useQuery({
@@ -170,13 +175,13 @@ export function ExerciseQuickCreateForm({
       // never part of exercise identity.
       const { data: existingRows, error: lookupError } = await supabase
         .from("exercises")
-        .select("id,name,archived")
+        .select("id,name,archived,library,owner_user_id")
         .eq("archived", false);
       if (lookupError) {
         toast.error(lookupError.message);
         return;
       }
-      const existing = findCanonicalExerciseMatch((existingRows ?? []) as any[], trimmed, aliases);
+      const existing = findCanonicalExerciseMatch(pickableExercises((existingRows ?? []) as any[], me), trimmed, aliases);
       if (existing) {
         upsertExerciseInLibraryCaches(qc, existing as never);
         toast.success(`Using existing "${existing.name}" from library`);
@@ -215,7 +220,11 @@ export function ExerciseQuickCreateForm({
         if (aliasError) toast.error(`Alias “${alias}”: ${aliasError.message}`);
       }
       qc.invalidateQueries({ queryKey: ["exercise-aliases"] });
-      toast.success(`Added "${(data as any).name}" to library`);
+      toast.success(
+        (data as any).library && (data as any).library !== "app"
+          ? `Added "${(data as any).name}" to your exercises`
+          : `Added "${(data as any).name}" to library`,
+      );
       void invalidateExerciseLibrary(qc);
       onCreated?.((data as any).id, (data as any).name);
     } catch (error) {

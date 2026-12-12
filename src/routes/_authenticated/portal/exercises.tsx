@@ -14,18 +14,26 @@ import { resultsNote, useExerciseSearch } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
 import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
 import { ExerciseDemoVideo } from "@/components/exercise-demo-video";
+import { MyExercisesPanel } from "@/components/exercises/my-exercises-panel";
+import { exerciseSource, EXERCISE_SOURCE_TAG, pickableExercises } from "@/lib/exercise-source";
+import { useAuth } from "@/lib/auth";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/portal/exercises")({
   component: ExerciseLibrary,
   validateSearch: (search: Record<string, unknown>) => ({
     id: typeof search.id === "string" ? search.id : undefined,
+    tab: search.tab === "mine" ? ("mine" as const) : undefined,
   }),
 });
 
 const CATEGORIES = ["Squat", "Bench", "Deadlift", "Upper Body", "Lower Body", "Back", "Chest", "Shoulders", "Arms", "Glutes", "Core", "Mobility", "Warm-Ups", "Powerlifting", "Bodybuilding", "Cardio"];
 
 function ExerciseLibrary() {
-  const { id: focusId } = Route.useSearch();
+  const { id: focusId, tab } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { user } = useAuth();
+  const me = user?.id ?? null;
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -65,8 +73,9 @@ function ExerciseLibrary() {
   // Category filter first, then the shared keyword ranker — so filters and
   // search always combine, and the best keyword match sorts to the top.
   const scoped = useMemo(
-    () => exercises.filter((e: any) => category === "all" || e.category === category) as unknown as SearchableExercise[],
-    [exercises, category],
+    () =>
+      pickableExercises(exercises as any[], me).filter((e: any) => category === "all" || e.category === category) as unknown as SearchableExercise[],
+    [exercises, category, me],
   );
   const exerciseSearch = useExerciseSearch(scoped, search, { limit: 5000, minChars: 1 });
   const searched = exerciseSearch.local;
@@ -97,6 +106,27 @@ function ExerciseLibrary() {
     <>
       <PageHeader title="Exercise Library" subtitle="Search, watch, learn the cues." />
       <div className="space-y-4 p-6 md:p-8">
+        <div className="inline-flex rounded-full border border-border bg-muted/40 p-1" role="tablist" aria-label="Exercise libraries">
+          {([[undefined, "Exercise library"], ["mine", "My exercises"]] as const).map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              onClick={() => void navigate({ search: (s: any) => ({ ...s, tab: value }), replace: true })}
+              className={cn(
+                "h-8 rounded-full px-4 text-xs font-semibold transition-colors",
+                tab === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === "mine" ? (
+          <MyExercisesPanel className="max-w-2xl" />
+        ) : (
+        <>
         <div className="sticky top-0 z-20 -mx-6 md:-mx-8 -mt-6 md:-mt-8 px-6 md:px-8 py-3 bg-background/80 backdrop-blur-md border-b border-border/50 shadow-sm">
           <div className="flex flex-wrap gap-3">
             <div className="relative flex-1 min-w-[240px]">
@@ -160,7 +190,9 @@ function ExerciseLibrary() {
                     <div className="truncate font-bold">
                       <HighlightedExerciseName text={e.name} terms={highlightTerms} />
                     </div>
-                    <div className="text-xs text-muted-foreground">{e.category}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {[EXERCISE_SOURCE_TAG[exerciseSource(e, me)], e.category].filter(Boolean).join(" · ")}
+                    </div>
                   </div>
                 </div>
               </Card>
@@ -174,6 +206,8 @@ function ExerciseLibrary() {
         </div>
         {!exercisesLoading && visibleCount < filtered.length && (
           <div ref={sentinelRef} className="h-10 w-full" aria-hidden="true" />
+        )}
+        </>
         )}
       </div>
     </>

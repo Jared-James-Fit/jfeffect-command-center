@@ -4,7 +4,9 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertAdminView } from "@/lib/permissions.server";
 
 /**
- * Admin archive / restore / safe-delete for the exercise library.
+ * Archive / restore / safe-delete for the exercise library: admins for the App
+ * Library, and anyone for their own custom exercises (My exercises, Coach
+ * exercises; see drizzle/migrations/0058_custom_exercises.sql).
  *
  * Archive is the normal removal action: it flips `archived` so every picker
  * (which filters `archived = false`) stops offering the exercise while all
@@ -80,7 +82,8 @@ export const setExerciseArchived = createServerFn({ method: "POST" })
     IdInput.extend({ archived: z.boolean() }).parse(data),
   )
   .handler(async ({ data, context }) => {
-    await assertAdmin(context as any);
+    // Admins archive App Library exercises; anyone archives their own custom
+    // ones. RLS decides (an update nobody may make changes no row).
     const { data: row, error } = await context.supabase
       .from("exercises")
       .update({
@@ -100,6 +103,18 @@ export const deleteExercisePermanently = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => IdInput.parse(data))
   .handler(async ({ data, context }) => {
+    // A custom exercise: its owner deletes it. Gone if nothing uses it, else
+    // hidden for good, so history, PRs and programs keep it.
+    const { data: own } = await context.supabase
+      .from("exercises")
+      .select("id, library, owner_user_id")
+      .eq("id", data.exerciseId)
+      .maybeSingle();
+    if (own && (own as any).library !== "app") {
+      const { data: outcome, error } = await context.supabase.rpc("delete_own_exercise" as any, { _exercise: data.exerciseId });
+      if (error) throw new Error(error.message);
+      return { id: data.exerciseId, outcome: outcome as "deleted" | "hidden" };
+    }
     await assertAdmin(context as any);
     const counts = await countReferences(data.exerciseId);
     const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -114,5 +129,5 @@ export const deleteExercisePermanently = createServerFn({ method: "POST" })
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!row) throw new Error("Exercise not found or you do not have permission to delete it.");
-    return { id: data.exerciseId };
+    return { id: data.exerciseId, outcome: "deleted" as const };
   });
