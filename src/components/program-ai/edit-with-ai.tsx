@@ -971,7 +971,24 @@ export function RulesPanel({ clientId }: { clientId: string | null }) {
 }
 
 // ---------------------------------------------------------------------------
-// History: every change to this program (Edit with AI and Cleo), with Undo
+// History: every change to this program (coach saves, deletes, Adjust program and Cleo), with Undo / Restore
+
+/** Who made a history entry, for the History list. */
+export function historySourceLabel(source: string | null | undefined): string {
+  switch (source) {
+    case "restore": return "Before an undo";
+    case "ai_editor": return "Adjust program";
+    case "coach": return "Saved version";
+    case "delete": return "Deleted";
+    default: return "Cleo";
+  }
+}
+
+/** The button on a history entry: a saved version or a deleted block is restored; a change is undone. */
+export function historyActionLabel(source: string | null | undefined): string {
+  if (source === "restore") return "Redo";
+  return source === "coach" || source === "delete" ? "Restore" : "Undo";
+}
 
 export function HistoryPanel({ target, onChanged }: { target: ProgramAiTarget; onChanged?: () => void | Promise<void> }) {
   const qc = useQueryClient();
@@ -989,15 +1006,28 @@ export function HistoryPanel({ target, onChanged }: { target: ProgramAiTarget; o
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't undo it."),
   });
-  const list: any[] = q.data?.versions ?? [];
+  const [only, setOnly] = useState<"all" | "deleted">("all");
+  const all: any[] = q.data?.versions ?? [];
+  const list = only === "deleted" ? all.filter((v) => v.kind === "delete_block") : all;
   return (
-    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-      <p className="text-sm text-muted-foreground">Every change made with Adjust program or by Cleo, newest first. Undo puts it back; workouts trained since stay as trained.</p>
+    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]" data-program-history>
+      <p className="text-sm text-muted-foreground">Saved versions, deleted blocks, and changes made with Adjust program or by Cleo, newest first. Restore puts it back; workouts trained since stay as trained.</p>
       {q.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
-      {!q.isLoading && !list.length && <p className="text-sm text-muted-foreground">No changes yet.</p>}
+      {target.kind === "client" && (
+        <div className="grid grid-cols-2 gap-1 rounded-lg border border-border p-1" role="tablist" aria-label="Show">
+          {(["all", "deleted"] as const).map((k) => (
+            <button key={k} type="button" role="tab" aria-selected={only === k} onClick={() => setOnly(k)} className={cn("h-8 rounded-md text-sm font-medium transition", only === k ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              {k === "all" ? "Everything" : "Deleted blocks"}
+            </button>
+          ))}
+        </div>
+      )}
+      {q.isError && !q.data && <ErrorState error={q.error} what="the history" size="inline" onRetry={() => q.refetch()} retrying={q.isFetching} />}
+      {!q.isLoading && !q.isError && !list.length && <p className="text-sm text-muted-foreground">{only === "deleted" ? "No deleted blocks." : "No changes yet."}</p>}
       {list.map((v) => {
         const when = new Date(v.created_at).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-        const who = v.source === "restore" ? "Before an undo" : v.source === "ai_editor" ? "Adjust program" : "Cleo";
+        const who = historySourceLabel(v.source);
+        const action = historyActionLabel(v.source);
         return (
           <div key={v.id} className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
             <div className="min-w-0 text-sm">
@@ -1009,7 +1039,7 @@ export function HistoryPanel({ target, onChanged }: { target: ProgramAiTarget; o
             </div>
             {!v.restored_at && (
               <Button size="sm" variant="outline" className="shrink-0" disabled={undoNow.isPending} onClick={() => undoNow.mutate(v.id)}>
-                <Undo2 className="mr-1.5 h-3.5 w-3.5" /> {v.source === "restore" ? "Redo" : "Undo"}
+                <Undo2 className="mr-1.5 h-3.5 w-3.5" /> {action}
               </Button>
             )}
           </div>
