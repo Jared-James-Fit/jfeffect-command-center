@@ -18,10 +18,12 @@ export function AppPulse() {
     let stop: (() => void) | null = null;
     let unsubQueries: (() => void) | null = null;
     let unsubMutations: (() => void) | null = null;
+    let unsubNavStart: (() => void) | null = null;
+    let unsubNavEnd: (() => void) | null = null;
     let cancelled = false;
     const begin = () => {
       void Promise.all([import("@/lib/app-pulse/pulse-client"), import("@/lib/app-pulse/telemetry"), import("@/lib/loading/load-state")])
-        .then(([{ startAppPulse }, { recordRequestFailure }, { loadErrorKind }]) => {
+        .then(([{ startAppPulse }, { recordRequestFailure, recordSaveTiming, recordNavTiming }, { loadErrorKind }]) => {
           if (cancelled) return;
           stop = startAppPulse((cb) =>
             router.subscribe("onResolved", () => cb(router.state.location.pathname)),
@@ -33,9 +35,23 @@ export function AppPulse() {
             recordRequestFailure(Array.isArray(key) ? key[0] : key, loadErrorKind(ev.action.error, online()) as any);
           });
           unsubMutations = queryClient.getMutationCache().subscribe((ev: any) => {
-            if (ev?.type !== "updated" || ev.action?.type !== "error") return;
+            if (ev?.type !== "updated") return;
+            const done = ev.action?.type;
+            if (done !== "success" && done !== "error") return;
             const key = ev.mutation?.options?.mutationKey;
-            recordRequestFailure(Array.isArray(key) ? `save-${String(key[0])}` : "save", loadErrorKind(ev.action.error, online()) as any);
+            const area = Array.isArray(key) ? String(key[0]) : "save";
+            // how long it took: from when it was sent (React Query's submittedAt) to the answer
+            const sent = Number(ev.mutation?.state?.submittedAt);
+            if (sent > 0 && online()) recordSaveTiming(area, Date.now() - sent, done === "success");
+            if (done === "error") recordRequestFailure(Array.isArray(key) ? `save-${String(key[0])}` : "save", loadErrorKind(ev.action.error, online()) as any);
+          });
+          // a move between screens: from the router starting it to the new screen resolved
+          let navStart = 0;
+          unsubNavStart = router.subscribe("onBeforeNavigate", () => { navStart = performance.now(); });
+          unsubNavEnd = router.subscribe("onResolved", () => {
+            if (!navStart || document.visibilityState === "hidden") return;
+            recordNavTiming(performance.now() - navStart);
+            navStart = 0;
           });
         })
         .catch(() => null);
@@ -51,6 +67,8 @@ export function AppPulse() {
       stop?.();
       unsubQueries?.();
       unsubMutations?.();
+      unsubNavStart?.();
+      unsubNavEnd?.();
     };
   }, [router, queryClient]);
   return null;

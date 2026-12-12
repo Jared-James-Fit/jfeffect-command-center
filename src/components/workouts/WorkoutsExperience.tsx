@@ -120,8 +120,8 @@ type Mode = "self" | "coach";
  * month (history and adherence), the Training plan, recovery, and the
  * selected day's workout preview.
  */
-export const WORKOUTS_LAYERS = ["month", "plan", "recovery", "preview"] as const;
-export type WorkoutsLayer = (typeof WORKOUTS_LAYERS)[number];
+import { WORKOUTS_LAYERS, type WorkoutsLayer } from "@/lib/layers/page-layers";
+export { WORKOUTS_LAYERS, type WorkoutsLayer };
 
 /** ?open=<date> values already acted on in this page load (see WorkoutsExperience). */
 const handledOpenDates = new Set<string>();
