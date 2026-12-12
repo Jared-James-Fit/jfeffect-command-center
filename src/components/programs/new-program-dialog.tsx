@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePlus2, LayoutList, Plus, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePlus2, LayoutList, ListChecks, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,7 +33,7 @@ const STYLES: { v: TrainingStyle; label: string }[] = [
 const STARTS: { key: StartMode; label: string; detail: string; Icon: typeof FilePlus2 }[] = [
   { key: "blank", label: "Blank", detail: "Build it yourself", Icon: FilePlus2 },
   { key: "structure", label: "Structure", detail: "Blocks, weeks and days", Icon: LayoutList },
-  { key: "full", label: "Full program", detail: "Filled in for you", Icon: Sparkles },
+  { key: "full", label: "Full program", detail: "Filled in for you", Icon: ListChecks },
 ];
 
 const pill = (on: boolean) => cn(
