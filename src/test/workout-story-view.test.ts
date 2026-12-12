@@ -123,7 +123,14 @@ describe("Focus: swipe up for the next exercise, down to go back", () => {
     expect(story).toContain('z.addEventListener("click", onClickCapture, true);');
     expect(story).toContain("jump(to, { instant: true });");
     const day = read("src/components/workout-day/WorkoutDayView.tsx");
-    expect(day).toContain('behavior: opts?.instant || storyReduced() ? "auto" : "smooth"');
+    expect(day).toContain("if (opts?.instant || storyReduced() || from === n) return;");
+  });
+  it("Next and ‹ jump instantly and glide the card in (iOS skips a smooth scrollTo on this row)", () => {
+    const day = read("src/components/workout-day/WorkoutDayView.tsx");
+    const jump = day.slice(day.indexOf("const jumpStory = useCallback"), day.indexOf("}, [storyRowIds.length]);"));
+    expect(jump).toContain('el.scrollTo({ left: n * el.clientWidth, behavior: "auto" });');
+    expect(jump).not.toContain('"smooth"');
+    expect(jump).toContain("card?.animate?.(");
   });
   it("a ⋯ menu opens on a finger's tap, not as it lands (a swipe or scroll starting on it)", () => {
     const menu = read("src/components/ui/dropdown-menu.tsx");
