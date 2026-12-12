@@ -134,6 +134,31 @@ export const getCompetitionWorkspaceFn = createServerFn({ method: "POST" })
     return loadWorkspace(db, data.clientId, data.competitionId ?? null);
   });
 
+/** Completed meet outcomes attached to their existing prep, with the same account access rules. */
+export const getPrepCompetitionResultsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ clientId: uuid }).parse(d))
+  .handler(async ({ data, context }): Promise<Array<{ id: string; prepId: string; name: string; date: string; squat: number | null; bench: number | null; deadlift: number | null; total: number | null; place: string | null }>> => {
+    const { clientId, self } = await athleteClient(context, data.clientId);
+    const sb = await admin();
+    const { data: rows, error } = await sb.from("competitions")
+      .select("id,prep_id,name,meet_date,results")
+      .eq("client_id", clientId).eq("status", "completed").not("prep_id", "is", null)
+      .eq("internal_test", false).order("meet_date", { ascending: false });
+    if (error) throw new Error(error.message);
+    let visible: Set<string> | null = null;
+    if (self) {
+      const { data: preps, error: prepError } = await sb.from("pl_preps").select("id").eq("client_id", clientId).eq("client_visible", true);
+      if (prepError) throw new Error(prepError.message);
+      visible = new Set((preps ?? []).map((p: any) => p.id as string));
+    }
+    return (rows ?? []).filter((r: any) => r.results && (!visible || visible.has(r.prep_id))).map((r: any) => ({
+      id: r.id, prepId: r.prep_id, name: r.name, date: r.meet_date,
+      squat: r.results.squat ?? null, bench: r.results.bench ?? null, deadlift: r.results.deadlift ?? null,
+      total: r.results.total ?? null, place: r.results.place ?? null,
+    }));
+  });
+
 /** Lightweight shared event calendar for plan builders. No assessments or AI calls. */
 export const getPlanEventsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -1001,6 +1026,50 @@ export const selectMeetStrategyFn = createServerFn({ method: "POST" })
       _actor: context.userId, _version: data.versionId, _start: false });
     if (error) throw new Error(error.message);
     return { ok: true };
+  });
+
+/** Read an explicitly supplied public OPL profile, without fetching arbitrary URLs. */
+const resultImportInput = z.object({ competitionId: uuid, url: z.string().trim().max(1000), confirm: z.string().optional() });
+export const importCompetitionResultsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => resultImportInput.parse(d))
+  .handler(async ({ data, context }) => {
+    const { sb, clientId } = await reachCompetition(context, data.competitionId);
+    const { data: comp, error } = await sb.from("competitions").select("*").eq("id", data.competitionId).single();
+    if (error || !comp) throw new Error("Competition not found");
+    if (comp.status !== "upcoming" || comp.results) throw new Error("Results already saved or competition closed");
+    const { nowInZone } = await import("./event-timeline");
+    if (nowInZone(comp.timezone).date < (comp.meet_end_date ?? comp.meet_date)) throw new Error("The competition has not ended");
+    const { data: client, error: clientError } = await sb.from("clients").select("full_name").eq("id", clientId).single();
+    if (clientError || !client?.full_name) throw new Error("Athlete name unavailable");
+    const { matchImportedMeet, parseResultSource } = await import("./result-import");
+    const { slug, url } = parseResultSource(data.url);
+    const { fetchLifterCsv } = await import("./opl.server");
+    const response = await fetchLifterCsv(slug);
+    if (!response.ok) throw new Error(response.error);
+    const match = matchImportedMeet(response.text, client.full_name, comp);
+    const { data: prepRows, error: prepError } = await sb.from("pl_preps").select("id,title,event_name,event_date").eq("client_id", clientId);
+    if (prepError) throw new Error(prepError.message);
+    const norm = (s: string | null) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const linked = (prepRows ?? []).find((p: any) => p.id === comp.prep_id);
+    const candidates = (prepRows ?? []).filter((p: any) => p.event_date === comp.meet_date && norm(p.event_name) === norm(comp.name));
+    const prep = linked ?? (candidates.length === 1 ? candidates[0] : null);
+    const results = { squat: match.squat, bench: match.bench, deadlift: match.deadlift, total: match.total,
+      place: match.place, bodyweight: match.bodyweight, attempts: match.attempts, source: "opl" as const,
+      sourceUrl: url, importedAt: new Date().toISOString(), weightClass: match.weightClass, division: match.division,
+      federation: match.federation, event: match.event, equipment: match.equipment };
+    const fingerprint = JSON.stringify([match, prep?.id ?? null]);
+    if (!data.confirm) return { results, athlete: client.full_name as string, meet: match.name, prep: prep ? { id: prep.id as string, title: prep.title as string } : null, fingerprint, saved: false };
+    if (data.confirm !== fingerprint) throw new Error("The results or prep changed. Preview again before saving.");
+    const { data: saved, error: saveError } = await sb.from("competitions").update({
+      results, results_at: new Date().toISOString(), status: "completed", is_primary: false, prep_id: prep?.id ?? comp.prep_id,
+    }).eq("id", comp.id).eq("status", "upcoming").is("results", null).select("id").maybeSingle();
+    if (saveError || !saved) throw new Error(saveError?.message ?? "Results were saved elsewhere. Refresh to review.");
+    const { logEvent } = await import("./release.server");
+    await logEvent(sb, { competitionId: comp.id, clientId, actorId: context.userId, actor: "coach", action: "results_saved", detail: { source: "opl", total: results.total, sourceUrl: url, prepId: prep?.id ?? null } });
+    const { applySchedule } = await import("./worker.server");
+    await applySchedule(sb, comp.id);
+    return { results, athlete: client.full_name as string, meet: match.name, prep: prep ? { id: prep.id as string, title: prep.title as string } : null, fingerprint, saved: true };
   });
 
 /** The meet's results (typed, or taken from the meet-day log), which schedules the debrief. */
