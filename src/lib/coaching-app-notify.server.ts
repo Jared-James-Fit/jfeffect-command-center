@@ -110,7 +110,7 @@ export async function sendApplicantConfirmationEmail(
     .eq("source", dedupeKey).limit(1).maybeSingle();
   if (existing) return { skipped: true };
 
-  // Branded template on the verified notify.jfeffect.com sender (Reply-To coaching@).
+  // Branded template from support@jfeffect.com through Resend (Reply-To coaching@).
   const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
   const subject = "Your JF Effect coaching application is in";
   const result = await sendTemplateEmail(supabaseAdmin, {

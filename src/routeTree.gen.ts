@@ -310,7 +310,6 @@ import { Route as ApiPublicHooksNutritionImportsTickRouteImport } from './routes
 import { Route as ApiPublicHooksNutritionPlansTickRouteImport } from './routes/api/public/hooks/nutrition-plans-tick'
 import { Route as ApiPublicHooksNutritionRoadmapTickRouteImport } from './routes/api/public/hooks/nutrition-roadmap-tick'
 import { Route as ApiPublicHooksNutritionTickRouteImport } from './routes/api/public/hooks/nutrition-tick'
-import { Route as ApiPublicHooksOldDeltaRouteImport } from './routes/api/public/hooks/old-delta'
 import { Route as ApiPublicHooksOpenipfNotifyRouteImport } from './routes/api/public/hooks/openipf-notify'
 import { Route as ApiPublicHooksPaymentProofImportRouteImport } from './routes/api/public/hooks/payment-proof-import'
 import { Route as ApiPublicHooksPaymentReminderSmsRouteImport } from './routes/api/public/hooks/payment-reminder-sms'
@@ -2090,11 +2089,6 @@ const ApiPublicHooksNutritionTickRoute =
     path: '/api/public/hooks/nutrition-tick',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiPublicHooksOldDeltaRoute = ApiPublicHooksOldDeltaRouteImport.update({
-  id: '/api/public/hooks/old-delta',
-  path: '/api/public/hooks/old-delta',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiPublicHooksOpenipfNotifyRoute =
   ApiPublicHooksOpenipfNotifyRouteImport.update({
     id: '/api/public/hooks/openipf-notify',
@@ -2684,7 +2678,6 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
   '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
   '/api/public/hooks/nutrition-tick': typeof ApiPublicHooksNutritionTickRoute
-  '/api/public/hooks/old-delta': typeof ApiPublicHooksOldDeltaRoute
   '/api/public/hooks/openipf-notify': typeof ApiPublicHooksOpenipfNotifyRoute
   '/api/public/hooks/payment-proof-import': typeof ApiPublicHooksPaymentProofImportRoute
   '/api/public/hooks/payment-reminder-sms': typeof ApiPublicHooksPaymentReminderSmsRoute
@@ -3034,7 +3027,6 @@ export interface FileRoutesByTo {
   '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
   '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
   '/api/public/hooks/nutrition-tick': typeof ApiPublicHooksNutritionTickRoute
-  '/api/public/hooks/old-delta': typeof ApiPublicHooksOldDeltaRoute
   '/api/public/hooks/openipf-notify': typeof ApiPublicHooksOpenipfNotifyRoute
   '/api/public/hooks/payment-proof-import': typeof ApiPublicHooksPaymentProofImportRoute
   '/api/public/hooks/payment-reminder-sms': typeof ApiPublicHooksPaymentReminderSmsRoute
@@ -3390,7 +3382,6 @@ export interface FileRoutesById {
   '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
   '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
   '/api/public/hooks/nutrition-tick': typeof ApiPublicHooksNutritionTickRoute
-  '/api/public/hooks/old-delta': typeof ApiPublicHooksOldDeltaRoute
   '/api/public/hooks/openipf-notify': typeof ApiPublicHooksOpenipfNotifyRoute
   '/api/public/hooks/payment-proof-import': typeof ApiPublicHooksPaymentProofImportRoute
   '/api/public/hooks/payment-reminder-sms': typeof ApiPublicHooksPaymentReminderSmsRoute
@@ -3746,7 +3737,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/nutrition-plans-tick'
     | '/api/public/hooks/nutrition-roadmap-tick'
     | '/api/public/hooks/nutrition-tick'
-    | '/api/public/hooks/old-delta'
     | '/api/public/hooks/openipf-notify'
     | '/api/public/hooks/payment-proof-import'
     | '/api/public/hooks/payment-reminder-sms'
@@ -4096,7 +4086,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/nutrition-plans-tick'
     | '/api/public/hooks/nutrition-roadmap-tick'
     | '/api/public/hooks/nutrition-tick'
-    | '/api/public/hooks/old-delta'
     | '/api/public/hooks/openipf-notify'
     | '/api/public/hooks/payment-proof-import'
     | '/api/public/hooks/payment-reminder-sms'
@@ -4451,7 +4440,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/nutrition-plans-tick'
     | '/api/public/hooks/nutrition-roadmap-tick'
     | '/api/public/hooks/nutrition-tick'
-    | '/api/public/hooks/old-delta'
     | '/api/public/hooks/openipf-notify'
     | '/api/public/hooks/payment-proof-import'
     | '/api/public/hooks/payment-reminder-sms'
@@ -4620,7 +4608,6 @@ export interface RootRouteChildren {
   ApiPublicHooksNutritionPlansTickRoute: typeof ApiPublicHooksNutritionPlansTickRoute
   ApiPublicHooksNutritionRoadmapTickRoute: typeof ApiPublicHooksNutritionRoadmapTickRoute
   ApiPublicHooksNutritionTickRoute: typeof ApiPublicHooksNutritionTickRoute
-  ApiPublicHooksOldDeltaRoute: typeof ApiPublicHooksOldDeltaRoute
   ApiPublicHooksOpenipfNotifyRoute: typeof ApiPublicHooksOpenipfNotifyRoute
   ApiPublicHooksPaymentProofImportRoute: typeof ApiPublicHooksPaymentProofImportRoute
   ApiPublicHooksPaymentReminderSmsRoute: typeof ApiPublicHooksPaymentReminderSmsRoute
@@ -6764,13 +6751,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksNutritionTickRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/public/hooks/old-delta': {
-      id: '/api/public/hooks/old-delta'
-      path: '/api/public/hooks/old-delta'
-      fullPath: '/api/public/hooks/old-delta'
-      preLoaderRoute: typeof ApiPublicHooksOldDeltaRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/public/hooks/openipf-notify': {
       id: '/api/public/hooks/openipf-notify'
       path: '/api/public/hooks/openipf-notify'
@@ -7949,7 +7929,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksNutritionRoadmapTickRoute:
     ApiPublicHooksNutritionRoadmapTickRoute,
   ApiPublicHooksNutritionTickRoute: ApiPublicHooksNutritionTickRoute,
-  ApiPublicHooksOldDeltaRoute: ApiPublicHooksOldDeltaRoute,
   ApiPublicHooksOpenipfNotifyRoute: ApiPublicHooksOpenipfNotifyRoute,
   ApiPublicHooksPaymentProofImportRoute: ApiPublicHooksPaymentProofImportRoute,
   ApiPublicHooksPaymentReminderSmsRoute: ApiPublicHooksPaymentReminderSmsRoute,
