@@ -167,6 +167,17 @@ export async function saveVersion(sb: Db, cap: Capture, kind: CleoActionKind, p:
       if (data) snapshot.created = { block_id: data.id };
     }
     const admin = await service();
+    if (kind === "delete_block" && cap.blockId) {
+      const { data: kept } = await admin
+        .from("pl_program_versions")
+        .update({ summary: summary.slice(0, 2000), source: "cleo", cleo_action_id: actionId, created_by: userId })
+        .eq("block_id", cap.blockId)
+        .eq("kind", "delete_block")
+        .eq("source", "delete")
+        .gte("created_at", cap.startedAt)
+        .select("id");
+      if ((kept ?? []).length) return;
+    }
     await admin.from("pl_program_versions").insert({
       client_id: cap.clientId,
       block_id: kind === "edit_block" ? cap.blockId : snapshot.created?.block_id ?? cap.blockId,
@@ -219,6 +230,7 @@ export async function describeRestore(db: Db, versionId: string): Promise<string
     edit_program_day: "Put the workout back the way it was before",
     edit_program_days: "Put those workouts back the way they were before (any trained since stay as trained)",
     delete_block: "Put the block back (an archived one gets its status back; a deleted one comes back with its weeks, workouts and calendar)",
+    block_save: "Put the block's workouts back the way they were before these edits (any trained since stay as trained)",
     edit_block: "Put the block back the way it was (its name, place, dates or weeks)",
     correct_logged_exercise: "Put the exercise back to what it was (logged sets stay as entered)",
     publish_program: "Put the block's visibility back",
@@ -374,6 +386,25 @@ export async function restoreVersion(actor: { supabase: Db; userId: string; asRe
         if (!r.restored) throw new Error("That workout has been started or logged since, so it stays as trained.");
         await admin.from("pl_program_versions").insert({ client_id: v.client_id, block_id: v.block_id, kind: "edit_program_day", summary: `Before undoing: ${String(v.summary).split("\n")[0]}`, payload: { v: 1, days: current }, source: "restore", created_by: actor.userId });
         text = `Put back ${r.restored} day${r.restored === 1 ? "" : "s"}${r.skipped ? ` (${r.skipped} already trained, left as is)` : ""}.`;
+        break;
+      }
+      case "block_save": {
+        // A coach's save (pl_keep_block_version): put each workout's exercises back.
+        // Only workouts still on the block can take them back; started or logged ones stay as trained.
+        const all = snap.days ?? [];
+        const ids = all.map((d) => d.id);
+        const { data: live, error: le } = ids.length ? await sb.from("pl_days").select("id").in("id", ids).is("deleted_at", null) : { data: [], error: null };
+        if (le) throw new Error(le.message);
+        const liveIds = new Set(((live ?? []) as any[]).map((d) => d.id));
+        const days = all.filter((d) => liveIds.has(d.id));
+        if (!days.length) throw new Error("Those workouts aren't on the block any more, so there's nothing to put their exercises back into.");
+        const current = await dayRows(sb, days.map((d) => d.id));
+        const r = await restoreDays(sb, days);
+        if (!r.restored) throw new Error("Every workout in that version has been started or logged since, so they stay as trained.");
+        await admin.from("pl_program_versions").insert({ client_id: v.client_id, block_id: v.block_id, kind: "block_save", summary: `Before restoring: ${String(v.summary).split("\n")[0]}`, payload: { v: 1, days: current }, source: "restore", created_by: actor.userId });
+        const gone = all.length - days.length;
+        const notes = [r.skipped ? `${r.skipped} already trained, left as is` : "", gone ? `${gone} no longer on the block` : ""].filter(Boolean).join("; ");
+        text = `Put back ${r.restored} workout${r.restored === 1 ? "" : "s"}${notes ? ` (${notes})` : ""}.`;
         break;
       }
       case "correct_logged_exercise": {
