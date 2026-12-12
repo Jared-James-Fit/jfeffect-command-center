@@ -204,3 +204,16 @@ describe("wiring", () => {
     expect(read("src/route-pages/_authenticated/admin/messages.tsx")).toContain('{role === "admin" && <LeadsInboxRow />}');
   });
 });
+
+describe("every application opens from Messages (Dec 2026)", () => {
+  const row = read("src/components/leads/leads-inbox-row.tsx");
+  it("the Coaching leads sheet lists every application, newest first, each opening its card", () => {
+    expect(row).toContain('["applications", "Applications"]');
+    expect(row).toContain('filter === "applications" ? applications');
+    expect(row).toContain("leads.leads.filter(({ app }) => !app.is_test)");
+    expect(row).toContain("b.app.created_at.localeCompare(a.app.created_at)");
+  });
+  it("with nothing waiting the row still names the newest application", () => {
+    expect(row).toContain("latest ? `${latest.person} applied · ${latest.action}` : \"Nothing waiting\"");
+  });
+});
