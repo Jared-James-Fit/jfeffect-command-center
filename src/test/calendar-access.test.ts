@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDb } from "./helpers/fake-supabase";
 
 /**
- * The workspace Google Calendar is reached through the owner's own Google
- * sign-in once they've made one (a refresh token on their connection row),
- * and through Lovable's connector until then (a row marked connected but with
- * no token is not a sign-in). Neither: not connected.
+ * The workspace Google Calendar is reached only through the owner's own
+ * Google sign-in (a refresh token on their connection row). A row marked
+ * connected but with no token is not a sign-in: not connected. There is no
+ * other path (Lovable's connector is gone).
  */
 
 let db: FakeDb;
@@ -16,7 +16,6 @@ vi.mock("@/integrations/supabase/client.server", () => ({
 }));
 
 import {
-  GATEWAY_BASE,
   GOOGLE_API_BASE,
   calendarAccess,
   resetCalendarAccessCache,
@@ -75,21 +74,13 @@ afterEach(() => {
 });
 
 describe("calendarAccess", () => {
-  it("uses the connector while the owner's row has no token (today's state)", async () => {
+  it("is not connected while the owner's row has no token, even with the old connector keys set", async () => {
     seed([tokenless]);
-    const a = await calendarAccess(OWNER);
-    expect(a?.via).toBe("connector");
-    expect(a?.base).toBe(GATEWAY_BASE);
-    expect(a?.calendarId).toBe("jf@group");
-    expect(a?.headers({ "Content-Type": "application/json" })).toEqual({
-      Authorization: "Bearer lov-key",
-      "X-Connection-Api-Key": "cal-key",
-      "Content-Type": "application/json",
-    });
-    expect(await workspaceCalendarConfigured()).toBe(true);
+    expect(await calendarAccess(OWNER)).toBeNull();
+    expect(await workspaceCalendarConfigured()).toBe(false);
   });
 
-  it("uses the owner's own Google sign-in once there's a token, connector or not", async () => {
+  it("uses the owner's own Google sign-in once there's a token", async () => {
     seed([signedIn()]);
     const a = await calendarAccess(null);
     expect(a?.via).toBe("oauth");
@@ -119,22 +110,22 @@ describe("calendarAccess", () => {
     expect(Date.parse(row.token_expires_at)).toBeGreaterThan(Date.now() + 3_000_000);
   });
 
-  it("falls back to the connector when the token won't refresh, and says so on the row", async () => {
+  it("says the sign-in needs redoing when the token won't refresh, and notes it on the row", async () => {
     seed([signedIn({ token_expires_at: new Date(Date.now() - 60_000).toISOString() })]);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }));
-    expect((await calendarAccess())?.via).toBe("connector");
+    await expect(calendarAccess()).rejects.toThrow(/connecting again/);
     expect(db.rows("google_calendar_connections")[0].last_error).toMatch(/invalid_grant/);
   });
 
   it("never uses another coach's own Google as the workspace", async () => {
     seed([tokenless, signedIn({ coach_id: COACH, user_id: "u-coach", access_token: "coach-at" })]);
-    expect((await calendarAccess())?.via).toBe("connector");
+    expect(await calendarAccess()).toBeNull();
   });
 
   it("a sign-in without the full calendar scope doesn't stand in for the workspace", async () => {
     seed([signedIn({ scopes: "https://www.googleapis.com/auth/calendar.events openid" })]);
-    expect((await calendarAccess())?.via).toBe("connector");
+    expect(await calendarAccess()).toBeNull();
   });
 
   it("with no owner on file, an admin's sign-in is the workspace", async () => {
@@ -147,7 +138,7 @@ describe("calendarAccess", () => {
     expect(a?.accountCoachId).toBe(COACH);
   });
 
-  it("is null when there's neither a token nor the connector", async () => {
+  it("is null with no token and no connector keys", async () => {
     seed([tokenless]);
     delete process.env.LOVABLE_API_KEY;
     delete process.env.GOOGLE_CALENDAR_API_KEY;
