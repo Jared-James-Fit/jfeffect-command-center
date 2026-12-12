@@ -131,3 +131,57 @@ export function useLogFood() {
     [viewOnly, log, del, qc],
   );
 }
+
+/**
+ * Log several meals at once (a pasted day): one toast with one Undo for all
+ * of them. Resolves how many saved, in order, so a failure part-way keeps the
+ * rest to try again without logging the first ones twice.
+ */
+export function useLogFoods() {
+  const { client } = useClientImpersonation();
+  const viewOnly = !!client && (!client.user_id || client.pov?.mode !== "edit");
+  const log = usePovFn(useServerFn(logMeal));
+  const del = usePovFn(useServerFn(deleteMeal));
+  const qc = useQueryClient();
+  return useCallback(
+    async (meals: MealToLog[]): Promise<number> => {
+      if (viewOnly) {
+        toast.info(POV_VIEW_ONLY_MESSAGE);
+        return 0;
+      }
+      const refresh = () => qc.invalidateQueries({ queryKey: [FOOD_LOG_KEY] });
+      const ids: string[] = [];
+      let saved = 0;
+      try {
+        for (const meal of meals) {
+          const withId = { ...meal, id: crypto.randomUUID() };
+          const row: any = await withRetry(() => log({ data: withId }), { retries: 2, shouldRetry: (e) => isTransientError(e) });
+          saved++;
+          if (row?.id) ids.push(row.id);
+        }
+      } catch (e: any) {
+        void refresh();
+        toast.error(`${saved ? `Logged ${saved} of ${meals.length}. ` : ""}${e?.message ?? "Couldn't log that"}`);
+        return saved;
+      }
+      void refresh();
+      const kcal = meals.reduce((n, m) => n + m.calories, 0);
+      const protein = meals.reduce((n, m) => n + m.protein_g, 0);
+      toast.success(meals.length === 1 ? `Logged ${meals[0].name}` : `Logged ${meals.length} meals`, {
+        description: `${Math.round(kcal).toLocaleString("en-CA")} kcal · ${Math.round(protein)} g protein`,
+        action: ids.length
+          ? {
+              label: "Undo",
+              onClick: () =>
+                void Promise.all(ids.map((id) => del({ data: { id } }))).then(refresh, () => {
+                  void refresh();
+                  toast.error("Couldn't undo all of that");
+                }),
+            }
+          : undefined,
+      });
+      return saved;
+    },
+    [viewOnly, log, del, qc],
+  );
+}
