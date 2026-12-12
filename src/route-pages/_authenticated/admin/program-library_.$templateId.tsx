@@ -17,12 +17,12 @@ import { CleoDock, CleoLauncher, useCleoDock } from "@/components/program-ai/cle
 import { AlertTriangle, ArrowLeft, Check, Dumbbell, X, MoreHorizontal, Smartphone, Search, Plus, Trash2, Save, Clock, Copy, ListChecks, CalendarDays, Route as RouteIcon, HelpCircle, ArrowRight, ZoomIn, ZoomOut, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, Rows3, ChevronDown, ChevronUp, Settings2, Undo2, Redo2, ClipboardCopy, ClipboardPaste, Expand, RotateCcw, ArrowLeftRight, Video, VideoOff } from "lucide-react";
 import { useEditorBack } from "@/lib/editor-back";
 import { ProgramSheet } from "@/components/program-editor/program-sheet";
-import { History, Keyboard, Link2, StickyNote, Table2, TrendingUp, Unlink } from "lucide-react";
+import { History, Keyboard, LayoutTemplate, Link2, StickyNote, Table2, TrendingUp, Unlink } from "lucide-react";
 import { isTimedCardio } from "@/lib/timed-cardio";
 import { supersetPartner, withSuperset, withoutSuperset } from "@/lib/program-editor-superset";
 import { toast } from "sonner";
 import {
-  getTemplate, updateTemplate, summarizeTemplatePayload, TIME_PROFILES,
+  getTemplate, updateTemplate, summarizeTemplatePayload, TIME_PROFILES, saveTemplateBlockAsTemplate,
   estimateDayMinutes, rowsWithNames, durationRange, PERCENTAGE_BASES, type TrainingStyle,
 } from "@/lib/pl-programs";
 import { ExerciseLibraryPanel, type ExerciseRef, DND_EXERCISE, readDrop, exerciseAccent, HighlightedText, usePbDragging, beginPbDrag, endPbDrag } from "@/components/program-builder";
@@ -1786,6 +1786,22 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
     commit(next);
     setActive(cloned.id);
   };
+  // One block as its own private library program (what's on screen, saved or not).
+  const handleSaveAsTemplate = async (id: string) => {
+    const b = v2.blocks.find((x) => x.id === id);
+    if (!b) return;
+    const name = window.prompt("Save this block as its own program in your library. Name it:", b.name);
+    if (name == null) return;
+    try {
+      const style = (templateId ? (await getTemplate(templateId))?.training_style : null) ?? "powerlifting";
+      const made = await saveTemplateBlockAsTemplate(b, name, style as TrainingStyle);
+      toast.success(`"${made.name}" is in your library (only you see it)`, {
+        action: { label: "Open", onClick: () => void navigate({ to: "/admin/program-library/$templateId", params: { templateId: made.id } }) },
+      });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't save the block as a program.");
+    }
+  };
   const handleArchive = (id: string) => {
     commit(setBlockArchived(v2, id, true));
     if (id === activeBlockId) {
@@ -1915,6 +1931,7 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
                           <Button size="sm" variant="ghost" className="h-8 justify-start text-xs" onClick={() => handleDuplicate(b.id)}><Copy className="mr-1.5 h-3.5 w-3.5" />Duplicate</Button>
                           <Button size="sm" variant="ghost" className="h-8 justify-start text-xs" onClick={() => handleMove(b.id, -1)}>← Move left</Button>
                           <Button size="sm" variant="ghost" className="h-8 justify-start text-xs" onClick={() => handleMove(b.id, 1)}>Move right →</Button>
+                          <Button size="sm" variant="ghost" className="col-span-2 h-8 justify-start text-xs" onClick={() => void handleSaveAsTemplate(b.id)} data-save-block-as-template><LayoutTemplate className="mr-1.5 h-3.5 w-3.5" />Save as its own program</Button>
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Block type</Label>

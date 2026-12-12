@@ -4,11 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { AlertTriangle, ArrowLeft, BarChart3, CalendarRange, Flame, Info, Layers3, MessageSquare, Milestone, MoreHorizontal, Save, Settings2, User as UserIcon } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BarChart3, CalendarRange, Flame, History, Info, LayoutTemplate, Layers3, MessageSquare, Milestone, MoreHorizontal, Save, Settings2, User as UserIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BuilderHeader, BuilderNotice, BuilderTitleInput } from "@/components/program-editor/builder-chrome";
 import { BlockSettingsSheet, type BlockSettingsTab } from "@/components/program-editor/block-settings-sheet";
+import { ProgramHistorySheet } from "@/components/program-editor/program-history-sheet";
 import { useIsMobileNow } from "@/hooks/use-mobile";
 import { useAutosave } from "@/hooks/use-autosave";
 import { SaveStatus } from "@/components/save-status";
@@ -16,7 +17,7 @@ import { ActionButton } from "@/components/action-button";
 import {
   getBlockTree, updateBlock, addWeek as addWeekFn, deleteWeek, addDay as addDayFn, updateDay, loggedIds,
   deleteDay, updateRow, deleteRow,
-  listClientBlocks,
+  listClientBlocks, saveBlockAsTemplate,
 } from "@/lib/pl-programs";
 import { deriveBlockStatuses } from "@/lib/block-status";
 import {
@@ -498,6 +499,7 @@ function BlockEditor() {
   const athleteQ = useBuilderAthlete(clientIdFromTree);
   const { library: blockTypes } = useBlockTypeLibrary();
   const [typeOpen, setTypeOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   // what the coach just picked, shown at once while the block re-reads
   const [typeLocal, setTypeLocal] = useState<{ type: string | null; meta: BlockMeta | null } | null>(null);
   useEffect(() => setTypeLocal(null), [blockId]);
@@ -684,8 +686,25 @@ function BlockEditor() {
     }
   };
 
+  // A restore point before the first save of each editing session (the database keeps at most
+  // one per block every 10 minutes; migration 0063_program_archive). Never blocks the save.
+  const lastKeptRef = useRef<{ blockId: string; at: number } | null>(null);
+  const keepVersionBeforeSave = async () => {
+    if (!clientIdFromTree) return;
+    const last = lastKeptRef.current;
+    if (last && last.blockId === blockId && Date.now() - last.at < 10 * 60_000) return;
+    lastKeptRef.current = { blockId, at: Date.now() };
+    try {
+      const { error } = await (supabase as any).rpc("pl_keep_block_version", { _block: blockId });
+      if (error) throw error;
+    } catch (e) {
+      console.warn("[builder] restore point not kept", e);
+    }
+  };
+
   const persist = async () => {
     if (!payload) return;
+    await keepVersionBeforeSave();
     // Update name first
     if (tree?.block && name !== tree.block.name) {
       await updateBlock(blockId, { name });
@@ -863,6 +882,20 @@ function BlockEditor() {
     !!canonicalActiveBlock && canonicalActiveBlock.id !== blockId && !!editingStatus;
 
   const blockLabel = name || tree.block.name || "Block";
+  // The block as a private library program: prescriptions only, never their logged work, dates or name.
+  const saveToLibrary = async () => {
+    const title = window.prompt(`Save this block to your library as a program. Remove ${clientName}'s name and anything personal from it. Name it:`, blockLabel);
+    if (title == null) return;
+    try {
+      if (dirty) await save();
+      const made = await saveBlockAsTemplate(blockId, title);
+      toast.success(`"${made.name}" is in your library (only you see it)`, {
+        action: { label: "Open", onClick: () => void navigate({ to: "/admin/program-library/$templateId", params: { templateId: made.id } }) },
+      });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't save it to your library.");
+    }
+  };
   const blockType = typeLocal ?? { type: ((tree.block as any).block_type as string | null) ?? null, meta: ((tree.block as any).block_meta as BlockMeta | null) ?? null };
   // the block's own sets inform the suggestion, never its words alone (a "Peak" focus on 8–12 rep sets isn't a peak)
   const typeEvidence = blockEvidence((tree.rows ?? []) as any[], (tree.weeks ?? []).length || 1);
@@ -1007,6 +1040,18 @@ function BlockEditor() {
                     <BarChart3 className="mr-2 h-4 w-4" /> Training analytics
                   </Link>
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    // what's on screen is saved first, so the list and any restore start from it
+                    void (dirty ? save() : Promise.resolve()).catch(() => {}).finally(() => setHistoryOpen(true));
+                  }}
+                  data-program-history-open
+                >
+                  <History className="mr-2 h-4 w-4" /> Program history
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void saveToLibrary()} data-save-block-as-template>
+                  <LayoutTemplate className="mr-2 h-4 w-4" /> Save to my library
+                </DropdownMenuItem>
                 {!dirty && (
                   <>
                     <DropdownMenuSeparator />
@@ -1113,6 +1158,24 @@ function BlockEditor() {
             qc.invalidateQueries({ queryKey: ["pl-blocks", clientIdFromTree] });
             qc.invalidateQueries({ queryKey: ["pl-block-tree", blockId] });
             toast.success(type ? "Block type saved" : "Block type cleared");
+          }}
+        />
+      )}
+      {clientId && (
+        <ProgramHistorySheet
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          clientId={clientId}
+          title={`${clientName} · ${blockLabel}`}
+          onChanged={async () => {
+            // a restore changed the saved program: rehydrate the builder from it
+            hydratedBlockIdRef.current = null;
+            await refetchTree();
+            qc.invalidateQueries({ queryKey: ["pl-blocks", clientIdFromTree] });
+            qc.invalidateQueries({ queryKey: ["pl-block-summary", blockId] });
+            qc.invalidateQueries({ queryKey: ["client-assigned-programs"] });
+            qc.invalidateQueries({ queryKey: ["block-schedule-instances", blockId] });
+            invalidateScheduleQueries(qc, { clientId: clientIdFromTree, blockId });
           }}
         />
       )}

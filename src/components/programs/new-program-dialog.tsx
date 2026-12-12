@@ -217,7 +217,7 @@ export function NewProgramDialog({ open, onOpenChange, onCreated }: { open: bool
                   <div className="space-y-2.5">
                     {(["squat", "bench", "deadlift"] as const).map((lift) => (
                       <div key={lift} className="flex items-center justify-between gap-2">
-                        <span className="text-sm capitalize">{lift} a week</span>
+                        <span className="text-sm">{lift.charAt(0).toUpperCase() + lift.slice(1)} days a week</span>
                         <div className="flex gap-1">{[1, 2, 3, 4].map((n) => <button key={n} type="button" className={pill(pl[lift] === n)} aria-pressed={pl[lift] === n} onClick={() => setPl({ ...pl, [lift]: n })}>{n}</button>)}</div>
                       </div>
                     ))}

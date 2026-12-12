@@ -1695,30 +1695,28 @@ export async function applyTemplateToClient(opts: { templateId: string; clientId
 }
 
 
-export async function saveBlockAsTemplate(blockId: string, name: string, style: TrainingStyle) {
+/**
+ * A client's block saved as its own private library program: its weeks,
+ * workouts and prescriptions, never logged work, dates or client links.
+ */
+export async function saveBlockAsTemplate(blockId: string, name?: string | null, style?: TrainingStyle | null) {
   const tree = await getBlockTree(blockId);
   if (!tree) throw new Error("Block not found");
-  const weeks_data = tree.weeks.map((w: any) => ({
-    week_index: w.week_index,
-    notes: w.notes,
-    days: tree.days.filter((d: any) => d.week_id === w.id).map((d: any) => ({
-      day_index: d.day_index, title: d.title, focus: d.focus, notes: d.notes,
-      rows: tree.rows.filter((r: any) => r.day_id === d.id).map((r: any) => ({
-        sort_order: r.sort_order, exercise_id: r.exercise_id, exercise_name_override: r.exercise_name_override,
-        sets: r.sets, reps_text: r.reps_text, rpe: r.rpe, rir: r.rir, percentage: r.percentage,
-        percentage_basis: r.percentage_basis, load_kg: r.load_kg, load_lb: r.load_lb, load_unit: r.load_unit ?? null,
-        rest_seconds: r.rest_seconds, tempo: r.tempo, time_profile: r.time_profile, notes: r.notes,
-        measurement_type: r.measurement_type ?? "reps",
-        tracking_type: r.tracking_type ?? (r.measurement_type === "time" ? "time" : "reps_weight"),
-        duration_seconds: r.duration_seconds ?? null,
-        reps_text_backup: r.reps_text_backup ?? null,
-        duration_seconds_backup: r.duration_seconds_backup ?? null,
-      })),
-    })),
-  }));
+  const { clientBlockAsTemplateBlock, singleBlockTemplate, styleForBlockType } = await import("@/lib/programs/save-as-template");
+  const t = singleBlockTemplate(clientBlockAsTemplateBlock(tree as any), name);
   return createTemplate({
-    name, template_type: "block", training_style: style,
-    weeks: tree.block.weeks, payload: { weeks_data },
+    name: t.name, template_type: "block", training_style: style ?? styleForBlockType(tree.block?.block_type),
+    training_focus: t.training_focus ?? undefined, weeks: t.weeks, days_per_week: t.days_per_week ?? undefined, payload: t.payload,
+  });
+}
+
+/** One block of a library program saved as its own private program. */
+export async function saveTemplateBlockAsTemplate(block: import("@/lib/pl-template-blocks").TemplateBlockV2, name: string | null, style: TrainingStyle) {
+  const { singleBlockTemplate } = await import("@/lib/programs/save-as-template");
+  const t = singleBlockTemplate(block, name);
+  return createTemplate({
+    name: t.name, template_type: "block", training_style: style,
+    training_focus: t.training_focus ?? undefined, weeks: t.weeks, days_per_week: t.days_per_week ?? undefined, payload: t.payload,
   });
 }
 
