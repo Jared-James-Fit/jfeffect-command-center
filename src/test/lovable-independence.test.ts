@@ -52,8 +52,11 @@ describe("independence from Lovable: build and install", () => {
         e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : [],
       );
     // The browser session key keeps the old project ref in its name (renaming it would sign everyone out).
+    // Temporary: the final database export import reads one signed link on the old Storage
+    // (isOldExportLink). Removed again once that copy is verified in R2.
     const callers = walk("src/lib")
       .concat(walk("src/routes"))
+      .filter((f) => f !== "src/lib/backend-move/export-access.server.ts")
       .filter((f) => /ojrsinmwkqfuukfmtryx\.supabase\.co/.test(readFileSync(f, "utf8")));
     expect(callers).toEqual([]);
     expect(existsSync("src/routes/api/public/hooks/old-delta.ts")).toBe(false);
