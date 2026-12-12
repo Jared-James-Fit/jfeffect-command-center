@@ -1094,7 +1094,9 @@ function SelectedDayList({
   ) : null;
   // A workout that isn't on the program (today or a day that's passed): the last row of the
   // day's own card, under its workout, cardio or rest day, never a floating button of its own.
-  const logRow = mode === "self" && !readonly && canLogWorkoutOn(date)
+  // One logged workout a day: once the day has one, its card is the way back in (Add exercise there).
+  const hasLogged = backupItems.length > realBackups.length;
+  const logRow = mode === "self" && !readonly && !hasLogged && canLogWorkoutOn(date)
     ? <LogWorkoutButton clientId={clientId} date={date} variant="row" />
     : null;
   const card = (item: WorkoutItem, index: number) => (
