@@ -354,3 +354,12 @@ Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since D
 - The other session's `cutover-gap.yml` apply (run 48890008808, committed) restored the rows written to the old database between the Dec 10 export and the 19:07 UTC cutover. That includes Jarrett Simard's program for his client: pl_preps 2, pl_blocks 5, pl_days 77, pl_exercise_rows 393, messages 18.
 - Independent check: `backend-move.yml gap-plan` (run 48893170734, rolled back) read 70,463 old-database rows created or updated from Dec 9 12:00 UTC to the cutover. Every program and message row matches the live database. 139 log-type rows remain unmerged on purpose: funnel events, push dedupe, 16 workout_versions snapshots, 5 queued pushes (stale, must not be sent), email log. `gap-merge` was not run, so one merge path stays authoritative.
 - The program builder save error (null `manual_override`) was fixed in #1686.
+
+## Last Lovable code removed (2026-12-12)
+
+- #1710 merged as a6a33da, deployed to production (run 48930461192, success). Live `jf-release-revision` is a6a33da; `/`, `/auth`, `/sw.js` all 200.
+- What it removed: the old-database delta hook and gap job, `lovable.app` from the sign-in link allow-list, the `SUPABASE_BACKEND=lovable` branch in the deploy workflow, `notify.jfeffect.com` as the email domain, the cutover-check workflow, and Lovable wording in admin messages. A test now fails if code points at the old project again.
+- Added `retire-secrets.yml`: it deletes one named Worker secret from both Workers, and refuses if code still reads that name.
+- One runtime link to Lovable is left: Google Calendar goes through Lovable's connector until the owner signs in with Google (Admin → Calendar → Booking). The check on 2026-12-12 found no admin Google connection with a refresh token.
+- Not yet run: retiring TWILIO_API_KEY and GOOGLE_DRIVE_API_KEY (no code reads either). LOVABLE_API_KEY and GOOGLE_CALENDAR_API_KEY go after the calendar fallback is removed. LINK_SIGNING_KEY stays as it is (stored ids depend on it).
+- Founder steps (DNS, notify disconnect, key rotation, GitHub app, cancel): docs/migration/founder-checklist.md.
