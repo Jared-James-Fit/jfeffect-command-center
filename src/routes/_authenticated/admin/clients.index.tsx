@@ -15,6 +15,7 @@ import { PACKAGES_PAGE_URL } from "@/lib/coaching-packages/packages";
 import { useAuth } from "@/lib/auth";
 import { canEditCoachPov } from "@/lib/pov/coach-pov-browser";
 import { listClientsDirectoryFn } from "@/lib/clients-directory.functions";
+import { coachGroups } from "@/lib/clients-by-coach";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { filtersFromSearch, matchFromSearch, type DirectoryFilterKey } from "@/lib/clients-directory-filters";
 import { SERVICE_FILTERS, type ServiceFilter } from "@/lib/client-service-organization";
@@ -301,8 +302,13 @@ function ClientsDirectoryPage() {
   const handlingRows = data?.handlingRows ?? [];
   const handlingCount = handlingRows.filter((r) => belongsInHandling(r, handlingView)).length;
   const visibleTotal = data?.matchingTotal ?? total + nutritionRows.length + handlingCount;
-  // A row names the client's coach only when there's more than one coach to tell apart.
-  const showCoach = isAdmin && (coaches as unknown[]).length > 1;
+
+  // All clients, for the admin: one section per coach (you first, then each coach, then no coach),
+  // so it's clear whose client is whose. Opening, reviewing and editing any of them is unchanged.
+  const groupByCoach = isAdmin && !coachPov && !effCoachId && (coaches as unknown[]).length > 1;
+  const morePages = total > rows.length;
+  // A row names the client's coach when the list mixes coaches (not in My clients or one coach's view).
+  const showCoach = isAdmin && (coaches as unknown[]).length > 1 && !effCoachId;
   const rosterCoach = isAdmin && !viewOnly && search.coachId && search.coachId !== ownCoachId ? coaches.find(c => c.id === search.coachId) : undefined;
 
   // Only surface a count next to the controls when the result set is
@@ -385,7 +391,7 @@ function ClientsDirectoryPage() {
           <div data-coach-scope className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Whose clients">
             {[
               ...(ownCoachId ? [{ key: "mine", label: "My clients", on: effCoachId === ownCoachId, go: { coachId: undefined, scope: undefined } }] : []),
-              { key: "all", label: "All coaches", on: !effCoachId, go: { coachId: undefined, scope: "all" as const } },
+              { key: "all", label: "All clients", on: !effCoachId, go: { coachId: undefined, scope: "all" as const } },
               ...coaches.filter((c) => c.id !== ownCoachId).map((c) => ({ key: c.id, label: c.full_name || "Coach", on: effCoachId === c.id, go: { coachId: c.id, scope: undefined } })),
             ].map((o) => (
               <Button key={o.key} type="button" size="sm" variant={o.on ? "secondary" : "outline"} aria-pressed={o.on}
@@ -484,9 +490,24 @@ function ClientsDirectoryPage() {
             coachPov={!!coachPov}
           />
         ) : (
+          groupByCoach ? (
+            <div className="space-y-4" data-clients-by-coach>
+              {coachGroups(rows, coaches, ownCoachId).map((g) => (
+                <section key={g.key} aria-label={`${g.label}'s clients`}>
+                  <h3 className="mb-1.5 flex items-baseline gap-2 px-1 text-sm font-semibold">
+                    {g.label}
+                    {g.you && <span className="text-xs font-normal text-muted-foreground">You</span>}
+                    <span className="text-xs font-normal tabular-nums text-muted-foreground">{g.rows.length}{morePages ? "+" : ""}</span>
+                  </h3>
+                  <ul className="space-y-2">{g.rows.map((r) => renderClientRow(r))}</ul>
+                </section>
+              ))}
+            </div>
+          ) : (
           <ul className="space-y-2">
             {rows.map((r) => renderClientRow(r))}
           </ul>
+          )
         )}
 
         {total > 0 && <Pager page={search.page} size={search.size} total={total} />}
@@ -593,3 +614,4 @@ function EmptyState({
     </Card>
   );
 }
+
