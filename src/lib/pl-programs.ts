@@ -366,21 +366,12 @@ export async function deletePrep(prepId: string) {
 /**
  * Remove a program. One with logged workouts is archived instead: it leaves
  * the client's active programs and its history stays (deleting it would wipe
- * every set logged in it).
+ * every set logged in it). Same implementation as the block menu and Cleo
+ * (block-ops.ts).
  */
 export async function deleteBlock(blockId: string): Promise<"deleted" | "archived"> {
-  if ((await loggedIds("block", [blockId])).has(blockId)) {
-    await archiveBlock(blockId);
-    return "archived";
-  }
-  // pl_weeks/pl_days/pl_exercise_rows cascade via FK; if not, this still removes the block row.
-  const { error } = await sb.from("pl_blocks").delete().eq("id", blockId);
-  if (error) {
-    if (!isHistoryLocked(error)) throw error;
-    await archiveBlock(blockId);
-    return "archived";
-  }
-  return "deleted";
+  const { deleteBlockOp } = await import("@/lib/block-ops");
+  return (await deleteBlockOp(sb, blockId)).outcome;
 }
 
 /**
@@ -389,21 +380,8 @@ export async function deleteBlock(blockId: string): Promise<"deleted" | "archive
  * gone is closed like its own Discard, so the generator never offers to assign a deleted draft.
  */
 export async function deleteProgram(blockId: string): Promise<"deleted" | "archived"> {
-  const { data: runs } = await sb
-    .from("program_intel_jobs")
-    .select("id, result")
-    .eq("kind", "generate")
-    .eq("status", "ready")
-    .contains("result", { blockIds: [blockId] });
-  const outcome = await deleteBlock(blockId);
-  if (outcome === "deleted") {
-    for (const run of (runs ?? []) as Array<{ id: string; result: { blockIds?: string[] } | null }>) {
-      const others = (run.result?.blockIds ?? []).filter((id) => id && id !== blockId);
-      const { data: left } = others.length ? await sb.from("pl_blocks").select("id").in("id", others) : { data: [] as unknown[] };
-      if (!(left ?? []).length) await sb.from("program_intel_jobs").update({ status: "discarded" }).eq("id", run.id);
-    }
-  }
-  return outcome;
+  const { deleteProgramOp } = await import("@/lib/block-ops");
+  return (await deleteProgramOp(sb, blockId)).outcome;
 }
 
 /** What the delete sheet needs to say: how many workouts it holds and whether any is logged. */

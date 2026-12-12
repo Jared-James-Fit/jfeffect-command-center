@@ -155,6 +155,33 @@ export const CLEO_ACTION_PARAMS = {
     scope: z.enum(["this", "future"]).default("this").describe("this: only this day. future: also the same day in later weeks of the block (days the client already started or logged are never touched)."),
     changes: z.array(dayChange).min(1).max(20),
   }),
+  edit_program_days: z.object({
+    edits: z
+      .array(z.object({ day_id: uuid.describe("From program_detail."), changes: z.array(dayChange).min(1).max(20) }))
+      .min(1)
+      .max(40)
+      .describe("Every day to change, each with its own changes (row ids from that day only). One card for a change across weeks or the whole block."),
+  }).refine((p) => new Set(p.edits.map((e) => e.day_id)).size === p.edits.length, "List each day once"),
+  edit_block: z
+    .object({
+      block_id: uuid.describe("From program_detail or training_program."),
+      op: z.enum(["rename", "duplicate", "move", "set_dates", "add_weeks", "remove_weeks"]).describe("rename: new name. duplicate: a copy right after it (hidden draft, no dates). move: put it at a position in the client's block order. set_dates: change its start (and end) date; its unlogged workouts move with it. add_weeks / remove_weeks: lengthen it with empty weeks, or drop weeks from the end (never a week with anything logged)."),
+      name: z.string().trim().min(1).max(80).optional().describe("For rename (and optionally duplicate)."),
+      position: z.number().int().min(1).max(50).optional().describe("For move: 1 = first block."),
+      start_date: ymd.optional().describe("For set_dates."),
+      end_date: ymd.optional().describe("For set_dates: leave out to keep its length."),
+      weeks: z.number().int().min(1).max(8).optional().describe("For add_weeks / remove_weeks: how many."),
+    })
+    .superRefine((p, ctx) => {
+      if (p.op === "rename" && !p.name) ctx.addIssue({ code: "custom", message: "rename needs name" });
+      if (p.op === "move" && !p.position) ctx.addIssue({ code: "custom", message: "move needs position" });
+      if (p.op === "set_dates" && !p.start_date) ctx.addIssue({ code: "custom", message: "set_dates needs start_date" });
+      if (p.end_date && p.start_date && p.end_date < p.start_date) ctx.addIssue({ code: "custom", message: "end_date is before start_date" });
+    }),
+  delete_block: z.object({
+    block_id: uuid.describe("From program_detail or training_program."),
+    replacement_block_id: uuid.optional().describe("Only when it's their current block and the coach named one: that block starts today as their active block. Leave out to leave them without an active block."),
+  }),
   add_workout: z.object({
     client_id: uuid,
     date: ymd,
@@ -289,6 +316,9 @@ export const CLEO_ACTION_INFO: Record<CleoActionKind, { title: string; tool: str
   assign_program_template: { title: "Assign a program", tool: "Put a client on a program template from the library, starting on a date. Its workouts land on their committed training days." },
   build_program: { title: "Build a program", tool: "Build a new training block for a client from scratch: weeks, days, and library exercises with prescriptions and weekly progression. Hidden from the client unless publish is true." },
   edit_program_day: { title: "Edit a workout", tool: "Change one program day: update prescriptions, swap or add library exercises, remove rows. Use this to add an exercise to a workout they already have (e.g. 'add calf raises at the end of today's workout': op add, scope this, on today's day id). Can carry the change into the same day in later weeks." },
+  edit_program_days: { title: "Edit workouts", tool: "Change several program days in one card: any mix of update, swap, add and remove on each day, e.g. 'remove all deadlifts from week 3' (a remove on every week-3 row that's a deadlift), 'cut every back-off set by 10%' (an update with the new load on each of those rows, worked out from program_detail), or the same change across all four weeks. Days the client started or logged are left as trained. For one day, edit_program_day." },
+  edit_block: { title: "Change a block", tool: "Rename, duplicate or reorder a client's training block, change its dates, or add or remove weeks. Use it for whole-block changes; exercises and prescriptions are edit_program_day / edit_program_days." },
+  delete_block: { title: "Delete a block", tool: "Delete a client's training block (any status: draft, upcoming, active or done). A block with logged workouts is archived instead, so every logged set, PR and finished workout stays in their history. For their current block, name a replacement_block_id when the coach chose one, else they're left without an active block. It can be undone from program history. To replace it with a new block, also propose build_program." },
   add_workout: { title: "Add a workout", tool: "Add a separate, extra session on a date (a second workout that day, or a day they had nothing). Never use it to add exercises to a workout they already have; that's edit_program_day." },
   remove_workout: { title: "Delete a workout", tool: "Delete a workout card from a client's calendar. An extra workout card (custom, e.g. one added with add_workout) is deleted completely with its exercises; a regular program day is only taken off the calendar (it stays in the block). Use this when they want a whole workout card gone, not edit_program_day (removing its exercises leaves an empty card). Never for a workout that was started or logged. It can be undone." },
   publish_program: { title: "Publish a program", tool: "Make a block visible to the client (publish) or hide it." },
@@ -327,6 +357,12 @@ export type ActionRule = {
    * owner's to do himself.
    */
   approvable: boolean;
+  /**
+   * A coach does it themselves on their own client, with their own session
+   * (the same writes and RLS as the program editor's buttons), checked to be
+   * that client's coach when it's offered and again when it runs. No approval.
+   */
+  coachRuns?: boolean;
 };
 
 export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
@@ -345,9 +381,13 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   schedule_message: { need: "client", approvable: true },
   add_client_note: { need: "client", approvable: true },
   mark_check_ins_reviewed: { need: "client", approvable: true },
-  build_program: { need: "client", approvable: true },
-  edit_program_day: { need: "client", approvable: true },
-  publish_program: { need: "client", approvable: true },
+  // Program edits: a coach runs them on their own clients with their own session, like the editor's buttons (Dec 2026).
+  build_program: { need: "client", approvable: true, coachRuns: true },
+  edit_program_day: { need: "client", approvable: true, coachRuns: true },
+  edit_program_days: { need: "client", approvable: false, coachRuns: true },
+  edit_block: { need: "client", approvable: false, coachRuns: true },
+  delete_block: { need: "client", approvable: false, coachRuns: true },
+  publish_program: { need: "client", approvable: true, coachRuns: true },
   correct_logged_exercise: { need: "client", approvable: true },
   set_nutrition_targets: { need: "client", approvable: true },
   // Calls & Meetings (cleo-meetings.server.ts): the same Caller-taking operations as the app's
@@ -361,10 +401,11 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   link_openipf: { need: "owner", approvable: false },
   // These run through server functions bound to the tapper's request (templates,
   // the calendar's scheduled instances, appointments with Google): the owner's.
-  assign_program_template: { need: "owner", approvable: false },
-  add_workout: { need: "owner", approvable: false },
-  remove_workout: { need: "owner", approvable: false },
-  move_workout: { need: "owner", approvable: false },
+  // A coach runs these on their own client with their own request, so the server functions check them, not an approver.
+  assign_program_template: { need: "client", approvable: false, coachRuns: true },
+  add_workout: { need: "client", approvable: false, coachRuns: true },
+  remove_workout: { need: "client", approvable: false, coachRuns: true },
+  move_workout: { need: "client", approvable: false, coachRuns: true },
   book_appointment: { need: "owner", approvable: false },
   restore_program_version: { need: "owner", approvable: false },
   // payments.record covers money that came in; a refund, cancellation or comp is the owner's call.
@@ -396,6 +437,7 @@ export function routeFor(kind: CleoActionKind, caller: Caller): ActionRoute {
     case "payments.request":
       return caller.permissions.includes(rule.need) ? "run" : "not_allowed";
     case "client":
+      if (caller.isCoach && rule.coachRuns) return "run";
       return caller.isCoach && rule.approvable ? "ask_owner" : "not_allowed";
     case "owner":
       return "not_allowed";

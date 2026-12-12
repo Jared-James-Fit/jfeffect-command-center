@@ -232,6 +232,14 @@ async function client(db: Db, id: string) {
   return data;
 }
 
+/** A block and its client, for a card's words. */
+async function blockOf(db: Db, blockId: string) {
+  const { data, error } = await db.from("pl_blocks").select("id, name, client_id, weeks, start_date, end_date").eq("id", blockId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("I couldn't find that block.");
+  return { ...data, client: await client(db, data.client_id) };
+}
+
 /** Days the client has started or logged (never edited), among `dayIds`. */
 export async function lockedDays(db: Db, dayIds: string[]): Promise<Set<string>> {
   if (!dayIds.length) return new Set();
@@ -332,7 +340,7 @@ export async function datedDayToMove(db: Db, dayId: string | undefined) {
 // ---------------------------------------------------------------------------
 // Cards
 
-const PROGRAM_KINDS = ["assign_program_template", "build_program", "edit_program_day", "add_workout", "remove_workout", "publish_program", "move_workout", "correct_logged_exercise", "set_nutrition_targets"] as const;
+const PROGRAM_KINDS = ["assign_program_template", "build_program", "edit_program_day", "edit_program_days", "edit_block", "delete_block", "add_workout", "remove_workout", "publish_program", "move_workout", "correct_logged_exercise", "set_nutrition_targets"] as const;
 export type ProgramKind = (typeof PROGRAM_KINDS)[number];
 export function isProgramKind(k: string): k is ProgramKind {
   return (PROGRAM_KINDS as readonly string[]).includes(k);
@@ -366,6 +374,11 @@ function hasBareLoad(v: any): boolean {
  * and the save both read the result, so what the coach approves is what's saved.
  */
 export async function withUnits(db: Db, kind: ProgramKind, p: any): Promise<any> {
+  if (kind === "edit_program_days") {
+    const edits = [];
+    for (const e of p.edits) edits.push({ ...e, changes: (await withUnits(db, "edit_program_day", { day_id: e.day_id, scope: "this", changes: e.changes })).changes });
+    return { ...p, edits };
+  }
   if (!(kind === "build_program" || kind === "edit_program_day" || kind === "add_workout") || !hasBareLoad(p)) return p;
   let clientId: string | null = p.client_id ?? null;
   if (!clientId && p.day_id) {
@@ -450,6 +463,56 @@ export async function describeProgramAction(db: Db, kind: ProgramKind, p: any, t
       }
       lines.push(...standardWarnings(names.values()));
       if (t.lockedCount) lines.push(`${t.lockedCount} started or logged day${t.lockedCount === 1 ? "" : "s"} left as trained.`);
+      return lines.join("\n");
+    }
+    case "edit_program_days": {
+      const parts: string[] = [];
+      for (const e of p.edits) parts.push(await describeProgramAction(db, "edit_program_day", { day_id: e.day_id, scope: "this", changes: e.changes }, today));
+      return [`${p.edits.length} workout${p.edits.length === 1 ? "" : "s"}:`, ...parts].join("\n\n");
+    }
+    case "edit_block": {
+      const b = await blockOf(db, p.block_id);
+      const who = clientLabel(b.client);
+      const it = `${who}'s "${b.name}"`;
+      switch (p.op) {
+        case "rename":
+          return `Rename ${it} to "${p.name}".`;
+        case "duplicate":
+          return `Duplicate ${it} as "${p.name ?? `${b.name} (copy)`}", right after it: same weeks, workouts and prescriptions, as a hidden draft with no dates.`;
+        case "move": {
+          const { clientBlockList } = await import("@/lib/block-ops");
+          const list = await clientBlockList(db, b.client_id);
+          const at = list.findIndex((x) => x.id === b.id);
+          const to = Math.min(p.position, list.length);
+          if (at + 1 === to) throw new Error(`"${b.name}" is already block ${to}.`);
+          return `Move ${it} from block ${at + 1} to block ${to} of ${list.length}.`;
+        }
+        case "set_dates":
+          return [`Change ${it} to start ${longDate(p.start_date)}${p.end_date ? ` and end ${longDate(p.end_date)}` : " (same length)"}.`, "Its unlogged future workouts move with it; done workouts stay on the days they were trained."].join("\n");
+        case "add_weeks":
+          return `Add ${p.weeks ?? 1} empty week${(p.weeks ?? 1) === 1 ? "" : "s"} to the end of ${it} (now ${b.weeks ?? "?"} weeks).`;
+        case "remove_weeks":
+          return `Remove the last ${p.weeks ?? 1} week${(p.weeks ?? 1) === 1 ? "" : "s"} of ${it} (now ${b.weeks ?? "?"} weeks). A week with anything logged stops it.`;
+      }
+      throw new Error("Unknown block change.");
+    }
+    case "delete_block": {
+      const { blockDeleteFacts } = await import("@/lib/block-ops");
+      const { deleteProgramCopy } = await import("@/lib/program-delete");
+      const f = await blockDeleteFacts(db, p.block_id, today);
+      const c = await client(db, f.clientId);
+      if (f.status === "Archived" && f.logged) throw new Error(`"${f.name}" is already archived with its history kept. There's nothing more to delete.`);
+      const copy = deleteProgramCopy({ name: f.name, firstName: c.preferred_name ?? c.first_name ?? null, weeks: f.weeks, workouts: f.workouts, logged: f.logged, archived: f.status === "Archived", start: f.start, end: f.end, today });
+      const lines = [`Delete ${clientLabel(c)}'s "${f.name}" (${f.status.toLowerCase()} block).`, ...copy.lines];
+      if (p.replacement_block_id) {
+        const r = f.replacements.find((x) => x.id === p.replacement_block_id);
+        if (!r) throw new Error("That replacement isn't one of their upcoming or draft blocks. Look at training_program again.");
+        if (!f.isActive) throw new Error(`"${f.name}" isn't their current block, so nothing needs replacing.`);
+        lines.push(`Then "${r.name}" starts today as their active block.`);
+      } else if (f.isActive) {
+        lines.push("It's their current block: they're left without an active block until one is started.");
+      }
+      lines.push("Undo puts it back from program history.");
       return lines.join("\n");
     }
     case "add_workout": {
@@ -597,6 +660,70 @@ async function insertRows(sb: Db, dayId: string, exercises: Array<Rx & { exercis
   if (error) throw new Error(error.message);
 }
 
+/** One day's changes (and, for scope "future", the same day in later weeks): the editor's own row writes. */
+async function applyDayEdit(sb: Db, p: { day_id: string; scope: "this" | "future"; changes: any[] }): Promise<{ days: number; applied: number }> {
+  const t = await targetDays(sb, p.day_id, p.scope);
+  if (t.originLocked) throw new Error("That day has been started or logged since, so it stays as trained.");
+  const { data: originRows } = await sb.from("pl_exercise_rows").select("id, sort_order, exercise_id").eq("day_id", p.day_id).order("sort_order");
+  const orderOf = new Map((originRows ?? []).map((r: any) => [r.id, r.sort_order]));
+  const exerciseOf = new Map((originRows ?? []).map((r: any) => [r.id, r.exercise_id]));
+  const { data: meta } = await sb.from("exercises").select("id, name, category, muscle_group, exercise_category, is_competition_lift, competition_lift_type").in("id", p.changes.map((c: any) => c.exercise_id).filter(Boolean));
+  const metaById = new Map((meta ?? []).map((m: any) => [m.id, m]));
+  const { inferTimeProfileFromExercise } = await import("@/lib/pl-programs");
+  let applied = 0;
+  for (const day of t.days) {
+    // Linked days line up by sort_order, as the editor's cascade does.
+    const { data: dayRows } = await sb.from("pl_exercise_rows").select("id, sort_order, exercise_id").eq("day_id", day.id).order("sort_order");
+    const bySort = new Map((dayRows ?? []).map((r: any) => [r.sort_order, r]));
+    // Same slot AND same exercise: a later week the coach changed by hand is left alone.
+    // Only rows that are on the day being edited: a row id from anywhere else (another
+    // client's program) is never touched, whoever runs the card.
+    const target = (originRowId: string) => {
+      if (!orderOf.has(originRowId)) return undefined;
+      if (day.id === p.day_id) return originRowId;
+      const r: any = bySort.get(orderOf.get(originRowId));
+      return r && r.exercise_id === exerciseOf.get(originRowId) ? r.id : undefined;
+    };
+    for (const ch of p.changes) {
+      if (ch.op === "update" || ch.op === "swap") {
+        const rowId = target(ch.row_id);
+        if (!rowId) continue;
+        const patch: Record<string, unknown> = { ...rxToRow(ch) };
+        if (ch.op === "swap") {
+          patch.exercise_id = ch.exercise_id;
+          patch.exercise_name_override = null;
+          patch.time_profile = inferTimeProfileFromExercise(metaById.get(ch.exercise_id) as any);
+        }
+        const { error } = await sb.from("pl_exercise_rows").update(patch).eq("id", rowId);
+        if (error) throw new Error(error.message);
+        applied++;
+      }
+    }
+    for (const ch of p.changes.filter((c: any) => c.op === "remove")) {
+      const rowId = target(ch.row_id);
+      if (!rowId) continue;
+      const { error } = await sb.from("pl_exercise_rows").delete().eq("id", rowId);
+      if (error) throw new Error(error.message);
+      applied++;
+    }
+    const adds = p.changes.filter((c: any) => c.op === "add");
+    if (adds.length) {
+      const { data: now } = await sb.from("pl_exercise_rows").select("id, sort_order").eq("day_id", day.id).order("sort_order");
+      const list = (now ?? []) as any[];
+      for (const ch of adds) {
+        const pos = Math.min(ch.position ?? list.length, list.length);
+        // Make room, then insert at the position (addRowFromExercise's approach).
+        for (const r of list) if ((r.sort_order ?? 0) >= pos) await sb.from("pl_exercise_rows").update({ sort_order: (r.sort_order ?? 0) + 1 }).eq("id", r.id);
+        await insertRows(sb, day.id, [ch], pos);
+        list.splice(pos, 0, { id: "new", sort_order: pos });
+        list.forEach((r, i) => (r.sort_order = i));
+        applied++;
+      }
+    }
+  }
+  return { days: t.days.length, applied };
+}
+
 export async function executeProgramAction(actor: { supabase: Db; userId: string; role?: "admin" | "coach" }, kind: ProgramKind, p: any, today: string): Promise<string> {
   const sb = actor.supabase;
   p = await withUnits(sb, kind, p);
@@ -666,66 +793,60 @@ export async function executeProgramAction(actor: { supabase: Db; userId: string
       return p.publish ? "Program built and published." : "Program built (hidden until you publish it).";
     }
     case "edit_program_day": {
-      const t = await targetDays(sb, p.day_id, p.scope);
-      if (t.originLocked) throw new Error("That day has been started or logged since, so it stays as trained.");
-      const { data: originRows } = await sb.from("pl_exercise_rows").select("id, sort_order, exercise_id").eq("day_id", p.day_id).order("sort_order");
-      const orderOf = new Map((originRows ?? []).map((r: any) => [r.id, r.sort_order]));
-      const exerciseOf = new Map((originRows ?? []).map((r: any) => [r.id, r.exercise_id]));
-      const { data: meta } = await sb.from("exercises").select("id, name, category, muscle_group, exercise_category, is_competition_lift, competition_lift_type").in("id", p.changes.map((c: any) => c.exercise_id).filter(Boolean));
-      const metaById = new Map((meta ?? []).map((m: any) => [m.id, m]));
-      const { inferTimeProfileFromExercise } = await import("@/lib/pl-programs");
-      let applied = 0;
-      for (const day of t.days) {
-        // Linked days line up by sort_order, as the editor's cascade does.
-        const { data: dayRows } = await sb.from("pl_exercise_rows").select("id, sort_order, exercise_id").eq("day_id", day.id).order("sort_order");
-        const bySort = new Map((dayRows ?? []).map((r: any) => [r.sort_order, r]));
-        // Same slot AND same exercise: a later week the coach changed by hand is left alone.
-        // Only rows that are on the day being edited: a row id from anywhere else (another
-        // client's program) is never touched, whoever runs the card.
-        const target = (originRowId: string) => {
-          if (!orderOf.has(originRowId)) return undefined;
-          if (day.id === p.day_id) return originRowId;
-          const r: any = bySort.get(orderOf.get(originRowId));
-          return r && r.exercise_id === exerciseOf.get(originRowId) ? r.id : undefined;
-        };
-        for (const ch of p.changes) {
-          if (ch.op === "update" || ch.op === "swap") {
-            const rowId = target(ch.row_id);
-            if (!rowId) continue;
-            const patch: Record<string, unknown> = { ...rxToRow(ch) };
-            if (ch.op === "swap") {
-              patch.exercise_id = ch.exercise_id;
-              patch.exercise_name_override = null;
-              patch.time_profile = inferTimeProfileFromExercise(metaById.get(ch.exercise_id) as any);
-            }
-            const { error } = await sb.from("pl_exercise_rows").update(patch).eq("id", rowId);
-            if (error) throw new Error(error.message);
-            applied++;
-          }
-        }
-        for (const ch of p.changes.filter((c: any) => c.op === "remove")) {
-          const rowId = target(ch.row_id);
-          if (!rowId) continue;
-          const { error } = await sb.from("pl_exercise_rows").delete().eq("id", rowId);
-          if (error) throw new Error(error.message);
-          applied++;
-        }
-        const adds = p.changes.filter((c: any) => c.op === "add");
-        if (adds.length) {
-          const { data: now } = await sb.from("pl_exercise_rows").select("id, sort_order").eq("day_id", day.id).order("sort_order");
-          const list = (now ?? []) as any[];
-          for (const ch of adds) {
-            const pos = Math.min(ch.position ?? list.length, list.length);
-            // Make room, then insert at the position (addRowFromExercise's approach).
-            for (const r of list) if ((r.sort_order ?? 0) >= pos) await sb.from("pl_exercise_rows").update({ sort_order: (r.sort_order ?? 0) + 1 }).eq("id", r.id);
-            await insertRows(sb, day.id, [ch], pos);
-            list.splice(pos, 0, { id: "new", sort_order: pos });
-            list.forEach((r, i) => (r.sort_order = i));
-            applied++;
-          }
-        }
+      const r = await applyDayEdit(sb, p);
+      return `Updated ${r.days} day${r.days === 1 ? "" : "s"} (${r.applied} change${r.applied === 1 ? "" : "s"}).`;
+    }
+    case "edit_program_days": {
+      let days = 0, applied = 0, skipped = 0;
+      // Checked again now: a day trained since the card went up is left as trained.
+      const locked = await lockedDays(sb, p.edits.map((e: any) => e.day_id));
+      for (const e of p.edits) {
+        if (locked.has(e.day_id)) { skipped++; continue; }
+        const r = await applyDayEdit(sb, { day_id: e.day_id, scope: "this", changes: e.changes });
+        days += r.days;
+        applied += r.applied;
       }
-      return `Updated ${t.days.length} day${t.days.length === 1 ? "" : "s"} (${applied} change${applied === 1 ? "" : "s"}).`;
+      if (!days) throw new Error("Every one of those workouts was started or logged since, so they stay as trained.");
+      return `Updated ${days} workout${days === 1 ? "" : "s"} (${applied} change${applied === 1 ? "" : "s"})${skipped ? `; ${skipped} trained since, left as is` : ""}.`;
+    }
+    case "edit_block": {
+      const ops = await import("@/lib/block-ops");
+      switch (p.op) {
+        case "rename":
+          return `Renamed to "${(await ops.renameBlockOp(sb, p.block_id, p.name)).name}".`;
+        case "duplicate":
+          return `Duplicated as "${(await ops.duplicateBlockOp(sb, p.block_id, { userId: actor.userId, name: p.name ?? null })).name}" (hidden draft, no dates).`;
+        case "move": {
+          const r = await ops.moveBlockOp(sb, p.block_id, p.position - 1);
+          return `Moved to block ${r.to + 1} of ${r.count}.`;
+        }
+        case "set_dates": {
+          const { setBlockScheduleFn } = await import("@/lib/block-lifecycle.functions");
+          const r: any = await setBlockScheduleFn({ data: { blockId: p.block_id, startDate: p.start_date, endDate: p.end_date ?? null } });
+          return `Dates set: ${r?.startDate ?? p.start_date} to ${r?.endDate ?? "open"}${r?.movedWorkouts ? ` (${r.movedWorkouts} workouts moved)` : ""}.`;
+        }
+        case "add_weeks":
+          return `Now ${(await ops.addWeeksOp(sb, p.block_id, p.weeks ?? 1)).weeks} weeks.`;
+        case "remove_weeks":
+          return `Now ${(await ops.removeLastWeeksOp(sb, p.block_id, p.weeks ?? 1)).weeks} weeks.`;
+      }
+      throw new Error("Unknown block change.");
+    }
+    case "delete_block": {
+      const ops = await import("@/lib/block-ops");
+      const f = await ops.blockDeleteFacts(sb, p.block_id, today);
+      const out = await ops.deleteProgramOp(sb, p.block_id, { userId: actor.userId });
+      const done = out.outcome === "archived" ? `Archived "${f.name}": it had logged workouts, so their history stays.` : `Deleted "${f.name}".`;
+      if (p.replacement_block_id && f.isActive) {
+        try {
+          await ops.startBlockNow(p.replacement_block_id, today);
+        } catch (e) {
+          throw new Error(`${done} But the replacement didn't start: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        const r = f.replacements.find((x) => x.id === p.replacement_block_id);
+        return `${done} "${r?.name ?? "The replacement"}" is now their active block.`;
+      }
+      return done;
     }
     case "add_workout": {
       await exerciseNames(sb, p.exercises.map((e: any) => e.exercise_id));
