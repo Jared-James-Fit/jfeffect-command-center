@@ -154,6 +154,22 @@ jobs:
           done
           "${PSQL[@]}" -c "select 'chain_superuser', (select count(*) from public.pl_weeks w join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id=r.day_id join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_row_results where client_id='$J')"
           "${PSQL[@]}" -c "select 'days', d.id, d.scheduled_date, d.archived, d.deleted_at is not null, w.archived, w.deleted_at is not null, s.scheduled_date, (select count(*) from public.pl_day_completions c where c.day_id=d.id) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id left join public.pl_scheduled_workouts s on s.source_day_id=d.id where b.client_id='$J' order by d.scheduled_date"
+          # The calendar's own API requests (service key: checks the schema and embeds, not RLS).
+          SVC=$(curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/bxenedkkfefgfbenioei/api-keys?reveal=true" | jq -r '.[] | select(.name == "service_role") | .api_key')
+          echo "::add-mask::$SVC"
+          RST="https://bxenedkkfefgfbenioei.supabase.co/rest/v1"
+          ROWS='id,day_id,sets,rest_seconds,time_profile,estimated_seconds_override,cardio_target_id,duration_seconds,measurement_type,sort_order,is_optional,purpose_label,exercise_name_override,movement_family,exercises(name,movement_family,competition_lift_type,is_competition_lift,equipment,primary_muscle_group)'
+          SETS='row_id,actual_load,actual_load_unit,actual_reps,completed_duration_seconds,completed_at'
+          api() { curl -sS -o "$RUNNER_TEMP/api.json" -w '%{http_code}' -H "Authorization: Bearer $SVC" -H "apikey: $SVC" "$RST/$1"; }
+          c=$(api "pl_blocks?select=*,pl_weeks(*,pl_days(*,pl_exercise_rows($ROWS,pl_row_results($SETS,client_id))))&client_id=eq.$J&client_visible=eq.true&status=neq.Archived&pl_weeks.pl_days.pl_exercise_rows.pl_row_results.client_id=eq.$J&order=sort_order.asc.nullslast,created_at.asc")
+          echo "api nested $c $(jq -c 'if type=="array" then [length, ([.[].pl_weeks[]?.pl_days[]?]|length)] else . end' "$RUNNER_TEMP/api.json" | head -c 600)"
+          c=$(api "pl_day_completions?select=*,pl_workout_feedback(completion_id)&client_id=eq.$J&order=id&offset=0&limit=1000")
+          echo "api completions $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 600)"
+          c=$(api "pl_scheduled_workouts?select=id,client_id,source_day_id,scheduled_date,scheduled_time,order_index,schedule_source,note,created_at&client_id=eq.$J&order=id&offset=0&limit=1000")
+          echo "api scheduled $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 600)"
+          c=$(api "clients?select=*&id=eq.$J")
+          echo "api client $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 300)"
+          rm -f "$RUNNER_TEMP/api.json"
           "${PSQL[@]}" -c "select 'john', (select count(*) from public.pl_blocks where client_id='$J'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'), (select count(*) from public.pl_day_completions where client_id='$J'), (select string_agg(id::text||' '||name||' visible='||client_visible||' '||status||' key='||coalesce(source_template_block_key,'-'), '; ') from public.pl_blocks where client_id='$J')"
 
       - name: Fetch the payload
