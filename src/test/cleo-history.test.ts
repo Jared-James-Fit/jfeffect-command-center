@@ -152,6 +152,73 @@ describe("Cleo program history", () => {
   });
 });
 
+describe("Program archive (coach saves and deleted blocks)", () => {
+  const saved = (rows: Row[]) => ({ id: "v-save", client_id: "c1", block_id: "b1", kind: "block_save", source: "coach", summary: "Before edits to Peak", payload: { v: 1, days: [{ id: DAY, rows }] }, created_at: new Date().toISOString(), restored_at: null });
+
+  it("Restore puts a saved version's exercises back, and keeps the current state as a Redo", async () => {
+    const h = await import("@/lib/cleo-history.server");
+    tables.pl_program_versions.push(saved(structuredClone(tables.pl_exercise_rows)));
+    // the coach's next save: bench removed, squat changed, calf raises added
+    tables.pl_exercise_rows = tables.pl_exercise_rows.filter((r) => r.id !== "r2");
+    tables.pl_exercise_rows[0].sets = 9;
+    tables.pl_exercise_rows.push(row("r3", 1, "calf"));
+
+    const out = await h.restoreVersion({ supabase: db, userId: "coach-1" }, "v-save");
+    expect(out).toMatch(/Put back 1 workout\./);
+    expect(tables.pl_exercise_rows.map((r) => r.id).sort()).toEqual(["r1", "r2"]);
+    expect(tables.pl_exercise_rows.find((r) => r.id === "r1")!.sets).toBe(3);
+    const redo = tables.pl_program_versions.find((x) => x.source === "restore")!;
+    expect(redo).toMatchObject({ kind: "block_save", block_id: "b1", created_by: "coach-1" });
+    expect(redo.payload.days[0].rows.map((r: Row) => r.id).sort()).toEqual(["r1", "r3"]);
+  });
+
+  it("leaves trained workouts alone and says so when nothing could be put back", async () => {
+    const h = await import("@/lib/cleo-history.server");
+    tables.pl_program_versions.push(saved([row("r1", 0, "squat")]));
+    tables.pl_row_results.push({ row_id: "r2", client_id: "c1" });
+    await expect(h.restoreVersion({ supabase: db, userId: "coach-1" }, "v-save")).rejects.toThrow(/stay as trained/);
+    expect(tables.pl_exercise_rows.map((r) => r.id)).toContain("r2");
+    expect(tables.pl_program_versions[0].restored_at).toBeNull();
+  });
+
+  it("can't put exercises back into a workout that's gone from the block", async () => {
+    const h = await import("@/lib/cleo-history.server");
+    tables.pl_program_versions.push(saved([row("r1", 0, "squat")]));
+    tables.pl_days[0].deleted_at = "2026-12-12T00:00:00Z";
+    await expect(h.restoreVersion({ supabase: db, userId: "coach-1" }, "v-save")).rejects.toThrow(/aren't on the block any more/);
+  });
+
+  it("Cleo's delete labels the block the database already kept, instead of keeping it twice", async () => {
+    const h = await import("@/lib/cleo-history.server");
+    const startedAt = new Date(Date.now() - 5000).toISOString();
+    tables.pl_program_versions.push({ id: "v-del", client_id: "c1", block_id: "b1", kind: "delete_block", source: "delete", summary: "Deleted block: Peak", payload: { v: 1, deletedBlock: { block: { id: "b1" }, weeks: [], days: [], rows: [], scheduled: [] } }, created_at: new Date().toISOString(), restored_at: null });
+    await h.saveVersion(db, { clientId: "c1", blockId: "b1", snapshot: { v: 1, deletedBlock: { block: { id: "b1" }, weeks: [], days: [], rows: [], scheduled: [] } }, startedAt }, "delete_block", { block_id: "b1" }, "Delete Peak", "action-9", "u1");
+    expect(tables.pl_program_versions).toHaveLength(1);
+    expect(tables.pl_program_versions[0]).toMatchObject({ id: "v-del", source: "cleo", cleo_action_id: "action-9", summary: "Delete Peak" });
+  });
+
+  it("the database keeps every deleted block and a restore point before each editing session", () => {
+    const sql = readFileSync("drizzle/migrations/0063_program_archive.sql", "utf8");
+    const journal = JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8"));
+    expect(journal.entries.map((e: any) => e.tag)).toContain("0063_program_archive");
+    expect(sql).toMatch(/CREATE TRIGGER pl_keep_deleted_block BEFORE DELETE ON public\.pl_blocks/);
+    // triggers fire by name: the logged-history guard runs first, so a refused delete keeps nothing
+    expect("pl_guard_history_delete" < "pl_keep_deleted_block").toBe(true);
+    // a client being deleted takes its history with it (no orphan row breaks that delete)
+    expect(sql).toMatch(/NOT EXISTS \(SELECT 1 FROM public\.clients WHERE id = OLD\.client_id\)/);
+    expect(sql).toMatch(/interval '10 minutes'/);
+    expect(sql).toMatch(/coached_client_ids\(\)/);
+    expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.pl_keep_block_version\(uuid\) FROM PUBLIC, anon/);
+
+    const builder = readFileSync("src/routes/_authenticated/admin/blocks.$blockId.tsx", "utf8");
+    const persist = builder.slice(builder.indexOf("const persist = async () => {"));
+    expect(persist.indexOf("await keepVersionBeforeSave()")).toBeGreaterThan(-1);
+    expect(persist.indexOf("await keepVersionBeforeSave()")).toBeLessThan(persist.indexOf("updateBlock("));
+    expect(builder).toMatch(/rpc\("pl_keep_block_version"/);
+    expect(builder).toMatch(/<ProgramHistorySheet/);
+  });
+});
+
 describe("Cleo's models", () => {
   it("Cleo's brain is the routing table's assistant route: the OpenAI key, a fallback, never Lovable credits", async () => {
     const { cleoRoute } = await import("@/lib/cleo-model.server");

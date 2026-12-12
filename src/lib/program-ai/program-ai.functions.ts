@@ -168,11 +168,21 @@ export const programHistoryFn = createServerFn({ method: "GET" })
   .inputValidator((d: unknown) => z.object({ target: targetSchema }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = context.supabase as any;
-    let q = sb.from("pl_program_versions").select("id, kind, summary, source, created_at, created_by, restored_at, restore_note, edit_id").order("created_at", { ascending: false }).limit(30);
+    const cols = "id, kind, summary, source, created_at, created_by, restored_at, restore_note, edit_id";
+    let q = sb.from("pl_program_versions").select(cols).order("created_at", { ascending: false }).limit(60);
     q = data.target.kind === "client" ? q.eq("client_id", data.target.clientId) : q.eq("template_id", data.target.templateId);
     const { data: rows, error } = await q;
     if (error) throw new Error(error.message);
-    return { versions: (rows ?? []) as any[] };
+    const versions = (rows ?? []) as any[];
+    if (data.target.kind === "client") {
+      // a deleted block stays restorable however many saves came after it
+      const { data: deleted, error: de } = await sb.from("pl_program_versions").select(cols).eq("client_id", data.target.clientId).eq("kind", "delete_block").is("restored_at", null).order("created_at", { ascending: false }).limit(100);
+      if (de) throw new Error(de.message);
+      const seen = new Set(versions.map((v) => v.id));
+      for (const v of (deleted ?? []) as any[]) if (!seen.has(v.id)) versions.push(v);
+      versions.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
+    }
+    return { versions };
   });
 
 const ruleSchema = z.object({
