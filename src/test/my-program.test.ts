@@ -316,7 +316,8 @@ describe("the screens: one Programs page, every program says where it's from, an
     expect(card).not.toContain('aria-label="Manage program"');
     // the card is always today's program (another one is only looked at in the plan sheet)
     expect(card).toContain(
-      "onManage={!(allDone && nextProgramTo) ? onManage : undefined}",
+      // a coaching client's program is their coach's: no Manage, "From your coach" over its name
+      "onManage={!(allDone && nextProgramTo) && !assignedByCoach ? onManage : undefined}",
     );
     // the Programs page's running program is the same heading, with one way to Workouts
     expect(hub).toContain("<ActiveProgramHeader");

@@ -15,7 +15,8 @@ import { Check, ChevronDown, ChevronRight, Eye, Flag, ListChecks } from "lucide-
 import { cn } from "@/lib/utils";
 import { parseLocalDate, todayLocalISO } from "@/lib/today";
 import { meetWords, roadmapProgressParts, type ProgramRoadmap } from "@/lib/training-roadmap";
-import { buildPlanTimeline, type PlanBlockRow, type PlanEntry, type PlanWeekRow } from "@/lib/workouts/training-plan";
+import { blockTypeTag, buildPlanTimeline, type PlanBlockRow, type PlanEntry, type PlanWeekRow } from "@/lib/workouts/training-plan";
+import { findBlockType } from "@/lib/block-types";
 import { WorkoutStatusMark } from "@/components/workouts/workout-status-mark";
 import { ProgramBar, programHeading, programName, weekRange } from "@/components/workouts/program-roadmap";
 
@@ -172,6 +173,7 @@ function BlockRow({
 }) {
   const now = block.status === "current";
   const dates = [fmt(block.start), fmt(block.end)].filter(Boolean).join(" – ");
+  const tag = blockTypeTag(block, (k) => findBlockType(k)?.name ?? null);
   return (
     <li className={cn("rounded-2xl border", now ? "border-foreground/25" : "border-border")} data-plan-block={block.id} data-plan-block-status={block.status}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left">
@@ -179,7 +181,10 @@ function BlockRow({
           {block.status === "completed" ? <Check className="h-3.5 w-3.5" /> : block.no}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-semibold">{block.title}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[15px] font-semibold">{block.title}</span>
+            {tag && <span className="shrink-0 rounded bg-secondary px-1.5 text-[11px] font-medium leading-5 text-muted-foreground" data-plan-block-type>{tag}</span>}
+          </span>
           <span className="block truncate text-[12.5px] tabular-nums text-muted-foreground">
             {[`Block ${block.no}`, dates || null, `${block.weeks.length} week${block.weeks.length === 1 ? "" : "s"}`, block.planned ? `${block.done} of ${block.planned} done` : null].filter(Boolean).join(" · ")}
           </span>
@@ -230,6 +235,7 @@ function WeekRow({
           <span className="block truncate text-[14px] font-medium">
             Week {week.n}
             {week.name && <span className="font-normal text-muted-foreground"> · {week.name}</span>}
+            {week.deload && !/deload/i.test(week.name ?? "") && <span className="font-normal text-muted-foreground" data-plan-week-deload> · Deload</span>}
           </span>
           {range && <span className="block text-[12px] tabular-nums text-muted-foreground">{range}{now ? " · This week" : ""}</span>}
         </span>

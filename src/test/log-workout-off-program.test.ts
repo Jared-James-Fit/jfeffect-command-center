@@ -62,7 +62,9 @@ describe("startLoggedWorkout", () => {
     expect(fn).toContain('.is("deleted_at", null)');
     // the day's card hides the row once the day has one
     const w = read("src/components/workouts/WorkoutsExperience.tsx");
-    expect(w).toContain("const hasLogged = backupItems.length > realBackups.length;");
+    // one rule for the day card and the + menu (Dec 12 2026): a logged own workout on that day
+    expect(w).toContain("const hasLogged = hasOwnLoggedWorkout(items);");
+    expect(w).toMatch(/export function hasOwnLoggedWorkout[\s\S]*isAtHomeBackupSessionBlock\(item\.block\) && isLoggedWorkout\(item\.block, item\.day\)/);
     // ...and says why, instead of the row just vanishing; a second tap opens that day's one
     expect(w).toContain('hasLogged ? <LoggedWorkoutLimitRow /> : <LogWorkoutButton clientId={clientId} date={date} variant="row" />');
     const lw = read("src/components/workouts/log-workout.tsx");

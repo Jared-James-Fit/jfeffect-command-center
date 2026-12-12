@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, BookOpen, CircleHelp, Hammer, Upload } from "lucide-react";
+import { ArrowRight, BookOpen, CircleHelp } from "lucide-react";
 import { openTutorial } from "@/lib/tutorials/open";
 import { cn } from "@/lib/utils";
 import { BuildWithCleoRow } from "@/components/premium/premium-ui";
 import { Button } from "@/components/ui/button";
+import { PROGRAM_ADD_ACTIONS } from "@/components/workouts/add-menu";
 
 /** Browsing starts in the JF library, with Crew beside it. Build and Import open their own tools. */
 export function ProgramStartOptions({ className, browse = true }: { className?: string; browse?: boolean }) {
@@ -17,13 +18,15 @@ export function ProgramStartOptions({ className, browse = true }: { className?: 
           </Link>
         </Button>
       )}
-      <div className="grid grid-cols-2 gap-2">
-        <Button asChild variant="outline" className="h-auto min-h-11 whitespace-normal px-2">
-          <Link to="/portal/programs/new" data-start-way="build"><Hammer aria-hidden /> Build my own</Link>
-        </Button>
-        <Button asChild variant="outline" className="h-auto min-h-11 whitespace-normal px-2">
-          <Link to="/portal/programs/import" data-start-way="import"><Upload aria-hidden /> Import a program</Link>
-        </Button>
+      {/* the Workouts + menu's actions (PROGRAM_ADD_ACTIONS), in its order; a tile uses the short label */}
+      <div className="grid grid-cols-3 gap-2">
+        {PROGRAM_ADD_ACTIONS.filter((a) => a.key !== "browse").map((a) => (
+          <Button key={a.key} asChild variant="outline" className="h-auto min-h-16 flex-col gap-1 whitespace-normal px-1.5 py-2 text-center text-[12.5px] leading-tight">
+            <Link to={a.to as any} search={(a.search ?? {}) as any} data-start-way={a.key === "upload" ? "import" : a.key}>
+              <a.icon aria-hidden /> {a.short}
+            </Link>
+          </Button>
+        ))}
       </div>
       <BuildWithCleoRow className="rounded-xl border text-left" />
       <HowItWorksLink className="mx-auto" />

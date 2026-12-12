@@ -54,9 +54,10 @@ describe("the day is the page's card", () => {
     expect(page).not.toContain("<RecoveryPreviewCard");
     expect(page).not.toContain("<PerformanceCard");
     expect(page).toMatch(/<RecoveryPerformanceSection[\s\S]{0,200}dayIds=\{todayDayIds\}[\s\S]{0,60}week=\{weekProgress\}/);
-    // the day (and its cardio) first, then Recovery & Performance, then the program
-    expect(page.indexOf("<SelectedDayList")).toBeLessThan(page.indexOf("<RecoveryPerformanceSection"));
-    expect(page.indexOf("<RecoveryPerformanceSection")).toBeLessThan(page.indexOf("<ProgramRoadmapCard"));
+    // the day (and its cardio) first, then the program (Dec 12 2026: it was a long scroll down,
+    // under the body analytics), then Recovery & Performance
+    expect(page.indexOf("<SelectedDayList")).toBeLessThan(page.indexOf("<ProgramRoadmapCard"));
+    expect(page.indexOf("<ProgramRoadmapCard")).toBeLessThan(page.indexOf("<RecoveryPerformanceSection"));
   });
 });
 

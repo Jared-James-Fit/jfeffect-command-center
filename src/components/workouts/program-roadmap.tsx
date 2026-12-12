@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { parseLocalDate, todayLocalISO } from "@/lib/today";
 import { isAtHomeBackupSessionBlock } from "@/lib/at-home-backup";
+import { findBlockType } from "@/lib/block-types";
+import { buildPlanTimeline, roadmapStages, type PlanEntry } from "@/lib/workouts/training-plan";
 import {
   blockNameParts,
   buildProgramRoadmap,
@@ -74,7 +76,7 @@ export function useProgramRoadmap(
       const [weeks, notes, preps] = await Promise.all([
         sb
           .from("pl_weeks")
-          .select("id, block_id, week_index, start_date, end_date, manually_completed, archived, deleted_at")
+          .select("id, block_id, week_index, start_date, end_date, manually_completed, phase, archived, deleted_at")
           .in("block_id", ids),
         sb
           .from("pl_roadmap_notes")
@@ -142,7 +144,13 @@ export function ProgramRoadmapCard({
   onManage,
   nextProgramTo,
   onOpenPlan,
+  entries,
+  assignedByCoach = false,
 }: {
+  /** the program's workouts (the Training plan's), so the card reads the same timeline as the plan */
+  entries?: PlanEntry[];
+  /** the athlete's coach wrote this program: said over its name, and there's no Manage */
+  assignedByCoach?: boolean;
   /**
    * Opens the full-screen Training Plan (the Workouts page, Nov 25 2026): the
    * card is then only the summary, and no plan sheet is drawn.
@@ -184,6 +192,10 @@ export function ProgramRoadmapCard({
   // One line: where you are and what phase it is, then the meet (or the end).
   // Upcoming phases and every week's notes are the full plan's, one tap away.
   const phase = current && !allDone ? blockTitle(current) : null;
+  // What's next, from the timeline the Training plan draws: the next block (tagged Deload,
+  // Taper … when that's its programmed type); in a one-block program, only a coming deload week.
+  const { byWeek, next } = roadmapStages(buildPlanTimeline(roadmap, entries ?? []), (k) => findBlockType(k)?.name ?? null);
+  const showNext = !allDone && !!next && (!byWeek || next.deload);
   return (
     <Card className="overflow-hidden p-0" aria-label="Your training program" data-section>
       <div className="px-4 pb-3.5 pt-3.5">
@@ -213,12 +225,21 @@ export function ProgramRoadmapCard({
             </span>
           }
           blocks={blocks}
-          onManage={!(allDone && nextProgramTo) ? onManage : undefined}
+          eyebrow={assignedByCoach ? "From your coach" : null}
+          onManage={!(allDone && nextProgramTo) && !assignedByCoach ? onManage : undefined}
         />
         {/* a one-block program has no phases to name: its week's focus, in one line */}
         {!allDone && !multi && (wk?.name || focus) && (
           <p className="mt-2.5 line-clamp-1 text-[13px] text-muted-foreground" data-roadmap-week>
             This week{wk?.name ? ` · ${wk.name}` : focus ? ` · ${focus}` : ""}
+          </p>
+        )}
+        {/* What comes next, said once; every stage is the Training plan's (full screen, the row below). */}
+        {showNext && next && (
+          <p className="mt-2.5 truncate text-[13px] text-muted-foreground" data-roadmap-next>
+            Next · <span className="font-medium text-foreground">{next.title}</span>
+            {next.tag && <> · {next.tag}</>}
+            {next.start && <span className="tabular-nums"> · {fmt(next.start)}</span>}
           </p>
         )}
       </div>

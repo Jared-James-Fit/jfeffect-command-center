@@ -40,6 +40,8 @@ export type PlanWeekRow = {
   days: PlanEntry[];
   done: number;
   planned: number;
+  /** the coach's phase says deload */
+  deload: boolean;
 };
 
 export type PlanBlockRow = {
@@ -54,6 +56,8 @@ export type PlanBlockRow = {
   weeks: PlanWeekRow[];
   done: number;
   planned: number;
+  /** the block's programmed type key ("deload", "taper" …), null when unset */
+  type: string | null;
 };
 
 export type PlanTimeline = {
@@ -104,11 +108,11 @@ export function buildPlanTimeline(roadmap: Pick<ProgramRoadmap, "blocks" | "curr
       const wDone = counted.filter((d) => d.kind === "done").length;
       bDone += wDone;
       bPlanned += counted.length;
-      return { id: w.id, n: ++n, name: weekName(w), focus: w.focus, start: w.start, end: w.end, status: w.status, days, done: wDone, planned: counted.length };
+      return { id: w.id, n: ++n, name: weekName(w), focus: w.focus, start: w.start, end: w.end, status: w.status, days, done: wDone, planned: counted.length, deload: !!w.deload };
     });
     done += bDone;
     planned += bPlanned;
-    return { id: b.id, no: i + 1, title: blockTitleOf(b), status: b.status, start: b.start, end: b.end, purpose: b.purpose, weeks, done: bDone, planned: bPlanned };
+    return { id: b.id, no: i + 1, title: blockTitleOf(b), status: b.status, start: b.start, end: b.end, purpose: b.purpose, weeks, done: bDone, planned: bPlanned, type: b.type ?? null };
   });
   const openBlock =
     blocks.find((b) => b.id === roadmap.currentBlockId) ??
@@ -119,4 +123,68 @@ export function buildPlanTimeline(roadmap: Pick<ProgramRoadmap, "blocks" | "curr
     ? openBlock.weeks.find((w) => w.status === "current") ?? openBlock.weeks.find((w) => w.status === "upcoming") ?? null
     : null;
   return { blocks, openBlockId: openBlock?.id ?? null, openWeekId: openWeek?.id ?? null, done, planned };
+}
+
+/**
+ * The program's stages in order (Dec 12 2026), from the timeline the Training plan
+ * draws, so the Program card's "Next · …" line and the plan never disagree. Several
+ * blocks: a stage per block, tagged by its programmed type when the type isn't
+ * already its name. One block: a stage per week, since it has no phases to
+ * show. A deload is only what the program says: a block of type deload, or a
+ * week whose phase the coach wrote as one. Nothing is inferred from loads.
+ */
+export type RoadmapStage = {
+  id: string;
+  title: string;
+  /** "Deload", "Taper" …: the block's type when it adds something to the title */
+  tag: string | null;
+  deload: boolean;
+  status: RoadmapStatus;
+  start: string | null;
+  end: string | null;
+  weeks: number;
+};
+
+/** A block's programmed type as a tag ("Deload"), when it isn't custom and its title doesn't already say it. */
+export function blockTypeTag(b: Pick<PlanBlockRow, "title" | "type">, typeName: (key: string) => string | null): string | null {
+  const name = b.type && b.type !== "custom" ? typeName(b.type) : null;
+  return name && !b.title.toLowerCase().includes(name.toLowerCase()) ? name : null;
+}
+
+export function roadmapStages(
+  timeline: Pick<PlanTimeline, "blocks">,
+  typeName: (key: string) => string | null,
+): { stages: RoadmapStage[]; byWeek: boolean; next: RoadmapStage | null } {
+  const byWeek = timeline.blocks.length === 1;
+  let stages: RoadmapStage[];
+  if (byWeek) {
+    const b = timeline.blocks[0];
+    stages = b.weeks.map((w) => ({
+      id: w.id,
+      title: w.name ?? `Week ${w.n}`,
+      tag: w.deload && !/deload/i.test(w.name ?? "") ? "Deload" : null,
+      deload: w.deload || b.type === "deload",
+      status: w.status,
+      start: w.start,
+      end: w.end,
+      weeks: 1,
+    }));
+  } else {
+    stages = timeline.blocks.map((b) => {
+      const tag = blockTypeTag(b, typeName);
+      return {
+        id: b.id,
+        title: b.title,
+        tag,
+        deload: b.type === "deload" || (b.weeks.length > 0 && b.weeks.every((w) => w.deload)),
+        status: b.status,
+        start: b.start,
+        end: b.end,
+        weeks: b.weeks.length,
+      };
+    });
+  }
+  const nowAt = stages.findIndex((s) => s.status === "current");
+  const next = stages.find((s, i) => s.status === "upcoming" && i > nowAt) ?? null;
+  return { stages, byWeek, next };
 }

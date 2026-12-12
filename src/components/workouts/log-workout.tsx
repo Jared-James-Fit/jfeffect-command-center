@@ -46,24 +46,29 @@ export function LoggedWorkoutLimitRow({ className }: { className?: string }) {
   );
 }
 
-export function LogWorkoutButton({
-  clientId,
-  date = new Date(),
-  className,
-  variant = "outline",
-}: {
-  clientId: string;
-  date?: Date;
-  className?: string;
-  /** "row": the last row of the day's card (under its workout, cardio or rest day, the cardio row's style), never a section of its own. */
-  variant?: "outline" | "ghost" | "default" | "row";
-}) {
+/** Today / Yesterday / Tomorrow, else "Tue, Dec 9": the day a Log or Plan is for. */
+export function dayWords(date: Date, today: Date = new Date()): string {
+  const d = isoDay(date);
+  const shift = (n: number) => {
+    const t = new Date(today.getFullYear(), today.getMonth(), today.getDate() + n);
+    return isoDay(t);
+  };
+  if (d === shift(0)) return "Today";
+  if (d === shift(-1)) return "Yesterday";
+  if (d === shift(1)) return "Tomorrow";
+  return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+/**
+ * Start (or reopen) the athlete's own workout on a date and open it in the logger: the
+ * one path for the day card's row and the Workouts page's Add menu. The server keeps it
+ * to one a day; a day that already has one opens it again and the app says so.
+ */
+export function useStartOwnWorkout(clientId: string) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const start = useServerFn(startLoggedWorkout);
-  const planned = isPlannedDay(date);
-  const label = logWorkoutLabel(date);
-  const { run, pending } = useSingleFlight(async () => {
+  const flight = useSingleFlight(async (date: Date) => {
     try {
       const res = await start({ data: { clientId, date: isoDay(date) } });
       void qc.invalidateQueries({ queryKey: ["my-workouts", clientId] });
@@ -77,6 +82,26 @@ export function LogWorkoutButton({
       toast.error(e?.message || "Couldn't start the workout");
     }
   });
+  return flight;
+}
+
+export function LogWorkoutButton({
+  clientId,
+  date = new Date(),
+  className,
+  variant = "outline",
+}: {
+  clientId: string;
+  date?: Date;
+  className?: string;
+  /** "row": the last row of the day's card (under its workout, cardio or rest day, the cardio row's style), never a section of its own. */
+  variant?: "outline" | "ghost" | "default" | "row";
+}) {
+  const planned = isPlannedDay(date);
+  const label = logWorkoutLabel(date);
+  const startOwn = useStartOwnWorkout(clientId);
+  const run = () => startOwn.run(date);
+  const pending = startOwn.pending;
   if (variant === "row") {
     return (
       <button

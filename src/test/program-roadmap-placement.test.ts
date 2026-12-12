@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 
 describe("Workouts page: program roadmap under the calendar", () => {
   const src = readFileSync("src/components/workouts/WorkoutsExperience.tsx", "utf8");
-  it("renders last on the page, after the day and Recovery & Performance; the Training plan opens full screen", () => {
+  it("renders right under the day, above Recovery & Performance (Dec 12 2026); the Training plan opens full screen", () => {
     const day = src.indexOf("<SelectedDayList");
     const card = src.indexOf("<ProgramRoadmapCard");
     expect(day).toBeGreaterThan(-1);
-    expect(card).toBeGreaterThan(src.indexOf("<RecoveryPerformanceSection"));
+    expect(card).toBeGreaterThan(day);
+    expect(card).toBeLessThan(src.indexOf("<RecoveryPerformanceSection"));
     expect(src).toContain('onOpenPlan={() => openLayer("plan")}');
     // Block View (every exercise in a block) lives inside the Training plan now
     expect(src.indexOf("<BlockViewTab")).toBeGreaterThan(src.indexOf('<FullScreenPage\n        open={layer === "plan"}'));
@@ -16,7 +17,8 @@ describe("Workouts page: program roadmap under the calendar", () => {
   });
   it("is a compact summary (name, week, phase, one bar); every phase and week one tap away; no fold", () => {
     const card = readFileSync("src/components/workouts/program-roadmap.tsx", "utf8");
-    // the card names the current phase in its one line; upcoming phases are the full plan's (Nov 22 2026)
+    // the card names the current phase in its one line and the next one in "Next · …" (Dec 12 2026);
+    // every phase is the full plan's (Nov 22 2026)
     expect(card).toContain("data-program-phase");
     expect(card).not.toContain("data-roadmap-timeline");
     expect(card).not.toContain("<span>Plan details</span>");

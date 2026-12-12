@@ -531,6 +531,8 @@ export type RoadmapWeekView = {
   status: RoadmapStatus;
   label: string | null;
   focus: string | null;
+  /** the coach wrote this week's phase as a deload ("Deload", "Deload week") */
+  deload?: boolean;
 };
 
 export type RoadmapBlockView = {
@@ -545,6 +547,8 @@ export type RoadmapBlockView = {
   purpose: string | null;
   style: string | null;
   byCoach: boolean;
+  /** the block's programmed type (pl_blocks.block_type: "deload", "taper", "strength" …), null when unset */
+  type?: string | null;
 };
 
 export type ProgramStatus = "active" | "upcoming" | "completed";
@@ -593,6 +597,7 @@ type RBlock = {
   prep_id?: string | null;
   sort_order?: number | null;
   created_at?: string | null;
+  block_type?: string | null;
 };
 type RWeek = {
   id: string;
@@ -601,6 +606,7 @@ type RWeek = {
   start_date?: string | null;
   end_date?: string | null;
   manually_completed?: boolean | null;
+  phase?: string | null;
 };
 type RPrep = {
   id: string;
@@ -610,6 +616,11 @@ type RPrep = {
   event_name?: string | null;
   event_date?: string | null;
 };
+
+/** A week the coach marked a deload in its phase ("Deload", "Deload week", "Week 4 deload"). Nothing else is read as one. */
+export function isDeloadPhase(phase: string | null | undefined): boolean {
+  return /\bdeload\b/i.test(phase ?? "");
+}
 
 /** Blocks with no program record that are more than this many days apart are separate programs. */
 const PROGRAM_GAP_DAYS = 14;
@@ -771,7 +782,7 @@ export function buildProgramRoadmap(input: {
       const wn = noteText(weekNote.get(w.id));
       const ws2: RoadmapStatus =
         status === "completed" || w.manually_completed ? "completed" : statusFor(d?.start ?? null, d?.end ?? null, today, "upcoming");
-      return { id: w.id, index: w.week_index, start: d?.start ?? null, end: d?.end ?? null, status: ws2, label: wn.label, focus: wn.summary };
+      return { id: w.id, index: w.week_index, start: d?.start ?? null, end: d?.end ?? null, status: ws2, label: wn.label, focus: wn.summary, deload: isDeloadPhase(w.phase) };
     });
     const n = blockNote.get(b.id);
     return {
@@ -786,6 +797,7 @@ export function buildProgramRoadmap(input: {
       purpose: note.summary,
       style: n && !n.hidden ? n.ai_style ?? null : null,
       byCoach: note.byCoach,
+      type: clean(b.block_type)?.toLowerCase() ?? null,
       prep: b.prep_id ?? null,
     };
   });

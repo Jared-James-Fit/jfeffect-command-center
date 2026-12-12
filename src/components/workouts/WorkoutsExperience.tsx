@@ -85,6 +85,7 @@ import {
 } from "@/lib/at-home-backup.functions";
 import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isLoggedWorkout, isPrimaryProgramBlock, loggedWorkoutOwnName } from "@/lib/at-home-backup";
 import { LogWorkoutButton, LoggedWorkoutLimitRow, isPlannedDay } from "@/components/workouts/log-workout";
+import { WorkoutsAddMenu } from "@/components/workouts/add-menu";
 import { activeCalendarBlockIds, filterCalendarItemsWithHistory, historicalAnchorDate } from "@/lib/active-calendar";
 import { canDragRescheduleItem, moveTargetFromItem, workoutsAlreadyOn, type MoveTarget } from "@/lib/workout-move";
 import { useMoveWithUndo } from "@/lib/use-move-workout";
@@ -442,6 +443,14 @@ export function WorkoutsExperience({
         help={mode !== "self"}
         actions={
           <div className="flex items-center gap-1">
+            {/* + : log or plan a workout on the day you're on, or add a program (add-menu.tsx). */}
+            {mode === "self" && (
+              <WorkoutsAddMenu
+                clientId={clientId}
+                date={selectedDate}
+                hasOwnWorkout={hasOwnLoggedWorkout(byDate.get(toLocalISO(selectedDate)) ?? [])}
+              />
+            )}
             {/* A bottom sheet on a phone (within a thumb's reach), a dropdown elsewhere. */}
             <CardMenu
               name="Workouts"
@@ -588,6 +597,48 @@ export function WorkoutsExperience({
             )}
         </div>
 
+        {/* Where you are in the program, right under today (Dec 12 2026: it was under the body
+            analytics, a long scroll away): the summary and its roadmap; the whole plan is the full-screen Training plan.
+            No program: its place is the way to one (a paused one to resume, else browse / build / import),
+            under a calendar that's always there (Dec 12 2026). */}
+        {isLoading ? (
+          <ProgramCardSkeleton />
+        ) : (
+          <div className={arrived}>
+          {mode === "self" && isSelfServe ? (
+            <QueryState query={visibleBlocksQ} what="your program">
+              {() => paused ? (
+                <PausedProgramCard entry={paused} />
+              ) : showStartCard ? (
+                <>
+                  <ProgramStartCard />
+                  {ownLogs && <OpenImports className="mt-4" />}
+                </>
+              ) : (
+                <ProgramRoadmapCard
+                  roadmap={roadmap}
+                  coach={false}
+                  entries={planEntries}
+                  onOpenPlan={() => openLayer("plan")}
+                  onManage={canManageProgram ? () => setManageOpen(true) : undefined}
+                  nextProgramTo="/portal/programs"
+                />
+              )}
+            </QueryState>
+          ) : primaryDayItems.length === 0 && !roadmap?.blocks.length ? (
+            <CoachedEmptyState coach={mode === "coach"} />
+          ) : (
+            <ProgramRoadmapCard
+              roadmap={roadmap}
+              coach={mode === "coach"}
+              entries={planEntries}
+              assignedByCoach={mode === "self" && isCoaching}
+              onOpenPlan={() => openLayer("plan")}
+            />
+          )}
+          </div>
+        )}
+
         {showLogActions && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}
 
         {/* How recovered for today's workout, and am I progressing: one section (it replaced the
@@ -608,43 +659,6 @@ export function WorkoutsExperience({
           </DeferRender>
         )}
 
-        {/* Where you are in the program: the summary; the whole plan is the full-screen Training plan.
-            No program: its place is the way to one (a paused one to resume, else browse / build / import),
-            under a calendar that's always there (Dec 12 2026). */}
-        {isLoading ? (
-          <ProgramCardSkeleton />
-        ) : (
-          <div className={arrived}>
-          {mode === "self" && isSelfServe ? (
-            <QueryState query={visibleBlocksQ} what="your program">
-              {() => paused ? (
-                <PausedProgramCard entry={paused} />
-              ) : showStartCard ? (
-                <>
-                  <ProgramStartCard />
-                  {ownLogs && <OpenImports className="mt-4" />}
-                </>
-              ) : (
-                <ProgramRoadmapCard
-                  roadmap={roadmap}
-                  coach={false}
-                  onOpenPlan={() => openLayer("plan")}
-                  onManage={canManageProgram ? () => setManageOpen(true) : undefined}
-                  nextProgramTo="/portal/programs"
-                />
-              )}
-            </QueryState>
-          ) : primaryDayItems.length === 0 && !roadmap?.blocks.length ? (
-            <CoachedEmptyState coach={mode === "coach"} />
-          ) : (
-            <ProgramRoadmapCard
-              roadmap={roadmap}
-              coach={mode === "coach"}
-              onOpenPlan={() => openLayer("plan")}
-            />
-          )}
-          </div>
-        )}
       </div>
 
       {/* The month: history and adherence, a day tapped shows under it; dragging works as on the strip. */}
@@ -1028,7 +1042,7 @@ function SelectedDayList({
   // planned on a day ahead. The last row of the day's own card, under its workout, cardio or
   // rest day, never a floating button of its own. One logged workout a day: once the day has
   // one, the row says so and its card is the way back in (Add exercise there).
-  const hasLogged = backupItems.length > realBackups.length;
+  const hasLogged = hasOwnLoggedWorkout(items);
   const logRow = mode === "self" && !readonly
     ? hasLogged ? <LoggedWorkoutLimitRow /> : <LogWorkoutButton clientId={clientId} date={date} variant="row" />
     : null;
@@ -2024,6 +2038,11 @@ function BlockViewTab({
 /* ---------------------------------------------------------------------- */
 
 /** A coaching client (or their coach) before the first block: the program card's place says so. */
+/** The day already has its one workout of the athlete's own (the day card's limit row, the + menu's "Open"). */
+export function hasOwnLoggedWorkout(items: WorkoutItem[]): boolean {
+  return items.some((item) => isAtHomeBackupSessionBlock(item.block) && isLoggedWorkout(item.block, item.day));
+}
+
 function CoachedEmptyState({ coach }: { coach: boolean }) {
   return (
     <Card className="flex items-center gap-3 p-4" data-section data-coached-empty>

@@ -112,8 +112,12 @@ describe("the Plan Library lives in the portal", () => {
     const pick = read("src/components/portal/pick-plan-card.tsx");
     expect(pick).toContain('<ProgramStartOptions className="mt-3" />');
     const ways = read("src/components/program-import/program-start-options.tsx");
-    expect(ways).toContain('"/portal/programs/new"');
-    expect(ways).toContain('"/portal/programs/import"');
+    expect(ways).toContain("PROGRAM_ADD_ACTIONS");
     expect(ways).toContain('{ tab: "jf" }');
+    // the build / upload / paste destinations live once, with the Workouts + menu (Dec 12 2026)
+    const actions = read("src/components/workouts/add-menu.tsx");
+    expect(actions).toContain('to: "/portal/programs/new"');
+    expect(actions).toContain('to: "/portal/programs/import"');
+    expect(actions).toContain("search: { paste: 1 }");
   });
 });

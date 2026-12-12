@@ -26,11 +26,12 @@ function destinations(markup: string) {
 }
 
 describe("Free workout entry", () => {
-  it("opens the catalog, blank builder or file importer directly, once each", () => {
-    expect(destinations(renderInRouter(<ProgramStartOptions />))).toEqual(["/portal/programs?tab=jf", "/portal/programs/new", "/portal/programs/import"]);
+  it("opens the catalog, blank builder, file importer or paste directly, once each", () => {
+    // Dec 12 2026: the Workouts + menu's actions (PROGRAM_ADD_ACTIONS), Paste text included
+    expect(destinations(renderInRouter(<ProgramStartOptions />))).toEqual(["/portal/programs?tab=jf", "/portal/programs/new", "/portal/programs/import", "/portal/programs/import?paste=1"]);
   });
   it("a member already in the library can start a new program without being sent back to browsing", () => {
-    expect(destinations(renderInRouter(<ProgramStartOptions browse={false} />))).toEqual(["/portal/programs/new", "/portal/programs/import"]);
+    expect(destinations(renderInRouter(<ProgramStartOptions browse={false} />))).toEqual(["/portal/programs/new", "/portal/programs/import", "/portal/programs/import?paste=1"]);
   });
   it("lists actual waiting work on the one My programs link", () => {
     const markup = renderInRouter(<ProgramsCard isSelfServe />);
