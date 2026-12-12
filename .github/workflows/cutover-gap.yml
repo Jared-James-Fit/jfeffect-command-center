@@ -26,7 +26,7 @@ on:
     inputs:
       step:
         type: choice
-        options: [report, apply, diagnose, files]
+        options: [report, apply, diagnose, files, logged]
         default: report
       since:
         description: 'report: rows created or updated at or after this UTC time'
@@ -57,6 +57,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+        if: inputs.step == 'logged'
+
       - name: Install the PostgreSQL 18 client
         run: |
           set -euo pipefail
@@ -177,6 +180,36 @@ jobs:
           echo "api results $c $(jq -c 'if type=="array" then [.[] | [.completed_at, .pl_exercise_rows.pl_days.scheduled_date, .pl_exercise_rows.pl_days.at_home_backup_session_key, .pl_exercise_rows.pl_days.pl_weeks.pl_blocks.source_template_block_key]] else . end' "$RUNNER_TEMP/api.json" | head -c 2500)"
           rm -f "$RUNNER_TEMP/api.json"
           "${PSQL[@]}" -c "select 'john', (select count(*) from public.pl_blocks where client_id='$J'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'), (select count(*) from public.pl_day_completions where client_id='$J'), (select string_agg(id::text||' '||name||' visible='||client_visible||' '||status||' key='||coalesce(source_template_block_key,'-'), '; ') from public.pl_blocks where client_id='$J')"
+
+      # logged: read-only. Every date where one client has more than one
+      # workout from "Log a workout", then 0056_one_logged_workout_a_day run
+      # inside a transaction that is rolled back (its notices and checks only).
+      # Shortened ids, counts, times and exercise names only: no names.
+      - name: Logged workouts per day, merge rehearsal (rolled back)
+        if: inputs.step == 'logged'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          PSQL=(/usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -v VERBOSITY=terse)
+          Q="with logged as (
+                select b.client_id, d.* from public.pl_days d
+                  join public.pl_weeks w on w.id = d.week_id join public.pl_blocks b on b.id = w.block_id
+                 where b.source_template_block_key = 'at_home_backup_sessions_v1' and d.at_home_backup_session_key is null
+                   and not d.archived and d.deleted_at is null),
+              dup as (select client_id, scheduled_date from logged group by 1, 2 having count(*) > 1)
+            select 'day', left(l.client_id::text, 8), l.scheduled_date, left(l.id::text, 8), l.day_index,
+                   (select count(*) from public.pl_exercise_rows r where r.day_id = l.id),
+                   (select count(*) from public.pl_row_results x join public.pl_exercise_rows r on r.id = x.row_id where r.day_id = l.id),
+                   (select string_agg(coalesce(c.completed_at::text, 'open'), ',') from public.pl_day_completions c where c.day_id = l.id),
+                   (select count(*) from public.community_posts p join public.pl_day_completions c on c.id = p.completion_id where c.day_id = l.id),
+                   (select string_agg(coalesce(r.exercise_name_override, e.name, '?'), ' | ' order by r.sort_order) from public.pl_exercise_rows r left join public.exercises e on e.id = r.exercise_id where r.day_id = l.id)
+              from logged l join dup using (client_id, scheduled_date) order by 2, 3, l.day_index"
+          echo "== before"
+          "${PSQL[@]}" -c "$Q"
+          { echo "BEGIN;"; cat drizzle/migrations/0056_one_logged_workout_a_day.sql; echo; echo "\\echo == after (inside the transaction)"; echo "$Q;"; echo "ROLLBACK;"; } > "$RUNNER_TEMP/rehearse.sql"
+          "${PSQL[@]}" -f "$RUNNER_TEMP/rehearse.sql"
+          echo "== rolled back"
 
       - name: Fetch the payload
         if: inputs.step == 'apply'
