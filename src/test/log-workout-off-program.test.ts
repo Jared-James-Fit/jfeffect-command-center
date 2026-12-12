@@ -72,7 +72,7 @@ describe("startLoggedWorkout", () => {
     expect(m).toContain("RAISE EXCEPTION 'set counts changed");
     expect(m).toContain("RAISE EXCEPTION 'posts");
     const journal = JSON.parse(read("drizzle/migrations/meta/_journal.json"));
-    expect(journal.entries.at(-1).tag).toBe("0056_one_logged_workout_a_day");
+    expect(journal.entries.map((e: { tag: string }) => e.tag)).toContain("0056_one_logged_workout_a_day");
   });
 
   it("is optional (never a missed workout), placed by hand, and reuses an empty one", () => {
