@@ -54,7 +54,7 @@ function clientLabel(c: any): string {
 // ---------------------------------------------------------------------------
 // Lookups
 
-export function cleoProgramTools({ db, today }: { db: Db; today: string }) {
+export function cleoProgramTools({ db, today, userId: actorId = null }: { db: Db; today: string; userId?: string | null }) {
   return {
     exercise_library: tool({
       description:
@@ -103,17 +103,18 @@ export function cleoProgramTools({ db, today }: { db: Db; today: string }) {
     }),
 
     program_templates: tool({
-      description: "Program templates in the library (name, type, style, weeks, days per week) with their ids, for assigning a client a program. The JF Effect membership programs aren't here: members start those themselves.",
-      inputSchema: z.object({ query: z.string().trim().max(60).optional() }),
-      execute: safe("program templates", async ({ query }) => {
-        let q = db.from("pl_templates").select("*").eq("archived", false).order("updated_at", { ascending: false }).limit(40);
+      description: "Program templates in the library (name, type, style, weeks, days per week, sharing, whether they're yours) with their ids, for assigning a client a program or managing the library. The JF Effect membership programs aren't here: members start those themselves.",
+      inputSchema: z.object({ query: z.string().trim().max(60).optional(), include_archived: z.boolean().optional().describe("Archived programs too (to restore one).") }),
+      execute: safe("program templates", async ({ query, include_archived }) => {
+        let q = db.from("pl_templates").select("*").order("updated_at", { ascending: false }).limit(40);
+        if (!include_archived) q = q.eq("archived", false);
         if (query) q = q.ilike("name", `%${query.replace(/[%_]/g, "")}%`);
         // the members' programs (JF Effect library) live in the membership app, never on a coaching client
         const list = coachingTemplates(rows<any>(await q, "templates"));
         if (!list.length) return query ? `No template matches "${query}".` : "There are no program templates.";
         return [
           "Program templates:",
-          ...list.map((t) => `- ${t.name} | id ${t.id} | ${t.template_type ?? "?"} | ${t.training_style ?? "?"} | ${t.weeks ?? "?"} weeks | ${t.days_per_week ?? "?"} days/week${t.status ? ` | ${t.status}` : ""}`),
+          ...list.map((t) => `- ${t.name} | id ${t.id} | ${t.template_type ?? "?"} | ${t.training_style ?? "?"} | ${t.weeks ?? "?"} weeks | ${t.days_per_week ?? "?"} days/week${t.status ? ` | ${t.status}` : ""} | sharing ${t.visibility ?? "private"}${t.owner_user_id === actorId ? " | yours" : ""}${t.archived ? " | archived" : ""}`),
         ].join("\n");
       }),
     }),
@@ -460,6 +461,7 @@ export async function describeProgramAction(db: Db, kind: ProgramKind, p: any, t
         if (ch.op === "swap") lines.push(`- Swap ${rowName.get(ch.row_id)} for ${names.get(ch.exercise_id)}${rxText(ch) ? `: ${rxText(ch)}` : ""}`);
         if (ch.op === "add") lines.push(`- Add ${names.get(ch.exercise_id)}: ${rxText(ch) || "no prescription"}`);
         if (ch.op === "remove") lines.push(`- Remove ${rowName.get(ch.row_id)}`);
+        if (ch.op === "move") lines.push(`- Move ${rowName.get(ch.row_id)} to ${ch.position === 0 ? "first" : `position ${ch.position + 1}`}`);
       }
       lines.push(...standardWarnings(names.values()));
       if (t.lockedCount) lines.push(`${t.lockedCount} started or logged day${t.lockedCount === 1 ? "" : "s"} left as trained.`);
@@ -493,6 +495,8 @@ export async function describeProgramAction(db: Db, kind: ProgramKind, p: any, t
           return `Add ${p.weeks ?? 1} empty week${(p.weeks ?? 1) === 1 ? "" : "s"} to the end of ${it} (now ${b.weeks ?? "?"} weeks).`;
         case "remove_weeks":
           return `Remove the last ${p.weeks ?? 1} week${(p.weeks ?? 1) === 1 ? "" : "s"} of ${it} (now ${b.weeks ?? "?"} weeks). A week with anything logged stops it.`;
+        case "copy_week":
+          return `Copy week ${p.week} of ${it} (workouts and exercises) to a new week ${(b.weeks ?? 0) + 1} at the end. Week ${p.week} doesn't change.`;
       }
       throw new Error("Unknown block change.");
     }
@@ -706,6 +710,22 @@ async function applyDayEdit(sb: Db, p: { day_id: string; scope: "this" | "future
       if (error) throw new Error(error.message);
       applied++;
     }
+    for (const ch of p.changes.filter((c: any) => c.op === "move")) {
+      const rowId = target(ch.row_id);
+      if (!rowId) continue;
+      const { data: now } = await sb.from("pl_exercise_rows").select("id, sort_order").eq("day_id", day.id).order("sort_order");
+      const list = ((now ?? []) as any[]).filter((r) => r.id !== rowId);
+      if (list.length === (now ?? []).length) continue;
+      list.splice(Math.min(ch.position ?? list.length, list.length), 0, { id: rowId });
+      // Renumber only the rows whose place changed (the editor's own reorder writes).
+      const was = new Map(((now ?? []) as any[]).map((r) => [r.id, r.sort_order]));
+      for (let i = 0; i < list.length; i++) {
+        if (was.get(list[i].id) === i) continue;
+        const { error } = await sb.from("pl_exercise_rows").update({ sort_order: i }).eq("id", list[i].id);
+        if (error) throw new Error(error.message);
+      }
+      applied++;
+    }
     const adds = p.changes.filter((c: any) => c.op === "add");
     if (adds.length) {
       const { data: now } = await sb.from("pl_exercise_rows").select("id, sort_order").eq("day_id", day.id).order("sort_order");
@@ -829,6 +849,10 @@ export async function executeProgramAction(actor: { supabase: Db; userId: string
           return `Now ${(await ops.addWeeksOp(sb, p.block_id, p.weeks ?? 1)).weeks} weeks.`;
         case "remove_weeks":
           return `Now ${(await ops.removeLastWeeksOp(sb, p.block_id, p.weeks ?? 1)).weeks} weeks.`;
+        case "copy_week": {
+          const r = await ops.copyWeekOp(sb, p.block_id, p.week);
+          return `Week ${r.from} copied to week ${r.to} (now ${r.weeks} weeks).`;
+        }
       }
       throw new Error("Unknown block change.");
     }

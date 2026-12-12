@@ -28,7 +28,8 @@ export type UndoInfo =
   | { type: "restore_task"; id: string; title: string; notes: string | null; due_at: string | null; after: { title: string; notes: string | null; due_at: string | null } }
   | { type: "archive_memory"; id: string }
   | { type: "restore_memory"; id: string }
-  | { type: "restore_cleo_settings"; version: number; previous: number };
+  | { type: "restore_cleo_settings"; version: number; previous: number }
+  | import("@/lib/cleo-library.server").TemplateUndo;
 
 export type VerifyResult = { verification: TaskVerification; changes: TaskChange[]; undo: UndoInfo | null };
 
@@ -139,6 +140,10 @@ export async function readBefore(kind: CleoActionKind, raw: unknown, db?: Db): P
         const { data } = await db.from("client_goals").select("approved_kg, approved_value, approved_unit, status, title").eq("id", p.goal_id).maybeSingle();
         return data ?? null;
       }
+      case "manage_program_template": {
+        const { readTemplateBefore } = await import("@/lib/cleo-library.server");
+        return await readTemplateBefore(db, p);
+      }
       case "update_task": {
         const { data } = await db.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();
         return data ? { title: data.title, notes: data.notes ?? null, due_at: data.due_at ?? null } : null;
@@ -244,6 +249,16 @@ export async function verifyAction(kind: CleoActionKind, raw: unknown, before: R
         case "set_dates": {
           const ok = b.start_date === p.start_date && (!p.end_date || b.end_date === p.end_date);
           return done([{ label: `Starts ${p.start_date}${p.end_date ? `, ends ${p.end_date}` : ""}`, ok, detail: ok ? null : `Now ${b.start_date ?? "no start"} to ${b.end_date ?? "open"}` }], before ? [{ kind: "changed", label: "Block dates", before: `${before.start_date ?? "none"} to ${before.end_date ?? "open"}`, after: `${b.start_date ?? "none"} to ${b.end_date ?? "open"}` }] : []);
+        }
+        case "copy_week": {
+          const n = await weeksNow(b.id);
+          const want = before ? before.weeks + 1 : null;
+          const { data: last } = await db.from("pl_weeks").select("id").eq("block_id", b.id).is("deleted_at", null).order("week_index", { ascending: false }).limit(1).maybeSingle();
+          const { count: dayCount } = last ? await db.from("pl_days").select("id", { count: "exact", head: true }).eq("week_id", last.id).is("deleted_at", null) : { count: 0 };
+          return done(
+            [{ label: want != null ? `${want} weeks` : "Week added", ok: want == null ? n > 0 : n === want, detail: `${n} saved` }, { label: "Workouts copied", ok: (dayCount ?? 0) > 0, detail: `${dayCount ?? 0} in the new week` }],
+            before ? [{ kind: "changed", label: "Weeks", before: String(before.weeks), after: String(n) }] : [],
+          );
         }
         case "add_weeks":
         case "remove_weeks": {
@@ -440,6 +455,11 @@ export async function verifyAction(kind: CleoActionKind, raw: unknown, before: R
       const { verifyMeetingAction } = await import("@/lib/cleo-meetings.server");
       const v = await verifyMeetingAction(db, kind, p, (meta._made ?? null) as any);
       return done(v.checks, v.changes);
+    }
+    case "manage_program_template": {
+      const { verifyTemplateAction } = await import("@/lib/cleo-library.server");
+      const v = await verifyTemplateAction(db, p, (before as any) ?? null, (meta._made ?? null) as any);
+      return done(v.checks, v.changes, v.undo);
     }
     case "update_task": {
       const { data } = await db.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();

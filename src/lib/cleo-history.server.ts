@@ -332,7 +332,8 @@ export async function restoreVersion(actor: { supabase: Db; userId: string; asRe
             text = e.block.start_date ? `Dates put back (${e.block.start_date} to ${e.block.end_date ?? "open"}).` : "Undated again.";
             break;
           }
-          case "add_weeks": {
+          case "add_weeks":
+          case "copy_week": {
             const { data: now } = await sb.from("pl_weeks").select("id").eq("block_id", e.block.id).is("deleted_at", null);
             const extra = ((now ?? []) as any[]).length - e.block.weeks;
             if (extra > 0) await ops.removeLastWeeksOp(sb, e.block.id, extra);

@@ -708,7 +708,7 @@ export async function cleoAnswer(
   };
   const reads = {
     ...cleoReadTools({ db: supabase, tz, today: businessToday(), books: owner || finance, money: owner || finance || caller.isAdmin, caller: userId, analytics: caller.isAdmin, clientActions: caller.isAdmin || caller.isCoach, scopeClientId: opts.scopeClient?.id, transferClients }),
-    ...cleoProgramTools({ db: supabase, today: businessToday() }),
+    ...cleoProgramTools({ db: supabase, today: businessToday(), userId }),
   };
   const protectedSubjects = new Set<string>();
   if (opts.scopeClient) protectedSubjects.add(opts.scopeClient.id);

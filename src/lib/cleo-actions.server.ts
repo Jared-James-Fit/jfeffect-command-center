@@ -406,6 +406,10 @@ export async function describeAction(db: any, kind: CleoActionKind, p: any, requ
       if (data.status === "done") throw new Error(`"${data.title}" is already done.`);
       return `Mark "${data.title}" done.`;
     }
+    case "manage_program_template": {
+      const { describeTemplateAction } = await import("@/lib/cleo-library.server");
+      return describeTemplateAction(db, p);
+    }
     case "update_task": {
       const { data } = await db.from("tasks").select("title, notes, due_at, archived_at").eq("id", p.task_id).maybeSingle();
       if (!data || data.archived_at) throw new Error("I couldn't find that task.");
@@ -499,6 +503,8 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
       case "complete_task":
       case "update_task":
         return { href: "/admin/tasks", label: "Open Tasks" };
+      case "manage_program_template":
+        return p.op === "archive" ? { href: "/admin/program-library", label: "Open the library" } : { href: `/admin/program-library/${p.template_id}`, label: "Open the program" };
       case "update_cleo_settings":
         return { href: "/admin/settings/cleo#versions", label: "Open Cleo settings" };
       case "remember":
@@ -785,6 +791,10 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown, run:
       if (error) throw new Error(error.message);
       if (!data?.length) throw new Error("That task couldn't be changed.");
       return "Task done.";
+    }
+    case "manage_program_template": {
+      const { executeTemplateAction } = await import("@/lib/cleo-library.server");
+      return executeTemplateAction(sb, actor.userId, p);
     }
     case "update_task": {
       const patch: Record<string, unknown> = {};
@@ -1452,6 +1462,12 @@ export async function undoAction(actor: ActorCtx, id: string) {
         // only while nothing was saved after it: a later change is never rolled back blind
         const r = await restoreConfigVersion({ version: u.previous, by: actor.userId, expected: u.version, note: "Undone from Cleo's card" });
         result = `Settings put back (saved as version ${r.version}).`;
+        break;
+      }
+      case "restore_template":
+      case "archive_template_copy": {
+        const { undoTemplateAction } = await import("@/lib/cleo-library.server");
+        result = await undoTemplateAction(sb, u);
         break;
       }
       case "cancel_scheduled_message": {

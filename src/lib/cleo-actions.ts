@@ -40,11 +40,12 @@ const programExercise = rxSchema.extend({ exercise_id: uuid.describe("Library ex
 
 /** One change to a program day. Fields used depend on `op`. */
 const dayChange = rxSchema.extend({
-  op: z.enum(["update", "swap", "add", "remove"]).describe("update: change a row's prescription. swap: replace a row's exercise. add: new exercise. remove: delete a row."),
-  row_id: uuid.optional().describe("The row to update, swap or remove (row ids from program_detail)."),
+  op: z.enum(["update", "swap", "add", "remove", "move"]).describe("update: change a row's prescription. swap: replace a row's exercise. add: new exercise. remove: delete a row. move: put a row somewhere else in the same day."),
+  row_id: uuid.optional().describe("The row to update, swap, remove or move (row ids from program_detail)."),
   exercise_id: uuid.optional().describe("For swap and add: the library exercise."),
-  position: z.number().int().min(0).max(30).optional().describe("For add: where in the day (0 = first). Default last."),
+  position: z.number().int().min(0).max(30).optional().describe("For add: where in the day (0 = first; default last). For move: where it goes (0 = first)."),
 }).superRefine((c, ctx) => {
+  if (c.op === "move" && c.position === undefined) ctx.addIssue({ code: "custom", message: "move needs position" });
   if (c.op !== "add" && !c.row_id) ctx.addIssue({ code: "custom", message: `${c.op} needs row_id` });
   if ((c.op === "add" || c.op === "swap") && !c.exercise_id) ctx.addIssue({ code: "custom", message: `${c.op} needs exercise_id` });
 });
@@ -75,6 +76,15 @@ export const CLEO_ACTION_PARAMS = {
     due_date: ymd.optional(),
   }),
   complete_task: z.object({ task_id: uuid }),
+  manage_program_template: z
+    .object({
+      template_id: uuid.describe("From program_templates."),
+      op: z.enum(["rename", "duplicate", "archive", "restore", "share"]).describe("archive is how a program is deleted from Cleo: it leaves the library and can be restored."),
+      name: z.string().trim().min(1).max(120).optional().describe("The new name (rename), or the copy's name (duplicate)."),
+      sharing: z.enum(["private", "community", "team"]).optional().describe("share: private = only the owner, community = other coaches can preview and copy, team = other coaches can edit."),
+    })
+    .refine((p) => p.op !== "rename" || p.name !== undefined, "A rename needs the new name.")
+    .refine((p) => p.op !== "share" || p.sharing !== undefined, "Say who it's shared with: private, community or team."),
   update_task: z
     .object({
       task_id: uuid,
@@ -165,17 +175,19 @@ export const CLEO_ACTION_PARAMS = {
   edit_block: z
     .object({
       block_id: uuid.describe("From program_detail or training_program."),
-      op: z.enum(["rename", "duplicate", "move", "set_dates", "add_weeks", "remove_weeks"]).describe("rename: new name. duplicate: a copy right after it (hidden draft, no dates). move: put it at a position in the client's block order. set_dates: change its start (and end) date; its unlogged workouts move with it. add_weeks / remove_weeks: lengthen it with empty weeks, or drop weeks from the end (never a week with anything logged)."),
+      op: z.enum(["rename", "duplicate", "move", "set_dates", "add_weeks", "remove_weeks", "copy_week"]).describe("rename: new name. duplicate: a copy right after it (hidden draft, no dates). move: put it at a position in the client's block order. set_dates: change its start (and end) date; its unlogged workouts move with it. add_weeks / remove_weeks: lengthen it with empty weeks, or drop weeks from the end (never a week with anything logged). copy_week: copy one week's workouts and exercises to a new week at the end (then edit_program_days to progress it)."),
       name: z.string().trim().min(1).max(80).optional().describe("For rename (and optionally duplicate)."),
       position: z.number().int().min(1).max(50).optional().describe("For move: 1 = first block."),
       start_date: ymd.optional().describe("For set_dates."),
       end_date: ymd.optional().describe("For set_dates: leave out to keep its length."),
       weeks: z.number().int().min(1).max(8).optional().describe("For add_weeks / remove_weeks: how many."),
+      week: z.number().int().min(1).max(52).optional().describe("For copy_week: the week number to copy."),
     })
     .superRefine((p, ctx) => {
       if (p.op === "rename" && !p.name) ctx.addIssue({ code: "custom", message: "rename needs name" });
       if (p.op === "move" && !p.position) ctx.addIssue({ code: "custom", message: "move needs position" });
       if (p.op === "set_dates" && !p.start_date) ctx.addIssue({ code: "custom", message: "set_dates needs start_date" });
+      if (p.op === "copy_week" && !p.week) ctx.addIssue({ code: "custom", message: "copy_week needs week" });
       if (p.end_date && p.start_date && p.end_date < p.start_date) ctx.addIssue({ code: "custom", message: "end_date is before start_date" });
     }),
   delete_block: z.object({
@@ -302,6 +314,7 @@ export const CLEO_ACTION_INFO: Record<CleoActionKind, { title: string; tool: str
   update_meet_from_attachment: { title: "Update competition logistics", tool: "Update the existing competition record from a schedule attachment. First resolve the exact client and competition using competition_intake_matches. Never guess an ID, never use a coach note instead, omit uncertain fields, and flag conflicting existing values before confirming. Times are local 24-hour HH:MM. If multiple accounts or meets match, ask the coach to choose." },
   create_task: { title: "Add a task", tool: "Add a task to the team board." },
   complete_task: { title: "Complete a task", tool: "Mark a task on the team board done (task ids are in OPEN TASKS)." },
+  manage_program_template: { title: "Manage a library program", tool: "Rename, duplicate, archive (Cleo's delete: it can be restored), restore or change the sharing of a program in the coaching library (ids from program_templates, archived ones with include_archived). Only the program's owner changes its sharing or archives it; a team-shared program can be renamed or copied by any coach. A copy is private to whoever made it. Sharing never touches clients' programs or anyone's existing copies. For what's inside a program, use Edit with AI in the program builder." },
   update_task: { title: "Edit a task", tool: "Change a task on the team board: its title, notes or due date (task ids are in OPEN TASKS). Only the fields given change." },
   update_cleo_settings: { title: "Change Cleo's settings", tool: "Change your own settings in the Control Center when the admin asks: answer style, behaviour, proactive suggestions, or the business knowledge you follow (add, edit by id, remove by id; ids from cleo_settings). Only what they asked for. It never changes who has Cleo, what's switched off, what runs without asking or the model. Saved as a new version they can restore." },
   remember: { title: "Remember this", tool: "Save one lasting decision, preference or rule to your long-term memory so it carries into every future conversation (the admin sees and edits every memory). Never a client's private details: those go in their file." },
@@ -339,12 +352,13 @@ export const CLEO_ACTION_INFO: Record<CleoActionKind, { title: string; tool: str
  * owner's identity or rights to it (20270507093000_cleo_actions_run_as_requester.sql).
  *
  * - "tasks": the team task board (the admin, an active coach, a role with tasks.manage).
+ * - "library": the coaching program library: the admin or a coach, on what RLS lets them change.
  * - "client": coaching work on one client: the admin, or that client's own coach.
  * - "payments.record" / "payments.request": money. The admin, or a role holding the
  *   permission (the finance login). Never a coach, with or without approval.
  * - "owner": the admin only, run as themselves.
  */
-export type ActionNeed = "tasks" | "client" | "payments.record" | "payments.request" | "owner";
+export type ActionNeed = "tasks" | "library" | "client" | "payments.record" | "payments.request" | "owner";
 
 export type ActionRule = {
   need: ActionNeed;
@@ -371,6 +385,7 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   create_task: { need: "tasks", approvable: false },
   complete_task: { need: "tasks", approvable: false },
   update_task: { need: "tasks", approvable: false },
+  manage_program_template: { need: "library", approvable: false },
   // Cleo itself: the admin's settings and the business memory.
   update_cleo_settings: { need: "owner", approvable: false },
   remember: { need: "owner", approvable: false },
@@ -435,6 +450,8 @@ export function routeFor(kind: CleoActionKind, caller: Caller): ActionRoute {
     case "payments.record":
     case "payments.request":
       return caller.permissions.includes(rule.need) ? "run" : "not_allowed";
+    case "library":
+      return caller.isCoach ? "run" : "not_allowed";
     case "client":
       // A coach does everything about their own clients themselves (Dec 2026): no owner approval.
       return caller.isCoach ? "run" : "not_allowed";
@@ -456,6 +473,8 @@ export function notAllowedReason(kind: CleoActionKind, ownerName: string): strin
       return `Payments are ${ownerName}'s and the finance login's, never a coach's.`;
     case "tasks":
       return "Your role doesn't work the team task board.";
+    case "library":
+      return "Only the admin and coaches manage the program library.";
     case "client":
       return "That's coaching work on a client, which only the admin or that client's own coach does.";
     case "owner":
