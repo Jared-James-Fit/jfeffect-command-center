@@ -163,7 +163,8 @@ import {
 import { ExerciseHowToButton } from "@/components/workout-day/exercise-how-to";
 import { CardToolsRow, WorkoutToolsProvider, useWorkoutToolsActions } from "@/components/workout-tools/workout-tools";
 import { WorkoutAddExercise } from "@/components/workout-day/workout-add-exercise";
-import { addExerciseToWorkout, listRemovedExercises, moveExerciseInFutureWorkouts, reorderWorkoutExercises, removeExerciseFromWorkout, restoreExerciseToWorkout } from "@/lib/quick-swap.functions";
+import type { WorkoutImportRow } from "@/components/workout-day/paste-workout";
+import { addExerciseToWorkout, addImportedExercisesToWorkout, listRemovedExercises, moveExerciseInFutureWorkouts, reorderWorkoutExercises, removeExerciseFromWorkout, restoreExerciseToWorkout } from "@/lib/quick-swap.functions";
 import { convertWeight } from "@/lib/progress-metrics";
 import {
   selectPreviousLifts,
@@ -855,6 +856,27 @@ function WorkoutDay({
   const canEditWorkoutStructure = adapter?.kind !== "member" && /^[0-9a-f-]{36}$/i.test(dayId);
 
   const addingExerciseRef = useRef(false);
+  // A pasted or uploaded workout: its exercises after the lifting, the day's cardio still last.
+  const importExercisesSrv = useServerFn(addImportedExercisesToWorkout);
+  const importExercisesNow = async (list: WorkoutImportRow[]) => {
+    if (!canEditWorkoutStructure) return;
+    try {
+      const { rowIds } = await importExercisesSrv({ data: { dayId, exercises: list } });
+      const before = rows as any[];
+      const cardio = before.filter((r) => isPlanCardioRow(r)).map((r) => r.id as string);
+      if (cardio.length && rowIds.length) {
+        const lifts = before.filter((r) => !isPlanCardioRow(r)).map((r) => r.id as string);
+        await reorderExercisesSrv({ data: { dayId, orderedRowIds: [...lifts, ...rowIds, ...cardio] } }).catch(() => undefined);
+      }
+      await qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] });
+      toast.success(`${rowIds.length} ${rowIds.length === 1 ? "exercise" : "exercises"} added`);
+    } catch (error: any) {
+      await qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] });
+      toast.error(error?.message ?? "Couldn't add them. Try again.");
+      throw error;
+    }
+  };
+
   const addExerciseNow = async (
     exercise: { id: string; name: string },
     // the end of the lifting: the day's cardio stays after it
@@ -3190,7 +3212,7 @@ function WorkoutDay({
             ) : null}
             {canEditWorkoutStructure && !readonly && !storyOpen && rowsLoaded && liftRows === 0 && (
               <div className="lg:col-span-2">
-                <WorkoutAddExercise onAdd={(exercise) => addExerciseNow(exercise, 0)} disabled={rowsFetching} clientId={client?.id ?? null} />
+                <WorkoutAddExercise onAdd={(exercise) => addExerciseNow(exercise, 0)} onImport={importExercisesNow} disabled={rowsFetching} clientId={client?.id ?? null} />
               </div>
             )}
             {(rows as any[]).map((r, rowIndex) => {
@@ -3292,6 +3314,7 @@ function WorkoutDay({
                   <WorkoutAddExercise
                     subtle
                     clientId={client?.id ?? null}
+                    onImport={importExercisesNow}
                     onAdd={(exercise) => addExerciseNow(exercise, Math.min(rowIndex + 1, liftRows))}
                     disabled={rowsFetching}
                   />
