@@ -283,18 +283,6 @@ export async function setPlaybackError(videoId: string, message: string | null) 
   await updateLiftVideo(videoId, { playback_error: message } as any);
 }
 
-export async function uploadVideoFile(file: File, userId: string) {
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "mp4";
-  const path = `${userId}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
-  const { error } = await supabase.storage.from("lift-videos").upload(path, file, {
-    contentType: file.type || "video/mp4",
-    upsert: false,
-  });
-  if (error) throw error;
-  const { data } = await supabase.storage.from("lift-videos").createSignedUrl(path, 60 * 60 * 24 * 365);
-  return { path, url: data?.signedUrl ?? null };
-}
-
 export async function getSignedVideoUrl(path: string) {
   const { data, error } = await supabase.storage.from("lift-videos").createSignedUrl(path, 60 * 60 * 6);
   if (error) return null;

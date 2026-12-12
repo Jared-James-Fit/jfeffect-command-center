@@ -195,6 +195,8 @@ const MealInput = z.object({
   raw_text: z.string().max(500).optional().nullable(),
   logged_at: z.string().datetime().optional(),
   save_as_preset: z.boolean().optional(),
+  /** Made on the phone once per meal logged, so a retry after a lost answer can't log it twice. */
+  id: z.string().uuid().optional(),
 });
 
 export const logMeal = createServerFn({ method: "POST" })
@@ -207,6 +209,7 @@ export const logMeal = createServerFn({ method: "POST" })
     const { data: inserted, error } = await supabase
       .from("member_meal_logs")
       .insert({
+        ...(data.id ? { id: data.id } : {}),
         member_id: member.id,
         user_id: userId,
         name: data.name,
@@ -221,6 +224,11 @@ export const logMeal = createServerFn({ method: "POST" })
       })
       .select("*")
       .single();
+    if (error?.code === "23505" && data.id) {
+      // The same meal already landed (the first try's answer was lost on the way back): it's logged.
+      const { data: landed } = await supabase.from("member_meal_logs").select("*").eq("id", data.id).eq("user_id", userId).maybeSingle();
+      if (landed) return landed;
+    }
     if (error) throw new Error(error.message);
     if (data.save_as_preset) {
       await supabase.from("member_meal_presets").insert({

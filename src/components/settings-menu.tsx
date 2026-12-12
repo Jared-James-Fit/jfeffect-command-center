@@ -15,7 +15,7 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
-import { UserAvatar } from "@/components/user-avatar";
+import { UserAvatar, useAvatarSrc } from "@/components/user-avatar";
 import { ProfilePictureCapture } from "@/components/profile-picture-capture";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -88,16 +88,9 @@ export function SettingsMenu({
       i.to.endsWith("/purchases"),
   );
 
-  const { data: signedPic } = useQuery({
-    queryKey: ["settings-menu-avatar", mePic],
-    enabled: !!mePic,
-    queryFn: async () => {
-      const { data } = await supabase.storage
-        .from("avatars")
-        .createSignedUrl(mePic!, 60 * 60);
-      return data?.signedUrl ?? null;
-    },
-  });
+  // The shared avatar link cache (one day, kept on the phone): signing it here
+  // every two minutes gave the same face a new address, so it downloaded again.
+  const signedPic = useAvatarSrc(mePic);
 
   const handleUploaded = async (path: string) => {
     if (isImpersonating || coachPov || preview || athlete || !user?.id) {

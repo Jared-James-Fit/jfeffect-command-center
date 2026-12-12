@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { chatUrlCache } from "@/hooks/use-chat-signed-urls";
 import { Button } from "@/components/ui/button";
 import { useMediaViewer, getCachedRatio, setCachedRatio } from "@/components/media-viewer";
 import { cn } from "@/lib/utils";
@@ -278,7 +279,9 @@ export function ChatImageAttachment({
       let fullSrc = rawSrc;
       if (isNonEmpty(att.storage_path)) {
         try {
-          fullSrc = await createFreshSignedUrl(att.storage_path);
+          // The thread's link for this file, if it has one that's still good: a
+          // freshly signed one is a new address, so the full photo downloaded again.
+          fullSrc = chatUrlCache.get(att.storage_path) ?? (await createFreshSignedUrl(att.storage_path));
         } catch (error) {
           devLog("viewer-refresh-failed", {
             attachmentId: attachmentId(att),

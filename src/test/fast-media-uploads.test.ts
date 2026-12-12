@@ -40,7 +40,10 @@ describe("fast media upload paths", () => {
     // (a video takes its own trimmed, checked path, still alongside the submission)
     expect(progress).toContain("const uploadPromise = video\n        ? uploadProgressVideo({");
     expect(progress).toContain(": uploadProgressFile({");
-    expect(progress).toContain("Promise.all([subPromise, uploadPromise])");
+    // a small grid thumbnail goes up alongside the photo, best effort
+    expect(progress).toContain("Promise.all([subPromise, uploadPromise, thumbPromise])");
+    expect(progress).toContain("compressImage(f, { maxDimension: 480, quality: 0.78, skipUnder: 0 })");
+    expect(progress).toContain("thumbnail_path: thumbPath ?? res.path,");
   });
 
   it("reuses the hybrid uploader for progress photos and videos", () => {

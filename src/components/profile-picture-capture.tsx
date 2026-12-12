@@ -200,7 +200,7 @@ export function ProfilePictureCapture({
         async () => {
           const { error } = await supabase.storage
             .from("avatars")
-            .upload(path, compressed, { contentType: "image/jpeg", upsert: true });
+            .upload(path, compressed, { contentType: "image/jpeg", upsert: true, cacheControl: "31536000" });
           if (error) throw error;
         },
         {

@@ -1035,6 +1035,7 @@ function AngleUploadCard({
   async function onFile(f: File) {
     setErr(null);
     let uploadedPath: string | null = null;
+    let uploadedThumb: string | null = null;
     // a video: read it first (and trim it when it's too long); only the part that goes uploads
     let video: Extract<Awaited<ReturnType<typeof pickVideo>>, { ok: true }>["video"] | null = null;
     if (mediaType === "video" || looksLikeVideo(f)) {
@@ -1088,8 +1089,21 @@ function AngleUploadCard({
             userId: ctx.userId,
             onProgress: (p) => setProgress((prev) => Math.max(prev ?? 0, p)),
           });
-      const [sid, res] = await Promise.all([subPromise, uploadPromise]);
+      // A small grid thumbnail goes up alongside the photo (the grid used to load
+      // the full 1800 px image for every tile). Best effort: without one the
+      // grid falls back to the photo, as before.
+      const thumbPromise: Promise<string | null> = !video && mediaType === "photo" && f.type.startsWith("image/") && f.type !== "image/gif"
+        ? compressImage(f, { maxDimension: 480, quality: 0.78, skipUnder: 0 })
+            // already small (or it couldn't be read): the photo serves as its own thumbnail
+            .then((t) => t === f ? null : uploadProgressFile({
+              file: t instanceof File ? t : new File([t], "thumb.jpg", { type: t.type || "image/jpeg" }),
+              userId: ctx.userId,
+            }).then((r) => r.path))
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [sid, res, thumbPath] = await Promise.all([subPromise, uploadPromise, thumbPromise]);
       uploadedPath = res.path;
+      uploadedThumb = thumbPath;
 
       await createMedia({
         submission_id: sid,
@@ -1100,7 +1114,7 @@ function AngleUploadCard({
         file_size_bytes: res.sizeBytes,
         mime_type: res.mimeType,
         storage_path: res.path,
-        thumbnail_path: res.path,
+        thumbnail_path: thumbPath ?? res.path,
         upload_status: "ready",
         drive_sync_status: "pending",
       } as any);
@@ -1113,8 +1127,9 @@ function AngleUploadCard({
       }, 450);
     } catch (e: any) {
       // Avoid leaving an orphaned object if the final DB insert fails.
-      if (uploadedPath) {
-        void supabase.storage.from("progress-media").remove([uploadedPath]).catch(() => {});
+      const orphans = [uploadedPath, uploadedThumb].filter((p): p is string => !!p);
+      if (orphans.length) {
+        void supabase.storage.from("progress-media").remove(orphans).catch(() => {});
       }
       setErr(e?.message ?? "Upload failed");
       setProgress(null);

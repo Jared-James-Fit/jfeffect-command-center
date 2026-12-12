@@ -35,6 +35,8 @@ export function registerOfflineDataHandlers() {
   // ---- Water --------------------------------------------------------------
   registerQueueHandler("water_insert", async (p: any) => {
     const { error } = await supabase.from("progress_water_entries").insert({
+      // made when it was queued: a replay whose earlier try landed is a duplicate key, not a second glass
+      ...(p.id ? { id: p.id } : {}),
       user_id: p.user_id,
       amount_ml: p.amount_ml,
       source: p.source ?? "quick_add",
@@ -42,7 +44,7 @@ export function registerOfflineDataHandlers() {
       created_by: p.created_by,
       ...(p.entry_at ? { entry_at: p.entry_at } : {}),
     } as never);
-    if (error) throw error;
+    if (error && !(p.id && error.code === "23505")) throw error;
   });
 }
 
