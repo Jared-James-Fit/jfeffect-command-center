@@ -30,7 +30,7 @@ export const getGoogleConnectionStatus = createServerFn({ method: "GET" })
     const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", userId);
     const isAdmin = (roles ?? []).some((r: any) => r.role === "admin");
     if (!coach && !isAdmin) return { connected: false, isCoach: false } as any;
-    // The workspace Google: the owner's own sign-in when there is one, else the Lovable connector.
+    // The workspace Google: the owner's own sign-in.
     const { calendarAccess } = await import("./google-cal.server");
     const access = await calendarAccess().catch(() => null);
     const workspaceConnected = !!access;
@@ -47,8 +47,8 @@ export const getGoogleConnectionStatus = createServerFn({ method: "GET" })
       mode: "workspace" as const,
       coachId: coach?.id ?? null,
       connected: workspaceConnected,
-      /** oauth: calls use the owner's own Google sign-in; connector: still Lovable's connector */
-      via: (access?.via ?? null) as "oauth" | "connector" | null,
+      /** oauth: calls use the owner's own Google sign-in */
+      via: (access?.via ?? null) as "oauth" | null,
       /** Google sign-in (the app's own OAuth client) is set up, so a coach can connect from the app */
       canSignIn: !!(process.env.GOOGLE_OAUTH_CLIENT_ID ?? "").trim() && !!(process.env.GOOGLE_OAUTH_CLIENT_SECRET ?? "").trim(),
       /** the workspace calls use this coach's own Google sign-in */
@@ -65,7 +65,7 @@ export const getGoogleConnectionStatus = createServerFn({ method: "GET" })
 /**
  * Start the admin's own Google sign-in (the Google Calendar card): once the
  * business owner has signed in, the workspace calendar calls use their token
- * instead of the Lovable connector (google-cal.server.ts `calendarAccess`).
+ * (google-cal.server.ts `calendarAccess`).
  * Google comes back to the one fixed address registered with it (the site's,
  * never the host the page is open on), whatever `origin` the page sent.
  */

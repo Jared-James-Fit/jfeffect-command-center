@@ -35,15 +35,15 @@ describe("independence from Lovable: build and install", () => {
     expect(readFileSync("src/lib/security-headers.ts", "utf8")).not.toMatch(/lovable\.(dev|app)/);
   });
 
-  it("calls no Lovable connector gateway, except the Calendar fallback until Google sign-in is connected", () => {
+  it("calls no Lovable connector gateway and reads no Lovable key", () => {
     const walk = (d: string): string[] =>
       readdirSync(d, { withFileTypes: true }).flatMap((e) =>
         e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : [],
       );
     const callers = walk("src/lib")
       .concat(walk("src/routes"))
-      .filter((f) => readFileSync(f, "utf8").includes("connector-gateway.lovable.dev"));
-    expect(callers).toEqual(["src/lib/google-cal.server.ts"]);
+      .filter((f) => /connector-gateway\.lovable\.dev|LOVABLE_API_KEY|GOOGLE_CALENDAR_API_KEY/.test(readFileSync(f, "utf8")));
+    expect(callers).toEqual([]);
   });
 
   it("never reaches the old Lovable Cloud project or allows its preview hosts", () => {

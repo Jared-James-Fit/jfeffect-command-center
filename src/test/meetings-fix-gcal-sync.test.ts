@@ -11,9 +11,7 @@ import { FakeDb } from "./helpers/fake-supabase";
  */
 
 vi.mock("@/lib/google-cal.server", () => ({
-  GATEWAY_BASE: "https://gateway.test",
-  gatewayHeaders: (h: Record<string, string> = {}) => h,
-  // the workspace Google (here the connector): calls carry no bearer token of a coach's own
+  // the workspace Google (the owner's sign-in): calls carry no bearer token of a coach's own
   workspaceApi: async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`https://gateway.test${path}`, {
       method,

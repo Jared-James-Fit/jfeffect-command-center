@@ -8,28 +8,10 @@ import { linkSigningKey } from "@/lib/link-signing-key.server";
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_API_BASE = "https://www.googleapis.com/calendar/v3";
-/** Lovable's Google Calendar connector: only used until the owner signs in to Google from the app. */
-export const GATEWAY_BASE = "https://connector-gateway.lovable.dev/google_calendar/calendar/v3";
 /** The scope that lets the app read the calendar list and free/busy as well as write events. */
 export const FULL_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
 
-export function gatewayHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  const lov = process.env.LOVABLE_API_KEY;
-  const key = process.env.GOOGLE_CALENDAR_API_KEY;
-  if (!lov || !key) throw new Error("Google Calendar connector is not configured.");
-  return {
-    Authorization: `Bearer ${lov}`,
-    "X-Connection-Api-Key": key,
-    ...extra,
-  };
-}
-
-/** The Lovable connector's keys are set (the fallback path). */
-export function connectorConfigured(): boolean {
-  return !!(process.env.LOVABLE_API_KEY && process.env.GOOGLE_CALENDAR_API_KEY);
-}
-
-/* ───────────────────────── The workspace Google: the owner's sign-in, else the connector ───────────────────────── */
+/* ───────────────────────── The workspace Google: the owner's own sign-in ───────────────────────── */
 
 /**
  * How a call reaches the workspace Google Calendar (the business owner's
@@ -38,15 +20,15 @@ export function connectorConfigured(): boolean {
 export type CalendarAccess = {
   base: string;
   headers: (extra?: Record<string, string>) => Record<string, string>;
-  /** oauth: the owner's (or an admin's) own Google sign-in; connector: Lovable's connector */
-  via: "oauth" | "connector";
+  /** always the owner's (or an admin's) own Google sign-in */
+  via: "oauth";
   /** the calendar the app writes to for the coach asked about ("primary" when none) */
   calendarId: string;
   /** whose connection row holds the token (oauth only) */
   accountCoachId: string | null;
 };
 
-type WorkspaceCredential = { via: "oauth"; token: string; accountCoachId: string; expiresAt: number } | { via: "connector" };
+type WorkspaceCredential = { via: "oauth"; token: string; accountCoachId: string; expiresAt: number };
 
 type TokenRow = {
   coach_id: string;
@@ -127,26 +109,16 @@ export async function workspaceTokenRow(sb: any): Promise<TokenRow | null> {
 async function resolveWorkspaceCredential(): Promise<WorkspaceCredential | null> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const sb = supabaseAdmin as any;
-  let row: TokenRow | null;
+  const row = await workspaceTokenRow(sb);
+  if (!row?.refresh_token) return null;
+  if (storedTokenFresh(row)) return { via: "oauth", token: row.access_token!, accountCoachId: row.coach_id, expiresAt: Date.parse(row.token_expires_at!) };
   try {
-    row = await workspaceTokenRow(sb);
+    const t = await refreshConnectionToken(sb, row.coach_id, row.refresh_token);
+    return { via: "oauth", token: t.token, accountCoachId: row.coach_id, expiresAt: t.expiresAt };
   } catch (e) {
-    if (!connectorConfigured()) throw e;
-    console.warn("[google-cal] connection read failed, using the connector", e);
-    return { via: "connector" };
+    console.warn("[google-cal] the owner's Google token won't refresh", e);
+    throw new Error("The owner's Google sign-in needs connecting again before calendar calls can reach it.");
   }
-  if (row?.refresh_token) {
-    if (storedTokenFresh(row)) return { via: "oauth", token: row.access_token!, accountCoachId: row.coach_id, expiresAt: Date.parse(row.token_expires_at!) };
-    try {
-      const t = await refreshConnectionToken(sb, row.coach_id, row.refresh_token);
-      return { via: "oauth", token: t.token, accountCoachId: row.coach_id, expiresAt: t.expiresAt };
-    } catch (e) {
-      if (!connectorConfigured()) throw new Error("The owner's Google sign-in needs connecting again before calendar calls can reach it.");
-      console.warn("[google-cal] the owner's Google token won't refresh, using the connector", e);
-      return { via: "connector" };
-    }
-  }
-  return connectorConfigured() ? { via: "connector" } : null;
 }
 
 /** Resolved once a minute at most per isolate (a token is reused until a minute before it ends). */
@@ -166,7 +138,7 @@ async function workspaceCredential(): Promise<WorkspaceCredential | null> {
   credentialCache = entry;
   try {
     const cred = await value;
-    if (cred?.via === "oauth") entry.until = Math.min(entry.until, cred.expiresAt - 60_000);
+    if (cred) entry.until = Math.min(entry.until, cred.expiresAt - 60_000);
     return cred;
   } catch (e) {
     if (credentialCache === entry) credentialCache = null;
@@ -177,25 +149,21 @@ async function workspaceCredential(): Promise<WorkspaceCredential | null> {
 /**
  * How to reach the workspace Google Calendar for `coachId` (whose selected
  * calendar is `calendarId`): the owner's own Google sign-in (a token on their
- * google_calendar_connections row) when there is one, else Lovable's connector,
- * else null. Throws only when the connection can't be read or its token won't
- * refresh and there's no connector to fall back on.
+ * google_calendar_connections row), else null. Throws when the connection
+ * can't be read or its token won't refresh.
  */
 export async function calendarAccess(coachId?: string | null): Promise<CalendarAccess | null> {
   const cred = await workspaceCredential();
   if (!cred) return null;
   const calendarId = await selectedCalendarIdForCoach(coachId ?? null);
-  if (cred.via === "oauth") {
-    const token = cred.token;
-    return {
-      base: GOOGLE_API_BASE,
-      headers: (extra = {}) => ({ Authorization: `Bearer ${token}`, ...extra }),
-      via: "oauth",
-      calendarId,
-      accountCoachId: cred.accountCoachId,
-    };
-  }
-  return { base: GATEWAY_BASE, headers: (extra = {}) => gatewayHeaders(extra), via: "connector", calendarId, accountCoachId: null };
+  const token = cred.token;
+  return {
+    base: GOOGLE_API_BASE,
+    headers: (extra = {}) => ({ Authorization: `Bearer ${token}`, ...extra }),
+    via: "oauth",
+    calendarId,
+    accountCoachId: cred.accountCoachId,
+  };
 }
 
 /** `calendarAccess`, or the "not connected" error. */
@@ -207,11 +175,9 @@ export async function requireCalendarAccess(coachId?: string | null): Promise<Ca
 
 /**
  * The workspace Google Calendar can be reached: the owner signed in to Google
- * from the app, or the Lovable connector is set up. Never throws (a connection
- * that couldn't be read is "not ready" unless the connector is there).
+ * from the app. Never throws (a connection that couldn't be read is "not ready").
  */
 export async function workspaceCalendarConfigured(): Promise<boolean> {
-  if (connectorConfigured()) return true;
   try {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     return !!(await workspaceTokenRow(supabaseAdmin as any));
