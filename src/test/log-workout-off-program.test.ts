@@ -45,7 +45,8 @@ describe("a logged workout", () => {
 
 describe("startLoggedWorkout", () => {
   const src = read("src/lib/at-home-backup.functions.ts");
-  const fn = src.slice(src.indexOf("export const startLoggedWorkout"), src.indexOf("export const renameLoggedWorkout"));
+  // the open-or-reuse core is shared with putting a pasted workout on a day (Dec 12 2026)
+  const fn = src.slice(src.indexOf("async function openOwnWorkoutOnDate"), src.indexOf("export const addProgramWorkoutToDay"));
 
   it("is open to any client the caller can reach, not only the backup rollout", () => {
     expect(fn).toContain("authorize(context as any, data.clientId, { backup: false })");
@@ -53,7 +54,7 @@ describe("startLoggedWorkout", () => {
   });
 
   it("writes into the reserved sessions block, never a program block", () => {
-    expect(fn).toContain("ensureSessionsWeek(db, data.clientId, LOGGED_WORKOUTS_BLOCK_NAME)");
+    expect(fn).toContain("ensureSessionsWeek(db, clientId, LOGGED_WORKOUTS_BLOCK_NAME)");
     expect(src).toContain('.eq("source_template_block_key", AT_HOME_BACKUP_SESSIONS_KEY)');
   });
 

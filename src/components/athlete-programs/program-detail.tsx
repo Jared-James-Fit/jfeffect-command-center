@@ -39,6 +39,8 @@ import { deleteSavedProgramCopy, programProgressLine, replacesLine } from "@/lib
 import { todayLocalISO } from "@/lib/today";
 import { programHeading } from "@/components/workouts/program-roadmap";
 import { ManageProgramSheet } from "./manage-program-sheet";
+import { PutWorkoutOnDay } from "./put-on-day";
+import { singleWorkout } from "@/lib/workouts/single-workout";
 import { useMyCurrentProgram } from "./use-my-program";
 import {
   authorHandle,
@@ -136,6 +138,8 @@ function Loaded({ p, autoStart }: { p: ProgramDetail; autoStart: boolean }) {
   }, [autoStart, p.is_mine, isSelfServe, isImpersonating]);
   const tags = [goalLabel(p.goal), levelLabel(p.level)].filter(Boolean) as string[];
   const preview = isImpersonating;
+  // one workout (a pasted session, say): it goes on a day, it isn't started as a program
+  const oneWorkout = p.is_mine && !running && clientId ? singleWorkout(p.plan, p.title) : null;
 
   const onCopy = async (thenStart = false) => {
     if (preview) return toast.message("Preview only: this is how it looks to them.");
@@ -344,6 +348,21 @@ function Loaded({ p, autoStart }: { p: ProgramDetail; autoStart: boolean }) {
                     </Button>
                   )}
                 </div>
+              </div>
+            ) : oneWorkout && clientId ? (
+              <div className="space-y-1.5">
+                <PutWorkoutOnDay clientId={clientId} programId={p.id} disabled={preview} />
+                {isSelfServe && (
+                  <Button
+                    variant="ghost"
+                    className="h-11 w-full text-muted-foreground"
+                    onClick={() => (preview ? null : setStarting(true))}
+                    disabled={preview}
+                    data-start-as-program
+                  >
+                    {replaces ? "Switch to it as your program" : "Start it as a program"}
+                  </Button>
+                )}
               </div>
             ) : isSelfServe ? (
               <div className="space-y-1.5">

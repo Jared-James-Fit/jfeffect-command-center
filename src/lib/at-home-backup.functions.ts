@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { singleWorkout } from "@/lib/workouts/single-workout";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
   AT_HOME_BACKUP_DEFINITIONS_KEY,
@@ -457,6 +458,85 @@ export const startAtHomeBackupSession = createServerFn({ method: "POST" })
 const LoggedWorkoutInput = z.object({ clientId: z.string().uuid(), date: isoDate });
 
 /**
+ * Open the client's own workout on a date: the one already there (an unfinished one first,
+ * else the newest), or a new empty one. One own workout a day, never a second.
+ */
+async function openOwnWorkoutOnDate(db: any, clientId: string, date: string) {
+  const { weekId } = await ensureSessionsWeek(db, clientId, LOGGED_WORKOUTS_BLOCK_NAME);
+
+  // One logged workout a day (Dec 12 2026): a workout already logged on that date is opened
+  // again (an unfinished one first, else the newest), never a second one; more exercises go
+  // into it with Add exercise.
+  const { data: sameDay, error: sameErr } = await db
+    .from("pl_days")
+    .select("id, day_index")
+    .eq("week_id", weekId)
+    .eq("scheduled_date", date)
+    .eq("archived", false)
+    .is("deleted_at", null)
+    .is("at_home_backup_session_key", null)
+    .order("day_index", { ascending: false });
+  if (sameErr) throw sameErr;
+  const existing = ((sameDay ?? []) as any[]).map((d) => d.id as string);
+  if (existing.length) {
+    const { data: done } = await db
+      .from("pl_day_completions")
+      .select("day_id")
+      .eq("client_id", clientId)
+      .in("day_id", existing)
+      .not("completed_at", "is", null);
+    const finished = new Set(((done ?? []) as any[]).map((c) => c.day_id));
+    const reuse = existing.find((id) => !finished.has(id)) ?? existing[0];
+    const { data: inst } = await db
+      .from("pl_scheduled_workouts")
+      .select("id")
+      .eq("client_id", clientId)
+      .eq("source_day_id", reuse)
+      .maybeSingle();
+    return { dayId: reuse, scheduledWorkoutId: (inst?.id ?? null) as string | null, reused: true, finished: finished.has(reuse) };
+  }
+
+  const { data: lastDay } = await db
+    .from("pl_days")
+    .select("day_index")
+    .eq("week_id", weekId)
+    .order("day_index", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const { data: newDay, error: dayErr } = await db
+    .from("pl_days")
+    .insert({
+      week_id: weekId,
+      day_index: ((lastDay?.day_index as number | undefined) ?? 0) + 1,
+      title: LOGGED_WORKOUT_TITLE,
+      is_custom: true,
+      // Off-program: done it counts, left empty it's never a missed workout.
+      is_optional: true,
+      scheduled_date: date,
+      schedule_source: "manual",
+      schedule_locked: true,
+    })
+    .select("id")
+    .single();
+  if (dayErr) throw dayErr;
+  const { data: instance, error: instErr } = await db
+    .from("pl_scheduled_workouts")
+    .insert({
+      client_id: clientId,
+      source_day_id: newDay!.id,
+      scheduled_date: date,
+      schedule_source: "manual",
+    })
+    .select("id")
+    .single();
+  if (instErr) {
+    await db.from("pl_days").delete().eq("id", newDay!.id);
+    throw instErr;
+  }
+  return { dayId: newDay!.id as string, scheduledWorkoutId: instance!.id as string, reused: false, finished: false };
+}
+
+/**
  * Log a workout off-program: a dated day in the client's sessions block,
  * opened in the logger with no exercises (they add what they did). One a day:
  * a workout already logged on that date is opened instead, so the day never
@@ -471,78 +551,66 @@ export const startLoggedWorkout = createServerFn({ method: "POST" })
     const latest = new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10);
     if (data.date > latest) throw new Error("You can plan a workout up to a year ahead.");
     const db = await admin();
-    const { weekId } = await ensureSessionsWeek(db, data.clientId, LOGGED_WORKOUTS_BLOCK_NAME);
+    const { finished: _f, ...opened } = await openOwnWorkoutOnDate(db, data.clientId, data.date);
+    return opened;
+  });
 
-    // One logged workout a day (Dec 12 2026): a workout already logged on that date is opened
-    // again (an unfinished one first, else the newest), never a second one; more exercises go
-    // into it with Add exercise.
-    const { data: sameDay, error: sameErr } = await db
-      .from("pl_days")
-      .select("id, day_index")
-      .eq("week_id", weekId)
-      .eq("scheduled_date", data.date)
-      .eq("archived", false)
-      .is("deleted_at", null)
-      .is("at_home_backup_session_key", null)
-      .order("day_index", { ascending: false });
-    if (sameErr) throw sameErr;
-    const existing = ((sameDay ?? []) as any[]).map((d) => d.id as string);
-    if (existing.length) {
-      const { data: done } = await db
-        .from("pl_day_completions")
-        .select("day_id")
-        .eq("client_id", data.clientId)
-        .in("day_id", existing)
-        .not("completed_at", "is", null);
-      const finished = new Set(((done ?? []) as any[]).map((c) => c.day_id));
-      const reuse = existing.find((id) => !finished.has(id)) ?? existing[0];
-      const { data: inst } = await db
-        .from("pl_scheduled_workouts")
-        .select("id")
-        .eq("client_id", data.clientId)
-        .eq("source_day_id", reuse)
-        .maybeSingle();
-      return { dayId: reuse, scheduledWorkoutId: (inst?.id ?? null) as string | null, reused: true };
-    }
-
-    const { data: lastDay } = await db
-      .from("pl_days")
-      .select("day_index")
-      .eq("week_id", weekId)
-      .order("day_index", { ascending: false })
-      .limit(1)
+/**
+ * Put a one-workout program (pasted, uploaded or built) on a day (Dec 12 2026):
+ * the member's own workout on that date is opened (one a day, the same rule as
+ * the + menu) and the program's exercises are copied into it. A day that
+ * already has their workout gets them added after what's there; a day whose
+ * workout is finished is left alone. Today or a past day it is logged, a day
+ * ahead it is planned. The program stays in My programs, unchanged.
+ */
+export const addProgramWorkoutToDay = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z.object({ clientId: z.string().uuid(), programId: z.string().uuid(), date: isoDate }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const client = await authorize(context as any, data.clientId, { backup: false });
+    const latest = new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10);
+    if (data.date > latest) throw new Error("You can plan a workout up to a year ahead.");
+    const db = await admin();
+    // only the athlete's own program (a copy of someone else's is theirs once saved)
+    const { data: prog, error: progErr } = await db
+      .from("athlete_programs")
+      .select("id, owner_id, title, plan, archived_at")
+      .eq("id", data.programId)
       .maybeSingle();
-    const { data: newDay, error: dayErr } = await db
-      .from("pl_days")
-      .insert({
-        week_id: weekId,
-        day_index: ((lastDay?.day_index as number | undefined) ?? 0) + 1,
-        title: LOGGED_WORKOUT_TITLE,
-        is_custom: true,
-        // Off-program: done it counts, left empty it's never a missed workout.
-        is_optional: true,
-        scheduled_date: data.date,
-        schedule_source: "manual",
-        schedule_locked: true,
-      })
-      .select("id")
-      .single();
-    if (dayErr) throw dayErr;
-    const { data: instance, error: instErr } = await db
-      .from("pl_scheduled_workouts")
-      .insert({
-        client_id: data.clientId,
-        source_day_id: newDay!.id,
-        scheduled_date: data.date,
-        schedule_source: "manual",
-      })
-      .select("id")
-      .single();
-    if (instErr) {
-      await db.from("pl_days").delete().eq("id", newDay!.id);
-      throw instErr;
+    if (progErr) throw new Error(progErr.message);
+    if (!prog || prog.archived_at || !client.user_id || prog.owner_id !== client.user_id) {
+      throw new Error("That program isn't in your programs.");
     }
-    return { dayId: newDay!.id as string, scheduledWorkoutId: instance!.id as string, reused: false };
+    const one = singleWorkout(prog.plan, prog.title ?? "");
+    if (!one) throw new Error("This program has more than one workout. Start it from its page instead.");
+
+    const opened = await openOwnWorkoutOnDate(db, data.clientId, data.date);
+    if (opened.finished) throw new Error("You've finished your workout that day. Pick another day.");
+    const { data: added, error } = await db.rpc("athlete_program_fill_logged_day", {
+      _program: prog.id,
+      _day: opened.dayId,
+    });
+    if (error) {
+      // a workout made just for this goes again, so the day isn't left with an empty one
+      if (!opened.reused) {
+        if (opened.scheduledWorkoutId) await db.from("pl_scheduled_workouts").delete().eq("id", opened.scheduledWorkoutId);
+        await db.from("pl_days").delete().eq("id", opened.dayId);
+      }
+      throw new Error(error.message);
+    }
+    // still called "Workout": it takes the workout's name; a name they gave it stays
+    const title = normalizeLoggedWorkoutName(one.title);
+    if (title) {
+      await db.from("pl_days").update({ title }).eq("id", opened.dayId).eq("title", LOGGED_WORKOUT_TITLE);
+    }
+    return {
+      dayId: opened.dayId,
+      scheduledWorkoutId: opened.scheduledWorkoutId,
+      reused: opened.reused,
+      added: Number(added ?? 0),
+    };
   });
 
 /**
