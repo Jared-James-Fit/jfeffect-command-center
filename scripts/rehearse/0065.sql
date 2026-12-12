@@ -26,23 +26,23 @@ SELECT 'picked a logged day' AS check, count(*) AS days FROM t_day;
 CREATE TEMP TABLE t_ex ON COMMIT DROP AS
 SELECT id FROM public.exercises WHERE NOT archived ORDER BY name LIMIT 2;
 
-CREATE TEMP TABLE t_prog ON COMMIT DROP AS
-WITH one AS (
+CREATE TEMP TABLE t_rows ON COMMIT DROP AS
+SELECT jsonb_agg(jsonb_build_object('key', id::text, 'exercise_id', id, 'sets', 3, 'reps', '8', 'rpe', '7')) AS j FROM t_ex;
+
+CREATE TEMP TABLE t_prog (id uuid, kind text) ON COMMIT DROP;
+WITH ins AS (
   INSERT INTO public.athlete_programs (owner_id, title, weeks, plan)
-  SELECT user_id, 'Rehearsal pasted workout', 1,
-         jsonb_build_object('v', 1, 'blocks', jsonb_build_array(jsonb_build_object('key','b','name','Block 1','weeks',
-           jsonb_build_array(jsonb_build_object('key','w','days', jsonb_build_array(jsonb_build_object('key','d','title','Day 1','exercises',
-             (SELECT jsonb_agg(jsonb_build_object('key', id::text, 'exercise_id', id, 'sets', 3, 'reps', '8', 'rpe', '7')) FROM t_ex)))))))))
-    FROM t_day RETURNING id, 'one' AS kind),
-two AS (
+  SELECT t_day.user_id, 'Rehearsal pasted workout', 1, jsonb_build_object('v', 1, 'blocks', jsonb_build_array(jsonb_build_object('key', 'b', 'name', 'Block 1', 'weeks', jsonb_build_array(jsonb_build_object('key', 'w', 'days', jsonb_build_array(jsonb_build_object('key', 'd', 'title', 'Day 1', 'exercises', t_rows.j)))))))
+    FROM t_day, t_rows
+  RETURNING id)
+INSERT INTO t_prog SELECT id, 'one' FROM ins;
+WITH ins AS (
   INSERT INTO public.athlete_programs (owner_id, title, weeks, plan)
-  SELECT user_id, 'Rehearsal two workouts', 1,
-         jsonb_build_object('v', 1, 'blocks', jsonb_build_array(jsonb_build_object('key','b','name','Block 1','weeks',
-           jsonb_build_array(jsonb_build_object('key','w','days', jsonb_build_array(
-             jsonb_build_object('key','d1','title','A','exercises',(SELECT jsonb_agg(jsonb_build_object('key', id::text, 'exercise_id', id, 'sets', 3, 'reps', '8')) FROM t_ex)),
-             jsonb_build_object('key','d2','title','B','exercises',(SELECT jsonb_agg(jsonb_build_object('key', id::text, 'exercise_id', id, 'sets', 3, 'reps', '8')) FROM t_ex))))))))
-    FROM t_day RETURNING id, 'two' AS kind)
-SELECT * FROM one UNION ALL SELECT * FROM two;
+  SELECT t_day.user_id, 'Rehearsal two workouts', 1, jsonb_build_object('v', 1, 'blocks', jsonb_build_array(jsonb_build_object('key', 'b', 'name', 'Block 1', 'weeks', jsonb_build_array(jsonb_build_object('key', 'w', 'days', jsonb_build_array(jsonb_build_object('key', 'd1', 'title', 'A', 'exercises', t_rows.j), jsonb_build_object('key', 'd2', 'title', 'B', 'exercises', t_rows.j)))))))
+    FROM t_day, t_rows
+  RETURNING id)
+INSERT INTO t_prog SELECT id, 'two' FROM ins;
+SELECT 'programs made' AS check, count(*) AS n FROM t_prog;
 
 CREATE TEMP TABLE t_before ON COMMIT DROP AS
 SELECT id, sort_order FROM public.pl_exercise_rows WHERE day_id = (SELECT day_id FROM t_day);
