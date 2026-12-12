@@ -8,6 +8,8 @@ import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { findCanonicalExerciseMatch } from "@/lib/exercise-search";
+import { useAuth } from "@/lib/auth";
+import { pickableExercises } from "@/lib/exercise-ownership";
 import { MOVEMENT_FAMILIES, MOVEMENT_FAMILY_COLOR_NAME, MOVEMENT_FAMILY_LABEL } from "@/lib/exercise-family";
 import {
   invalidateExerciseLibrary,
@@ -61,6 +63,10 @@ export function ExerciseQuickCreateForm({
   librarySetup?: boolean;
 }) {
   const qc = useQueryClient();
+  const { user, role } = useAuth();
+  const staff = role === "admin" || role === "coach";
+  // A coach's new exercise is theirs (My exercises); only an admin adds to the global library.
+  const ownLibrary = role === "coach";
   // Touch devices never auto-focus: Android Chrome pops the soft keyboard +
   // autofill strip while Radix is still moving focus, which leaves the field
   // unable to receive keystrokes. Desktop keeps the convenience.
@@ -89,8 +95,8 @@ export function ExerciseQuickCreateForm({
     queryKey: ["exercise-create-lookup"],
     staleTime: 60_000,
     queryFn: async () => {
-      const { data } = await supabase.from("exercises").select("id,name,archived,exercise_family,equipment,muscle_group,primary_muscle_group,category" as any).eq("archived", false).limit(5000);
-      return (data ?? []) as unknown as LibraryExercise[];
+      const { data } = await supabase.from("exercises").select("id,name,archived,exercise_family,equipment,muscle_group,primary_muscle_group,category,owner_user_id" as any).eq("archived", false).limit(5000);
+      return (data ?? []) as unknown as (LibraryExercise & { owner_user_id?: string | null })[];
     },
   });
   const { data: aliases = [] } = useQuery({
@@ -108,8 +114,8 @@ export function ExerciseQuickCreateForm({
   const matches = useMemo(() => {
     const q = name.trim();
     if (q.length < 3) return [];
-    return searchLibrary(lookup, aliases, q).hits.filter((h) => h.strong).slice(0, 3);
-  }, [lookup, aliases, name]);
+    return searchLibrary(pickableExercises(lookup, user?.id, staff) as LibraryExercise[], aliases, q).hits.filter((h) => h.strong).slice(0, 3);
+  }, [lookup, aliases, name, user?.id, staff]);
   const pickExisting = (e: LibraryExercise) => {
     upsertExerciseInLibraryCaches(qc, e as never);
     toast.success(`Using existing "${e.name}"`);
@@ -148,6 +154,7 @@ export function ExerciseQuickCreateForm({
       difficulty: DEFAULT_EXERCISE_DIFFICULTY,
       default_load_unit: unit,
     };
+    if (ownLibrary && user?.id) payload.owner_user_id = user.id;
     if (category !== AUTO) payload.category = category;
     // Left blank → the DB trigger classifies from the name.
     if (primaryMuscle !== AUTO) payload.primary_muscle_group = primaryMuscle;
@@ -170,13 +177,13 @@ export function ExerciseQuickCreateForm({
       // never part of exercise identity.
       const { data: existingRows, error: lookupError } = await supabase
         .from("exercises")
-        .select("id,name,archived")
+        .select("id,name,archived,owner_user_id")
         .eq("archived", false);
       if (lookupError) {
         toast.error(lookupError.message);
         return;
       }
-      const existing = findCanonicalExerciseMatch((existingRows ?? []) as any[], trimmed, aliases);
+      const existing = findCanonicalExerciseMatch(pickableExercises((existingRows ?? []) as any[], user?.id, staff) as any[], trimmed, aliases);
       if (existing) {
         upsertExerciseInLibraryCaches(qc, existing as never);
         toast.success(`Using existing "${existing.name}" from library`);
@@ -215,7 +222,7 @@ export function ExerciseQuickCreateForm({
         if (aliasError) toast.error(`Alias “${alias}”: ${aliasError.message}`);
       }
       qc.invalidateQueries({ queryKey: ["exercise-aliases"] });
-      toast.success(`Added "${(data as any).name}" to library`);
+      toast.success(ownLibrary ? `Added "${(data as any).name}" to My exercises` : `Added "${(data as any).name}" to library`);
       void invalidateExerciseLibrary(qc);
       onCreated?.((data as any).id, (data as any).name);
     } catch (error) {

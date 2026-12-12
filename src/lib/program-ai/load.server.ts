@@ -426,7 +426,7 @@ export async function resolveLibraryNames(db: Db, names: string[], startCode: nu
       import("@/lib/exercise-search-library.server"),
       import("@/lib/exercise-search"),
     ]);
-    const lib = await searchableLibrary(db).catch(() => []);
+    const lib = await searchableLibrary(db, { mine: true }).catch(() => []);
     const same = findCanonicalExerciseMatch(lib, name);
     if (same) {
       found.set(normName(name), toCatalog(same as ExerciseMetaRow, `X${code++}`));

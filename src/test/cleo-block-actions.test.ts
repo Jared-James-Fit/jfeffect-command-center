@@ -166,3 +166,42 @@ describe("edit_block", () => {
     expect(r.v.verification.status).toBe("verified");
   });
 });
+
+describe("copy_week and moving an exercise (Dec 2026 builder overhaul)", () => {
+  it("copies a week's workouts and exercises to a new week at the end, read back, and undo takes it off", async () => {
+    const text = await describeProgramAction(h.db, "edit_block", { block_id: B2, op: "copy_week", week: 1 }, TODAY);
+    expect(text).toContain("Copy week 1");
+    expect(text).toContain("new week 3");
+    const { result, v } = await runCard("edit_block", { block_id: B2, op: "copy_week", week: 1 });
+    expect(result).toBe("Week 1 copied to week 3 (now 3 weeks).");
+    expect(v.verification.status).toBe("verified");
+    const w3 = h.db.rows("pl_weeks").find((w: any) => w.block_id === B2 && w.week_index === 3);
+    const day = h.db.rows("pl_days").find((d: any) => d.week_id === w3.id);
+    expect(day.title).toBe("Pull");
+    expect(day.source_day_id).toBeNull();
+    const rows = h.db.rows("pl_exercise_rows").filter((r: any) => r.day_id === day.id);
+    expect(rows.map((r: any) => [r.exercise_id, r.load_kg])).toEqual([[SQ, 150], [DL, 200]]);
+    // the week it came from is untouched
+    expect(h.db.rows("pl_exercise_rows").filter((r: any) => r.day_id === D1)).toHaveLength(2);
+    const version = h.db.rows("pl_program_versions").at(-1);
+    await restoreVersion({ supabase: h.db, userId: "admin-user" }, version.id);
+    expect(h.db.rows("pl_weeks").filter((w: any) => w.block_id === B2 && !w.deleted_at)).toHaveLength(2);
+  });
+
+  it("refuses a week that isn't in the block, and a copy_week card without a week", async () => {
+    await expect(executeProgramAction(actor(), "edit_block", { block_id: B2, op: "copy_week", week: 9 }, TODAY)).rejects.toThrow(/Week 9 isn't in that block/);
+    expect(CLEO_ACTION_PARAMS.edit_block.safeParse({ block_id: B2, op: "copy_week" }).success).toBe(false);
+  });
+
+  it("moves an exercise within a workout, says so on the card, and the read-back checks where it landed", async () => {
+    const raw = { day_id: D1, scope: "this", changes: [{ op: "move", row_id: R(2), position: 0 }] };
+    const text = await describeProgramAction(h.db, "edit_program_day", CLEO_ACTION_PARAMS.edit_program_day.parse(raw), TODAY);
+    expect(text).toMatch(/- Move .+ to first/);
+    const { v } = await runCard("edit_program_day", raw);
+    const order = h.db.rows("pl_exercise_rows").filter((r: any) => r.day_id === D1).sort((a: any, b: any) => a.sort_order - b.sort_order).map((r: any) => r.id);
+    expect(order).toEqual([R(2), R(1)]);
+    expect(v.verification.status).toBe("verified");
+    expect(v.changes.some((c: any) => c.label === "Order")).toBe(true);
+    expect(CLEO_ACTION_PARAMS.edit_program_day.safeParse({ day_id: D1, changes: [{ op: "move", row_id: R(2) }] }).success).toBe(false);
+  });
+});

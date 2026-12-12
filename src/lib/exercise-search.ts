@@ -36,6 +36,8 @@ export type SearchableExercise = {
   id: string;
   name: string;
   archived?: boolean | null;
+  /** null/absent = global library; set = a coach's own exercise (exercise-ownership.ts). */
+  owner_user_id?: string | null;
   muscle_group?: string | null;
   primary_muscle_group?: string | null;
   category?: string | null;

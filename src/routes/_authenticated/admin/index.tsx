@@ -35,7 +35,8 @@ import { PainWatchCard } from "@/components/pain/pain-watch-card";
 import { RoadmapBoardCard } from "@/components/nutrition-roadmap/roadmap-board-card";
 import { CheckinsToReviewCard, useReviewQueue } from "@/components/forms/checkins-to-review-card";
 import { HeadshotReviewCard } from "@/components/headshots/headshot-admin";
-import { AutopilotBoardCard, AutopilotBoardPage, AUTOPILOT_LAYER } from "@/components/autopilot/autopilot-board";
+import { AutopilotBoardCard, AutopilotBoardPage } from "@/components/autopilot/autopilot-board";
+import { AUTOPILOT_LAYER } from "@/lib/layers/page-layers";
 import { useFullScreenLayer } from "@/components/full-screen-page";
 
 const DASHBOARD_LAYERS = [AUTOPILOT_LAYER] as const;

@@ -4,9 +4,10 @@
  * so a model finds an exercise the way a person does: any word order, gym
  * shorthand, plurals, a slip of spelling, the library's own aliases.
  *
- * Read page by page with the caller's own session (RLS decides; every
- * signed-in person can read the library) and kept for 10 minutes per server.
- * The library is the same for everyone, so one copy serves every caller.
+ * The global library (owner_user_id null) is the same for everyone, so one
+ * copy is kept for 10 minutes per server and serves every caller. A coach's
+ * own exercises (My exercises) are read fresh per call for that coach only,
+ * never cached and never shown to anyone else's lookups.
  */
 import type { SearchableExercise } from "@/lib/exercise-search";
 
@@ -31,13 +32,14 @@ const TTL_MS = 10 * 60_000;
 let cache: { at: number; rows: LibraryRow[] } | null = null;
 let loading: Promise<LibraryRow[]> | null = null;
 
-async function load(db: Db): Promise<LibraryRow[]> {
+async function load(db: Db, ownerUserId: string | null = null): Promise<LibraryRow[]> {
   const rows: LibraryRow[] = [];
   for (let from = 0; from < 20 * PAGE; from += PAGE) {
-    const { data, error } = await db
+    const base = db
       .from("exercises")
       .select(COLS)
-      .eq("archived", false)
+      .eq("archived", false);
+    const { data, error } = await (ownerUserId ? base.eq("owner_user_id", ownerUserId) : base.is("owner_user_id", null))
       .order("name")
       .order("id")
       .range(from, from + PAGE - 1);
@@ -45,6 +47,7 @@ async function load(db: Db): Promise<LibraryRow[]> {
     rows.push(...((data ?? []) as LibraryRow[]));
     if (!data || data.length < PAGE) break;
   }
+  if (!rows.length) return [];
   const { data: aliases } = await db
     .from("exercise_aliases")
     .select("exercise_id, alias_name")
@@ -57,8 +60,26 @@ async function load(db: Db): Promise<LibraryRow[]> {
   return rows.map((r) => ({ ...r, aliases: byId.get(r.id) ?? [] }));
 }
 
-/** Every unarchived library exercise with its aliases, ready for searchExercises. */
-export async function searchableLibrary(db: Db): Promise<LibraryRow[]> {
+/**
+ * Every unarchived global exercise with its aliases, ready for searchExercises,
+ * plus the given coach's own exercises when `ownerUserId` is set.
+ */
+export async function searchableLibrary(
+  db: Db,
+  opts: { ownerUserId?: string | null; mine?: boolean } = {},
+): Promise<LibraryRow[]> {
+  const global = await globalLibrary(db);
+  let owner = opts.ownerUserId ?? null;
+  if (!owner && opts.mine) {
+    // the signed-in caller (a service-role client has none, so it gets the global library only)
+    owner = (await db.auth?.getUser?.().catch(() => null))?.data?.user?.id ?? null;
+  }
+  if (!owner) return global;
+  const own = await load(db, owner).catch(() => [] as LibraryRow[]);
+  return own.length ? [...global, ...own] : global;
+}
+
+async function globalLibrary(db: Db): Promise<LibraryRow[]> {
   if (cache && Date.now() - cache.at < TTL_MS) return cache.rows;
   if (!loading) {
     loading = load(db)

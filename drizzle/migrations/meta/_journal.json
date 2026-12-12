@@ -407,6 +407,27 @@
       "when": 1797045566860,
       "tag": "0057_league_one_workout_a_day",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797045626860,
+      "tag": "0058_coach_community_sharing",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797045686860,
+      "tag": "0059_coach_exercises",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797048085101,
+      "tag": "0060_system_health",
+      "breakpoints": true
     }
   ]
 }

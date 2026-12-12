@@ -788,7 +788,7 @@ export function ExerciseLibraryPanel({
     return m.size ? m : null;
   }, [recentIds, favs]);
   const search = useExerciseSearch(pool, q, { limit: 200, minChars: 1, boost });
-  const searched = search.local ?? searchExercises(pool, "", { limit: 200 });
+  const searched = search.local ?? searchExercises(search.pickable, "", { limit: 200 });
   const describedIds = new Set(search.described.map((d) => d.exercise.id));
   const filtered = searched.results.map((r) => r.exercise).filter((e) => !describedIds.has(e.id));
   const highlightTerms = searched.highlightTerms;

@@ -38,6 +38,17 @@ async function assertAdmin(ctx: { supabase: any; userId: string }) {
   if (data !== true) throw new Error("Only admins can manage the exercise library.");
 }
 
+/** An admin, or the coach who owns this exercise (My exercises). */
+async function assertAdminOrOwner(ctx: { supabase: any; userId: string }, exerciseId: string) {
+  const { data: isAdmin } = await ctx.supabase.rpc("has_role", { _user_id: ctx.userId, _role: "admin" });
+  if (isAdmin === true) return;
+  const { data: row, error } = await ctx.supabase.from("exercises").select("owner_user_id").eq("id", exerciseId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!row || row.owner_user_id !== ctx.userId) {
+    throw new Error("You can change your own exercises. The global library is managed by an admin.");
+  }
+}
+
 async function countReferences(exerciseId: string): Promise<Record<string, number>> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const counts: Record<string, number> = {};
@@ -80,7 +91,7 @@ export const setExerciseArchived = createServerFn({ method: "POST" })
     IdInput.extend({ archived: z.boolean() }).parse(data),
   )
   .handler(async ({ data, context }) => {
-    await assertAdmin(context as any);
+    await assertAdminOrOwner(context as any, data.exerciseId);
     const { data: row, error } = await context.supabase
       .from("exercises")
       .update({
@@ -115,4 +126,36 @@ export const deleteExercisePermanently = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     if (!row) throw new Error("Exercise not found or you do not have permission to delete it.");
     return { id: data.exerciseId };
+  });
+
+/**
+ * Move a coach's exercise into the global library. Admin only, always explicit:
+ * a coach's exercise never becomes global on its own. The database refuses it
+ * (23505) when the global library already has the same exercise; merge it
+ * there instead ("Make alias").
+ */
+export const promoteExerciseToGlobal = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => IdInput.parse(data))
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context as any);
+    const { data: before, error: readError } = await context.supabase
+      .from("exercises").select("id, name, owner_user_id").eq("id", data.exerciseId).maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!before) throw new Error("Exercise not found.");
+    if (!before.owner_user_id) return { id: before.id, name: before.name, alreadyGlobal: true };
+    const { data: row, error } = await context.supabase
+      .from("exercises")
+      .update({ owner_user_id: null })
+      .eq("id", data.exerciseId)
+      .select("id, name, owner_user_id, promoted_at")
+      .maybeSingle();
+    if (error) {
+      if ((error as { code?: string }).code === "23505") {
+        throw new Error(`The global library already has "${before.name}". Make this one an alias of it instead.`);
+      }
+      throw new Error(error.message);
+    }
+    if (!row || row.owner_user_id) throw new Error("The exercise didn't move. Reload and try again.");
+    return { id: row.id as string, name: row.name as string, alreadyGlobal: false };
   });

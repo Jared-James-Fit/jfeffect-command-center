@@ -215,6 +215,74 @@ export async function addWeeksOp(db: Db, blockId: string, count = 1): Promise<{ 
   return { weeks: last };
 }
 
+/**
+ * Copies one week (its workouts and every exercise row) to the end of the
+ * block, as the editor's Duplicate week does. The copy is undated and nothing
+ * in it is logged; the week it came from is untouched.
+ */
+export async function copyWeekOp(db: Db, blockId: string, weekIndex: number): Promise<{ weeks: number; from: number; to: number }> {
+  const { data: weeks, error: we } = await db.from("pl_weeks").select("*").eq("block_id", blockId).eq("archived", false).is("deleted_at", null).order("week_index");
+  fail(we, "Couldn't read the block's weeks.");
+  const list = (weeks ?? []) as any[];
+  const src = list.find((w) => w.week_index === weekIndex);
+  if (!src) throw new Error(`Week ${weekIndex} isn't in that block.`);
+  const { data: days, error: de } = await db.from("pl_days").select("*").eq("week_id", src.id).eq("archived", false).is("deleted_at", null).order("day_index");
+  fail(de, "Couldn't read the week's days.");
+  const dayList = ((days ?? []) as any[]).filter((d) => !d.at_home_backup_session_key);
+  const { data: rows, error: re } = dayList.length
+    ? await db.from("pl_exercise_rows").select("*").in("day_id", dayList.map((d) => d.id)).order("sort_order")
+    : { data: [], error: null };
+  fail(re, "Couldn't read the week's exercises.");
+  const rowList = (rows ?? []) as any[];
+  const to = Math.max(0, ...list.map((w) => w.week_index ?? 0)) + 1;
+  const weekId = newId();
+  const dayIds = new Map(dayList.map((d) => [d.id, newId()]));
+  const rowIds = new Map(rowList.map((r) => [r.id, newId()]));
+  const { error: ie } = await db.from("pl_weeks").insert({ id: weekId, block_id: blockId, week_index: to, notes: src.notes ?? null, phase: src.phase ?? null, est_minutes: src.est_minutes ?? null, training_days: src.training_days ?? [] });
+  fail(ie, "Couldn't add the week.");
+  try {
+    if (dayList.length) {
+      const { error } = await db.from("pl_days").insert(dayList.map((d) => ({
+        id: dayIds.get(d.id),
+        week_id: weekId,
+        day_index: d.day_index,
+        title: d.title ?? null,
+        subtitle: d.subtitle ?? null,
+        focus: d.focus ?? null,
+        notes: d.notes ?? null,
+        notes_client_visible: !!d.notes_client_visible,
+        duration_source: d.duration_source,
+        duration_override_min: d.duration_override_min ?? null,
+        duration_estimate_min: d.duration_estimate_min ?? null,
+        is_custom: !!d.is_custom,
+        is_optional: !!d.is_optional,
+        warmup_mode: d.warmup_mode,
+        warmup_protocol_id: d.warmup_protocol_id ?? null,
+        // an independent week: an edit to the week it came from never reaches it
+        source_day_id: null,
+      })));
+      fail(error, "Couldn't copy the workouts.");
+    }
+    await inChunks(rowList, 200, async (part) => {
+      const { error } = await db.from("pl_exercise_rows").insert(part.map(({ id: oldId, created_at: _c, updated_at: _u, day_id, basis_row_id, ...rest }) => ({
+        ...rest,
+        id: rowIds.get(oldId),
+        day_id: dayIds.get(day_id),
+        basis_row_id: basis_row_id ? rowIds.get(basis_row_id) ?? null : null,
+      })));
+      fail(error, "Couldn't copy the exercises.");
+    });
+  } catch (e) {
+    // never leave half a week behind
+    await db.from("pl_weeks").delete().eq("id", weekId);
+    throw e;
+  }
+  const { data: b, error: be } = await db.from("pl_blocks").update({ weeks: list.length + 1 }).eq("id", blockId).select("id");
+  fail(be, "Couldn't update the block's length.");
+  if (!(b ?? []).length) throw new Error("That block isn't yours to change.");
+  return { weeks: list.length + 1, from: weekIndex, to };
+}
+
 /** Removes the last `count` weeks. A week with anything logged stops it: training history is never deleted. */
 export async function removeLastWeeksOp(db: Db, blockId: string, count = 1): Promise<{ weeks: number }> {
   const n = Math.max(1, Math.trunc(count));

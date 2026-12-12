@@ -18,7 +18,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { DateField } from "@/components/ui/date-field";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { useBuilderExerciseLibrary } from "@/lib/builder-exercise-library";
@@ -113,7 +112,6 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
   const [plan, setPlan] = useState<CoachPlan | null>(null);
   const [blockTab, setBlockTab] = useState(0);
   const [swapAt, setSwapAt] = useState<{ block: number; day: number; index: number } | null>(null);
-  const [overlap, setOverlap] = useState<{ name: string; until: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [editAt, setEditAt] = useState<{ block: number; day: number; index: number } | null>(null);
   const touched = useRef(false);
@@ -150,17 +148,15 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const create = async (allowOverlap: boolean) => {
+  const create = async () => {
     if (!plan) return;
     setSaving(true);
     try {
-      const r = await build({ data: { clientId, startDate, allowOverlap, plan } });
-      if (!r.ok) {
-        setOverlap(r.overlap);
-        return;
-      }
+      // saved as a draft the client can't see yet; Schedule on the Training tab puts it on their calendar
+      await build({ data: { clientId, startDate, allowOverlap: false, plan } });
       await qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) });
-      toast.success(r.placedOnTrainingDays ? `Program created and placed on ${first}'s training days` : "Program created");
+      await qc.invalidateQueries({ queryKey: ["intel-ready-drafts", clientId] });
+      toast.success(`Draft saved. Review it, then Schedule it to put it on ${first}'s calendar.`);
       void navigate({ to: "/admin/clients/$id", params: { id: clientId }, search: { tab: "training" } as any });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't create the program");
@@ -331,8 +327,8 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] backdrop-blur">
         <div className="mx-auto max-w-2xl">
-          <Button className="min-h-[48px] w-full" disabled={saving} onClick={() => void create(false)} data-testid="cb-create">
-            {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Create program for {first}
+          <Button className="min-h-[48px] w-full" disabled={saving} onClick={() => create()} data-testid="cb-create">
+            {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Save draft for {first}
           </Button>
         </div>
       </div>
@@ -368,20 +364,6 @@ export function CoachProgramBuilder({ clientId }: { clientId: string }) {
         }}
       />
 
-      <AlertDialog open={!!overlap} onOpenChange={(v) => !v && setOverlap(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>It overlaps a running program</AlertDialogTitle>
-            <AlertDialogDescription>
-              "{overlap?.name}" runs until {overlap?.until}. Both would have workouts on the same days. Pick a later start date, or create it anyway.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setPlan(null)}>Change start date</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { setOverlap(null); void create(true); }}>Create anyway</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

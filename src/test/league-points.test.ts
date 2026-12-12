@@ -130,3 +130,15 @@ describe("community post points (from Oct 2026)", () => {
     expect(sql).toContain("delete from public.athlete_xp_events where client_id = _client and source_key = k");
   });
 });
+
+describe("one workout a day is said, never a silent zero (Dec 12 2026)", () => {
+  it("the finish screen's Workout points sheet explains a workout that earned no workout points", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { WORKOUT_POINTS_DAILY_LIMIT } = await import("@/lib/league-points");
+    expect(WORKOUT_POINTS_DAILY_LIMIT).toMatch(/once a day/);
+    expect(WORKOUT_POINTS_DAILY_LIMIT).toMatch(/still counts for your training/);
+    const story = readFileSync("src/components/workout-day/workout-finish-story.tsx", "utf8");
+    expect(story).toContain("{!offline && points && points.league.completed === 0 && (");
+    expect(story).toContain("{WORKOUT_POINTS_DAILY_LIMIT}");
+  });
+});

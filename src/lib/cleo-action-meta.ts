@@ -51,6 +51,7 @@ export const CLEO_ACTION_META: Record<CleoActionKind, CapabilityMeta> = {
   build_program: { area: "Programs & nutrition", undo: "restore_point", plain: "Builds a new training block for a client from library exercises." },
   edit_program_day: { area: "Programs & nutrition", undo: "restore_point", plain: "Changes a workout: prescriptions, swaps, added or removed exercises." },
   edit_program_days: { area: "Programs & nutrition", undo: "restore_point", plain: "Changes several workouts at once: across a week, several weeks or the whole block." },
+  manage_program_template: { area: "Programs & nutrition", undo: "direct", plain: "Renames, copies, archives, restores or changes who a library program is shared with." },
   edit_block: { area: "Programs & nutrition", undo: "restore_point", plain: "Renames, duplicates or reorders a block, changes its dates, or adds or removes weeks." },
   delete_block: { area: "Programs & nutrition", undo: "restore_point", plain: "Deletes a block (one with logged workouts is archived, its history kept), optionally starting a replacement." },
   add_workout: { area: "Programs & nutrition", undo: "restore_point", plain: "Adds an extra workout on a date." },

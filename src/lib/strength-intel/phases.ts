@@ -13,6 +13,8 @@ export function phaseOfBlockType(key: string | null | undefined): PhaseKind {
     case "accumulation":
     case "hypertrophy":
     case "general_prep":
+    case "introduction":
+    case "volume":
       return "accumulation";
     case "intensification":
       return "intensification";

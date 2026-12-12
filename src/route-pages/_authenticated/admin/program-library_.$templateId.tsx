@@ -78,7 +78,7 @@ import {
   PROGRAM_DAY_STATUS_META,
   type ProgramDayScheduleStatus,
 } from "@/lib/program-schedule-status";
-import { useAutosave } from "@/hooks/use-autosave";
+import { useAutosave, readLocalDraft, clearLocalDraft } from "@/hooks/use-autosave";
 import { SaveStatus } from "@/components/save-status";
 import { useConflictWatch } from "@/hooks/use-conflict-watch";
 import { usePersistentUndoStack } from "@/lib/persistent-undo";
@@ -118,6 +118,8 @@ import {
   purgeTrashedBlock,
   cloneTemplateBlock,
   BLOCK_PHASE_OPTIONS,
+  blockWeekRanges,
+  weekRangeLabel,
   isPayloadInRecovery,
   type TemplatePayloadV2,
   type TemplateBlockV2,
@@ -796,8 +798,24 @@ export function TemplateEditor() {
       );
     } catch { return false; }
   }, [payload, tpl, templateId]);
+  // Draft recovery: a save that failed or went offline leaves a copy on this device
+  // (useAutosave); if it's newer than what's saved and different, offer it back once.
+  const draftKey = `template:${templateId}:editor`;
+  const [leftover, setLeftover] = useState<{ value: any; savedAt: number } | null>(null);
+  const leftoverChecked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!meta || !tpl || leftoverChecked.current === templateId) return;
+    leftoverChecked.current = templateId;
+    const d = readLocalDraft<any>(draftKey);
+    if (!d?.value?.payload) return;
+    const serverAt = Date.parse((tpl as any).updated_at ?? "") || 0;
+    const differs = JSON.stringify(withoutRowKeys(d.value.payload)) !== JSON.stringify(withoutRowKeys((tpl as any).payload ?? {}));
+    if (canEdit && d.savedAt > serverAt && differs) setLeftover(d);
+    else clearLocalDraft(draftKey);
+  }, [meta, tpl, templateId, draftKey, canEdit]);
+
   const autosave = useAutosave({
-    key: `template:${templateId}:editor`,
+    key: draftKey,
     value: autosaveValue,
     delay: 8000,
     enabled: canEdit && !!meta && !!payload && hydratedRef.current && dirty && !isRecovery,
@@ -929,6 +947,26 @@ export function TemplateEditor() {
       } : undefined}
       aiTool={["block", "full_prep", "program"].includes(type) ? <CleoLauncher dock={cleoDock} compact={phoneNow} /> : null}
     >
+      {leftover && (
+          <Card className="flex flex-wrap items-start gap-3 border-amber-500/60 bg-amber-500/5 p-3 text-sm" data-draft-recovery>
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-amber-700 dark:text-amber-400">Changes from {new Date(leftover.savedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} weren't saved.</div>
+              <div className="text-xs text-muted-foreground">They're still on this device. Restore them to keep working from there, or discard them.</div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => {
+                const d = leftover;
+                setLeftover(null);
+                if (d.value.meta) setMeta({ ...d.value.meta });
+                setPayload(d.value.payload);
+                setDirty(true);
+                lastPushTs.current = 0;
+              }}>Restore</Button>
+              <Button size="sm" variant="ghost" onClick={() => { clearLocalDraft(draftKey); setLeftover(null); }}>Discard</Button>
+            </div>
+          </Card>
+        )}
       {conflictWatch.conflict && (
           <Card className="flex flex-wrap items-start gap-3 border-amber-500/60 bg-amber-500/5 p-3 text-sm">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
@@ -1842,8 +1880,9 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
           you're on carrying its settings, + to add one. A client's block
           editor is one block, so it has none of this. */}
       {!singleBlock && (() => {
+        const spans = blockWeekRanges(active);
         const tabs = (<div className="flex min-w-0 items-center gap-1 px-2 py-1">
-          <span className="shrink-0 px-1 text-xs font-medium text-muted-foreground">Blocks</span>
+          <span className="shrink-0 px-1 text-xs font-medium text-muted-foreground" data-program-total-weeks={spans.total} title={`${spans.total} weeks in all`}>Blocks · {spans.total}w</span>
           <div ref={templateTabsRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label="Blocks">
           {active.map((b, blockPosition) => {
             const isActive = b.id === activeBlockId;
@@ -1855,14 +1894,14 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
                   isActive ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <button type="button" role="tab" aria-selected={isActive} className="relative inline-flex h-full max-w-[260px] items-center gap-1.5 whitespace-nowrap pr-1" onClick={() => setActive(b.id)} title={`${b.weeks.length} weeks`}>
+                <button type="button" role="tab" aria-selected={isActive} className="relative inline-flex h-full max-w-[260px] items-center gap-1.5 whitespace-nowrap pr-1" onClick={() => setActive(b.id)} title={`${weekRangeLabel(spans.ranges[blockPosition])} of ${spans.total}`}>
                   {(() => {
                     const rt = resolveBlockType(b, blockTypes);
                     return <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", rt.type ? colorClass(rt.type).dot : "border border-dashed border-muted-foreground/60")} data-block-tab-type={rt.type?.key ?? ""} />;
                   })()}
                   <span className="truncate" title={b.name}>Block {blockPosition + 1} · {b.name}</span>
                    {isActive && <span aria-hidden className={cn("absolute inset-x-0 bottom-0 h-0.5 rounded-full", colorClass(resolveBlockType(b, blockTypes).type).bar)} />}
-                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">{b.phase || b.training_focus ? `${b.phase || b.training_focus} · ` : ""}{b.weeks.length}w</span>
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">{b.phase || b.training_focus ? `${b.phase || b.training_focus} · ` : ""}<span data-block-week-range>{spans.ranges[blockPosition].weeks ? (spans.ranges[blockPosition].start === spans.ranges[blockPosition].end ? `Wk ${spans.ranges[blockPosition].start}` : `Wk ${spans.ranges[blockPosition].start}–${spans.ranges[blockPosition].end}`) : "0w"}</span></span>
                 </button>
                 {isActive && (
                   <Popover>
@@ -3653,7 +3692,7 @@ function PhoneExercisePickerSheet({
     [exercises, excludeId],
   );
   const search = useExerciseSearch(pool, q, { limit: 200, minChars: 1, describe: open });
-  const searched = search.local ?? searchExercises(pool, "", { limit: 100 });
+  const searched = search.local ?? searchExercises(search.pickable, "", { limit: 100 });
   const describedIds = new Set(search.described.map((d) => d.exercise.id));
   const filtered = searched.results.filter((r) => !describedIds.has(r.exercise.id));
   const typedTerms = typedExerciseTerms(search.local?.parsed);
@@ -3767,7 +3806,7 @@ function InlineAddExercisePopover({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const search = useExerciseSearch(exercises as SearchableExercise[], q, { limit: 200, minChars: 1, describe: open });
-  const searched = search.local ?? searchExercises(exercises as SearchableExercise[], "", { limit: 100 });
+  const searched = search.local ?? searchExercises(search.pickable, "", { limit: 100 });
   const describedIds = new Set(search.described.map((d) => d.exercise.id));
   const filtered = searched.results.map((r) => r.exercise).filter((e) => !describedIds.has(e.id)) as any[];
   const terms = searched.highlightTerms;

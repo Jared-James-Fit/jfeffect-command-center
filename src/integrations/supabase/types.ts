@@ -17392,6 +17392,9 @@ export type Database = {
           youtube_fallback_allowed: boolean
           youtube_replaced: boolean
           youtube_url: string | null
+          owner_user_id: string | null
+          promoted_at: string | null
+          promoted_by: string | null
         }
         ComputedFields: never
         Insert: {
@@ -17451,6 +17454,9 @@ export type Database = {
           youtube_fallback_allowed?: boolean
           youtube_replaced?: boolean
           youtube_url?: string | null
+          owner_user_id?: string | null
+          promoted_at?: string | null
+          promoted_by?: string | null
         }
         Update: {
           active_video_set?: string
@@ -17509,6 +17515,9 @@ export type Database = {
           youtube_fallback_allowed?: boolean
           youtube_replaced?: boolean
           youtube_url?: string | null
+          owner_user_id?: string | null
+          promoted_at?: string | null
+          promoted_by?: string | null
         }
         Relationships: [
           {

@@ -16,7 +16,16 @@ export const Route = createFileRoute("/api/public/hooks/ai-health-tick")({
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { runAiHealthTick } = await import("@/lib/ai/ai-monitor.server");
         try {
-          return Response.json(await runAiHealthTick(supabaseAdmin as any));
+          const ai = await runAiHealthTick(supabaseAdmin as any);
+          // System Health rides this tick (no job of its own): a sample and its alerts every 15 minutes.
+          let system: unknown = null;
+          try {
+            const { runSystemHealthTick } = await import("@/lib/system-health/health.server");
+            system = await runSystemHealthTick(supabaseAdmin as any);
+          } catch (e: any) {
+            system = { error: String(e?.message ?? e).slice(0, 120) };
+          }
+          return Response.json({ ...ai, system });
         } catch (e: any) {
           return Response.json({ error: String(e?.message ?? e) }, { status: 500 });
         }

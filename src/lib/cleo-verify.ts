@@ -81,6 +81,19 @@ export function checkDayEdit(
       checks.push({ label: `${label}: ${rxText(ch) || "updated"}`, ok: !!now && off.length === 0, detail: off.length ? `Not saved: ${off.join(", ")}` : null });
     }
   }
+  const moves = changes.filter((c) => c.op === "move");
+  if (moves.length) {
+    const order = [...after.rows].sort((a, b) => ((a as any).sort_order ?? 0) - ((b as any).sort_order ?? 0)).map((r) => r.id);
+    for (const ch of moves) {
+      const was = ch.row_id ? beforeById.get(ch.row_id) : null;
+      const label = was ? nameOf(was, names) : "Exercise";
+      const at = ch.row_id ? order.indexOf(ch.row_id) : -1;
+      // one move lands exactly where asked; with several, a later one can shift it, so only "still there" is required
+      const want = Math.min((ch as any).position ?? order.length - 1, order.length - 1);
+      const ok = at >= 0 && (moves.length > 1 || at === want);
+      checks.push({ label: `${label} moved`, ok, detail: at < 0 ? "The row is gone." : ok ? null : `It's at position ${at + 1}.` });
+    }
+  }
   for (const [exerciseId, n] of addsByExercise) {
     const had = (before?.rows ?? []).filter((r) => r.exercise_id === exerciseId).length;
     const has = after.rows.filter((r) => r.exercise_id === exerciseId).length;
@@ -111,6 +124,11 @@ export function diffDays(before: DayRows[], after: DayRows[], names: Map<string,
       if (rxChanged) out.push({ kind: "changed", label: `${prefix}${nameOf(r, names)}`, before: rowText(was), after: rowText(r) });
     }
     for (const r of b.rows) if (!aIds.has(r.id)) out.push({ kind: "removed", label: `${prefix}${nameOf(r, names)}`, before: rowText(r) });
+    const kept = (rows: any[]) => [...rows].sort((x, y) => (x.sort_order ?? 0) - (y.sort_order ?? 0)).filter((r) => bById.has(r.id) && aIds.has(r.id));
+    const was = kept(b.rows), now = kept(a.rows);
+    if (was.map((r) => r.id).join() !== now.map((r) => r.id).join()) {
+      out.push({ kind: "changed", label: `${prefix}Order`, before: was.map((r) => nameOf(r, names)).join(", ").slice(0, 140), after: now.map((r) => nameOf(r, names)).join(", ").slice(0, 140) });
+    }
   }
   return out;
 }

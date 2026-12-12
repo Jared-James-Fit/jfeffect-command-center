@@ -23,6 +23,9 @@ export const LEAGUE_RULES = [
  */
 export const LEAGUE_WORKOUT_DAY_CAP_START = "2026-12-01";
 
+/** What a workout that earned no workout points (the day's are already in) says. */
+export const WORKOUT_POINTS_DAILY_LIMIT = "Workout points count once a day, and this day's are already in. This workout still counts for your training.";
+
 export function leagueRulesFor(month: string | null | undefined, starts: string | null | undefined) {
   const rules = starts && month && month >= starts ? LEAGUE_RULES : LEAGUE_RULES
     .filter(({ key }) => key !== "water" && key !== "checkin")

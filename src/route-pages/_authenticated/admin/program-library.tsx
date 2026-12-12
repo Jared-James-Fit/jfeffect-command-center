@@ -18,8 +18,9 @@ import {
 import { validateTemplatePayload, type DayIssue } from "@/lib/pl-template-validation";
 import {
   Plus, BookOpen, UserPlus, Eye, Pencil, Copy, Archive as ArchiveIcon, ArchiveRestore, Trash2,
-  MoreHorizontal, Search, Users, AlertTriangle, Smartphone, Settings2, X as XIcon,
+  MoreHorizontal, Search, Users, AlertTriangle, Smartphone, Settings2, X as XIcon, Share2, LayoutGrid, List as ListIcon,
 } from "lucide-react";
+import { programPreview, readLibraryView, saveLibraryView, type LibraryView } from "@/lib/programs/library-preview";
 import { toast } from "sonner";
 import { runJob } from "@/lib/progress-jobs";
 import {
@@ -42,6 +43,8 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ProgramStatusBadge } from "@/components/programs/program-status-badge";
+import { ManageSharingDialog } from "@/components/programs/manage-sharing-dialog";
+import { NewProgramDialog } from "@/components/programs/new-program-dialog";
 import { MembershipListingSheet, type MembershipTemplate } from "@/components/programs/membership-listing-sheet";
 import { unpublishLibraryListing, listCoachMembershipLibrary } from "@/lib/membership-library.functions";
 import { coachMembershipCopyInput, type CoachMembershipTemplate } from "@/lib/programs/coach-membership-library";
@@ -56,7 +59,7 @@ import {
   toLibraryPrograms, usageByTemplate,
   type LibraryProgram, type ListingRow, type UsageBlock,
 } from "@/lib/programs/library-view";
-import { AUDIENCES, audienceCopy, mayEditProgram, mayManageProgram, programAudience, type ProgramAudience, type ProgramVisibility } from "@/lib/programs/audience";
+import { AUDIENCES, audienceCopy, mayEditProgram, mayManageProgram, programAudience, type ProgramAudience } from "@/lib/programs/audience";
 
 /**
  * Old addresses (/admin/program-library) land on Programming → Programs;
@@ -139,6 +142,8 @@ export function ProgramLibrary({
   const [copyingMembership, setCopyingMembership] = useState(false);
   const copyMembershipLock = useRef(false);
   const [q, setQ] = useState("");
+  const [view, setViewState] = useState<LibraryView>(() => readLibraryView());
+  const setView = (v: LibraryView) => { setViewState(v); saveLibraryView(v); };
   const [scope, setScope] = useState<ProgramAudience>(initialAudience === "membership" && (isAdmin || isCoach) ? "membership" : "personal");
   const [newOpen, setNewOpen] = useState(openNew);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -254,6 +259,20 @@ export function ProgramLibrary({
               </button>
             )}
           </div>
+          <div className="flex h-11 shrink-0 items-center rounded-lg border border-border p-0.5" role="group" aria-label="View" data-library-view-toggle>
+            {([["grid", LayoutGrid, "Grid"], ["list", ListIcon, "List"]] as const).map(([v, Icon, label]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setView(v)}
+                aria-pressed={view === v}
+                aria-label={`${label} view`}
+                className={cn("grid h-full w-10 place-items-center rounded-md", view === v ? "bg-secondary text-foreground" : "text-muted-foreground")}
+              >
+                <Icon className="h-4 w-4" />
+              </button>
+            ))}
+          </div>
           <Button disabled={viewOnly} className="h-11 shrink-0 px-3.5" onClick={() => setNewOpen(true)} data-new-program>
             <Plus className="mr-1 h-4 w-4" />
             New<span className="max-sm:hidden">&nbsp;program</span>
@@ -289,9 +308,9 @@ export function ProgramLibrary({
             <Button variant="outline" size="sm" className="mt-3" onClick={() => void (browsingCoachMembership ? coachMembership.refetch() : refetch())}>Try again</Button>
           </div>
         ) : (browsingCoachMembership ? coachMembership.isLoading : isLoading) ? (
-          <ul className="space-y-2" aria-hidden>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <li key={i} className="h-[76px] jf-skeleton rounded-2xl bg-muted" />
+          <ul className={view === "grid" ? GRID_CLASS : "space-y-2"} aria-hidden>
+            {Array.from({ length: view === "grid" ? 8 : 4 }).map((_, i) => (
+              <li key={i} className={cn("jf-skeleton rounded-2xl bg-muted", view === "grid" ? "h-[208px]" : "h-[76px]")} />
             ))}
           </ul>
         ) : shown.length === 0 ? (
@@ -319,9 +338,14 @@ export function ProgramLibrary({
                     <span className="text-[13px] font-normal text-muted-foreground tabular-nums">{section.items.length}</span>
                   </h2>
                 )}
-                <ul className="grid gap-2 lg:grid-cols-2">
+                <ul className={view === "grid" ? GRID_CLASS : "grid gap-2 lg:grid-cols-2"} data-library-view={view}>
                   {section.items.map((p) => browsingCoachMembership ? (
-                    <li key={p.id} className="rounded-2xl border border-border bg-card" data-coach-membership-program={p.id}>
+                    <li key={p.id} className="overflow-hidden rounded-2xl border border-border bg-card" data-coach-membership-program={p.id}>
+                      {view === "grid" && (
+                        <button type="button" className="block w-full text-left" onClick={() => setCoachMembershipPreview(coachMembershipById.get(p.id) ?? null)} aria-label={`Preview ${p.name}`}>
+                          <SheetPreview tpl={coachMembershipById.get(p.id)} />
+                        </button>
+                      )}
                       <div className="flex items-start gap-1 py-3 pl-3.5 pr-1.5 sm:pl-4">
                         <button type="button" className="min-w-0 flex-1 py-0.5 text-left" onClick={() => setCoachMembershipPreview(coachMembershipById.get(p.id) ?? null)}>
                           <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
@@ -348,6 +372,7 @@ export function ProgramLibrary({
                       program={p}
                       tpl={byId.get(p.id)}
                       isAdmin={isAdmin}
+                      view={view}
                       onPreview={() => setPreviewId(p.id)}
                       onAssign={() => { if (!viewOnly) setAssignTpl(byId.get(p.id)); }}
                       onMembership={() => setMembershipTpl(byId.get(p.id) ?? null)}
@@ -393,12 +418,35 @@ export function ProgramLibrary({
 
 const CHIP = "inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium";
 
+const GRID_CLASS = "grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4";
+
+/** A few spreadsheet lines from the program itself (first week, first days). Re-read whenever the program changes. */
+function SheetPreview({ tpl }: { tpl: any }) {
+  const preview = useMemo(() => programPreview(tpl), [tpl]);
+  return (
+    <div className="h-[128px] overflow-hidden border-b border-border bg-secondary/30 px-2.5 py-2 text-[10px] leading-[14px]" aria-hidden data-library-preview>
+      {preview.empty ? (
+        <div className="grid h-full place-items-center text-[11px] text-muted-foreground">No exercises yet</div>
+      ) : preview.lines.map((l, i) => l.kind === "day" ? (
+        <div key={i} className={cn("truncate font-semibold text-foreground", i > 0 && "mt-1")}>{l.label}</div>
+      ) : (
+        <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto_2.25rem] gap-1.5 border-t border-border/60 text-muted-foreground">
+          <span className="truncate text-foreground/80">{l.name}</span>
+          <span className="tabular-nums">{l.sets && l.reps ? `${l.sets}×${l.reps}` : l.sets || l.reps}</span>
+          <span className="truncate text-right tabular-nums">{l.effort}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function LibraryRow({
-  program: p, tpl, isAdmin, onPreview, onAssign, onMembership, onChanged,
+  program: p, tpl, isAdmin, view, onPreview, onAssign, onMembership, onChanged,
 }: {
   program: LibraryProgram;
   tpl: any;
   isAdmin: boolean;
+  view: LibraryView;
   onPreview: () => void;
   onAssign: () => void;
   onMembership: () => void;
@@ -407,56 +455,94 @@ function LibraryRow({
   const { user, viewOnly } = useAuth();
   const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly);
   const showMembership = isAdmin && p.membership.kind !== "off";
+  const grid = view === "grid";
+  const title = (
+    <>
+      <div className={cn("line-clamp-2 font-semibold leading-snug", grid ? "text-[14px]" : "text-[15px]")}>{p.name}</div>
+      {p.line && <div className={cn("mt-0.5 text-muted-foreground", grid ? "line-clamp-2 text-[12px]" : "text-[13px]")}>{p.line}</div>}
+    </>
+  );
+  const menu = (
+    <RowMenu
+      program={p}
+      tpl={tpl}
+      isAdmin={isAdmin}
+      onPreview={onPreview}
+      onAssign={onAssign}
+      onMembership={onMembership}
+      onChanged={onChanged}
+    />
+  );
+  const chips = (
+    <div className={cn("flex flex-wrap gap-1.5 empty:hidden", grid ? "px-3 pb-2.5" : "-mt-1 px-3.5 pb-3 sm:px-4")}>
+      {p.clients.length > 0 && (
+        <span className={cn(CHIP, "bg-secondary text-foreground")} data-library-clients title={p.clients.map((c) => c.name).join(", ")}>
+          <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">{clientsLabel(p.clients)}</span>
+        </span>
+      )}
+      {tpl && !p.archived && (tpl.visibility === "team" || tpl.visibility === "community") && (
+        <span className={cn(CHIP, "bg-secondary text-muted-foreground")} data-library-shared={tpl.visibility}>
+          {tpl.visibility === "team" ? "Team" : "Community"}
+        </span>
+      )}
+      {showMembership && p.membership.kind === "live" && (
+        <span className={cn(CHIP, "bg-secondary text-foreground")} data-library-membership="live">
+          <Smartphone className="h-3.5 w-3.5 text-muted-foreground" /> {grid ? "Members" : "Membership app"}
+        </span>
+      )}
+      {showMembership && p.membership.kind === "behind" && (
+        <button type="button" onClick={onMembership} className={cn(CHIP, "bg-warning/10 text-warning")} data-library-membership="behind">
+          <Smartphone className="h-3.5 w-3.5" /> {grid ? "Members: older" : "Members have an older version"}
+        </button>
+      )}
+      {/* a members' program taken out of the app still lives here, so it can go back up */}
+      {isAdmin && p.membersOnly && !p.archived && p.membership.kind === "off" && (
+        <button type="button" onClick={onMembership} className={cn(CHIP, "bg-secondary text-muted-foreground")} data-library-membership="off">
+          <Smartphone className="h-3.5 w-3.5" /> Not in the app
+        </button>
+      )}
+      {p.archived && <span className={cn(CHIP, "bg-secondary text-muted-foreground")}>Archived</span>}
+      {tpl && !p.archived && <ProgramStatusBadge template={tpl} quiet />}
+    </div>
+  );
+
+  if (grid) {
+    return (
+      <li className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card" data-library-row={p.id} data-library-card>
+        {editable ? (
+          <Link to="/admin/program-library/$templateId" params={{ templateId: p.id }} className="block" aria-label={`Edit ${p.name}`}>
+            <SheetPreview tpl={tpl} />
+          </Link>
+        ) : (
+          <button type="button" onClick={onPreview} className="block w-full text-left" aria-label={`Preview ${p.name}`}>
+            <SheetPreview tpl={tpl} />
+          </button>
+        )}
+        <div className="flex items-start gap-0.5 py-2 pl-3 pr-0.5">
+          {editable ? (
+            <Link to="/admin/program-library/$templateId" params={{ templateId: p.id }} className="min-w-0 flex-1 py-0.5">{title}</Link>
+          ) : (
+            <button type="button" onClick={onPreview} className="min-w-0 flex-1 py-0.5 text-left">{title}</button>
+          )}
+          {menu}
+        </div>
+        {chips}
+      </li>
+    );
+  }
+
   return (
     <li className="rounded-2xl border border-border bg-card" data-library-row={p.id}>
       <div className="flex items-start gap-1 py-3 pl-3.5 pr-1.5 sm:pl-4">
         {editable ? (
-          <Link to="/admin/program-library/$templateId" params={{ templateId: p.id }} className="min-w-0 flex-1 py-0.5">
-            <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
-            {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
-          </Link>
+          <Link to="/admin/program-library/$templateId" params={{ templateId: p.id }} className="min-w-0 flex-1 py-0.5">{title}</Link>
         ) : (
-          <button type="button" onClick={onPreview} className="min-w-0 flex-1 py-0.5 text-left">
-            <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
-            {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
-          </button>
+          <button type="button" onClick={onPreview} className="min-w-0 flex-1 py-0.5 text-left">{title}</button>
         )}
-        <RowMenu
-          program={p}
-          tpl={tpl}
-          isAdmin={isAdmin}
-          onPreview={onPreview}
-          onAssign={onAssign}
-          onMembership={onMembership}
-          onChanged={onChanged}
-        />
+        {menu}
       </div>
-      <div className="-mt-1 flex flex-wrap gap-1.5 px-3.5 pb-3 empty:hidden sm:px-4">
-        {p.clients.length > 0 && (
-          <span className={cn(CHIP, "bg-secondary text-foreground")} data-library-clients title={p.clients.map((c) => c.name).join(", ")}>
-            <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">{clientsLabel(p.clients)}</span>
-          </span>
-        )}
-        {showMembership && p.membership.kind === "live" && (
-          <span className={cn(CHIP, "bg-secondary text-foreground")} data-library-membership="live">
-            <Smartphone className="h-3.5 w-3.5 text-muted-foreground" /> Membership app
-          </span>
-        )}
-        {showMembership && p.membership.kind === "behind" && (
-          <button type="button" onClick={onMembership} className={cn(CHIP, "bg-warning/10 text-warning")} data-library-membership="behind">
-            <Smartphone className="h-3.5 w-3.5" /> Members have an older version
-          </button>
-        )}
-        {/* a members' program taken out of the app still lives here, so it can go back up */}
-        {isAdmin && p.membersOnly && !p.archived && p.membership.kind === "off" && (
-          <button type="button" onClick={onMembership} className={cn(CHIP, "bg-secondary text-muted-foreground")} data-library-membership="off">
-            <Smartphone className="h-3.5 w-3.5" /> Not in the app
-          </button>
-        )}
-        {p.archived && <span className={cn(CHIP, "bg-secondary text-muted-foreground")}>Archived</span>}
-        {tpl && !p.archived && <ProgramStatusBadge template={tpl} quiet />}
-      </div>
+      {chips}
     </li>
   );
 }
@@ -475,8 +561,7 @@ function RowMenu({
   const { user, viewOnly } = useAuth();
   const editable = mayEditProgram(tpl, user?.id, isAdmin, viewOnly);
   const manageable = mayManageProgram(tpl, user?.id, isAdmin, viewOnly);
-  const [access, setAccess] = useState<ProgramVisibility | null>(null);
-  const [sharing, setSharing] = useState(false);
+  const [sharingOpen, setSharingOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const unpublish = useServerFn(unpublishLibraryListing);
@@ -513,10 +598,9 @@ function RowMenu({
           <DropdownMenuItem onSelect={onPreview}>
             <Eye className="mr-2 h-4 w-4" /> Preview
           </DropdownMenuItem>
-          {isAdmin && !viewOnly && !p.archived && (
-            <DropdownMenuItem onSelect={onMembership} data-menu-membership>
-              <Smartphone className="mr-2 h-4 w-4" />
-              {p.membership.kind === "off" ? "Add to membership app" : "Membership app…"}
+          {manageable && !p.archived && (
+            <DropdownMenuItem onSelect={() => setSharingOpen(true)} data-menu-sharing>
+              <Share2 className="mr-2 h-4 w-4" /> Manage sharing
             </DropdownMenuItem>
           )}
           {!viewOnly && <DropdownMenuSeparator />}
@@ -526,11 +610,6 @@ function RowMenu({
           {!viewOnly && <DropdownMenuItem onSelect={() => run(() => duplicateTemplate(p.id), "Copied to Personal")}>
             <Copy className="mr-2 h-4 w-4" /> Make a private copy
           </DropdownMenuItem>}
-          {manageable && !p.archived && !p.membersOnly && <>
-            {tpl?.visibility !== "private" && <DropdownMenuItem onSelect={() => setAccess("private")}>Move to Personal</DropdownMenuItem>}
-            {tpl?.visibility !== "team" && <DropdownMenuItem onSelect={() => setAccess("team")}>Share with team</DropdownMenuItem>}
-            {isAdmin && tpl?.visibility !== "community" && <DropdownMenuItem onSelect={() => setAccess("community")}>Share with community</DropdownMenuItem>}
-          </>}
           {manageable && (p.archived ? (
             <DropdownMenuItem onSelect={() => run(() => setTemplateArchived(p.id, false), "Restored")}>
               <ArchiveRestore className="mr-2 h-4 w-4" /> Restore
@@ -548,30 +627,16 @@ function RowMenu({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AlertDialog open={access !== null} onOpenChange={open => { if (!open && !sharing) setAccess(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{access === "private" ? "Move to Personal?" : access === "team" ? "Share with the team?" : "Share with the community?"}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {access === "private" ? "Other coaches will lose access to this library template. Existing client copies stay unchanged." : access === "team" ? "Active coaches can view and edit this shared program. Remove any client names, private notes or other identifying information before sharing." : "Active coaches can preview and use this reusable program for their clients, but cannot edit your original. Remove client names and private information before sharing."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={sharing}>Cancel</AlertDialogCancel>
-            <Button disabled={sharing || !access} onClick={async () => {
-              if (!access) return;
-              setSharing(true);
-              try {
-                await updateTemplate(p.id, { visibility: access });
-                toast.success(access === "private" ? "Moved to Personal" : access === "team" ? "Shared with team" : "Shared with community");
-                setAccess(null);
-                onChanged();
-              } catch (e: any) { toast.error(e?.message ?? "Couldn't update access"); }
-              finally { setSharing(false); }
-            }}>{sharing ? "Saving…" : "Confirm"}</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ManageSharingDialog
+        open={sharingOpen}
+        onOpenChange={setSharingOpen}
+        tpl={tpl}
+        isAdmin={isAdmin}
+        membersOnly={p.membersOnly}
+        membership={p.membership.kind}
+        onMembership={() => { setSharingOpen(false); onMembership(); }}
+        onChanged={onChanged}
+      />
       <EditTemplateDetailsDialog templateId={p.id} open={detailsOpen} onOpenChange={setDetailsOpen} onSaved={onChanged} />
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -604,139 +669,6 @@ function RowMenu({
         </AlertDialogContent>
       </AlertDialog>
     </>
-  );
-}
-
-// ------- New program dialog -------
-const DAY_CHOICES = [1, 2, 3, 4, 5, 6, 7];
-const BLOCK_CHOICES = [1, 2, 3, 4];
-
-function NewProgramDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: () => void }) {
-  const navigate = useNavigate();
-  const blank = { name: "", training_style: "bodybuilding" as TrainingStyle, days: 4, blocks: 3, weeks: "4", description: "" };
-  const [form, setForm] = useState(blank);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (open) setForm(blank); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const weeks = Math.max(1, Math.min(52, Number.parseInt(form.weeks, 10) || 0));
-  const multi = form.blocks > 1;
-
-  const create = async () => {
-    const name = form.name.trim();
-    if (!name) { toast.error("Give the program a name"); return; }
-    if (!Number.parseInt(form.weeks, 10)) { toast.error("How many weeks?"); return; }
-    setBusy(true);
-    try {
-      const weekList = () => Array.from({ length: weeks }, (_, i) => ({
-        week_index: i + 1,
-        days: Array.from({ length: form.days }, (_, j) => ({ day_index: j + 1, title: `Day ${j + 1}`, rows: [] })),
-      }));
-      const payload = multi
-        ? {
-            prep: { event_name: null, event_date: null },
-            blocks_data: Array.from({ length: form.blocks }, (_, i) => ({
-              name: `Block ${i + 1}`, weeks, days_per_week: form.days, training_focus: null, weeks_data: weekList(),
-            })),
-          }
-        : { weeks_data: weekList() };
-      const tpl = await createTemplate({
-        name,
-        template_type: multi ? "full_prep" : "block",
-        training_style: form.training_style,
-        weeks,
-        days_per_week: form.days,
-        description: form.description.trim() || undefined,
-        payload,
-      });
-      onCreated();
-      onOpenChange(false);
-      navigate({ to: "/admin/program-library/$templateId", params: { templateId: tpl.id } });
-    } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't create it");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const pill = (on: boolean) => cn(
-    "h-10 min-w-10 rounded-lg px-3 text-sm font-medium transition",
-    on ? "bg-foreground text-background" : "bg-secondary text-foreground hover:bg-secondary/80",
-  );
-
-  return (
-    <Dialog open={open} onOpenChange={(v) => { if (!busy) onOpenChange(v); }}>
-      <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>New program</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="np-name">Name</Label>
-            <Input
-              id="np-name"
-              autoFocus
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g. Upper / Lower Hypertrophy"
-              className="h-11 text-base"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Style</Label>
-            <Select value={form.training_style} onValueChange={(v) => setForm({ ...form, training_style: v as TrainingStyle })}>
-              <SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
-              <SelectContent>{STYLES.map((s) => <SelectItem key={s.v} value={s.v}>{s.label}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Days a week</Label>
-            <div className="flex flex-wrap gap-1.5">
-              {DAY_CHOICES.map((d) => (
-                <button key={d} type="button" className={pill(form.days === d)} aria-pressed={form.days === d} onClick={() => setForm({ ...form, days: d })}>{d}</button>
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Blocks</Label>
-            <div className="flex flex-wrap gap-1.5">
-              {BLOCK_CHOICES.map((b) => (
-                <button key={b} type="button" className={pill(form.blocks === b)} aria-pressed={form.blocks === b} onClick={() => setForm({ ...form, blocks: b })}>{b}</button>
-              ))}
-            </div>
-            <p className="text-[13px] text-muted-foreground">Default: three four-week blocks. Customize either value.</p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="np-weeks">{multi ? "Weeks in each block" : "Weeks"}</Label>
-            <div className="flex items-center gap-3">
-              <Input
-                id="np-weeks"
-                inputMode="numeric"
-                value={form.weeks}
-                onChange={(e) => setForm({ ...form, weeks: e.target.value.replace(/[^0-9]/g, "").slice(0, 2) })}
-                className="h-11 w-24 text-base"
-              />
-              {multi && Number.parseInt(form.weeks, 10) > 0 && (
-                <span className="text-sm text-muted-foreground">{weeks * form.blocks} weeks total</span>
-              )}
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="np-desc">What it's for <span className="font-normal text-muted-foreground">(optional)</span></Label>
-            <Textarea
-              id="np-desc"
-              rows={3}
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Who it suits and what it builds."
-              className="text-base"
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button className="h-11 w-full sm:w-auto" onClick={create} disabled={busy} data-create-program>{busy ? "Creating…" : "Create and build it"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
