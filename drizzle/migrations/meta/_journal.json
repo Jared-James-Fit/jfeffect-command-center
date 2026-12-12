@@ -393,6 +393,13 @@
       "when": 1797033547374,
       "tag": "0055_manage_account",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797043786484,
+      "tag": "0056_one_logged_workout_a_day",
+      "breakpoints": true
     }
   ]
 }

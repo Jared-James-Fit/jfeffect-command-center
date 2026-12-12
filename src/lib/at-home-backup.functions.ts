@@ -458,9 +458,9 @@ const LoggedWorkoutInput = z.object({ clientId: z.string().uuid(), date: isoDate
 
 /**
  * Log a workout off-program: a dated day in the client's sessions block,
- * opened in the logger with no exercises (they add what they did). An empty,
- * unfinished one already on that date is reused, so a second tap never leaves
- * two. Never a future date (a day of slack for time zones).
+ * opened in the logger with no exercises (they add what they did). One a day:
+ * a workout already logged on that date is opened instead, so the day never
+ * holds two. Never a future date (a day of slack for time zones).
  */
 export const startLoggedWorkout = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -472,34 +472,36 @@ export const startLoggedWorkout = createServerFn({ method: "POST" })
     const db = await admin();
     const { weekId } = await ensureSessionsWeek(db, data.clientId, LOGGED_WORKOUTS_BLOCK_NAME);
 
-    // An empty, unfinished logged workout on that date: open it again.
+    // One logged workout a day (Dec 12 2026): a workout already logged on that date is opened
+    // again (an unfinished one first, else the newest), never a second one; more exercises go
+    // into it with Add exercise.
     const { data: sameDay, error: sameErr } = await db
       .from("pl_days")
-      .select("id, pl_exercise_rows(id)")
+      .select("id, day_index")
       .eq("week_id", weekId)
       .eq("scheduled_date", data.date)
       .eq("archived", false)
-      .is("at_home_backup_session_key", null);
+      .is("deleted_at", null)
+      .is("at_home_backup_session_key", null)
+      .order("day_index", { ascending: false });
     if (sameErr) throw sameErr;
-    const emptyIds = ((sameDay ?? []) as any[]).filter((d) => !(d.pl_exercise_rows ?? []).length).map((d) => d.id as string);
-    if (emptyIds.length) {
+    const existing = ((sameDay ?? []) as any[]).map((d) => d.id as string);
+    if (existing.length) {
       const { data: done } = await db
         .from("pl_day_completions")
         .select("day_id")
         .eq("client_id", data.clientId)
-        .in("day_id", emptyIds)
+        .in("day_id", existing)
         .not("completed_at", "is", null);
       const finished = new Set(((done ?? []) as any[]).map((c) => c.day_id));
-      const reuse = emptyIds.find((id) => !finished.has(id));
-      if (reuse) {
-        const { data: inst } = await db
-          .from("pl_scheduled_workouts")
-          .select("id")
-          .eq("client_id", data.clientId)
-          .eq("source_day_id", reuse)
-          .maybeSingle();
-        return { dayId: reuse, scheduledWorkoutId: (inst?.id ?? null) as string | null, reused: true };
-      }
+      const reuse = existing.find((id) => !finished.has(id)) ?? existing[0];
+      const { data: inst } = await db
+        .from("pl_scheduled_workouts")
+        .select("id")
+        .eq("client_id", data.clientId)
+        .eq("source_day_id", reuse)
+        .maybeSingle();
+      return { dayId: reuse, scheduledWorkoutId: (inst?.id ?? null) as string | null, reused: true };
     }
 
     const { data: lastDay } = await db
