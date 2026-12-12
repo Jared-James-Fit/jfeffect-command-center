@@ -85,3 +85,24 @@ export async function forwardCoachPovStorage(authorization: string, request: Coa
   const empty = request.method === "HEAD" || [204, 205, 304].includes(response.status);
   return { status: response.status, headers: out, bodyBase64: empty ? null : bytesToBase64(new Uint8Array(await response.arrayBuffer())) };
 }
+
+/**
+ * A one-time upload link for exactly one file, made as the admin (so storage applies the admin's
+ * own rights and the bucket's size and type rules). Returns the path to PUT the file to.
+ */
+export async function signCoachPovUpload(authorization: string, target: { bucket: string; object: string; upsert: boolean }, send: typeof fetch = fetch): Promise<{ url: string }> {
+  const base = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  const path = `/storage/v1/object/upload/sign/${target.bucket}/${target.object}`;
+  if (!base || !key || !allowedCoachPovStorage(path, "POST") || !/^[A-Za-z0-9._-]+$/.test(target.bucket)) throw new Error("That file can't be uploaded from the coach view.");
+  const headers = new Headers({ authorization, apikey: key, "content-type": "application/json" });
+  if (target.upsert) headers.set("x-upsert", "true");
+  const response = await send(new URL(path, base), { method: "POST", headers, body: "{}", cache: "no-store", redirect: "manual" });
+  const text = await response.text();
+  let data: any = null;
+  try { data = JSON.parse(text); } catch { /* not JSON */ }
+  if (!response.ok) throw new Error(String(data?.message ?? data?.error ?? "The upload couldn't be started.").slice(0, 300));
+  const url = String(data?.url ?? "");
+  if (!url.startsWith(`/object/upload/sign/${target.bucket}/`) || !url.includes("token=")) throw new Error("The upload couldn't be started.");
+  return { url: `/storage/v1${url}` };
+}

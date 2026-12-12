@@ -164,6 +164,27 @@ export const storageCoachPovFn = createServerFn({method:"POST"})
     return forwardCoachPovStorage(authorization,data.request);
   });
 
+/** Edit mode uploads of any size (videos): a one-time upload link for one file, made as the admin while Edit is on. */
+export const signCoachPovUploadFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>z.object({
+    sessionId:z.string().uuid(),
+    bucket:z.string().regex(/^[A-Za-z0-9._-]+$/).max(100),
+    object:z.string().min(1).max(1000),
+    upsert:z.boolean().default(false),
+  }).parse(value))
+  .handler(async ({data,context})=>{
+    const {getRequest}=await import("@tanstack/react-start/server");
+    const req=getRequest();
+    const authorization=req?.headers.get("authorization")??null;
+    if (req?.headers.get(COACH_POV_HEADER)!==data.sessionId || !authorization) throw unavailable();
+    const {coachPovEditGrant,signCoachPovUpload}=await import("./coach-pov-act.server");
+    const g=await coachPovEditGrant(authorization,data.sessionId);
+    if (!g) throw new Error(COACH_POV_EDIT_OFF);
+    console.info("[coach-pov] upload",{actor:context.userId,coach:g.coachUserId,session:g.id,target:`${data.bucket}/${data.object}`.slice(0,300)});
+    return signCoachPovUpload(authorization,{bucket:data.bucket,object:data.object,upsert:data.upsert});
+  });
+
 /** Dedicated reviewed mutations. The database grant is revalidated and the
  * actual write and access history commit atomically. Do not proxy arbitrary writes. */
 export const setCoachPovModeFn = createServerFn({method:"POST"})

@@ -1,7 +1,7 @@
 import {createClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import {getCoachPovBoot,isCoachPovGrant,coachPovUser} from "./coach-pov-browser";
-import {allowedCoachPovRequest,allowedCoachPovStorage,allowedCoachPovWrite,coachPovReadHeaders,coachPovStorageHeaders,coachPovWriteHeaders,COACH_POV_REFUSAL,COACH_POV_UPLOAD_MAX} from "./coach-pov-transport";
+import {allowedCoachPovRequest,allowedCoachPovStorage,allowedCoachPovWrite,coachPovReadHeaders,coachPovStorageHeaders,coachPovUploadTarget,coachPovWriteHeaders,isSignedUploadPut,COACH_POV_REFUSAL,COACH_POV_UPLOAD_MAX} from "./coach-pov-transport";
 import {base64ToBytes,bytesToBase64} from "./base64";
 
 const refuse = () => new Response(JSON.stringify({code:"42501",message:COACH_POV_REFUSAL}),{status:403,headers:{"content-type":"application/json"}});
@@ -22,6 +22,27 @@ export function createCoachPovClient(base:string,key:string) {
       // Edit mode files (uploads, signed links): as the admin themselves, checked server-side (storageCoachPovFn).
       if(url.origin===new URL(base).origin && p.targetRole!=="finance" && allowedCoachPovStorage(path,method)){
         const fail=(message:string,status=403)=>new Response(JSON.stringify({statusCode:String(status),error:"Coach POV",message}),{status,headers:{"content-type":"application/json"}});
+        // Uploads of any size (videos): a one-time link made server-side, then the bytes go straight to storage.
+        const raw:any=input instanceof Request?undefined:init?.body;
+        const sendTo=async(signed:string)=>{
+          const own=raw instanceof FormData||raw instanceof Blob||raw instanceof ArrayBuffer||ArrayBuffer.isView(raw)||typeof raw==="string";
+          const headers=new Headers();
+          for(const h of ["x-upsert","cache-control",...(raw instanceof FormData?[]:["content-type"])]){const v=request.headers.get(h);if(v)headers.set(h,v);}
+          return fetch(new URL(signed,base),{method:"PUT",headers,body:(own?raw:await request.arrayBuffer()) as BodyInit});
+        };
+        if(isSignedUploadPut(path,method)){
+          try { return await sendTo(path); } catch(e) { return fail(e instanceof Error&&e.message?e.message:"Upload failed",502); }
+        }
+        const upload=coachPovUploadTarget(path,method);
+        if(upload){
+          try {
+            const {signCoachPovUploadFn}=await import("./coach-pov-session.functions");
+            const {url:signed}=await signCoachPovUploadFn({data:{sessionId:p.id,...upload,upsert:request.headers.get("x-upsert")==="true"}});
+            return await sendTo(signed);
+          } catch(e) {
+            return fail(e instanceof Error&&e.message?e.message:COACH_POV_REFUSAL);
+          }
+        }
         try {
           const bytes=method==="GET"||method==="HEAD"?null:new Uint8Array(await request.arrayBuffer());
           if(bytes&&bytes.byteLength>COACH_POV_UPLOAD_MAX)return fail("That file is too big to upload from the coach view (25 MB max).",413);

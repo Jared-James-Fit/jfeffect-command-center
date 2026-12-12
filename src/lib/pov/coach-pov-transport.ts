@@ -41,7 +41,7 @@ export const COACH_POV_SERVER_FNS = new Set([
   "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
   "getGoogleConnectionStatus", "listGoogleEventsRange",
   "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "prepareCoachPovClientFn", "getBooksData", "getReceivables",
-  "writeCoachPovRestFn", "storageCoachPovFn",
+  "writeCoachPovRestFn", "storageCoachPovFn", "signCoachPovUploadFn",
 ]);
 
 // Reviewed read handlers that run as the selected coach. requireSupabaseAuth hands each
@@ -156,4 +156,26 @@ export function coachPovStorageHeaders(input: Headers): Record<string,string> {
     if (value) output[key] = value.slice(0, 500);
   }
   return output;
+}
+
+/** Storage words that come right after /object/ and aren't bucket names. */
+const STORAGE_OPS = new Set(["sign", "upload", "list", "move", "copy", "public", "authenticated", "info", "render"]);
+
+/**
+ * A file upload (supabase-js storage.upload / update): any size, videos included. The server
+ * mints a one-time upload link for exactly this file (signCoachPovUploadFn, Edit checked, as the
+ * admin) and the browser sends the bytes straight to storage, never through a server function.
+ */
+export function coachPovUploadTarget(path: string, method: string): { bucket: string; object: string } | null {
+  if ((method !== "POST" && method !== "PUT") || !allowedCoachPovStorage(path, method)) return null;
+  const m = /^\/storage\/v1\/object\/([^/?]+)\/([^?]+)$/.exec(path.split("?")[0]);
+  if (!m || STORAGE_OPS.has(m[1])) return null;
+  return { bucket: m[1], object: m[2] };
+}
+
+/** An upload to a one-time link the server already made: the link's token is the permission. */
+export function isSignedUploadPut(path: string, method: string): boolean {
+  if (method !== "PUT" || !allowedCoachPovStorage(path, method)) return false;
+  const [route, query = ""] = path.split("?");
+  return route.startsWith("/storage/v1/object/upload/sign/") && new URLSearchParams(query).has("token");
 }
