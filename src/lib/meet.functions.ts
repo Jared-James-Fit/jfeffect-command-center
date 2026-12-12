@@ -28,7 +28,7 @@ export const createMeetLink = createServerFn({ method: "POST" })
     const { supabase, userId } = context as any;
     await ensureCoachOrAdmin(supabase, userId);
 
-    // The workspace Google: the owner's own sign-in when there is one, else the Lovable connector.
+    // The workspace Google: the owner's own sign-in.
     const { calendarAccess } = await import("@/lib/google-cal.server");
     const access = await calendarAccess();
     if (!access) throw new Error("Google Calendar is not connected.");

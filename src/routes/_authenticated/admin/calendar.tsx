@@ -29,13 +29,15 @@ function normalizeTab(v: unknown): TabValue | undefined {
 
 const searchSchema = z.object({
   tab: z.any().transform(normalizeTab).optional(),
-  connected: z.string().optional(),
-  error: z.string().optional(),
-  q: z.string().optional(),
-  source: z.string().optional(),
-  status: z.string().optional(),
-  type: z.string().optional(),
-  link: z.string().optional(),
+  // The router reads numeric-looking values (?connected=1, ?q=123) as numbers: take them as text,
+  // and never crash the page on a bad value.
+  connected: z.coerce.string().optional().catch(undefined),
+  error: z.coerce.string().optional().catch(undefined),
+  q: z.coerce.string().optional().catch(undefined),
+  source: z.coerce.string().optional().catch(undefined),
+  status: z.coerce.string().optional().catch(undefined),
+  type: z.coerce.string().optional().catch(undefined),
+  link: z.coerce.string().optional().catch(undefined),
   // yyyy-mm-dd: open the board on that day (a day tapped on the dashboard's week).
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().catch(undefined),
 });

@@ -53,14 +53,14 @@ export function appOrigin(): string {
   return (process.env.PUBLIC_APP_URL || process.env.SITE_URL || "https://jfeffect.com").replace(/\/$/, "");
 }
 
-/** The Calendar API through the workspace Google (the owner's sign-in, else the Lovable connector). */
+/** The Calendar API through the workspace Google (the owner's own sign-in). */
 async function gapi(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
   return workspaceApi(method, path, body);
 }
 
 type OwnGoogleRoute = { coachId: string; calendarId: string; token: string };
 
-/** The Calendar API with a host's own token (their own Google), never the workspace connector. */
+/** The Calendar API with a host's own token (their own Google), never the workspace account. */
 async function ownApiCall(token: string, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
   const { ownApi } = await import("@/lib/coaching-sessions/calendar.ops.server");
   return ownApi(token, method, path, body);
@@ -211,7 +211,7 @@ async function makeCalendarResolver(admin: Admin) {
 
 /**
  * Which Google account holds a booking's event (pt_sessions.gcal_account):
- * the workspace connector (the owner's account) or a coach's own Google
+ * the workspace account (the owner's Google) or a coach's own Google
  * (`own:<coaches.id>`). NULL is the workspace: every event made before the
  * column was. An event is always changed and removed through the account it
  * was made in, whatever the host's Google is today; anything unreadable is
