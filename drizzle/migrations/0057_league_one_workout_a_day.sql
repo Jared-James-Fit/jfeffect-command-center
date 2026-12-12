@@ -4,10 +4,12 @@
 -- logged) several times a day by finishing several workouts: one member logged
 -- each exercise as its own workout, 6 on one day. From December 2026 on, a
 -- client's workout points count once per day: the first workout finished for a
--- day takes them. The day is the date a self-logged workout was logged for
--- (a back-filled Dec 7 session entered on Dec 10 is Dec 7's), otherwise the
--- league day it was finished. Earlier months keep their own rule (each workout
--- once), so finished standings never change.
+-- day takes them. A workout's day is the earlier of the day it was started and
+-- the day it was scheduled (a self-logged one: the date it was logged for), so
+-- a session split into several workouts, or future workouts done early, share
+-- a day, while a workout finished days late or back-filled keeps its own (a
+-- Dec 7 session entered on Dec 10 is Dec 7's). Earlier months keep their own
+-- rule (each workout once), so finished standings never change.
 --
 -- Only league_award_steps changes (same signature, grants and return type);
 -- league_month_scores, the recap's workout_points_summary and every read of
@@ -36,27 +38,27 @@ events as (
     and (e.event_type in ('workout_completed','workout_fully_logged','bodyweight','community_post')
       or (b.habits and e.event_type = 'water_logged'))
 ),
--- One workout a day (from December 2026): each workout once, then one a day,
--- on the day it was trained. A workout they logged themselves trains on the
--- date it was logged for (back-filled sessions keep their own days); any other
--- workout on the league day it was finished.
+-- One workout a day (from December 2026): each workout once, then one a day.
+-- A workout's day is the earlier of the day it was started and the day it was
+-- scheduled (a workout they logged themselves: the date it was logged for), so
+-- one session split into several workouts, or tomorrow's done today, shares a
+-- day, while one finished late or back-filled keeps its own.
 workouts as (
   select e.client_id, e.event_type, e.unit_id, min(e.occurred_at) awarded_at,
-    (array_agg(e.source_id::text order by e.occurred_at, e.id))[1] source_key
+    (array_agg(e.source_id order by e.occurred_at, e.id))[1] source_id
   from events e where e.event_type in ('workout_completed','workout_fully_logged') and e.unit_id is not null
   group by e.client_id, e.event_type, e.unit_id
 ),
 workout_days as (
-  select w.client_id, w.event_type, w.awarded_at, w.source_key,
+  select w.client_id, w.event_type, w.awarded_at, w.source_id::text source_key,
     case when b.month_start >= date '2026-12-01' then null else w.unit_id end unit_id,
-    coalesce(
-      case when pb.source_template_block_key = 'at_home_backup_sessions_v1' and d.at_home_backup_session_key is null
-           then d.scheduled_date end,
-      (w.awarded_at at time zone public.league_tz())::date) train_day
+    least(
+      (coalesce(c.started_at, c.completed_at, w.awarded_at) at time zone public.league_tz())::date,
+      coalesce(sw.scheduled_date, d.scheduled_date)) train_day
   from workouts w cross join bounds b
+  left join public.pl_day_completions c on c.id = w.source_id
+  left join public.pl_scheduled_workouts sw on sw.id = c.scheduled_workout_id
   left join public.pl_days d on d.id = w.unit_id
-  left join public.pl_weeks pw on pw.id = d.week_id
-  left join public.pl_blocks pb on pb.id = pw.block_id
 ),
 posts as (
   select e.*, row_number() over (partition by e.client_id,
