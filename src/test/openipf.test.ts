@@ -157,10 +157,10 @@ describe("who and where", () => {
     expect(tab).toContain('const coaching = (client as any)?.service_tier === "coaching";');
     expect(read("src/components/client-maxes-panel.tsx")).toContain("<MeetBestsRow clientId={clientId} />");
   });
-  it("Cleo looks them up and offers a link card that's the owner's to tap", () => {
+  it("Cleo looks them up and offers a link card that the admin or the client's coach taps", () => {
     expect(read("src/lib/cleo-tools.server.ts")).toContain("openipf: tool({");
-    expect(CLEO_ACTION_RULES.link_openipf).toEqual({ need: "owner", approvable: false });
+    expect(CLEO_ACTION_RULES.link_openipf).toEqual({ need: "client", approvable: false, coachRuns: true });
     expect(routeFor("link_openipf", { isAdmin: true, permissions: [] })).toBe("run");
-    expect(routeFor("link_openipf", { isAdmin: false, isCoach: true, permissions: [] })).toBe("not_allowed");
+    expect(routeFor("link_openipf", { isAdmin: false, isCoach: true, permissions: [] })).toBe("run");
   });
 });

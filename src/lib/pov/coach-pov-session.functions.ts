@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { requireCoachPovTarget } from "./coach-pov-target.server";
-import { COACH_POV_HEADER } from "./coach-pov-transport";
+import { COACH_POV_EDIT_OFF, COACH_POV_HEADER } from "./coach-pov-transport";
 
 const grant = z.object({
   id: z.string().uuid(),
@@ -114,6 +114,31 @@ export const readCoachPovRestFn = createServerFn({method:"POST"})
     if (req?.headers.get(COACH_POV_HEADER)!==data.sessionId) throw unavailable();
     const {scopedCoachRead}=await import("./coach-pov-transport.server");
     return scopedCoachRead(req.headers.get("authorization"),data.sessionId,data.request);
+  });
+
+/**
+ * Edit mode: one change the admin makes inside the coach view (a write the read transport
+ * refuses), sent as the admin themselves while the database confirms Edit is on for this grant.
+ */
+export const writeCoachPovRestFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>z.object({
+    sessionId:z.string().uuid(),
+    request:z.object({
+      path:z.string().max(24000),method:z.enum(["POST","PATCH","PUT","DELETE"]),
+      headers:z.record(z.string(),z.string()).default({}),body:z.string().max(2_000_000).optional(),
+    }),
+  }).parse(value))
+  .handler(async ({data,context})=>{
+    const {getRequest}=await import("@tanstack/react-start/server");
+    const req=getRequest();
+    const authorization=req?.headers.get("authorization")??null;
+    if (req?.headers.get(COACH_POV_HEADER)!==data.sessionId || !authorization) throw unavailable();
+    const {coachPovEditGrant,forwardCoachPovWrite}=await import("./coach-pov-act.server");
+    const g=await coachPovEditGrant(authorization,data.sessionId);
+    if (!g) throw new Error(COACH_POV_EDIT_OFF);
+    console.info("[coach-pov] change",{actor:context.userId,coach:g.coachUserId,session:g.id,method:data.request.method,target:data.request.path.split("?")[0]});
+    return forwardCoachPovWrite(authorization,data.request);
   });
 
 /** Dedicated reviewed mutations. The database grant is revalidated and the

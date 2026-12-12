@@ -3,11 +3,11 @@
  * shared by the server (cleo-actions.server.ts) and the chat UI.
  *
  * Cleo never acts alone: Cleo proposes, the person taps Confirm, and it runs
- * with their own session. A coach's card for their own client becomes a
- * request the business owner approves; approving only authorizes it, and it
- * then runs as the coach (CLEO_ACTION_RULES, 20270507093000). Anything a
- * person's role could never do (money for a coach, anything for a role with no
- * coaching) is never offered to them at all.
+ * as them. A coach runs every card about their own clients themselves, with no
+ * owner approval (Dec 2026), checked to be that client's coach when it's
+ * offered and again when it runs. Anything a person's role could never do
+ * (money for a coach, Cleo's own settings and memory, anything for a role with
+ * no coaching) is never offered to them at all.
  */
 import { z } from "zod";
 import { meetIntakeParams } from "@/lib/competition/attachment-intake";
@@ -349,18 +349,16 @@ export type ActionNeed = "tasks" | "client" | "payments.record" | "payments.requ
 export type ActionRule = {
   need: ActionNeed;
   /**
-   * A coach's card for their own client can be approved by the owner and then
-   * runs as the coach: written with the service role after the coach's role and
-   * the client's assignment are checked again, every row naming the coach.
-   * False when running it goes through the app's request-bound server
-   * functions, which would act as whoever tapped Approve: those stay the
-   * owner's to do himself.
+   * Runs as the coach with the service role (runClaimed → requesterActor):
+   * the coach's role and the client's assignment are checked again, and every
+   * row names the coach. False when it runs through the app's request-bound
+   * server functions, which act as whoever's session calls them.
    */
   approvable: boolean;
   /**
    * A coach does it themselves on their own client, with their own session
-   * (the same writes and RLS as the program editor's buttons), checked to be
-   * that client's coach when it's offered and again when it runs. No approval.
+   * (the same writes and RLS as the app's buttons), checked to be that
+   * client's coach when it's offered and again when it runs.
    */
   coachRuns?: boolean;
 };
@@ -398,7 +396,7 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   send_meeting_form: { need: "client", approvable: true },
   link_booking_to_meeting: { need: "client", approvable: true },
   // the database's link function checks the person who taps it: the owner's to do himself
-  link_openipf: { need: "owner", approvable: false },
+  link_openipf: { need: "client", approvable: false, coachRuns: true },
   // These run through server functions bound to the tapper's request (templates,
   // the calendar's scheduled instances, appointments with Google): the owner's.
   // A coach runs these on their own client with their own request, so the server functions check them, not an approver.
@@ -406,8 +404,9 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   add_workout: { need: "client", approvable: false, coachRuns: true },
   remove_workout: { need: "client", approvable: false, coachRuns: true },
   move_workout: { need: "client", approvable: false, coachRuns: true },
-  book_appointment: { need: "owner", approvable: false },
-  restore_program_version: { need: "owner", approvable: false },
+  // createAppointment books on the caller's own calendar and checks the client is theirs.
+  book_appointment: { need: "client", approvable: false, coachRuns: true },
+  restore_program_version: { need: "client", approvable: false, coachRuns: true },
   // payments.record covers money that came in; a refund, cancellation or comp is the owner's call.
   record_payment: { need: "payments.record", approvable: false },
   send_payment_link: { need: "payments.request", approvable: false },
@@ -437,8 +436,8 @@ export function routeFor(kind: CleoActionKind, caller: Caller): ActionRoute {
     case "payments.request":
       return caller.permissions.includes(rule.need) ? "run" : "not_allowed";
     case "client":
-      if (caller.isCoach && rule.coachRuns) return "run";
-      return caller.isCoach && rule.approvable ? "ask_owner" : "not_allowed";
+      // A coach does everything about their own clients themselves (Dec 2026): no owner approval.
+      return caller.isCoach ? "run" : "not_allowed";
     case "owner":
       return "not_allowed";
   }
