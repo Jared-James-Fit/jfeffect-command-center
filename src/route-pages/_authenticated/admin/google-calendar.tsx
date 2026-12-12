@@ -22,7 +22,7 @@ export function GoogleCalendarPage({ embedded = false }: { embedded?: boolean } 
   const setCalFn = useServerFn(setSelectedCalendar);
   const connectFn = useServerFn(beginGoogleConnect);
   const [connecting, setConnecting] = useState(false);
-  // The owner's own Google sign-in: the app then calls Google with it instead of the Lovable connector.
+  // The owner's own Google sign-in: the app calls Google with it.
   const signIn = async () => {
     setConnecting(true);
     try {
@@ -105,7 +105,7 @@ export function GoogleCalendarPage({ embedded = false }: { embedded?: boolean } 
             <div>
               <div className="flex items-center gap-2 mb-1">
                 {status.connected ? (
-                  <Badge className="bg-emerald-500/10 text-emerald-300 border-emerald-500/30 border"><CheckCircle2 className="mr-1 h-3 w-3" /> {status.via === "oauth" ? "Connected (Google sign-in)" : "Connected (Lovable connector)"}</Badge>
+                  <Badge className="bg-emerald-500/10 text-emerald-300 border-emerald-500/30 border"><CheckCircle2 className="mr-1 h-3 w-3" /> Connected (Google sign-in)</Badge>
                 ) : (
                   <Badge className="bg-amber-500/10 text-amber-300 border-amber-500/30 border"><AlertCircle className="mr-1 h-3 w-3" /> Not configured</Badge>
                 )}
@@ -115,11 +115,6 @@ export function GoogleCalendarPage({ embedded = false }: { embedded?: boolean } 
               {!status.connected && (
                 <div className="text-xs text-muted-foreground mt-1">
                   Sign in with the owner's Google account to connect it. All coaches share this calendar.
-                </div>
-              )}
-              {status.connected && status.via === "connector" && (
-                <div className="text-xs text-muted-foreground mt-1">
-                  Still going through Lovable's connector. Sign in with the Google account this calendar is in to connect it to the app directly.
                 </div>
               )}
             </div>

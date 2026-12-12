@@ -16,7 +16,7 @@ import { isOrganizerCopy } from "@/lib/session-conflicts";
 
 type Admin = SupabaseClient<any, any, any>;
 
-/** The Calendar API through the workspace Google (the owner's sign-in, else the Lovable connector). */
+/** The Calendar API through the workspace Google (the owner's own sign-in). */
 export async function gapi(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
   return workspaceApi(method, path, body);
 }

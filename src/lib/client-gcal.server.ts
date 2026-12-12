@@ -1,7 +1,7 @@
 // Server-only: "Connect Google Calendar" for clients (see client-gcal.ts).
 //
 // Uses the client's own Google sign-in (scope calendar.app.created), not the
-// workspace connector: the app can only touch the "JF Effect" calendar it
+// workspace account: the app can only touch the "JF Effect" calendar it
 // created in their account. Rows live in client_google_calendars (service
 // role only, it holds tokens).
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -209,7 +209,7 @@ async function syncSetupAlert(admin: Admin, check: GoogleSetupCheck): Promise<vo
 /**
  * Google sign-in will work: keys present and Google accepted them on the
  * last check. Re-checks when the keys changed, hourly when fine, and every 5
- * minutes while broken (so a fix in Lovable shows up quickly).
+ * minutes while broken (so a fix to the keys shows up quickly).
  */
 export async function clientGoogleReady(admin: Admin): Promise<boolean> {
   if (!clientGoogleConfigured()) return false;
