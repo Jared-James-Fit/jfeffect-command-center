@@ -1,0 +1,23 @@
+name: Temporary Google connection check (read-only)
+on:
+  pull_request:
+    paths: [".github/workflows/verify-coach-save-tmp.yml"]
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Counts only, no personal data
+        env:
+          DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          sudo apt-get -qq install -y postgresql-client >/dev/null 2>&1 || true
+          psql "$DB" -X -A -F ' | ' -v ON_ERROR_STOP=1 -c "
+          select 'connections' k, count(*)::text v from google_calendar_connections
+          union all select 'with_refresh_token', count(*)::text from google_calendar_connections where refresh_token is not null
+          union all select 'with_full_scope', count(*)::text from google_calendar_connections where refresh_token is not null and (scopes is null or scopes like '%https://www.googleapis.com/auth/calendar %' or scopes like '%https://www.googleapis.com/auth/calendar')
+          union all select 'owner_connected', count(*)::text from google_calendar_connections g where g.refresh_token is not null and (g.user_id in (select user_id from business_owners) or g.coach_id in (select c.id from coaches c join business_owners b on b.user_id=c.user_id))
+          union all select 'admin_connected', count(*)::text from google_calendar_connections g join user_roles r on r.user_id=g.user_id and r.role='admin' where g.refresh_token is not null
+          union all select 'with_last_error', count(*)::text from google_calendar_connections where last_error is not null
+          union all select 'business_owners', count(*)::text from business_owners
+          union all select 'latest_connection_update', coalesce(max(updated_at)::text,'-') from google_calendar_connections"
