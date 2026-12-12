@@ -275,7 +275,7 @@ export function ProgramLibrary({
           </div>
           <Button disabled={viewOnly} className="h-11 shrink-0 px-3.5" onClick={() => setNewOpen(true)} data-new-program>
             <Plus className="mr-1 h-4 w-4" />
-            New<span className="max-sm:hidden">&nbsp;program</span>
+            <span>New<span className="max-sm:hidden"> program</span></span>
           </Button>
         </div>
 

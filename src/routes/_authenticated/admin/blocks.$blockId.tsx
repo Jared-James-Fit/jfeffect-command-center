@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { AlertTriangle, ArrowLeft, BarChart3, CalendarRange, Flame, Info, Layers3, MessageSquare, Milestone, MoreHorizontal, Save, Settings2, User as UserIcon } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BarChart3, CalendarRange, Flame, Info, LayoutTemplate, Layers3, MessageSquare, Milestone, MoreHorizontal, Save, Settings2, User as UserIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BuilderHeader, BuilderNotice, BuilderTitleInput } from "@/components/program-editor/builder-chrome";
@@ -16,7 +16,7 @@ import { ActionButton } from "@/components/action-button";
 import {
   getBlockTree, updateBlock, addWeek as addWeekFn, deleteWeek, addDay as addDayFn, updateDay, loggedIds,
   deleteDay, updateRow, deleteRow,
-  listClientBlocks,
+  listClientBlocks, saveBlockAsTemplate,
 } from "@/lib/pl-programs";
 import { deriveBlockStatuses } from "@/lib/block-status";
 import {
@@ -863,6 +863,20 @@ function BlockEditor() {
     !!canonicalActiveBlock && canonicalActiveBlock.id !== blockId && !!editingStatus;
 
   const blockLabel = name || tree.block.name || "Block";
+  // The block as a private library program: prescriptions only, never their logged work, dates or name.
+  const saveToLibrary = async () => {
+    const title = window.prompt(`Save this block to your library as a program. Remove ${clientName}'s name and anything personal from it. Name it:`, blockLabel);
+    if (title == null) return;
+    try {
+      if (dirty) await save();
+      const made = await saveBlockAsTemplate(blockId, title);
+      toast.success(`"${made.name}" is in your library (only you see it)`, {
+        action: { label: "Open", onClick: () => void navigate({ to: "/admin/program-library/$templateId", params: { templateId: made.id } }) },
+      });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't save it to your library.");
+    }
+  };
   const blockType = typeLocal ?? { type: ((tree.block as any).block_type as string | null) ?? null, meta: ((tree.block as any).block_meta as BlockMeta | null) ?? null };
   // the block's own sets inform the suggestion, never its words alone (a "Peak" focus on 8–12 rep sets isn't a peak)
   const typeEvidence = blockEvidence((tree.rows ?? []) as any[], (tree.weeks ?? []).length || 1);
@@ -1006,6 +1020,9 @@ function BlockEditor() {
                   >
                     <BarChart3 className="mr-2 h-4 w-4" /> Training analytics
                   </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void saveToLibrary()} data-save-block-as-template>
+                  <LayoutTemplate className="mr-2 h-4 w-4" /> Save to my library
                 </DropdownMenuItem>
                 {!dirty && (
                   <>

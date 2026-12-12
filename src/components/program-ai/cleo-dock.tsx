@@ -139,16 +139,27 @@ export function scopeWords(scope: CleoScope, here: BuilderHere | null): string |
 
 const SCOPE_LABEL: Record<CleoScope, string> = { day: "Day", week: "Week", block: "Block", program: "Program" };
 
+/**
+ * Regenerating one section (Dec 2026 builder overhaul): the same reviewed
+ * proposal as any other ask, scoped to what's on screen, so nothing outside
+ * it changes and nothing trained or started is ever rewritten.
+ */
+export const REGENERATE: Record<Exclude<CleoScope, "program">, string> = {
+  day: "Regenerate this workout: same focus and slot in the week, new exercise selection and prescriptions that fit the rest of the week",
+  week: "Regenerate this week: progress it from the week before and keep each day's focus",
+  block: "Regenerate this block: keep its type, weeks and days a week, rebuild the exercises and progression",
+};
+
 /** One-tap asks that fit what's in scope. They fill the box; the coach still sends. */
 export function quickActionsFor(scope: CleoScope, kind: ProgramAiTarget["kind"]): string[] {
   const client = kind === "client";
   switch (scope) {
     case "day":
-      return ["Review this workout", "Optimize the exercise order", "Suggest better accessories", client ? "Make it fit their session length" : "Make it fit in 60 minutes"];
+      return [REGENERATE.day, "Review this workout", "Optimize the exercise order", "Suggest better accessories", client ? "Make it fit their session length" : "Make it fit in 60 minutes"];
     case "week":
-      return ["Check this week's volume", "Compare this week with last week", "Find anything not filled in", "Is this week recoverable?"];
+      return [REGENERATE.week, "Check this week's volume", "Compare this week with last week", "Find anything not filled in", "Is this week recoverable?"];
     case "block":
-      return ["Evaluate the progression", "Check weekly volume across the block", "Identify programming issues", "Tighten the equipment flow"];
+      return [REGENERATE.block, "Evaluate the progression", "Check weekly volume across the block", "Identify programming issues", "Tighten the equipment flow"];
     default:
       return client
         ? ["Review the program against their goals", "Which lift is progressing the slowest?", "Identify programming issues", "Is their weekly volume recoverable?"]

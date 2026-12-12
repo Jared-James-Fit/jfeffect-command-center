@@ -44,6 +44,12 @@ import { programIntelAiAccessFn } from "@/lib/program-intel/intel.functions";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 import { useAuth } from "@/lib/auth";
 
+/** A one-tap ask's chip: the words before its colon ("Regenerate this week"); the whole ask goes in the box. */
+export function askLabel(ask: string): string {
+  const i = ask.indexOf(":");
+  return i > 0 ? ask.slice(0, i) : ask;
+}
+
 /** What the coach was looking at, sent ahead of their words ("this day" means it). */
 const CONTEXT_PREFIX = /^\[Looking at: ([^\]\n]{1,200})\]\n/;
 export function withContext(text: string, context: string | null | undefined): string {
@@ -414,8 +420,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             </p>
             <div className="flex flex-col gap-2">
               {starters.map((s) => (
-                <button key={s} type="button" onClick={() => setText(s)} className="min-h-11 rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-secondary">
-                  {s}
+                <button key={s} type="button" onClick={() => setText(s)} title={s} className="min-h-11 rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-secondary">
+                  {askLabel(s)}
                 </button>
               ))}
             </div>
@@ -480,8 +486,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
         {quickActions?.length && turns.length > 0 && !text.trim() && !working && last?.status !== "ready" ? (
           <div className="-mx-4 mb-2 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-quick-actions>
             {quickActions.map((q) => (
-              <button key={q} type="button" onClick={() => setText(q)} className="inline-flex h-8 shrink-0 items-center rounded-full border border-border px-3 text-xs font-medium hover:bg-secondary">
-                {q}
+              <button key={q} type="button" onClick={() => setText(q)} title={q} className="inline-flex h-8 shrink-0 items-center rounded-full border border-border px-3 text-xs font-medium hover:bg-secondary">
+                {askLabel(q)}
               </button>
             ))}
           </div>
