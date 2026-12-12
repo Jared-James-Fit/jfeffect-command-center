@@ -29,3 +29,13 @@ Test using two distinct coach logins with disjoint rosters, inboxes, settings an
 The Add client button must work in a verified coach edit session, including an empty roster. The dedicated 0042 migration and UI action are the first expansion: create a prepared coaching client using the server-verified selected roster and canonical preparation, atomically audit the real administrator, hide out-of-roster duplicate details, and keep view mode and the generic REST transport read-only. The invitation is a distinct external side effect and is not sent from this first adapter.
 
 Full support mode remains an explicit follow-on, not a blanket bypass: enumerate the real client, member, coach and team screen actions, wire target-scoped mutations with grant/role/expiry checks and audit records, keep target credentials inaccessible, require explicit confirmation for external messaging/billing/deletion, and preserve staff roster permissions. Coach invitations, client edits, programs, workouts/nutrition, account preferences, Crew, messages, billing and other missing operations need individually verified adapters or an explicitly reviewed shared delegation design. Keep finance privacy and current real-login behavior intact. A release must apply the managed migration, pass CI and authenticate in the deployed app with two isolated coach accounts before claiming parity or publishing.
+
+## Full edit mode (Dec 2026, owner's decision)
+
+The owner asked for an admin in coach POV to be able to do anything in that coach's workspace, Cleo included. Design:
+
+- Edit turns on when a coach view opens and renews itself (the existing 5-minute `coach_pov_set_mode` grant, each renewal recorded in `coach_pov_events`) until the admin switches it off. Finance POV never edits.
+- Reads are unchanged: coach-scoped transport and the reviewed scoped handlers.
+- With Edit on, a REST change the read transport refuses goes through `writeCoachPovRestFn`, and an unreviewed server function is allowed by `coachPovGuard`. Both first confirm, through `coach_pov_check` with the admin's own sign-in, that this admin's grant is live, a coach view, and in Edit (`coach-pov-act.server.ts`). Both then run as the admin themselves: their token, their RLS and server rules, never the coach's identity or the service role. No new privilege: it's what the admin can already do in their own workspace. Each change is logged server-side (`[coach-pov] change` / `[coach-pov] call`).
+- Unreviewed server functions answer as the admin, so a screen that relies on one can show admin-wide data while editing. Cleo in a coach view is the admin's own Cleo.
+- Not covered: storage uploads (files, photos, videos) from inside the view.

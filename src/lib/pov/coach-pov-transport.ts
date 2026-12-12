@@ -41,6 +41,7 @@ export const COACH_POV_SERVER_FNS = new Set([
   "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
   "getGoogleConnectionStatus", "listGoogleEventsRange",
   "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "prepareCoachPovClientFn", "getBooksData", "getReceivables",
+  "writeCoachPovRestFn",
 ]);
 
 // Reviewed read handlers that run as the selected coach. requireSupabaseAuth hands each
@@ -103,3 +104,32 @@ export function coachPovReadHeaders(input: Headers): Record<string,string> {
   if (prefer) output.prefer = prefer;
   return output;
 }
+
+/**
+ * Edit mode (Dec 2026): the admin can change anything in the coach's workspace. A change the
+ * read transport refuses (a write, or an RPC not on the read list) is sent by writeCoachPovRestFn
+ * with the admin's OWN sign-in and RLS, never the coach's, and only while the server confirms an
+ * active edit grant. Reads stay coach-scoped. Finance POV never writes.
+ */
+export const COACH_POV_WRITE_METHODS = ["POST", "PATCH", "PUT", "DELETE"] as const;
+export type CoachPovWriteMethod = (typeof COACH_POV_WRITE_METHODS)[number];
+
+export function allowedCoachPovWrite(path: string, method: string): method is CoachPovWriteMethod {
+  if (path.length > 24000 || !(COACH_POV_WRITE_METHODS as readonly string[]).includes(method)) return false;
+  if (!path.startsWith("/rest/v1/") || path.includes("#") || path.includes("\\")) return false;
+  const match = /^\/rest\/v1\/(rpc\/)?([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(path.split("?")[0]);
+  if (!match) return false;
+  return match[1] ? method === "POST" : true;
+}
+
+/** Headers a forwarded change keeps: what PostgREST needs to shape the write and its reply. */
+export function coachPovWriteHeaders(input: Headers): Record<string,string> {
+  const output: Record<string,string> = {};
+  for (const key of ["accept","range","range-unit","content-type","prefer"]) {
+    const value = input.get(key);
+    if (value) output[key] = value.slice(0, 500);
+  }
+  return output;
+}
+
+export const COACH_POV_EDIT_OFF = "Turn on Edit in the coach view banner to make changes.";

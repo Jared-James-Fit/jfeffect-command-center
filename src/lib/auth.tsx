@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { actorSupabase as supabase } from "@/integrations/supabase/client";
-import { getCoachPovBoot, isCoachPovGrant, coachPovUser, exitCoachPov } from "@/lib/pov/coach-pov-browser";
+import { getCoachPovBoot, isCoachPovGrant, coachPovUser, exitCoachPov, canEditCoachPov } from "@/lib/pov/coach-pov-browser";
 import type { CoachPovGrant } from "@/lib/pov/coach-pov-session.functions";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -572,6 +572,8 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
   const [refused,setRefused]=useState(false);
   const version=useRef(0);
   const modeChanging=useRef(false);
+  // Edit is on from the start in a coach view (Dec 2026) and kept on while it's open, until the admin switches it off.
+  const wantEdit=useRef(true);
   const id=isCoachPovGrant(boot)?boot.id:null;
   const actorId=isCoachPovGrant(boot)?boot.actorId:null;
   const target=isCoachPovGrant(boot)?boot.coachUserId:null;
@@ -581,6 +583,17 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
   useEffect(()=>{
     if (!id || actor.loading || actor.user?.id!==actorId || actor.accountRole!=="admin") return;
     let cancelled=false;
+    const renewEdit=async()=>{
+      if(modeChanging.current||!id)return;
+      modeChanging.current=true;
+      version.current+=1;
+      try {
+        const {setCoachPovModeFn}=await import("@/lib/pov/coach-pov-session.functions");
+        const next=await setCoachPovModeFn({data:{sessionId:id,mode:"edit"}});
+        if(!cancelled && wantEdit.current && next.id===id && next.coachId===coachId && next.coachUserId===target && next.targetRole===targetRole)setVerified(next);
+      } catch { /* stays view-only; the next check tries again */ }
+      finally {version.current+=1;modeChanging.current=false;}
+    };
     const check=async()=>{
       if(modeChanging.current)return;
       const requestVersion=version.current;
@@ -588,7 +601,10 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
         const {checkCoachPovFn}=await import("@/lib/pov/coach-pov-session.functions");
         const grant=await checkCoachPovFn({data:{sessionId:id}});
         if(grant.id!==id || grant.coachId!==coachId || grant.coachUserId!==target || grant.targetRole!==targetRole || Date.parse(grant.expiresAt)<=Date.now())throw Error("Invalid coach view");
-        if(!cancelled && requestVersion===version.current)setVerified(grant);
+        if(!cancelled && requestVersion===version.current){
+          setVerified(grant);
+          if(grant.targetRole==="coach" && wantEdit.current && !(grant.mode==="edit" && Date.parse(grant.editUntil??"")-Date.now()>150000))void renewEdit();
+        }
       }catch{
         if(!cancelled && requestVersion===version.current){setVerified(null);setRefused(true);}
       }
@@ -612,6 +628,7 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
   );
   const setCoachPovMode=async(mode:"view"|"edit")=>{
     if(modeChanging.current||verified.targetRole==="finance")return;
+    wantEdit.current=mode==="edit";
     modeChanging.current=true;
     version.current+=1;
     try {
@@ -621,8 +638,8 @@ function CoachPovBoundary({children}:{children:ReactNode}) {
       setVerified(next);
     } finally {version.current+=1;modeChanging.current=false;}
   };
-  // The generic request transport remains view-only in both modes. Only
-  // explicitly reviewed edit functions may write with an active grant.
+  // With Edit on, the coach's screens are editable: changes go as the admin themselves,
+  // checked server-side against this grant (coach-pov-act.server.ts). Finance views never edit.
   const finance=verified.targetRole==="finance";
-  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:finance?"admin":"coach",accountRole:finance?"finance":"coach",viewOnly:true,preview:null,coachPov:verified,setCoachPovMode:finance?undefined:setCoachPovMode,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:finance?"admin":"coach",accountRole:finance?"finance":"coach",viewOnly:finance||!canEditCoachPov(verified),preview:null,coachPov:verified,setCoachPovMode:finance?undefined:setCoachPovMode,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
 }

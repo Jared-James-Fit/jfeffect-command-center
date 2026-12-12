@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -14,7 +15,6 @@ import { type CanonicalBlockStatus } from "@/lib/block-status";
 import { cn } from "@/lib/utils";
 import { NewBlockDialog } from "@/components/new-client-block-dialog";
 import { BlockActionsMenu, type BlockChange } from "@/components/program-editor/block-actions-menu";
-import { getCoachPovBoot } from "@/lib/pov/coach-pov-browser";
 import { colorClass, resolveBlockType, type ResolvedBlockType } from "@/lib/block-types";
 import {
   AlertDialog,
@@ -87,8 +87,9 @@ export function BlockSwitcher({
   });
   // An archived block (deleted, history kept) isn't part of the program any more; it stays reachable from Workout archive.
   const blocks = (allBlocks as any[]).filter((b) => b.id === currentBlockId || !(b.archived || b.status === "Archived"));
-  // Coach POV is read-only for programs: no menu there.
-  const canManage = manage && !getCoachPovBoot();
+  // Read-only views (finance, a team preview, a coach view with Edit off) get no menu.
+  const { viewOnly } = useAuth();
+  const canManage = manage && !viewOnly;
 
   const onBlockChanged = async (c: BlockChange) => {
     await qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] });

@@ -15,6 +15,7 @@ import { FullPageLoader } from "@/components/full-page-loader";
 import { ViewOnlyStrip } from "@/components/view-only-strip";
 import { TeamPreviewBanner } from "@/components/team-preview-banner";
 import { CoachPovChrome } from "@/components/pov/coach-pov-chrome";
+import { canEditCoachPov } from "@/lib/pov/coach-pov-browser";
 import { useClientViewHandoff } from "@/components/clients/use-enter-client-pov";
 import { TeamRequirementGate } from "@/components/requirements/team-requirements";
 
@@ -42,7 +43,9 @@ function AdminLayout() {
   const financeView = viewOnly && (!coachPov || coachPov.targetRole==="finance");
   const sharedWindow = useRouterState({ select: (st) => SHARED_WINDOW_PATH.test(st.location.pathname) });
   // Cleo is the admin's, and the finance login's or coaches' only while switched on (Settings → AI & Cleo).
-  const cleoOn = useCleoAccess();
+  const cleoAccess = useCleoAccess();
+  // In a coach view with Edit on, Cleo is the admin's own (it runs as them, like every change there).
+  const cleoOn = coachPov ? coachPov.targetRole !== "finance" && canEditCoachPov(coachPov) : cleoAccess;
   const navigate = useNavigate();
   // "View as" a client from inside a coach view: opened here, back in the admin's own app.
   useClientViewHandoff();
@@ -107,14 +110,14 @@ function AdminLayout() {
     // admin app opens. It fails open (loading, an error, View as, a team preview, the owner).
     <TeamRequirementGate>
       {coachPov && <CoachPovChrome />}
-      <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={financeView ? undefined : CREW_OWN_BAR} cleo={!coachPov && cleoOn}>
+      <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={financeView ? undefined : CREW_OWN_BAR} cleo={cleoOn}>
         <AdminTopBar />
         {!coachPov && <TeamPreviewBanner />}
         {financeView && !preview && !coachPov && <ViewOnlyStrip />}
         <Outlet />
         {!viewOnly && !sharedWindow && <TaskPopupGate />}
         {!sharedWindow && <ReturnToDashboardPill />}
-        {!sharedWindow && !coachPov && <>{cleoOn && <SummerAssistant />}</>}
+        {!sharedWindow && <>{cleoOn && <SummerAssistant />}</>}
       </AppShell>
     </TeamRequirementGate>
   );

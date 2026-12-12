@@ -191,9 +191,9 @@ describe("one implementation for the editor, the block menu and Cleo", () => {
     expect(history).toContain("restoreBlockOp(sb, snap.deletedBlock)");
   });
 
-  it("puts the ⋯ menu on the editor's block navigation, never in read-only Coach POV", () => {
+  it("puts the ⋯ menu on the editor's block navigation, never in a read-only view (Edit off in Coach POV)", () => {
     const switcher = readFileSync("src/components/block-switcher.tsx", "utf8");
-    expect(switcher).toContain("const canManage = manage && !getCoachPovBoot();");
+    expect(switcher).toContain("const canManage = manage && !viewOnly;");
     expect(switcher).toContain("<BlockActionsMenu");
     const editor = readFileSync("src/routes/_authenticated/admin/blocks.$blockId.tsx", "utf8");
     expect(editor).toMatch(/<BlockSwitcher[\s\S]{0,120}\bmanage\b/);
