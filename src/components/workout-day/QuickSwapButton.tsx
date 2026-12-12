@@ -26,6 +26,8 @@ import {
 } from "@/components/ui/sheet";
 import { applySwap, getSwapImpact, undoExerciseSwap } from "@/lib/quick-swap.functions";
 import { typedExerciseTerms } from "@/lib/exercise-search";
+import { useAuth } from "@/lib/auth";
+import { exerciseScope, pickableExercises } from "@/lib/exercise-ownership";
 import { resultsNote, useExerciseSearch } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
 import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
@@ -61,7 +63,12 @@ type ExerciseLite = {
   secondary_muscle_groups?: string[] | null;
   counts_toward_volume?: boolean | null;
   exercise_family?: string | null;
+  /** Null: the app library's; else whose own it is (theirs, or their coach's). */
+  owner_user_id?: string | null;
 };
+
+/** A swap's own tag for someone's own exercise, beside its muscles (the app library's has none). */
+const SCOPE_TAG = { global: null, mine: "Mine", coach: "Coach" } as const;
 
 const MUSCLE_LABEL: Record<string, string> = {
   chest: "Chest", lats: "Lats", upper_back: "Upper Back", traps: "Traps", front_delts: "Front Delts",
@@ -299,7 +306,7 @@ function matchesChip(chip: EquipmentChip, equipment: string | null): boolean {
   }
 }
 
-const SELECT_COLS = "id,name,muscle_group,category,equipment,difficulty,vimeo_embed_url,youtube_url,thumbnail_url,cues,common_mistakes,default_measurement_type,primary_movement_pattern,muscle_groups,secondary_muscle_groups,counts_toward_volume,exercise_family";
+const SELECT_COLS = "id,name,muscle_group,category,equipment,difficulty,vimeo_embed_url,youtube_url,thumbnail_url,cues,common_mistakes,default_measurement_type,primary_movement_pattern,muscle_groups,secondary_muscle_groups,counts_toward_volume,exercise_family,owner_user_id";
 const PAGE_SIZE = 20;
 const LIBRARY_FETCH_PAGE_SIZE = 1000;
 
@@ -334,7 +341,8 @@ function ExerciseRowCard({
   typedTerms?: readonly string[];
 }) {
   const [playing, setPlaying] = useState(false);
-  const meta = [muscleLabel(ex), ex.equipment].filter(Boolean).join(" · ");
+  const { user } = useAuth();
+  const meta = [SCOPE_TAG[exerciseScope(ex, user?.id)], muscleLabel(ex), ex.equipment].filter(Boolean).join(" · ");
   // The demo plays on a tap of its own play button, with sound (an iOS
   // autoplay inside the preview is always muted).
   const demoUrl = [ex.vimeo_embed_url, ex.youtube_url].find((u) => typeof u === "string" && u.trim()) ?? null;
@@ -627,13 +635,20 @@ export function QuickSwapButton({
   // The searchable pool is fetched once per sheet session and cached, so
   // keystrokes never hit the network — ranking happens locally and feels
   // instant on mobile.
-  const { data: searchPool = [], isFetching: isPoolLoading, isError: poolFailed, refetch: refetchSearchPool } = useQuery({
+  const { data: readPool = [], isFetching: isPoolLoading, isError: poolFailed, refetch: refetchSearchPool } = useQuery({
     queryKey: ["exercise-search-pool"],
     enabled: open && mode === "search",
     staleTime: 10 * 60_000,
     gcTime: 30 * 60_000,
     queryFn: fetchEligibleExerciseLibrary,
   });
+  // the app library, their own and (for a client) their coach's: a coach or admin
+  // reads other coaches' exercises to show programs, never to pick them
+  const { user: me, role: myRole } = useAuth();
+  const searchPool = useMemo(
+    () => pickableExercises(readPool, me?.id, myRole === "admin" || myRole === "coach") as ExerciseLite[],
+    [readPool, me?.id, myRole],
+  );
 
   // Realtime keeps an open picker current. Refresh on each deliberate entry
   // to Search All Exercises as a fallback after background/mobile disconnects.
