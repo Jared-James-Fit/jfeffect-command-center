@@ -277,6 +277,15 @@ function memberPlan(f: OrganizationFacts, pkg: Package | null) {
   };
 }
 
+export function memberSafePreferences(
+  tier: string | null | undefined,
+  preferences: OrganizationSettings,
+): OrganizationSettings {
+  if (tier !== "self_serve" || preferences.overrides.online === undefined) return preferences;
+  const { online: _online, ...overrides } = preferences.overrides;
+  return { overrides, primary: preferences.primary === "online" ? null : preferences.primary };
+}
+
 export function applyServiceOverrides(detected: ServiceKey[], preferences: OrganizationSettings) {
   const services = SERVICE_KEYS.filter(
     (key) => preferences.overrides[key] ?? detected.includes(key),
@@ -397,7 +406,9 @@ export function classifyServices(
   if (f.bookedTraining || legacySessions) add(PT);
   if (handling) add({ keys: ["handling"] });
   const detected = [...new Set(offerings.flatMap((o) => o.keys))];
-  const preferred = applyServiceOverrides(detected, preferences);
+  // A member is never listed as Online Coaching by hand: coaching follows the account
+  // (Manage account). An old "online" label on a member is ignored, never a second truth.
+  const preferred = applyServiceOverrides(detected, memberSafePreferences(client.service_tier, preferences));
 
   const linked = enrollment?.sale_id;
   const paymentRecords = f.sales.filter((s) => {

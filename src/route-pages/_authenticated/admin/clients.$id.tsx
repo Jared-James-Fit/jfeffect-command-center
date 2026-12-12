@@ -29,6 +29,7 @@ import { ExternalLink, Save, Trash2, Mail, Archive, KeyRound, Copy, CheckCircle2
 import { adminClientAgreementDetail, adminRequestAgreement } from "@/lib/coaching-agreement.functions";
 import { ADMIN_AGREEMENT_QUERY_ROOT, SendAgreementDialog } from "@/components/coaching-agreement/admin-agreement-parts";
 import { ManageServicesDialog } from "@/components/clients/manage-services-dialog";
+import { ManageAccountDialog } from "@/components/accounts/manage-account-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ClientScheduleSheet } from "@/components/messages/booking-invite";
 import { PtSessionDialog } from "@/components/pt-session-dialog";
@@ -148,25 +149,18 @@ function MembershipWorkspaceSection({ memberId, section, label }: { memberId: st
   </details>;
 }
 
-function AssignedCoachSelect({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+/** Who they are and who coaches them, read-only: changed only through Manage account. */
+function AccountLine({ tier, coachId }: { tier: string | null; coachId: string | null }) {
   const { data: coaches = [] } = useQuery({
     queryKey: ["coaches-select"],
     queryFn: async () => {
-      const { data } = await supabase.from("coaches").select("id, full_name, status").eq("archived", false).order("full_name");
+      const { data } = await supabase.from("coaches").select("id, full_name, status").order("full_name");
       return data ?? [];
     },
   });
-  return (
-    <Select value={value ?? "none"} onValueChange={(v) => onChange(v === "none" ? null : v)}>
-      <SelectTrigger><SelectValue placeholder="Unassigned" /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="none">— Unassigned —</SelectItem>
-        {coaches.map((c) => (
-          <SelectItem key={c.id} value={c.id}>{c.full_name}{c.status !== "Active" ? ` (${c.status})` : ""}</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
+  if (tier === "self_serve") return <span>Member · no coach</span>;
+  const coach = coaches.find((c) => c.id === coachId);
+  return <span>Coaching client · {coachId ? (coach?.full_name ?? "Coach") : "No coach (unassigned)"}</span>;
 }
 
 
@@ -301,6 +295,8 @@ export function ClientProfileWorkspace({
   const { role: loginRole, viewOnly } = useAuth();
   const isAdminLogin = loginRole === "admin";
   const [manageServicesOpen, setManageServicesOpen] = useState(false);
+  // the admin's one place for account type, coach, package, access and services
+  const manageAccount = isAdminLogin && !viewOnly;
   const readMember = useServerFn(getClientMemberLinkFn);
   const readStaffIntake = useServerFn(getStaffClientIntakeFn);
   const staffIntake = useQuery({ queryKey: ["staff-client-intake", id, loginRole], enabled: (loginRole === "admin" || loginRole === "coach") && !!data, queryFn: () => readStaffIntake({ data: { clientId: id } }), staleTime: 0, refetchOnMount: "always" });
@@ -586,7 +582,7 @@ export function ClientProfileWorkspace({
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Services and billing</DropdownMenuLabel>
         {(isAdminLogin || loginRole === "coach") && (
-          <DropdownMenuItem onSelect={() => setManageServicesOpen(true)}>Manage services</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setManageServicesOpen(true)}>{manageAccount ? "Manage account" : "Manage services"}</DropdownMenuItem>
         )}
         {isAdminLogin && !viewOnly && (
           <DropdownMenuItem onSelect={() => setTab("purchases")} data-header-manage-plan>
@@ -633,7 +629,9 @@ export function ClientProfileWorkspace({
   );
   const accessLog = (
     <>
-      {manageServicesOpen && <ManageServicesDialog clientId={id} name={form.full_name} onClose={() => setManageServicesOpen(false)} />}
+      {manageServicesOpen && (manageAccount
+        ? <ManageAccountDialog clientId={id} name={form.full_name} onClose={() => setManageServicesOpen(false)} />
+        : <ManageServicesDialog clientId={id} name={form.full_name} onClose={() => setManageServicesOpen(false)} />)}
       {isAdminLogin && <PovAccessLogDialog clientId={id} name={form.full_name} open={accessLogOpen} onOpenChange={setAccessLogOpen} />}
       {activityMounted && (
         <Suspense fallback={null}>
@@ -801,13 +799,16 @@ export function ClientProfileWorkspace({
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <Label>Assigned coach</Label>
-                <AssignedCoachSelect
-                  value={form.assigned_coach_id ?? null}
-                  onChange={(v) => set("assigned_coach_id", v)}
-                />
+                <Label>Account</Label>
+                <div className="flex min-h-[44px] items-center justify-between gap-3 rounded-lg border border-border px-3 text-sm">
+                  <AccountLine tier={form.service_tier ?? null} coachId={form.assigned_coach_id ?? null} />
+                  {manageAccount && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setManageServicesOpen(true)}>Manage account</Button>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">Account type, coach, package and complimentary access change together in Manage account. Billing stays in Billing.</p>
               </div>
-              <div>
+              {form.service_tier !== "self_serve" && <div>
                 <Label>Client status</Label>
                 {/* Only what the data can't tell: a lead becomes a client on their first
                     sign-in by itself, and Deactivate / Archive are their own actions. */}
@@ -818,24 +819,15 @@ export function ClientProfileWorkspace({
                   </SelectContent>
                 </Select>
                 <p className="mt-1 text-xs text-muted-foreground">{clientAccountLabel(form).hint}</p>
-              </div>
-              {/* What a client owes comes from their sales in Billing. This
-                  switch marks the account as complimentary. */}
-              <div>
-                <Label>Payment</Label>
-                <label htmlFor="payment-exempt" className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-lg border border-border px-3">
-                  <span className="text-sm">No payment needed</span>
-                  <Switch
-                    id="payment-exempt"
-                    checked={form.payment_status === "Complimentary"}
-                    onCheckedChange={(v) => set("payment_status", v ? "Complimentary" : "Not Sent")}
-                  />
-                </label>
-              </div>
-              <div>
-                <Label>Coaching package</Label>
-                <Input className="min-h-[44px]" value={form.coaching_package ?? ""} onChange={(e) => set("coaching_package", e.target.value)} />
-              </div>
+              </div>}
+              {/* Complimentary access and the coaching package live in Manage account (one
+                  place, audited); the old free-text package note is kept, read-only. */}
+              {form.coaching_package ? (
+                <div>
+                  <Label>Package note (older records)</Label>
+                  <p className="flex min-h-[44px] items-center rounded-lg border border-border px-3 text-sm text-muted-foreground">{form.coaching_package}</p>
+                </div>
+              ) : null}
               <div>
                 <Label>Program phase</Label>
                 <Input className="min-h-[44px]" value={form.program_phase ?? ""} onChange={(e) => set("program_phase", e.target.value)} />
