@@ -14,13 +14,19 @@ name: Cutover gap (rows the Dec 10 export missed)
 #   transaction. The file only INSERTs ... ON CONFLICT DO NOTHING (and UPDATEs
 #   guarded on the row being unchanged since the export), so a row written on
 #   the new database since the cutover is never overwritten. dry_run rolls back.
+# files: copies Storage files uploaded to the old project after the export.
+#   `files` is a JSON list of {bucket, path, url, md5, mime, owner}: url is a
+#   short-lived signed link from the old project (made inside its database, so
+#   its key never leaves it). Each download must match md5 (the old object's
+#   eTag); it is uploaded to the new project with the same path, owner put back,
+#   and read back. Logs bucket names, sizes and hashes only.
 
 on:
   workflow_dispatch:
     inputs:
       step:
         type: choice
-        options: [report, apply, diagnose]
+        options: [report, apply, diagnose, files]
         default: report
       since:
         description: 'report: rows created or updated at or after this UTC time'
@@ -30,6 +36,9 @@ on:
         default: ''
       payload_key:
         description: 'apply: passphrase for the payload (one-off, random)'
+        default: ''
+      files:
+        description: 'files: JSON list of {bucket, path, url, md5, mime, owner}'
         default: ''
       dry_run:
         description: 'apply: roll back at the end (nothing written)'
@@ -152,3 +161,42 @@ jobs:
           /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -At -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/run.sql" | grep -E "^(INSERT|UPDATE|RESULT)"
           shred -u "$RUNNER_TEMP/p.sql" "$RUNNER_TEMP/run.sql"
           echo "Done ($end)"
+
+      - name: Copy files from the old project
+        if: inputs.step == 'files'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          FILES: ${{ inputs.files }}
+          REF: bxenedkkfefgfbenioei
+        run: |
+          set -euo pipefail
+          SVC=$(curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" \
+            | jq -r '.[] | select(.name == "service_role") | .api_key')
+          [ -n "$SVC" ] || { echo "::error::no service key"; exit 1; }
+          echo "::add-mask::$SVC"
+          ST="https://$REF.supabase.co/storage/v1"
+          T="$RUNNER_TEMP/f"; fail=0
+          n=$(jq length <<<"$FILES")
+          for i in $(seq 0 $((n - 1))); do
+            f=$(jq -c ".[$i]" <<<"$FILES")
+            b=$(jq -r .bucket <<<"$f"); p=$(jq -r .path <<<"$f"); u=$(jq -r .url <<<"$f")
+            want=$(jq -r .md5 <<<"$f"); mime=$(jq -r .mime <<<"$f"); owner=$(jq -r '.owner // empty' <<<"$f")
+            echo "::add-mask::$u"
+            curl -fsS -o "$T" "$u"
+            got=$(md5sum "$T" | cut -d' ' -f1)
+            if [ "$got" != "$want" ]; then echo "file $i ($b): md5 mismatch"; fail=1; continue; fi
+            enc=$(jq -rn --arg p "$p" '$p | split("/") | map(@uri) | join("/")')
+            curl -fsS -o /dev/null -X POST "$ST/object/$b/$enc" -H "Authorization: Bearer $SVC" -H "apikey: $SVC" \
+              -H "x-upsert: true" -H "Content-Type: $mime" -H "Cache-Control: max-age=3600" --data-binary @"$T"
+            back=$(curl -fsS -H "Authorization: Bearer $SVC" -H "apikey: $SVC" "$ST/object/authenticated/$b/$enc" | md5sum | cut -d' ' -f1)
+            [ "$back" = "$want" ] || { echo "file $i ($b): read-back mismatch"; fail=1; }
+            if [ -n "$owner" ]; then
+              echo "update storage.objects set owner = :'o'::uuid, owner_id = :'o' where bucket_id = :'b' and name = :'p';" \
+                | /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -v ON_ERROR_STOP=1 -v b="$b" -v p="$p" -v o="$owner" >/dev/null
+            fi
+            echo "file $i ($b): $(stat -c %s "$T") bytes, md5 $got, read back ok"
+            shred -u "$T"
+          done
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -At -F ' ' -c "select 'objects', bucket_id, count(*) from storage.objects where created_at > now() - interval '1 hour' group by 1, 2"
+          exit $fail
