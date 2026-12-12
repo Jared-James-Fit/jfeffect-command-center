@@ -144,7 +144,7 @@ const CHAPTERS: AppChapter[] = [
     title: "Your program, on your days.",
     body: "Follow one of mine. The workouts land on your training days.",
     src: shotWeek,
-    alt: "The Workouts screen: this week's calendar with three days done, today's lower body workout in progress at 5 of 15 sets, and a readiness score of 64",
+    alt: "The Workouts screen: today's lower body workout in progress at 5 of 15 sets, a readiness score of 64, and the body map with the chest, shoulders and quads still recovering",
   },
   {
     eyebrow: "Logging",

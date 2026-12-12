@@ -8,7 +8,7 @@
 //
 // app-home     Home: today, the week, progress (the hero)
 // app-focus    today's back squat in Focus mode, one exercise a screen (the hero)
-// app-week     Workouts: the week's calendar and today's workout
+// app-week     Workouts: today's workout and the body map
 // app-log      the logger: a set logged, the next two waiting with their reps and
 //              RPE already filled in, last time on the card
 // app-insights Training analytics, Progress: estimated maxes and PRs
@@ -318,7 +318,18 @@ const SHOTS = [
     },
     afterLoad: async (p) => { await closeToasts(p); await blur(p); },
   },
-  { name: "app-week", path: "/portal/workouts", afterLoad: async (p) => { await p.waitForTimeout(5000); await blur(p); } },
+  {
+    // today's workout and the body map in full: scrolled past the week so the map is on
+    // screen (it loads once it's in view, and only draws what was on screen then)
+    name: "app-week",
+    path: "/portal/workouts",
+    afterLoad: async (p) => {
+      await p.waitForTimeout(5000);
+      await p.mouse.wheel(0, 262);
+      await p.waitForTimeout(4000);
+      await blur(p);
+    },
+  },
   {
     // what the Logging section says: reps and RPE come filled in, type the weight
     // and it's logged, last time on the same card. The squat's done; the Romanian
