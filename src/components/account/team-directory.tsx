@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown, Plus, Loader2, Eye } from "lucide-react";
@@ -12,7 +12,8 @@ import { useOpenTeamCoach, useOpenTeamProfile } from "@/lib/open-client-profile"
 import { listInactiveTeam, type InactiveTeamPerson } from "@/lib/team-lifecycle.functions";
 import { staffRoleLabel } from "@/lib/staff-roles";
 import { teamDirectory, type TeamCoach } from "@/lib/team-directory";
-import { onboardingSummary, type PreparedAccount } from "@/lib/account-onboarding";
+import { onboardingSummary, setupBehindPreview, type PreparedAccount } from "@/lib/account-onboarding";
+import { startCoachPreviewFn } from "@/lib/account-onboarding.functions";
 import { inviteCoach, getCoachSetupLink } from "@/lib/coaches.functions";
 import type { TeamMember, TeamInvite } from "@/lib/staff-invites.functions";
 import { Button } from "@/components/ui/button";
@@ -95,11 +96,18 @@ export function TeamDirectory({
   const openFinancePov = useServerFn(startFinancePovFn);
   const owner = members.some(m=>m.user_id===user?.id && m.owner);
   const closePov = useServerFn(endCoachPovFn);
-  async function viewCoach(id:string) {
+  const previewCoach = useServerFn(startCoachPreviewFn);
+  const qc = useQueryClient();
+  /** `noLogin`: the coach hasn't set up yet, so View as opens on a preview login first. */
+  async function viewCoach(id:string, noLogin=false) {
     if (working || !user?.id) return;
     setWorking(id);
     let opened:string|undefined;
     try {
+      if (noLogin) {
+        await previewCoach({data:{coachId:id}});
+        void qc.invalidateQueries({queryKey:["coaches"]});
+      }
       const grant=await openPov({data:{coachId:id}});
       opened=grant.id;
       enterCoachPov(grant,user.id);
@@ -185,7 +193,10 @@ export function TeamDirectory({
     canManage ? invites : [],
     canManage ? (coaches.data ?? []) : [],
   )
-    .flatMap(({ member: m, coach, invite }) => {
+    .flatMap(({ member, coach, invite }) => {
+      // A View as preview login stands in for a coach who hasn't set up: the row reads as before it.
+      const previewing = !!(coach?.onboarding as PreparedAccount | null)?.testLogin?.preview;
+      const m = previewing ? undefined : member;
       const testLogin = m?.email?.endsWith("@staff.jfeffect.invalid") ?? false;
       const email = [m?.email, coach?.email, invite?.email].find(
         (value) => value && !value.endsWith("@staff.jfeffect.invalid"),
@@ -235,14 +246,15 @@ export function TeamDirectory({
           (!!m && person.userId === m.user_id),
       );
       if (pending) displayedPending.add(`${pending.kind}-${pending.id}`);
-      const setup = coach?.onboarding as PreparedAccount | null;
+      const setup = setupBehindPreview(coach?.onboarding as PreparedAccount | null);
+      const ownLogin = previewing ? null : coach?.user_id;
       // A coach without an active login of their own yet: what the admin does next.
       const coachAccess = coach && !m && (coach.status === "Active" || coach.status === "Pending Invite")
         ? onboardingSummary({
             kind: "coach",
             email: coach.email,
             phone: coach.phone,
-            active: !!(setup?.activatedAt || (coach.user_id && coach.status !== "Pending Invite")),
+            active: !!(setup?.activatedAt || (ownLogin && coach.status !== "Pending Invite")),
             pending: !!(setup?.key || (!setup && coach.status === "Pending Invite")),
           })
         : null;
@@ -288,7 +300,8 @@ export function TeamDirectory({
         (coach.status === "Pending Invite" || (coach.status === "Inactive" && !!coach.user_id));
       // Roster inspection and the genuine linked coach account are different actions.
       const canViewRoster = canManage && !!coach && coach.status === "Active" && !pending && !m?.owner && coach.user_id !== user?.id;
-      const canViewCoach = canViewRoster && !!coach?.user_id && !roles.some(r=>r==="admin"||r==="finance"||r==="media_manager");
+      // Before they set up, View as opens on a preview login (the server checks again).
+      const canViewCoach = canViewRoster && !roles.some(r=>r==="admin"||r==="finance"||r==="media_manager");
       const canViewFinance = canManage && owner && !!m?.user_id && m.user_id!==user?.id && !pending && !m.owner && !testLogin && roles.includes("finance") && roles.every(r=>r==="finance"||r==="client");
       const more = !!(m && coach) || !!legacy || canViewRoster;
       const protectedAccount =
@@ -337,16 +350,15 @@ export function TeamDirectory({
               </Button>
               {canViewCoach && coach && (
                 <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 gap-1.5 px-2.5 sm:px-3"
-                  disabled={!!working} aria-label={`View as ${name}`} title="Open coach POV" onClick={() => void viewCoach(coach.id)}>
+                  disabled={!!working} aria-label={`View as ${name}`} title="Open coach POV" onClick={() => void viewCoach(coach.id, !coach.user_id)}>
                   {working===coach.id?<Loader2 className="h-4 w-4 animate-spin" aria-hidden />:<Eye className="h-4 w-4" aria-hidden />}
                   <span className="hidden sm:inline">View as</span><span className="sr-only sm:hidden">View as</span>
                 </Button>
               )}
-              {/* View as needs the coach's own login: until they accept, the next step sits where it will be. */}
-              {canManage && !canViewCoach && !pending && coachAccess && coachAccess.status !== "Active" && coach && (
-                <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 px-3"
-                  onClick={() => openCoach(coach.id)} data-team-setup-access
-                  title="View as opens once they accept the invitation">
+              {/* Not set up yet: the next step sits beside View as. */}
+              {canManage && !pending && coachAccess && coachAccess.status !== "Active" && coach && (
+                <Button type="button" variant="outline" size="sm" className="hidden h-10 shrink-0 px-3 sm:inline-flex"
+                  onClick={() => openCoach(coach.id)} data-team-setup-access>
                   {coachAccess.action}
                 </Button>
               )}

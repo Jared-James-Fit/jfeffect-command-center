@@ -202,9 +202,14 @@ async function authorizedSetupRow(context: DbContext, ref: AccountRef) {
   return { row, scope };
 }
 export async function readOnboarding(context: DbContext, ref: AccountRef) {
-  const { row, scope } = await authorizedSetupRow(context, ref);
+  const authorized = await authorizedSetupRow(context, ref);
+  const { scope } = authorized;
+  const anyTest = await teamTestFor(ref, authorized.row);
+  // A View as preview is invisible here: access setup reads what the record had before it.
+  const previewing = !!anyTest?.preview;
+  const row = previewing ? behindPreview(authorized.row, anyTest!) : authorized.row;
+  const test = previewing ? null : anyTest;
   const linkedLogin = login(row);
-  const test = await teamTestFor(ref, row);
   const contactEmail = test ? test.recipientEmail : row.email;
   const active = !!(
     row.onboarding?.activatedAt ||
@@ -243,6 +248,7 @@ export async function readOnboarding(context: DbContext, ref: AccountRef) {
     lastName: row.last_name,
     restricted: restricted(row),
     canTest: canStartTeamTest(ref, row),
+    previewing,
     testLogin: test ? { userId: test.userId, email: test.email } : null,
     legacy: !row.onboarding && !!linkedLogin && !active,
     canRevoke:
@@ -268,7 +274,46 @@ function verifiedTest(ref: AccountRef, id: string, meta?: Record<string, unknown
   if (!meta || meta.account_kind !== "staff" || meta.prepared_account !== ref.id ||
       meta.test_kind !== ref.kind || meta.test_account !== ref.id) return null;
   return { userId: id, email: `test-${id}@staff.jfeffect.invalid`,
-    recipientEmail: typeof meta.test_recipient_email === "string" ? meta.test_recipient_email : null };
+    recipientEmail: typeof meta.test_recipient_email === "string" ? meta.test_recipient_email : null,
+    ...(meta.test_preview === true ? { preview: true } : {}) };
+}
+
+/**
+ * View as on a coach who has no login yet. Unlike a test, a pending setup
+ * link is allowed: the preview keeps it in `restore` and steps aside the
+ * moment the coach opens it, or the admin sends, copies or sets anything.
+ */
+function canPreviewCoach(ref: AccountRef, row: Row) {
+  return ref.kind === "coach" && row.status === "Active" && !row.archived && !login(row) &&
+    !restricted(row) && !row.invite_sent_at && !row.setup_token && !row.onboarding?.activatedAt &&
+    !row.onboarding?.testLogin;
+}
+
+/** The record as it was before a View as preview took its login slot. */
+function behindPreview(row: Row, test: TestLogin): Row {
+  return { ...row, user_id: null, redeemed_user_id: null, last_login_at: null,
+    email: test.recipientEmail, onboarding: test.restore ?? null } as Row;
+}
+
+/** Retire a View as preview, if one holds this team record, and return the record as it now stands. */
+async function endPreview(ref: AccountRef, row: Row): Promise<Row> {
+  if (!isTeamKind(ref.kind)) return row;
+  const test = await teamTestFor(ref, row);
+  if (!test?.preview) return row;
+  await retireTeamTestIdentity(ref as TeamRef, test.userId);
+  return rowFor(ref);
+}
+
+/** Opens View as for an Active coach with no login: a preview login nobody can sign in to. */
+export async function startCoachPreview(context: DbContext, coachId: string) {
+  await assertTeamTestAdmin(context);
+  const ref = { kind: "coach" as const, id: coachId };
+  const row = await rowFor(ref);
+  if (login(row)) return { ready: true };
+  if (!canPreviewCoach(ref, row)) throw new Error("View as is available once this coach is Active.");
+  // A random password no one sees: the preview is only ever entered through View as.
+  await startTeamTest(context, ref, crypto.randomUUID() + crypto.randomUUID(), true);
+  return { ready: true };
 }
 
 export async function teamTestFor(ref: AccountRef, row: Row) {
@@ -290,20 +335,26 @@ async function assertTeamTestAdmin(context: DbContext) {
   await assertAdmin(context);
 }
 
-export async function startTeamTest(context: DbContext, ref: TeamRef, password: string) {
+export async function startTeamTest(context: DbContext, ref: TeamRef, password: string, preview = false) {
   await assertTeamTestAdmin(context);
   const row = await rowFor(ref);
-  if (!canStartTeamTest(ref, row)) throw new Error("This profile is no longer available for testing.");
+  if (!(preview ? canPreviewCoach(ref, row) : canStartTeamTest(ref, row))) {
+    throw new Error("This profile is no longer available for testing.");
+  }
   const id = crypto.randomUUID();
   const email = `test-${id}@staff.jfeffect.invalid`;
-  const testLogin: TestLogin = { userId: id, email, recipientEmail: row.email };
+  // A preview keeps the setup link it stands in front of (without a half-sent claim).
+  const { sendingAt: _sending, testLogin: _old, ...restore } = row.onboarding ?? {};
+  const testLogin: TestLogin = { userId: id, email, recipientEmail: row.email,
+    ...(preview ? { preview: true, restore } : {}) };
   const key = crypto.randomUUID();
   // The new identity initially has no team role. Auth hashes the password, and
   // the same locked activation RPC used for invitations grants the exact role.
   const created = await supabaseAdmin.auth.admin.createUser({
     id, email, password, email_confirm: true,
     app_metadata: { account_kind: "staff", prepared_account: ref.id, test_kind: ref.kind,
-      test_account: ref.id, test_creator: context.userId, test_recipient_email: row.email },
+      test_account: ref.id, test_creator: context.userId, test_recipient_email: row.email,
+      ...(preview ? { test_preview: true } : {}) },
     user_metadata: { full_name: row.full_name || [row.first_name, row.last_name].filter(Boolean).join(" ") },
   });
   if (created.error || created.data.user?.id !== id) throw new Error("Could not create a temporary team login.");
@@ -367,8 +418,11 @@ async function disableTeamTestIdentity(ref: TeamRef, id: string) {
 export async function retireTeamTestIdentity(ref: TeamRef, id: string) {
   const test = await disableTeamTestIdentity(ref, id);
   const row = await rowFor(ref);
+  // A preview hands back the setup link it stood in front of.
+  const held = row.onboarding?.testLogin;
+  const restore = held?.userId === id && held.preview ? (held.restore ?? {}) : {};
   if (login(row) === id) {
-    const draft = { onboarding: {}, email: test.recipientEmail };
+    const draft = { onboarding: restore, email: test.recipientEmail };
     const result = ref.kind === "staff"
       ? await supabaseAdmin.from("staff_invites").update({ ...draft, status: "draft", redeemed_user_id: null, redeemed_at: null })
           .eq("id", ref.id).eq("redeemed_user_id", id).eq("status", "redeemed")
@@ -376,7 +430,7 @@ export async function retireTeamTestIdentity(ref: TeamRef, id: string) {
           .eq("id", ref.id).eq("user_id", id);
     if (result.error) throw new Error("Test access is off. Retry to restore the team draft.");
   } else if (row.onboarding?.testLogin?.userId === id && !login(row)) {
-    await write(ref, row, { onboarding: {} });
+    await write(ref, row, { onboarding: restore });
   }
   // Enrolled methods remain isolated on the permanently retired identity.
   // A teammate's own verified invitation always creates a separate identity.
@@ -450,7 +504,7 @@ export async function saveContact(
   ref: AccountRef & Contact & { firstName?: string; lastName?: string },
 ) {
   await assertAdmin(context);
-  const row = await rowFor(ref);
+  const row = await endPreview(ref, await rowFor(ref));
   if (row.onboarding?.testLogin) throw new Error("Finish testing before editing access details.");
   if (login(row)) throw new Error("This account already has a login. Update its account details.");
   if (row.prepared_member_id) throw new Error("Update the linked membership’s access details.");
@@ -568,7 +622,7 @@ export async function setPassword(context: DbContext, ref: AccountRef, password:
   await assertAdmin(context);
   const problem = adminPasswordError(password);
   if (problem) throw new Error(problem);
-  const row = await rowFor(ref);
+  const row = await endPreview(ref, await rowFor(ref));
   if (row.onboarding?.testLogin) throw new Error("Finish testing before setting this person’s password.");
   if (row.prepared_member_id) throw new Error("Set the password on the linked membership.");
   const existing = login(row);
@@ -601,19 +655,40 @@ export async function setPassword(context: DbContext, ref: AccountRef, password:
     throw new Error("That mobile number already signs in to another account. Add an email instead.");
   }
 
+  await createActivatedLogin(ref, row, {
+    loginEmail, password, phone: row.phone,
+    appMeta: { password_set_by: context.userId },
+    onboarding: { ...row.onboarding, key: crypto.randomUUID(), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() },
+  });
+  return { created: true, signIn: signInDisplay(loginEmail), emailNeeded: isPlaceholderLoginEmail(loginEmail) };
+}
+
+/**
+ * Makes a confirmed login for a prepared account and activates it in the same
+ * locked transaction invitations use; undone if activation fails. `onboarding`
+ * carries the invitation key activation checks (a fresh one, or the link's).
+ */
+async function createActivatedLogin(ref: AccountRef, row: Row, opts: {
+  loginEmail: string;
+  password: string;
+  phone: string | null;
+  appMeta: Record<string, unknown>;
+  onboarding: PreparedAccount;
+}) {
+  const { loginEmail, password } = opts;
+  const team = isTeamKind(ref.kind);
+  const key = opts.onboarding.key!;
   const id = crypto.randomUUID();
-  const key = crypto.randomUUID();
   const created = await supabaseAdmin.auth.admin.createUser({
     id, email: loginEmail, password, email_confirm: true,
-    app_metadata: { prepared_account: ref.id, ...(team ? { account_kind: "staff" } : {}), password_set_by: context.userId },
+    app_metadata: { prepared_account: ref.id, ...(team ? { account_kind: "staff" } : {}), ...opts.appMeta },
     user_metadata: { full_name: row.full_name || [row.first_name, row.last_name].filter(Boolean).join(" ") },
   });
   if (created.error || created.data.user?.id !== id) {
     throw new Error(created.error ? authPasswordError(created.error.message) : "Could not create the login. Try again.");
   }
   try {
-    await write(ref, row, { onboarding: { ...row.onboarding, key, verificationEmail: loginEmail,
-      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() } });
+    await write(ref, row, { onboarding: { ...opts.onboarding, verificationEmail: loginEmail } });
     const { error } = await supabaseAdmin.rpc("activate_prepared_account", {
       _kind: ref.kind, _id: ref.id, _invite: key, _user: id,
     });
@@ -623,8 +698,8 @@ export async function setPassword(context: DbContext, ref: AccountRef, password:
     if (!current || login(current) !== id) {
       const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(id);
       if (deleteError) await supabaseAdmin.auth.admin.updateUserById(id, { ban_duration: "876000h" }).catch(() => {});
-      if (current?.onboarding?.key === key) {
-        await write(ref, current, { onboarding: { ...row.onboarding, key: undefined, verificationEmail: undefined, expiresAt: undefined } }).catch(() => {});
+      if (current?.onboarding?.key === key && current.onboarding.verificationEmail === loginEmail) {
+        await write(ref, current, { onboarding: row.onboarding ?? {} }).catch(() => {});
       }
       throw error;
     }
@@ -632,12 +707,17 @@ export async function setPassword(context: DbContext, ref: AccountRef, password:
   // Activation copies the login address onto the record; a placeholder must
   // never become the address JF Effect writes to.
   if (isPlaceholderLoginEmail(loginEmail)) await restoreContactEmail(ref, id, row.email);
-  if (row.phone) await supabaseAdmin.from("profiles").update({ phone: row.phone }).eq("id", id).is("phone", null);
+  if (opts.phone) {
+    await supabaseAdmin.from("profiles").update({ phone: opts.phone }).eq("id", id).is("phone", null);
+    if (ref.kind === "coach" && !row.phone) {
+      await supabaseAdmin.from("coaches").update({ phone: opts.phone }).eq("id", ref.id).eq("user_id", id).is("phone", null);
+    }
+  }
   if (team) {
     const { applyPreparedTeamPhoto } = await import("@/lib/team-profile-photo.server");
     await applyPreparedTeamPhoto(ref.kind as "coach" | "staff", ref.id, id).catch(() => {});
   }
-  return { created: true, signIn: signInDisplay(loginEmail), emailNeeded: isPlaceholderLoginEmail(loginEmail) };
+  return id;
 }
 
 async function restoreContactEmail(ref: AccountRef, userId: string, email: string | null) {
@@ -727,7 +807,9 @@ export async function manageInvitation(
   ref: AccountRef,
   action: InvitationAction,
 ) {
-  const { row, scope } = await authorizedSetupRow(context, ref);
+  const authorized = await authorizedSetupRow(context, ref);
+  const { scope } = authorized;
+  const row = scope.admin ? await endPreview(ref, authorized.row) : authorized.row;
   return changeAccountInvitation(ref, action, row, scope.admin ? undefined : scope.coachId);
 }
 
@@ -753,7 +835,8 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
   if (restricted(row))
     throw new Error("This account is restricted. Review its access settings before inviting.");
   const method = accessContact(ref.kind, row.email, row.phone);
-  if (!method)
+  // A copied link needs no contact details: the person adds their own on the setup page.
+  if (!method && action !== "copy")
     throw new Error(
       ref.kind === "coach" || ref.kind === "staff"
         ? "Enter a valid email for this team login."
@@ -822,9 +905,19 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
   return { sent: delivery.sent, method };
 }
 
-async function invitation(token: string) {
+/**
+ * A View as preview may stand in front of this link. Reading the link looks
+ * through it; using it (claim) retires the preview first, so the person's own
+ * setup always wins over an admin's look around.
+ */
+async function invitation(token: string, claim = false) {
   const ref = decode(token);
-  const row = await rowFor(ref);
+  let row = await rowFor(ref);
+  const held = row.onboarding?.testLogin;
+  if (held?.preview && held.restore?.key === ref.key && isTeamKind(ref.kind)) {
+    const test = await teamTestFor(ref, row);
+    if (test?.preview) row = claim ? await endPreview(ref, row) : behindPreview(row, test);
+  }
   if (row.onboarding?.testLogin || !live(row) || row.onboarding?.key !== ref.key || login(row) || restricted(row)) {
     throw new Error(unavailable);
   }
@@ -833,12 +926,14 @@ async function invitation(token: string) {
 
 export async function peekInvitation(token: string) {
   try {
-    const { row } = await invitation(token);
+    const { ref, row } = await invitation(token);
     return {
       valid: true as const,
       emailHint: maskEmail(cleanInviteEmail(row.email) ?? row.onboarding?.verificationEmail),
       codeRequested: !!row.onboarding?.verificationEmail,
       emailEditable: !cleanInviteEmail(row.email),
+      team: isTeamKind(ref.kind),
+      phoneAllowed: isTeamKind(ref.kind) && !cleanInviteEmail(row.email),
     };
   } catch {
     return { valid: false as const };
@@ -846,7 +941,7 @@ export async function peekInvitation(token: string) {
 }
 
 export async function emailSetupCode(token: string, typedEmail?: string) {
-  const { ref, row } = await invitation(token);
+  const { ref, row } = await invitation(token, true);
   const email =
     cleanInviteEmail(row.email) ??
     cleanInviteEmail(typedEmail) ??
@@ -865,7 +960,9 @@ export async function emailSetupCode(token: string, typedEmail?: string) {
     _id: ref.id,
   } as never);
   if (matchError) throw new Error(matchError.message);
-  if (match) throw new Error("That email already belongs to an account. Contact JF Effect.");
+  const staffSide = ref.kind === "coach" || ref.kind === "staff";
+  const ownLoginNote = "Your team login needs its own: use another email, or your mobile number.";
+  if (match) throw new Error(staffSide ? `That email is already used in JF Effect. ${ownLoginNote}` : "That email already belongs to an account. Contact JF Effect.");
 
   const state: PreparedAccount = {
     ...row.onboarding,
@@ -884,7 +981,7 @@ export async function emailSetupCode(token: string, typedEmail?: string) {
       (staff && (meta.account_kind !== "staff" || meta.prepared_account !== ref.id)) ||
       (!staff && meta.account_kind === "staff")
     ) {
-      throw new Error("That email needs a separate login for this account. Contact JF Effect.");
+      throw new Error(staffSide ? `That email already signs in to JF Effect. ${ownLoginNote}` : "That email needs a separate login for this account. Contact JF Effect.");
     }
   } else {
     const { error } = await supabaseAdmin.auth.admin.createUser({
@@ -913,7 +1010,7 @@ export async function emailSetupCode(token: string, typedEmail?: string) {
 }
 
 export async function activateInvitation(token: string, code: string) {
-  const { ref, row } = await invitation(token);
+  const { ref, row } = await invitation(token, true);
   const email = row.onboarding?.verificationEmail;
   if (!email) throw new Error("Request a verification code first.");
   const auth = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!, {
@@ -962,6 +1059,51 @@ export async function activateInvitation(token: string, code: string) {
     email,
     newLogin: data.user.app_metadata.prepared_account === ref.id,
     staff: ref.kind === "coach" || ref.kind === "staff",
+  };
+}
+
+/**
+ * A team setup link opened by someone with no email on file can finish with a
+ * mobile number and a password instead. The link is the proof, as with an
+ * admin-set password: texts are off, so the number isn't verified, and the
+ * login reads "Email needed" until they add one in Settings. Team logins use
+ * their own placeholder domain, so a coach who is also a client can use the
+ * same number for both.
+ */
+export async function activateInvitationWithPhone(token: string, typedPhone: string, password: string) {
+  const { ref, row } = await invitation(token, true);
+  if (!isTeamKind(ref.kind)) throw new Error("Use your email to set up this account.");
+  if (cleanInviteEmail(row.email)) throw new Error("Use the email this invitation was sent to.");
+  const problem = adminPasswordError(password) ?? (password.length < 8 ? "Use at least 8 characters." : null);
+  if (problem) throw new Error(problem);
+  const phone = normalizePhoneToE164(typedPhone);
+  const loginEmail = phoneLoginEmail(phone, "team");
+  if (!phone || !loginEmail) throw new Error("Enter a valid mobile number.");
+  const { callerIp, rateOk } = await import("@/lib/public-rate-limit.server");
+  const ip = callerIp();
+  if (
+    !(await rateOk(supabaseAdmin as never, `prepared-account-phone:${ref.key}`, 6, "10 minutes")) ||
+    (ip && !(await rateOk(supabaseAdmin as never, `prepared-account-ip:${ip}`, 30, "10 minutes")))
+  ) {
+    throw new Error("Too many attempts. Wait a few minutes before trying again.");
+  }
+  if (await loginForEmail(supabaseAdmin as never, loginEmail)) {
+    throw new Error("That mobile number already signs in to a team account. Use your email instead.");
+  }
+  await createActivatedLogin(ref, row, {
+    loginEmail, password, phone,
+    appMeta: { set_up_with: "setup-link-phone" },
+    onboarding: { ...row.onboarding },
+  });
+  const auth = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  }).auth;
+  const { data, error } = await auth.signInWithPassword({ email: loginEmail, password });
+  if (error || !data.session) throw new Error("Your account is ready. Sign in with your mobile number.");
+  return {
+    access_token: data.session.access_token,
+    refresh_token: data.session.refresh_token,
+    signIn: signInDisplay(loginEmail),
   };
 }
 

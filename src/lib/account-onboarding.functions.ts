@@ -73,6 +73,18 @@ export const activateAccountInvitation = createServerFn({ method: "POST" })
   .handler(async ({ data }) => (await server()).activateInvitation(data.token, data.code));
 
 
+export const activateAccountInvitationWithPhone = createServerFn({ method: "POST" })
+  .inputValidator(token.extend({ phone: z.string().trim().min(7).max(50), password: z.string().min(8).max(200) }))
+  .handler(async ({ data }) =>
+    (await server()).activateInvitationWithPhone(data.token, data.phone, data.password),
+  );
+
+/** View as for a coach with no login yet: makes the preview login it opens on. */
+export const startCoachPreviewFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ coachId: z.string().uuid() }))
+  .handler(async ({ data, context }) => (await server()).startCoachPreview(context, data.coachId));
+
 const teamRef = z.object({ kind: z.enum(["coach", "staff"]), id: z.string().uuid() });
 
 export const startTeamLoginTest = createServerFn({ method: "POST" })

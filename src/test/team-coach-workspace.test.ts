@@ -28,10 +28,11 @@ describe("a coach's profile opens over the Team list like a client's", () => {
     expect(ws).toContain('[["summary", "Summary"], ["clients", "Clients"], ["details", "Details"], ["record", "History"]]');
     expect(ws).toMatch(/data-coach-access-setup>\s*<AccountOnboarding kind="coach"/);
     // before they're in: an admin-set password (no email needed) or the invitation
-    expect(ws).toMatch(/coach\.status === "Active" && !coach\.user_id && \([\s\S]*?Set password above/);
+    expect(ws).toMatch(/coach\.status === "Active" && !ownLogin && \([\s\S]*?View as/);
     expect(ws).toContain("WorkspaceIdentityHeader");
-    // View as only with the coach's own active login; the server checks again
-    expect(ws).toMatch(/const canViewAs = coach\.status === "Active" && !!coach\.user_id && !protectedAccount/);
+    // View as before they set up opens on a preview login; the server checks again
+    expect(ws).toMatch(/const canViewAs = coach\.status === "Active" && !protectedAccount/);
+    expect(ws).toContain("viewCoach(coach.id, !coach.user_id)");
   });
 
   it("a coach with a team login gets the coaching card and View as in their team workspace", () => {
