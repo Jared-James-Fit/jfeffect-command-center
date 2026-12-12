@@ -11,7 +11,7 @@ import { BuilderHeader, BuilderNotice, BuilderTitleInput } from "@/components/pr
 import { BlockSettingsSheet, type BlockSettingsTab } from "@/components/program-editor/block-settings-sheet";
 import { ProgramHistorySheet } from "@/components/program-editor/program-history-sheet";
 import { useIsMobileNow } from "@/hooks/use-mobile";
-import { useAutosave } from "@/hooks/use-autosave";
+import { clearLocalDraft, readLocalDraft, useAutosave } from "@/hooks/use-autosave";
 import { SaveStatus } from "@/components/save-status";
 import { ActionButton } from "@/components/action-button";
 import {
@@ -110,6 +110,18 @@ const ROW_FIELDS = [
   "load_round",
 ] as const;
 
+/** A short fingerprint of a block's saved structure (what a draft was edited from). */
+function treeFingerprint(tree: any): string | null {
+  if (!tree) return null;
+  const text = JSON.stringify(treeToPayload(tree));
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${text.length}:${(h >>> 0).toString(36)}`;
+}
+
 function treeToPayload(tree: any) {
   const weeks = (tree.weeks ?? []).slice().sort((a: any, b: any) => a.week_index - b.week_index);
   return {
@@ -152,6 +164,7 @@ function deduplicateDbIds(payload: any) {
   const seenW = new Set<string>();
   const seenD = new Set<string>();
   const seenR = new Set<string>();
+  const seenNew = new Set<string>();
   for (const w of payload.weeks_data ?? []) {
     if (w._dbId && seenW.has(w._dbId)) delete w._dbId;
     if (w._dbId) seenW.add(w._dbId);
@@ -161,6 +174,9 @@ function deduplicateDbIds(payload: any) {
       for (const r of d.rows ?? []) {
         if (r._dbId && seenR.has(r._dbId)) delete r._dbId;
         if (r._dbId) seenR.add(r._dbId);
+        // a new row's own id (below): a copied row must not share it
+        if (r._dbId || (r._newId && seenNew.has(r._newId))) delete r._newId;
+        if (r._newId) seenNew.add(r._newId);
       }
     }
   }
@@ -385,13 +401,24 @@ async function applyPayloadDiff(blockId: string, originalTree: any, current: any
           }
           if (Object.keys(patch).length) await updateRow(cr._dbId, patch);
         } else {
+          // The row's id is made here once and kept on it, so a save retried
+          // after a lost answer finds the row it already made instead of adding
+          // the exercise a second time.
+          if (!cr._newId) cr._newId = crypto.randomUUID();
           const { data: ins, error } = await supabase
             .from("pl_exercise_rows")
-            .insert({ day_id: cd._dbId, ...desired })
+            .insert({ id: cr._newId, day_id: cd._dbId, ...desired })
             .select("id")
             .single();
-          if (error) throw error;
-          cr._dbId = ins.id;
+          let insertedId: string | null = ins?.id ?? null;
+          if (error) {
+            if (error.code !== "23505") throw error;
+            const { data: landed } = await supabase.from("pl_exercise_rows").select("id").eq("id", cr._newId).eq("day_id", cd._dbId).maybeSingle();
+            if (!landed?.id) throw error;
+            insertedId = landed.id;
+          }
+          cr._dbId = insertedId!;
+          delete cr._newId;
           // If this row came from a copy/paste of a persisted source
           // row, queue a block clone for it. The clone runs after the
           // whole tree has been materialized so backoffs / refs that
@@ -399,7 +426,7 @@ async function applyPayloadDiff(blockId: string, originalTree: any, current: any
           if (cr._sourceDbId && typeof cr._sourceDbId === "string") {
             blockCloneMappings.push({
               source_row_id: cr._sourceDbId,
-              dest_row_id: ins.id,
+              dest_row_id: insertedId!,
               carrier: cr,
             });
           }
@@ -518,6 +545,9 @@ function BlockEditor() {
   const [payload, setPayload] = useState<any>(null);
   const [dirty, setDirty] = useState(false);
   const originalTreeRef = useRef<any>(null);
+  /** Fingerprint of originalTreeRef: kept with a draft, so it's only offered back onto the same block. */
+  const baseFpRef = useRef<string | null>(null);
+  const [leftover, setLeftover] = useState<{ value: { name?: string; payload: any }; savedAt: number } | null>(null);
   // Track WHICH block the editor is currently hydrated for. A boolean
   // "hydrated once" ref caused the block-tab switcher bug: switching to
   // a different block updated the URL param and refetched the new tree,
@@ -557,12 +587,26 @@ function BlockEditor() {
   useEffect(() => {
     if (tree && hydratedBlockIdRef.current !== tree.block.id) {
       originalTreeRef.current = tree;
+      baseFpRef.current = treeFingerprint(tree);
       setName(tree.block.name ?? "");
       const nextPayload = treeToPayload(tree);
       initialPayloadJsonRef.current = JSON.stringify(nextPayload);
       setPayload(nextPayload);
       setDirty(false);
       hydratedBlockIdRef.current = tree.block.id;
+      // Changes that never saved (a failed save, or the app put away or closed
+      // first) were kept on this device: offer them back, but only when the
+      // block is exactly as it was when they were made. Anything saved since
+      // (another coach, Cleo, a partly applied save) and they're dropped,
+      // because applying them would undo that work.
+      const draftKey = `pl-block:${tree.block.id}:editor`;
+      const d = readLocalDraft<{ name?: string; payload?: any; base?: string | null }>(draftKey);
+      const differs = !!d?.value?.payload && (JSON.stringify(d.value.payload) !== initialPayloadJsonRef.current || (d.value.name ?? "") !== (tree.block.name ?? ""));
+      if (d && differs && d.value.base && d.value.base === baseFpRef.current) setLeftover(d as { value: { name?: string; payload: any }; savedAt: number });
+      else {
+        setLeftover(null);
+        if (d) clearLocalDraft(draftKey);
+      }
     }
   }, [tree]);
 
@@ -722,7 +766,10 @@ function BlockEditor() {
     // here — that would re-render the entire builder mid-edit and bounce the
     // coach's scroll position / blur the active input.
     const fresh = await getBlockTree(blockId);
-    if (fresh) originalTreeRef.current = fresh;
+    if (fresh) {
+      originalTreeRef.current = fresh;
+      baseFpRef.current = treeFingerprint(fresh);
+    }
     // Server truth now equals the saved payload — advance the undo content
     // fingerprint so a later reload doesn't flag our own history as stale.
     undoStack.markClean(JSON.stringify(payload));
@@ -733,10 +780,12 @@ function BlockEditor() {
     invalidateScheduleQueries(qc, { clientId: clientIdFromTree, blockId });
   };
 
-  const autosaveValue = useMemo(() => ({ name, payload }), [name, payload]);
+  // `base` rides along in the device copy (what these edits were made from); it's never itself a change
+  const autosaveValue = useMemo(() => ({ name, payload, base: baseFpRef.current }), [name, payload]);
   const autosave = useAutosave({
     key: `pl-block:${blockId}:editor`,
     value: autosaveValue,
+    equals: (a, b) => a.name === b.name && JSON.stringify(a.payload) === JSON.stringify(b.payload),
     delay: 8000,
     enabled: hydratedBlockIdRef.current === blockId && dirty,
     onSave: async () => { await persist(); },
@@ -1065,6 +1114,34 @@ function BlockEditor() {
           </>
         }
       />
+
+      {leftover && (
+        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-amber-500/60 bg-amber-500/5 p-3 text-sm" data-draft-recovery>
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold text-amber-700 dark:text-amber-400">
+              Changes from {new Date(leftover.savedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} weren't saved.
+            </div>
+            <div className="text-xs text-muted-foreground">They're still on this device and the block hasn't changed since. Restore them to save them now, or discard them.</div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                const d = leftover;
+                setLeftover(null);
+                if (typeof d.value.name === "string") setName(d.value.name);
+                setP(d.value.payload);
+              }}
+            >
+              Restore
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { clearLocalDraft(`pl-block:${blockId}:editor`); setLeftover(null); }}>
+              Discard
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Only what's news: a block that isn't the one running, workouts
           with no date, a calendar out of step. */}

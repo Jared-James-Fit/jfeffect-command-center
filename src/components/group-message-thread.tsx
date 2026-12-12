@@ -1,6 +1,7 @@
 import { linkedChatAttachment } from "@/lib/linked-chat-attachment";
 import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
 import { useChatOutbox } from "@/hooks/use-chat-outbox";
+import { forgetUnsent, rememberUnsent, takeUnsent, unsentScope } from "@/lib/chat-unsent";
 import { chatDeliveryError } from "@/lib/chat-delivery";
 import { FailedMessageActions } from "@/components/messages/failed-message-actions";
 import { useServerFn } from "@tanstack/react-start";
@@ -153,6 +154,8 @@ export function GroupMessageThread({
     onLibrary: () => photoInputRef.current?.click(),
   });
   const outbox = useChatOutbox<GroupMessage>([user?.id, "group", groupId, linkedStaffId]);
+  // Words of a send that never landed come back into the composer (lib/chat-unsent.ts).
+  const unsentKey = unsentScope([user?.id, "group", groupId, linkedStaffId]);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -273,6 +276,22 @@ export function GroupMessageThread({
     staleTime: 5 * 60_000,
   });
   const messages = Array.isArray(rawMessages) ? rawMessages : [];
+  const restoredUnsentFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!user?.id || memberPreview || !messageQuery.isSuccess || restoredUnsentFor.current === unsentKey) return;
+    restoredUnsentFor.current = unsentKey;
+    const ids = new Set(messages.map((m) => m.id));
+    const times = messages.map((m) => Date.parse(m.created_at)).filter(Number.isFinite);
+    const back = takeUnsent(unsentKey, {
+      inThread: (id) => ids.has(id),
+      inOutbox: (id) => outbox.entries.some((e) => e.id === id),
+      oldestLoaded: times.length ? Math.min(...times) : null,
+    });
+    if (!back.length) return;
+    setBody((b) => [b.trim(), ...back.map((m) => m.text)].filter(Boolean).join("\n"));
+    toast(back.length === 1 ? "Your message didn't send. It's back in the box." : "Your messages didn't send. They're back in the box.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, memberPreview, messageQuery.isSuccess, unsentKey]);
   const reactions = linkedStaffId ? linkedSnapshot?.reactions ?? [] : rawReactions;
   // Invitees haven't joined yet: they aren't "not seen" (and their read time is private anyway).
   const members = (linkedStaffId ? linkedSnapshot?.members ?? [] : rawMembers).filter((m: any) => m.status !== "invited");
@@ -725,6 +744,7 @@ export function GroupMessageThread({
         type: draft.kind, name: draft.name, url: draft.previewUrl ?? "", size: draft.file.size,
       }))], created_at: new Date().toISOString(), edited_at: null, deleted_at: null,
     };
+    if (text) rememberUnsent(unsentKey, id, text);
     return outbox.enqueue({
       id, message, uploadIds: drafts.map((draft) => draft.id), progress: uploads.store,
       dispose: () => window.setTimeout(() => drafts.forEach(releaseDraft), 5000),
@@ -747,6 +767,7 @@ export function GroupMessageThread({
           });
           void qc.invalidateQueries({ queryKey: ["chat-groups"] });
         }
+        forgetUnsent(id);
         feedback("send");
       },
     });
@@ -1212,7 +1233,7 @@ export function GroupMessageThread({
                   )}
                 </div>
                 {entry.status === "failed" ? (
-                  <FailedMessageActions error={entry.error} onRetry={() => outbox.retry(entry.id)} onDiscard={() => outbox.discard(entry.id)} />
+                  <FailedMessageActions error={entry.error} onRetry={() => outbox.retry(entry.id)} onDiscard={() => { forgetUnsent(entry.id); outbox.discard(entry.id); }} />
                 ) : <p className="mt-0.5 text-right text-[10px] text-muted-foreground">Sending…</p>}
               </div>
             </div>

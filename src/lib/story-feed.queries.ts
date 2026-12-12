@@ -1,11 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { COMMUNITY_BUCKET, removeCommunityFiles } from "@/lib/community-media";
-import { invalidateCommunity } from "@/lib/community.queries";
+import { createPostOnce, invalidateCommunity } from "@/lib/community.queries";
 import { postSlides, type CommunityPost } from "@/lib/community";
 import { feedCopyPath, feedMedia, storyFeedVerdict, storyFilesToCopy } from "@/lib/story-feed";
 
-const db = supabase as any;
 
 /**
  * Share to feed (a story's ⋯): the feed gets its own post with its own copies
@@ -33,7 +32,7 @@ export function useShareStoryToFeed(userId: string | null | undefined) {
           made.push(to);
         }
         sent = true;
-        const { data, error } = await db.rpc("community_create_post", {
+        const { data, error } = await createPostOnce({
           _caption: post.caption ?? "",
           _media: feedMedia(post, copies),
           _visibility: verdict.audience,
