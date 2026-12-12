@@ -8,8 +8,10 @@
 -- the day it was scheduled (a self-logged one: the date it was logged for), so
 -- a session split into several workouts, or future workouts done early, share
 -- a day, while a workout finished days late or back-filled keeps its own (a
--- Dec 7 session entered on Dec 10 is Dec 7's). Earlier months keep their own
--- rule (each workout once), so finished standings never change.
+-- Dec 7 session entered on Dec 10 is Dec 7's). A workout whose finish has
+-- since been deleted (the workout removed, or merged into another by 0056)
+-- no longer scores: its league event outlived it. Earlier months keep their
+-- own rule (each workout once), so finished standings never change.
 --
 -- Only league_award_steps changes (same signature, grants and return type);
 -- league_month_scores, the recap's workout_points_summary and every read of
@@ -59,6 +61,8 @@ workout_days as (
   left join public.pl_day_completions c on c.id = w.source_id
   left join public.pl_scheduled_workouts sw on sw.id = c.scheduled_workout_id
   left join public.pl_days d on d.id = w.unit_id
+  -- a finish since deleted (the workout removed, or merged into another) no longer scores
+  where b.month_start < date '2026-12-01' or c.id is not null
 ),
 posts as (
   select e.*, row_number() over (partition by e.client_id,

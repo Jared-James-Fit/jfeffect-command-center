@@ -58,6 +58,8 @@ describe("league rules stay in sync", () => {
     // the day: the earlier of started and scheduled; one per day only from December 2026
     expect(cap).toContain("coalesce(sw.scheduled_date, d.scheduled_date)) train_day");
     expect(cap).toContain("case when b.month_start >= date '2026-12-01' then w.train_day end");
+    // a deleted finish's league event no longer scores (December on)
+    expect(cap).toContain("where b.month_start < date '2026-12-01' or c.id is not null");
     expect(cap).toContain("revoke all on function public.league_award_steps(date, timestamptz, uuid) from public, anon, authenticated;");
   });
 
