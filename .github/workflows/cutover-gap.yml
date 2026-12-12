@@ -172,6 +172,9 @@ jobs:
           echo "api scheduled $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 600)"
           c=$(api "clients?select=*&id=eq.$J")
           echo "api client $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 300)"
+          # The analytics read (getClientResults), with each set's workout date.
+          c=$(api "pl_row_results?select=completed_at,pl_exercise_rows(day_id,pl_days(scheduled_date,at_home_backup_session_key,pl_weeks(pl_blocks(source_template_block_key))),exercises(name))&client_id=eq.$J&actual_reps=not.is.null&completed_at=not.is.null&order=completed_at.asc,id.asc")
+          echo "api results $c $(jq -c 'if type=="array" then [.[] | [.completed_at, .pl_exercise_rows.pl_days.scheduled_date, .pl_exercise_rows.pl_days.at_home_backup_session_key, .pl_exercise_rows.pl_days.pl_weeks.pl_blocks.source_template_block_key]] else . end' "$RUNNER_TEMP/api.json" | head -c 2500)"
           rm -f "$RUNNER_TEMP/api.json"
           "${PSQL[@]}" -c "select 'john', (select count(*) from public.pl_blocks where client_id='$J'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'), (select count(*) from public.pl_day_completions where client_id='$J'), (select string_agg(id::text||' '||name||' visible='||client_visible||' '||status||' key='||coalesce(source_template_block_key,'-'), '; ') from public.pl_blocks where client_id='$J')"
 
