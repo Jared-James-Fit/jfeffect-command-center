@@ -26,7 +26,7 @@ on:
     inputs:
       step:
         type: choice
-        options: [report, apply, diagnose, files]
+        options: [report, apply, diagnose, files, preview]
         default: report
       since:
         description: 'report: rows created or updated at or after this UTC time'
@@ -36,6 +36,9 @@ on:
         default: ''
       payload_key:
         description: 'apply: passphrase for the payload (one-off, random)'
+        default: ''
+      migration:
+        description: 'preview: drizzle/migrations files (space-separated, in order) to run inside a transaction that is rolled back'
         default: ''
       files:
         description: 'files: JSON list of {bucket, path, url, md5, mime, owner}'
@@ -96,6 +99,45 @@ jobs:
             "${PSQL[@]}" -c "select 'ROW', '$t', id, $cc, $uc from public.\"$t\" where $cond order by 4 nulls last" || echo "SKIP $t"
           done < tables.tsv
           "${PSQL[@]}" -c "select 'ROW', 'auth.users', id, created_at, updated_at from auth.users where created_at >= '$SINCE' or updated_at >= '$SINCE'"
+
+      # preview: a league migration run inside one transaction that is always
+      # rolled back, with this month's standings before and after (client ids,
+      # ranks, points and workout counts only). Nothing is kept.
+      - name: Check out the migrations
+        if: inputs.step == 'preview'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: drizzle/migrations
+
+      - name: Preview a league migration (rolled back)
+        if: inputs.step == 'preview'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          MIGRATION: ${{ inputs.migration }}
+        run: |
+          set -euo pipefail
+          for f in $MIGRATION; do
+            case "$f" in drizzle/migrations/[0-9][0-9][0-9][0-9]_*.sql) ;; *) echo "::error::not a migration file: $f"; exit 1 ;; esac
+            [ -f "$f" ] || { echo "::error::$f not found"; exit 1; }
+          done
+          M="date_trunc('month', now() at time zone public.league_tz())::date"
+          {
+            echo "begin;"
+            echo "set local lock_timeout = '5s'; set local statement_timeout = '120s';"
+            echo "create temp table _before on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
+            echo "create temp table _nov_before on commit drop as select client_id, total_points from public.league_month_scores((($M) - interval '1 month')::date, now());"
+            for f in $MIGRATION; do cat "$f"; echo ";"; done
+            echo "create temp table _after on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
+            echo "select 'month', $M, (select count(*) from _before), (select count(*) from _after);"
+            echo "select 'changed', left(coalesce(a.client_id, b.client_id)::text, 8), b.rank, a.rank, b.total_points, a.total_points, b.workouts_completed, a.workouts_completed, b.fully_logged, a.fully_logged, b.qualified, a.qualified from _before b full join _after a using (client_id) where row(b.rank, b.total_points, b.workouts_completed, b.fully_logged, b.qualified) is distinct from row(a.rank, a.total_points, a.workouts_completed, a.fully_logged, a.qualified) order by a.rank nulls last;"
+            echo "select 'lost', left(c.client_id::text, 8), (c.completed_at at time zone public.league_tz())::date finished, (c.started_at at time zone public.league_tz())::date started, d.scheduled_date day_date, sw.scheduled_date instance_date, (pb.source_template_block_key = 'at_home_backup_sessions_v1' and d.at_home_backup_session_key is null) logged, (select count(*) from public.pl_row_results x join public.pl_exercise_rows r on r.id = x.row_id where r.day_id = d.id and x.client_id = c.client_id) sets, round(extract(epoch from (c.completed_at - c.started_at)) / 60) minutes from public.pl_day_completions c join public.pl_days d on d.id = c.day_id join public.pl_weeks pw on pw.id = d.week_id join public.pl_blocks pb on pb.id = pw.block_id left join public.pl_scheduled_workouts sw on sw.id = c.scheduled_workout_id where c.completed_at >= (($M)::timestamp at time zone public.league_tz()) and c.client_id in (select b.client_id from _before b join _after a using (client_id) where a.workouts_completed < b.workouts_completed) order by 2, c.completed_at;"
+            echo "select 'event', left(e.client_id::text, 8), e.event_type, (e.occurred_at at time zone public.league_tz())::date occurred, e.source_table, c.id is not null has_completion, c.completed_at is not null finished, (c.started_at at time zone public.league_tz())::date started, d.scheduled_date day_date, d.archived, d.deleted_at is not null deleted, left(coalesce(c.day_id, e.source_id)::text, 8) unit from public.athlete_xp_events e left join public.pl_day_completions c on c.id = e.source_id left join public.pl_days d on d.id = c.day_id where e.event_type = 'workout_completed' and e.occurred_at >= (($M)::timestamp at time zone public.league_tz()) and e.client_id in (select b.client_id from _before b join _after a using (client_id) where a.workouts_completed < b.workouts_completed and b.client_id <> '386b54c6-1bc4-4d1b-9ef6-18ab20ff50aa') order by 2, e.occurred_at;"
+            echo "select 'previous_month_changed', count(*) from _nov_before n full join public.league_month_scores((($M) - interval '1 month')::date, now()) x using (client_id) where n.total_points is distinct from x.total_points;"
+            echo "select 'top', a.rank, left(a.client_id::text, 8), a.total_points, a.workouts_completed, a.qualified from _after a order by a.rank limit 15;"
+            echo "rollback;"
+          } > "$RUNNER_TEMP/preview.sql"
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/preview.sql"
+          echo "rolled back: nothing kept"
 
       # diagnose: why an admin's browser reads (POV) come back empty on the new
       # database. Session ids, times and true/false only; every simulated read
