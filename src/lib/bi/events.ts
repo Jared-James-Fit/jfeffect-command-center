@@ -14,7 +14,7 @@
  * rule for its label.
  */
 
-export const BI_EVENT_NAMES = ["web_vital", "js_error", "request_failed", "page_not_found", "workout_recap", "weekly_checkin"] as const;
+export const BI_EVENT_NAMES = ["web_vital", "js_error", "request_failed", "page_not_found", "workout_recap", "weekly_checkin", "save_timing", "nav_timing"] as const;
 export type BiEventName = (typeof BI_EVENT_NAMES)[number];
 
 export const RECAP_EVENTS = ["completed", "slide_exit", "replay", "rankings_open", "opportunity_completed", "crew_shared"] as const;
@@ -161,6 +161,21 @@ export function cleanEvent(raw: unknown): BiEvent | null {
     case "page_not_found":
       label = path;
       break;
+    // How long a save took (a mutation, by area) and whether it went through; how long a move
+    // between screens took (by feature). Durations only, never what was saved (System Health).
+    case "save_timing": {
+      if (!Number.isFinite(num) || num < 0 || num > 120_000) return null;
+      label = cleanArea(r.label);
+      value = Math.round(num);
+      rating = r.rating === "failed" ? "failed" : "ok";
+      break;
+    }
+    case "nav_timing": {
+      if (!Number.isFinite(num) || num < 0 || num > 120_000) return null;
+      label = String(r.label ?? feature).replace(/[^\w &/-]+/g, "").slice(0, 60) || "Other";
+      value = Math.round(num);
+      break;
+    }
   }
   return { id, name, label, value, rating, path, feature, at: at.toISOString() };
 }

@@ -50,7 +50,7 @@ import { useActionCentre } from "@/lib/action-centre.queries";
 import { useServiceTier } from "@/lib/service-tier";
 import { useRankingsAudience } from "@/lib/use-rankings-audience";
 import { leagueToday } from "@/lib/league-boost";
-import { formatLeaguePoints } from "@/lib/league-points";
+import { formatLeaguePoints, WORKOUT_POINTS_DAILY_LIMIT } from "@/lib/league-points";
 import { useLeagueWeekBaseline } from "@/lib/league-week.queries";
 import { useBlockedClientIds, withoutBlocked } from "@/lib/crew-safety";
 import { useRecapLeagueActivity, useRefreshRecapLeague } from "@/lib/workouts/recap-league.queries";
@@ -789,6 +789,12 @@ export function WorkoutFinishStory({
               })}
               {!activityData && points && points.league.total > 0 && (
                 <p className="pb-3 text-sm">Earned this workout · +{formatLeaguePoints(points.league.total)} pts</p>
+              )}
+              {/* the League's one-workout-a-day limit (Dec 12 2026): a second workout that day says why it earned none */}
+              {!offline && points && points.league.completed === 0 && (
+                <p className="border-b border-white/10 py-3 text-sm text-white/80" data-workout-points-daily-limit>
+                  {WORKOUT_POINTS_DAILY_LIMIT}
+                </p>
               )}
               {activityData?.current && <p className="border-b border-white/10 py-3 text-sm font-semibold">Total today · +{formatLeaguePoints([...pointWindow(activityData, "workout"), ...pointWindow(activityData, "other_today")].reduce((sum, entry) => sum + entry.points, 0))} pts</p>}
               {myRow && <p className="py-3 text-sm font-semibold">This month · {formatLeaguePoints(myRow.total_points)} pts</p>}

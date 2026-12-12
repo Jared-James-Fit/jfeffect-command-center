@@ -12,7 +12,7 @@
 import { cleanInviteParam } from "@/lib/setup-invite";
 
 const SAFE_PATHS = ["/setup", "/reset-password", "/welcome"] as const;
-const ALLOWED_HOSTS = [/(^|\.)jfeffect\.com$/i, /\.lovable\.app$/i, /^localhost$/i];
+const ALLOWED_HOSTS = [/(^|\.)jfeffect\.com$/i, /^localhost$/i];
 const TYPES = new Set(["invite", "magiclink", "recovery", "signup"]);
 
 export function scannerSafeAuthLink(input: {

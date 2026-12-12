@@ -105,8 +105,8 @@ describe("the Plan Library lives in the portal", () => {
     expect(home).toMatch(/\{client\?\.id && isSelfServe && \(\s*<SectionErrorBoundary label="Pick a plan">/);
     const workouts = read("src/components/workouts/WorkoutsExperience.tsx");
     expect(workouts).toContain('mode === "self" && isSelfServe ? (');
-    expect(workouts).toContain("Your coach will publish your block soon.");
-    expect(workouts).toContain('<ProgramStartOptions className="mt-4" />');
+    expect(workouts).toContain("Your coach will publish your first block soon.");
+    expect(workouts).toContain('<ProgramStartOptions className="mt-3" />');
     expect(workouts).toContain('{ownLogs && <OpenImports className="mt-4" />}');
     expect(workouts).not.toContain("Resume a past program");
     const pick = read("src/components/portal/pick-plan-card.tsx");

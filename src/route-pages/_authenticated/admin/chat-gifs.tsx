@@ -445,7 +445,7 @@ function ProviderCard({ config, loading }: { config: KlipyConfig | null; loading
               <ol className="list-decimal space-y-0.5 pl-4">
                 <li>Sign up at partner.klipy.com and open API Keys.</li>
                 <li>Create a platform (Web) and copy its key.</li>
-                <li>In Lovable: Cloud → Secrets, add <code className="rounded bg-muted px-1">KLIPY_API_KEY</code> with that key.</li>
+                <li>In Cloudflare → Workers & Pages → jfeffect → Settings → Variables and Secrets, add <code className="rounded bg-muted px-1">KLIPY_API_KEY</code> as a Secret with that key.</li>
                 <li>Back here, it shows Working. Then request Production in the Partner Panel (testing keys allow 100 requests an hour).</li>
               </ol>
             </div>

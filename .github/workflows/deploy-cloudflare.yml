@@ -174,11 +174,10 @@ jobs:
       # default bxenedkkfefgfbenioei; Lovable Cloud was retired as the backend
       # on 2026-12-11). Its URL and public key go into the build and Worker
       # vars, its service key rides with the same Worker version
-      # (--secrets-file). An environment variable SUPABASE_BACKEND=lovable
-      # builds against the old backend instead. Not for PRs.
+      # (--secrets-file). There is no Lovable backend to fall back to. Not for PRs.
       - name: Backend selection
         id: backend
-        if: github.event_name != 'pull_request' && vars.SUPABASE_BACKEND != 'lovable'
+        if: github.event_name != 'pull_request'
         env:
           SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           REF: ${{ vars.OWN_SUPABASE_REF || 'bxenedkkfefgfbenioei' }}

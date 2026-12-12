@@ -195,7 +195,7 @@ function SettingsPage() {
                   <Input value={current?.smtp_user ?? ""} onChange={(e) => set("smtp_user", e.target.value)} placeholder="jaredjamesfit@gmail.com" />
                 </div>
                 <div className="space-y-1 flex items-end">
-                  <p className="text-xs text-muted-foreground">SMTP password is stored as a secret — ask Lovable to add an SMTP_PASSWORD secret when ready.</p>
+                  <p className="text-xs text-muted-foreground">SMTP password is stored as a secret: add SMTP_PASSWORD in Cloudflare → Workers & Pages → jfeffect → Settings → Variables and Secrets when ready.</p>
                 </div>
               </>
             )}
@@ -379,7 +379,7 @@ function SignNowIntegrationCard() {
         <div className="md:col-span-2 pt-2 border-t border-border/50">
           <h4 className="mb-2 text-sm font-semibold">OAuth / API credentials</h4>
           <p className="text-[11px] text-muted-foreground mb-3">
-            Non-secret values live here. Secrets (<code>SIGNNOW_CLIENT_SECRET</code>, <code>SIGNNOW_USERNAME</code>, <code>SIGNNOW_PASSWORD</code>, or a static <code>SIGNNOW_API_TOKEN</code>) must be added via the Lovable Cloud Secrets manager — never paste them into a database field.
+            Non-secret values live here. Secrets (<code>SIGNNOW_CLIENT_SECRET</code>, <code>SIGNNOW_USERNAME</code>, <code>SIGNNOW_PASSWORD</code>, or a static <code>SIGNNOW_API_TOKEN</code>) must be added as Worker secrets (Cloudflare → Workers & Pages → jfeffect → Settings → Variables and Secrets), never pasted into a database field.
           </p>
         </div>
         <div className="space-y-1">

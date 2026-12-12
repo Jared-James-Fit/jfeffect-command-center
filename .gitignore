@@ -33,3 +33,6 @@ dist-ssr
 
 # Cloudflare secrets for wrangler secret bulk (never commit)
 .env.cloudflare*
+
+# Python bytecode
+__pycache__/

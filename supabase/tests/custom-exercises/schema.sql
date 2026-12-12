@@ -1,5 +1,5 @@
 -- Stand-ins for the tables, helpers and policies that
--- drizzle/migrations/0058_custom_exercises.sql changes, with the exercises
+-- drizzle/migrations/0059_custom_exercises.sql changes, with the exercises
 -- policies, duplicate guard, alias guard and resolve_exercise_id as production
 -- had them before (copied from the latest migration that defined them), so the
 -- migration replaces real rules. Name helpers are simplified (lowercase,

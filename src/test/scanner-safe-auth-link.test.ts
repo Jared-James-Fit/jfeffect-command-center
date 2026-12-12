@@ -29,8 +29,10 @@ describe("scannerSafeAuthLink", () => {
       .toBe("https://jfeffect.com/setup?token_hash=hash123&type=invite");
   });
   it("prefers an explicit token hash and redirect", () => {
-    expect(scannerSafeAuthLink({ url: verify("invite", "https://x.lovable.app/setup"), tokenHash: "h2", siteUrl: SITE }))
-      .toBe("https://x.lovable.app/setup?token_hash=h2&type=invite");
+    expect(scannerSafeAuthLink({ url: verify("invite", "https://www.jfeffect.com/setup"), tokenHash: "h2", siteUrl: SITE }))
+      .toBe("https://www.jfeffect.com/setup?token_hash=h2&type=invite");
+    // a Lovable preview host is foreign now
+    expect(scannerSafeAuthLink({ url: verify("invite", "https://x.lovable.app/setup"), tokenHash: "h2", siteUrl: SITE })).toBeNull();
   });
   it("leaves other destinations and foreign hosts alone", () => {
     expect(scannerSafeAuthLink({ url: verify("invite", "https://jfeffect.com/member-setup"), siteUrl: SITE })).toBeNull();

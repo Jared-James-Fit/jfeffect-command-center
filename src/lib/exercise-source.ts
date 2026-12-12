@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 /**
  * Whose library an exercise belongs to, as the person looking at it sees it.
  *
- * The database (0058_custom_exercises) keeps three libraries in one table:
+ * The database (0059_custom_exercises) keeps three libraries in one table:
  *  - app:   the global App Library (no owner), managed by admins only;
  *  - user:  a member's or client's own exercises;
  *  - coach: a coach's exercises, shared with that coach's clients.

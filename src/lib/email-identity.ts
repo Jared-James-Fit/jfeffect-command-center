@@ -1,10 +1,9 @@
 /**
  * Who every app email is from, and where a reply lands.
  *
- * Sending: every app email goes through Lovable Emails on the verified sender domain
- * notify.jfeffect.com (DKIM/SPF live there; DMARC aligns on jfeffect.com). The From
- * address stays noreply@jfeffect.com, the address that sender path is verified for.
- * Only the display name changes per department.
+ * Sending: every app email goes through Resend on the verified jfeffect.com domain
+ * (src/lib/email/resend.server.ts sends From support@jfeffect.com and keeps the
+ * display name). Only the display name changes per department.
  *
  * Replying: each department sets a Reply-To on a real Google Workspace alias, so a
  * client who hits reply reaches the right part of the one JF Effect inbox
@@ -13,7 +12,7 @@
  * Never put a personal Gmail address in anything a client or member receives.
  */
 
-export const EMAIL_SENDER_DOMAIN = "notify.jfeffect.com";
+export const EMAIL_SENDER_DOMAIN = "jfeffect.com";
 export const EMAIL_FROM_ADDRESS = "noreply@jfeffect.com";
 
 /** Public contact addresses. All of them land in the one JF Effect inbox. */

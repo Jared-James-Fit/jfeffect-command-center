@@ -20,7 +20,7 @@ run() {
 }
 migrate() {
   PGOPTIONS='-c client_min_messages=warning' $PSQL -q -d "$DB" -v ON_ERROR_STOP=1 -t \
-    -f drizzle/migrations/0058_custom_exercises.sql >/dev/null
+    -f drizzle/migrations/0059_custom_exercises.sql >/dev/null
 }
 
 run $T/schema.sql

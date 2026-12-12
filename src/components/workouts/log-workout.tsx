@@ -1,13 +1,15 @@
 /**
- * Log a workout that isn't on a program: one tap makes a dated, empty workout
+ * A workout of their own, on any date: one tap makes a dated, empty workout
  * (startLoggedWorkout, in the sessions block every program surface leaves out)
  * and opens it in the logger, where Add exercise is the first thing on screen.
- * One a day: a workout already logged that day is opened again, never a second one.
+ * Today or a day that's passed it's logged; a day ahead it's planned (built now,
+ * logged on the day). One a day: a workout already on that day is opened again,
+ * never a second one, and the app says so.
  */
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Loader2, Plus } from "lucide-react";
+import { ChevronRight, Info, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { startLoggedWorkout } from "@/lib/at-home-backup.functions";
@@ -19,9 +21,29 @@ function isoDay(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-/** Only today or a day that's passed: a workout is logged once it's done or under way. */
-export function canLogWorkoutOn(date: Date, today: Date = new Date()): boolean {
-  return isoDay(date) <= isoDay(today);
+/** A day ahead of today: the workout is planned there, not logged (Dec 12 2026). */
+export function isPlannedDay(date: Date, today: Date = new Date()): boolean {
+  return isoDay(date) > isoDay(today);
+}
+
+/** "Log a workout" on today or a past day, "Plan a workout" on a day ahead. */
+export function logWorkoutLabel(date: Date, today: Date = new Date()): string {
+  return isPlannedDay(date, today) ? "Plan a workout" : "Log a workout";
+}
+
+/** The day already has its one workout of their own: say so where the button was. */
+export const LOGGED_WORKOUT_LIMIT = "One workout of your own a day · add exercises to it";
+
+export function LoggedWorkoutLimitRow({ className }: { className?: string }) {
+  return (
+    <p
+      className={cn("mt-3 flex min-h-11 items-center gap-2.5 border-t border-border pt-3 text-[13px] text-muted-foreground", className)}
+      data-log-workout-limit
+    >
+      <Info className="h-4 w-4 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">{LOGGED_WORKOUT_LIMIT}</span>
+    </p>
+  );
 }
 
 export function LogWorkoutButton({
@@ -39,10 +61,13 @@ export function LogWorkoutButton({
   const navigate = useNavigate();
   const qc = useQueryClient();
   const start = useServerFn(startLoggedWorkout);
+  const planned = isPlannedDay(date);
+  const label = logWorkoutLabel(date);
   const { run, pending } = useSingleFlight(async () => {
     try {
       const res = await start({ data: { clientId, date: isoDay(date) } });
       void qc.invalidateQueries({ queryKey: ["my-workouts", clientId] });
+      if (res.reused) toast.message("Opened that day's workout", { description: "One workout of your own a day. Add exercises to it." });
       await navigate({
         to: "/portal/workouts/$dayId",
         params: { dayId: res.dayId },
@@ -67,7 +92,8 @@ export function LogWorkoutButton({
       >
         {pending ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden /> : <Plus className="h-4 w-4 shrink-0" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">
-          <span className="font-semibold text-foreground">Log a workout</span> · off your program
+          <span className="font-semibold text-foreground">{label}</span>
+          {planned ? " · build it now" : ""}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
       </button>
@@ -83,7 +109,7 @@ export function LogWorkoutButton({
       data-log-workout
     >
       <Plus className="h-4 w-4" aria-hidden />
-      Log a workout
+      {label}
     </Button>
   );
 }

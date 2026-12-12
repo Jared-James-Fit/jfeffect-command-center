@@ -57,7 +57,7 @@ export const sendPaymentLinkEmail = createServerFn({ method: "POST" })
     if (!rec.stripe_payment_link) throw new Error("No Stripe payment link on this purchase. Attach one first.");
     if (!rec.clients?.email) throw new Error("Client has no email on file.");
 
-    // Branded template on the verified notify.jfeffect.com sender (Reply-To billing@).
+    // Branded template from support@jfeffect.com through Resend (Reply-To billing@).
     // A coach may resend a link on purpose, so no idempotency key.
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
