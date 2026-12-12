@@ -158,6 +158,7 @@ export const getMySupportThread = createServerFn({ method: "GET" })
 function memberThreadView(t: any) {
   return {
     id: t.id as string,
+    client_id: (t.client_id ?? null) as string | null,
     handler: t.handler as string,
     status: t.status as string,
     unread_for_member: (t.unread_for_member ?? 0) as number,

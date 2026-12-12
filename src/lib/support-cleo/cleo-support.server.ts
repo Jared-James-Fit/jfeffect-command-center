@@ -113,9 +113,16 @@ export async function runCleoSupportTurn(admin: Db, threadId: string, actorUserI
   try {
     const { askRoute } = await import("@/lib/ai/route-call.server");
     const history = messages.map((m) => ({ role: m.sender_role === "member" ? ("person" as const) : m.sender_role === "cleo" ? ("cleo" as const) : ("team" as const), body: m.body }));
+    // Their own account, program, training and billing (only after their permission above);
+    // a slow or failed read leaves it out rather than holding the answer up.
+    const { readAccountFacts } = await import("@/lib/support-cleo/account-facts.server");
+    const facts = await Promise.race([
+      readAccountFacts(admin, { clientId: person.clientId, userId: ownerId, memberId: thread.member_id ?? null }).catch(() => ""),
+      new Promise<string>((done) => setTimeout(() => done(""), 8_000)),
+    ]);
     const r = await askRoute("support_answer", {
       system: SUPPORT_SYSTEM,
-      prompt: supportPrompt({ tier: person.tier, firstName: person.firstName, history }),
+      prompt: supportPrompt({ tier: person.tier, firstName: person.firstName, history, facts }),
       timeoutMs: 25_000,
     }, { sb: admin, scope: { userId: ownerId }, openaiOnly: true });
     reply = parseCleoReply(r.text);

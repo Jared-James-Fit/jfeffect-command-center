@@ -59,6 +59,18 @@ describe("Cleo hands off what isn't Cleo's", () => {
     expect(escalationTrigger("This is ridiculous, nothing works")).toBe("complaint");
     expect(escalationTrigger("how do I change to kilograms")).toBeNull();
     expect(escalationTrigger("where are my PRs")).toBeNull();
+    // Dec 12 2026: questions about their own billing, training and nutrition are Cleo's (ACCOUNT FACTS);
+    // doing something about money, pain and form videos stay the team's
+    expect(escalationTrigger("when is my next charge?")).toBeNull();
+    expect(escalationTrigger("where's my receipt from last month")).toBeNull();
+    expect(escalationTrigger("what plan am I on and what did I pay")).toBeNull();
+    expect(escalationTrigger("should I deload this week? my squat RPE keeps climbing")).toBeNull();
+    expect(escalationTrigger("how much protein should I eat")).toBeNull();
+    expect(escalationTrigger("why is my bench stalling")).toBeNull();
+    expect(escalationTrigger("please update my credit card")).toBe("billing");
+    expect(escalationTrigger("I got charged double this month")).toBe("billing");
+    expect(escalationTrigger("can you check my form on this video")).toBe("coaching");
+    expect(escalationTrigger("my lower back hurts after deadlifts")).toBe("coaching");
   });
 
   it("the same ask three times, or too many answers in a row, is a hand-off (no endless loop)", () => {
@@ -77,7 +89,7 @@ describe("Cleo hands off what isn't Cleo's", () => {
     expect(cleanAnswer(r!.answer)).toBe("Go to /portal/account#units.");
     expect(cleanAnswer("Open https://example.com to fix it")).toBeNull();
     expect(cleanAnswer("Open /portal/secret-page")).toBeNull();
-    expect(cleanAnswer("x".repeat(700))).toBeNull();
+    expect(cleanAnswer("x".repeat(950))).toBeNull();
     expect(cleanAnswer("**Units** are in Account")).toBe("Units are in Account");
     expect(parseCleoReply('{"answer":"","escalate":true,"category":"made_up"}')?.category).toBe("unsure");
   });

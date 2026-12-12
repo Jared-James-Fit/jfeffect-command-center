@@ -148,6 +148,32 @@ export const SUPPORT_PIN_ID = "jf-support";
 
 export type SupportMsg = { id: string; sender_role: string; body: string; created_at: string; read_at?: string | null; pending?: boolean; attachments?: import("@/components/chat-shared").SharedAttachment[] };
 
+/**
+ * The read receipt under the viewer's newest own message (Dec 12 2026): "Seen" once the other side
+ * read it or answered after it, else "Delivered". `mine` says which messages are the viewer's
+ * (the member's own, or the team's and Cleo's on the staff side). Null while it's still sending.
+ */
+export function supportReceipt(messages: SupportMsg[], mine: (m: SupportMsg) => boolean): { id: string; label: "Seen" | "Delivered" } | null {
+  let idx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) if (mine(messages[i]) && !messages[i].pending) { idx = i; break; }
+  if (idx < 0) return null;
+  const m = messages[idx];
+  const answered = messages.slice(idx + 1).some((x) => !mine(x) && !x.pending);
+  return { id: m.id, label: m.read_at || answered ? "Seen" : "Delivered" };
+}
+
+/** "Active now" within 3 minutes of their last activity in the app, then how long ago, up to a week. */
+export function activeLabel(lastActiveAt: string | null | undefined, now = Date.now()): { now: boolean; label: string } | null {
+  if (!lastActiveAt) return null;
+  const mins = Math.floor((now - new Date(lastActiveAt).getTime()) / 60_000);
+  if (!Number.isFinite(mins) || mins < 0) return null;
+  if (mins < 3) return { now: true, label: "Active now" };
+  if (mins < 60) return { now: false, label: `Active ${mins}m ago` };
+  if (mins < 24 * 60) return { now: false, label: `Active ${Math.floor(mins / 60)}h ago` };
+  if (mins < 7 * 24 * 60) return { now: false, label: `Active ${Math.floor(mins / 1440)}d ago` };
+  return null;
+}
+
 /** The person's newest message, if the team has read it: where "Seen" goes (Instagram's read receipt). */
 export function supportSeenLine(messages: SupportMsg[]): SupportMsg | null {
   const last = messages[messages.length - 1];

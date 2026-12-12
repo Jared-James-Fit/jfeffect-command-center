@@ -10,7 +10,9 @@ import { listenChannel } from "@/lib/realtime-channel";
 import { draftSupportReply, getMemberSupport, replyMemberSupport, updateMemberSupport } from "@/lib/member-support.functions";
 import { CATEGORY_LABEL, CLEO_SUPPORT_LABEL, type Escalation } from "@/lib/support-cleo/rules";
 import { supportQueueState } from "@/lib/support-cleo/queue";
-import { supportLineFor, type SupportMsg } from "@/lib/member-support";
+import { activeLabel, supportLineFor, supportReceipt, type SupportMsg } from "@/lib/member-support";
+import { useChatPresence } from "@/hooks/use-chat-presence";
+import { LiveAvatar } from "@/components/live-indicator";
 import { UserAvatar } from "@/components/user-avatar";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { Button } from "@/components/ui/button";
@@ -78,6 +80,13 @@ export function MemberSupportPane({
   const done = thread?.status === "closed";
   const cleoHasIt = thread?.handler === "cleo" && !done;
   const escalation = (thread?.escalation ?? null) as Escalation | null;
+  // Are they on the app (Dec 12 2026): live while they have a chat with you open, else their last activity.
+  const personClientId: string | null = data?.person?.clientId ?? null;
+  const { peerLive } = useChatPresence(personClientId, "admin", !!personClientId);
+  const active = activeLabel(data?.person?.lastActiveAt);
+  const live = peerLive || !!active?.now;
+  // Under your newest reply: Delivered, then Seen once they've read it.
+  const receipt = supportReceipt(messages, (m) => m.sender_role !== "member");
   const lastRole = (data?.messages ?? []).length ? (data!.messages[data!.messages.length - 1] as Msg).sender_role : null;
   const state = thread ? supportQueueState({ done, handler: thread.handler ?? null, lastSenderRole: lastRole, unread: thread.unread_for_team ?? 0 }) : null;
   const tierLabel = data?.person?.tier === "coaching" ? "Coaching client" : "Free member";
@@ -158,14 +167,23 @@ export function MemberSupportPane({
         </Button>
         {data?.person?.clientId ? (
           <ClientNameLink clientId={data.person.clientId} ariaLabel={`Open ${name} profile`} title="Open profile" className="shrink-0 rounded-full">
-            <UserAvatar src={avatar} name={name} size={40} />
+            <LiveAvatar live={live} size={40} tag={false}>
+              <UserAvatar src={avatar} name={name} size={40} />
+            </LiveAvatar>
           </ClientNameLink>
         ) : (
-          <UserAvatar src={avatar} name={name} size={40} />
+          <LiveAvatar live={live} size={40} tag={false}>
+            <UserAvatar src={avatar} name={name} size={40} />
+          </LiveAvatar>
         )}
         <div className="min-w-0 flex-1">
           <div className="truncate text-[16px] font-semibold leading-5">{name}</div>
-          <div className="truncate text-[13px] leading-[18px] text-muted-foreground">
+          <div className="truncate text-[13px] leading-[18px] text-muted-foreground" data-support-activity>
+            {peerLive ? (
+              <span className="font-medium text-emerald-600 dark:text-emerald-400">Live in chat · </span>
+            ) : active ? (
+              <span className={cn(active.now && "font-medium text-emerald-600 dark:text-emerald-400")}>{active.label} · </span>
+            ) : null}
             {supportLineFor(data?.person?.tier)}{done ? " · Done" : ""}
           </div>
         </div>
@@ -295,7 +313,7 @@ export function MemberSupportPane({
                         <div className={cn("mt-0.5 flex items-center gap-1 px-1 text-[11px] text-muted-foreground", mine && "justify-end")}>
                           {cleo && <MessageCircle className="h-3 w-3" aria-hidden />}
                           {m.pending ? "Sending…" : `${cleo ? `${CLEO_SUPPORT_LABEL} · ` : ""}${timeLabel(m.created_at)}`}
-                          {mine && !m.pending && m.read_at && i === messages.length - 1 ? " · Seen" : ""}
+                          {receipt && receipt.id === m.id ? ` · ${receipt.label}` : ""}
                         </div>
                       )}
                     </div>

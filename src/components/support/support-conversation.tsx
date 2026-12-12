@@ -17,7 +17,17 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { listenChannel } from "@/lib/realtime-channel";
 import { phoneLayoutNow } from "@/lib/portrait-only";
-import { SUPPORT_CHAT_NAME, supportSeenLine, type SupportMsg } from "@/lib/member-support";
+import { SUPPORT_CHAT_NAME, supportReceipt, type SupportMsg } from "@/lib/member-support";
+import { useChatPresence } from "@/hooks/use-chat-presence";
+import { LiveAvatar } from "@/components/live-indicator";
+
+/** What people ask most: one tap sends it (Dec 12 2026). */
+export const SUPPORT_SUGGESTIONS = [
+  "How do League points work?",
+  "How's my training going this month?",
+  "When is my next charge?",
+  "What can Cleo help with?",
+] as const;
 
 const timeLabel = (iso: string) =>
   new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -35,7 +45,7 @@ export function useSupportConversation() {
     queryFn: () => fetchMine({ data: { pov: target.pov } }),
   });
   const messages = (q.data?.messages ?? []) as SupportMsg[];
-  const thread = q.data?.thread as { id: string; unread_for_member?: number; handler?: string; status?: string; escalation?: { category?: string } | null } | null | undefined;
+  const thread = q.data?.thread as { id: string; client_id?: string | null; unread_for_member?: number; handler?: string; status?: string; escalation?: { category?: string } | null } | null | undefined;
   return { ...q, key, previewing, thread, messages };
 }
 
@@ -143,7 +153,10 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
     }
   };
 
-  const seen = supportSeenLine(saved);
+  // Under their newest message: Delivered, then Seen once the team read it or Cleo answered (Dec 12 2026).
+  const receipt = supportReceipt(messages, (m) => m.sender_role === "member");
+  // The team on the app with their chat open: the same presence as the coach chat (chat-presence:{clientId}).
+  const { peerLive: teamLive } = useChatPresence(previewing ? null : thread?.client_id ?? null, "client", !previewing);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background" data-support-conversation>
@@ -153,11 +166,15 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
             <ChevronLeft className="h-5 w-5" />
           </Button>
         )}
-        <img src="/icon-192.png" alt="" className="h-10 w-10 shrink-0 rounded-full border border-border object-cover" />
+        <LiveAvatar live={teamLive} size={40} tag={false}>
+          <img src="/icon-192.png" alt="" className="h-10 w-10 shrink-0 rounded-full border border-border object-cover" />
+        </LiveAvatar>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[16px] font-semibold leading-5">{SUPPORT_CHAT_NAME}</h1>
           <p className="truncate text-[13px] leading-[18px] text-muted-foreground" data-support-who>
-            {teamHasIt ? "The JF Effect team · usually replies within a day" : "Cleo answers first · the team replies within a day"}
+            {teamLive ? (
+              <span className="font-medium text-emerald-600 dark:text-emerald-400">The team is active now</span>
+            ) : teamHasIt ? "The JF Effect team · usually replies within a day" : "Cleo answers first · the team replies within a day"}
           </p>
         </div>
       </header>
@@ -176,9 +193,23 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
               <img src="/icon-192.png" alt="" className="mx-auto mb-3 h-16 w-16 rounded-full border border-border object-cover" />
               <div className="text-[16px] font-semibold">How can we help?</div>
               <p className="mt-1 text-[15px] leading-5 text-muted-foreground">
-                Ask anything about the app or your account. Cleo, JF Effect's assistant, answers first;
-                the team takes anything Cleo can't. Found a bug? Tell us what happened.
+                Cleo, JF Effect's assistant, answers right away: your account, purchases, training,
+                nutrition, progress or the app. Anything Cleo can't, the team answers here.
               </p>
+              {!previewing && (
+                <div className="mt-4 flex flex-wrap justify-center gap-1.5" data-support-suggestions>
+                  {SUPPORT_SUGGESTIONS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => void delivery.queue(q)}
+                      className="min-h-9 rounded-full border border-border px-3 text-[13px] font-medium transition hover:bg-muted active:scale-[0.98]"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -210,7 +241,7 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
                       <div className={cn("mt-0.5 flex items-center gap-1 px-1 text-[11px] text-muted-foreground", mine && "justify-end")}>
                         {cleo && <MessageCircle className="h-3 w-3" aria-hidden />}
                         {m.pending ? "Sending…" : `${mine ? "" : cleo ? `${CLEO_SUPPORT_LABEL} · ` : "JF Effect · "}${timeLabel(m.created_at)}`}
-                        {!m.pending && seen && seen.id === m.id ? " · Seen" : ""}
+                        {receipt && receipt.id === m.id ? ` · ${receipt.label}` : ""}
                       </div>
                     )}
                   </div>

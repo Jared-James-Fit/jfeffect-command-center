@@ -7,11 +7,13 @@
  * something isn't here, Cleo says so and hands the chat to the team.
  *
  * Never put a price, a promise, a policy exception or anything about a
- * particular person in an article: billing, refunds, plan changes and account
- * access are always the team's (Cleo hands those off, rules.ts).
+ * particular person in an article: a person's own numbers come from their
+ * ACCOUNT FACTS (account-facts.server.ts), never from here. Refunds, cancelling,
+ * disputed charges, plan changes and account access are always the team's
+ * (Cleo hands those off, rules.ts).
  */
 
-export const SUPPORT_KB_VERSION = "2026-11-26.1";
+export const SUPPORT_KB_VERSION = "2026-12-12.1";
 
 export type KbTier = "self_serve" | "coaching";
 export type KbLink = { label: string; to: string };
@@ -42,7 +44,7 @@ export const SUPPORT_KB: KbArticle[] = [
     tiers: ["coaching"],
     keywords: ["coach", "message coach", "chat", "check-in", "check in", "form", "reply", "jared"],
     answer:
-      "Your coach's chat is the first chat in Messages. Training, nutrition and anything about your plan goes there; check-ins and forms your coach sends show up in that chat too. JF Effect Support is for questions about the app itself.",
+      "Your coach's chat is the first chat in Messages. Changes to your program or nutrition plan go there; check-ins and forms your coach sends show up in that chat too. Cleo in JF Effect Support answers questions about the app, your account and general training and nutrition, and points you to your coach for anything about changing your plan.",
     links: [{ label: "Messages", to: "/portal/messages" }],
   },
   {
@@ -198,6 +200,30 @@ export const SUPPORT_KB: KbArticle[] = [
     answer:
       "Coaching clients have a private account headshot so their coach can recognize them. It's taken live in Account → Account headshot (photos from your library aren't used): the app guides you into the oval, asks you to blink and turn your head slightly, and takes the photo itself. Only your coach and JF Effect admins see it, and your current photo stays until a new one is approved. If you're asked for an update, you can do it whenever you're ready or tap Remind me later. If your camera won't work, you can ask your coach to take it with you in person.",
     links: [{ label: "Account headshot", to: "/portal/account#account-headshot" }],
+  },
+  {
+    id: "cleo",
+    title: "What Cleo can help with",
+    keywords: ["cleo", "assistant", "ai", "bot", "what can you do", "how does this work", "who are you"],
+    answer:
+      "Cleo is JF Effect's assistant. It can see your own account: your program and next workouts, the workouts you've finished, your League points, bodyweight, nutrition targets and purchases. Ask about any of it, how the app works, or a training or nutrition question, and Cleo answers with suggestions. Cleo doesn't build programs or change anything on your account; refunds, cancelling, account access, pain or injuries go to the JF Effect team, who reply here.",
+    links: [{ label: "Help & Tutorials", to: "/portal/account#help" }],
+  },
+  {
+    id: "league-points",
+    title: "Performance League points",
+    keywords: ["points", "league", "rank", "ranking", "leaderboard", "score", "qualified", "qualify", "dropped", "lost points"],
+    answer:
+      "League points are earned each month: a finished workout 10, every set logged in it +5 (workout points count once a day), a bodyweight log 10 a day, a water log 5 a day, a weekly check-in 15, a Community workout post 15 (once a day, twice a week), and records: 10 for an all-time PR, 5 for a program PR, 3 for a block PR. Put a day's exercises in one workout: splitting a session into several doesn't add points. The month's standings are in Crew → Rankings.",
+    links: [{ label: "Crew", to: "/portal/community" }],
+  },
+  {
+    id: "purchases",
+    title: "Your purchases, payments and receipts",
+    keywords: ["purchase", "purchases", "receipt", "receipts", "invoice", "payment", "payments", "next charge", "renew", "renewal", "billing date", "paid"],
+    answer:
+      "Account → My Purchases lists what you've bought, each payment and its receipt, and when the next charge is. Cancelling, refunds, a charge that looks wrong or changing your card go to the JF Effect team.",
+    links: [{ label: "My Purchases", to: "/portal/purchases" }],
   },
   {
     id: "your-plan",

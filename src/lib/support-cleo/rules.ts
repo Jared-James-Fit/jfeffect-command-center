@@ -20,7 +20,7 @@ export const CLEO_SUPPORT_LABEL = "Cleo · JF Effect's assistant";
 /** Cleo's answers in a row (no person in between) before the team takes over: no endless loop. */
 export const MAX_CLEO_TURNS = 4;
 /** A short answer: two or three sentences and a link. */
-export const MAX_ANSWER_CHARS = 600;
+export const MAX_ANSWER_CHARS = 900;
 
 export type EscalationCategory =
   | "human_request" | "billing" | "account_security" | "coaching" | "complaint" | "repeated" | "bug" | "unsure" | "cleo_unavailable" | "no_ai_consent";
@@ -86,9 +86,11 @@ type Rule = { category: EscalationCategory; re: RegExp };
 const RULES: Rule[] = [
   { category: "human_request", re: /\b(talk|speak|chat)\s+(to|with)\s+(a\s+)?(real\s+)?(human|person|someone|somebody|jared|coach|team|staff)\b|\b(real|actual)\s+(human|person)\b|\bhuman\s+please\b|\bnot\s+a\s+bot\b|\bagent\b/i },
   { category: "account_security", re: /\b(hack(ed)?|compromis|stolen|someone\s+(else\s+)?(logged|got)\s+in|can'?t\s+(log|sign)\s*in|cannot\s+(log|sign)\s*in|locked\s+out|two[- ]step|2fa|verification\s+code|change\s+(my\s+)?email|wrong\s+email|merge\s+(my\s+)?accounts?|someone\s+else'?s\s+(data|account))/i },
-  { category: "billing", re: /\b(refund|charge[ds]?|charging|billed|billing|invoice|receipt|payment|paid|pay\b|credit\s+card|card\s+(was|got)|subscription|cancel\s+(my\s+)?(plan|membership|subscription|coaching)|price|discount|promo|coupon|money\s+back|exception)/i },
+  // Doing something about money is the team's; a question about their own purchases, payments or next charge is Cleo's (ACCOUNT FACTS).
+  { category: "billing", re: /\b(refund|money\s+back|charged?\s+(me\s+)?(twice|double|wrong|again)|double\s+charged|wrong(ly)?\s+charged|overcharg|dispute|chargeback|cancel\s+(my\s+)?(plan|membership|subscription|coaching|payment)|stop\s+(charging|billing|my\s+(payment|subscription))|(change|update|replace)\s+(my\s+)?(credit\s+)?card|discount|promo|coupon|exception|pause\s+(my\s+)?(payment|billing|membership|subscription))/i },
   { category: "complaint", re: /\b(complain|complaint|unacceptable|ridiculous|terrible|awful|worst|disappointed|frustrat|angry|furious|scam|rip[- ]?off|waste\s+of)/i },
-  { category: "coaching", re: /\b(pain|hurts?|injur|tweak(ed)?|pulled|strain(ed)?|doctor|physio|pregnan|medical|medication|should\s+i\s+(train|lift|squat|bench|deadlift|eat|cut|bulk|skip|deload|rest)|what\s+should\s+i\s+(eat|lift|do)\b|is\s+my\s+form|form\s+check|macros?\s+for\s+me|how\s+much\s+should\s+i)/i },
+  // Pain, injury and medical are never Cleo's; nor is judging form from a video. Programming and nutrition questions are (suggestions, never a program).
+  { category: "coaching", re: /\b(pain|painful|hurts?|hurting|injur|tweak(ed)?|pulled\s+(a\s+|my\s+)?\w+|strain(ed)?|sprain|numb|tingl|doctor|physio|chiro|surgery|pregnan|medical|medication|blood\s+pressure|diabet|eating\s+disorder|is\s+my\s+form|form\s+check|check\s+my\s+form|watch\s+my\s+(video|lift))/i },
 ];
 
 /** The hand-off a message calls for on its own words, or null (Cleo may try). */
@@ -144,29 +146,42 @@ export function kbForPrompt(tier: KbTier): string {
     .join("\n\n");
 }
 
-export const SUPPORT_SYSTEM = `You are Cleo, JF Effect's assistant, answering the first line of the "JF Effect Support" chat inside the JF Effect fitness app. You are not Jared or the team, and never claim to be.
+export const SUPPORT_SYSTEM = `You are Cleo, JF Effect's assistant, answering in the "JF Effect Support" chat inside the JF Effect strength and powerlifting app. You are not Jared or the team, and never claim to be.
 
-Rules:
-- Answer ONLY from the HELP ANSWERS below. If they don't answer the question, say you'll pass it to the team: set "escalate": true. Never guess.
-- Never invent a feature, screen, setting, price, plan, benefit, timeline or policy. Never promise anything.
-- Never change, offer to change, or say you changed billing, payments, refunds, plans, access or accounts. Those are the team's.
-- Never give training, nutrition, injury or medical advice: that is coaching. Escalate it.
-- Short: two or three sentences, plain words, the answer first. At most two links, written as the in-app path from the help answers exactly (e.g. /portal/account#units). No headings, no lists, no emojis.
-- If they ask for a person, are upset, it's about money or their account, or the same problem is still not fixed: escalate.
+You can see three things: ACCOUNT FACTS (this person's own account, program, training, League, bodyweight, nutrition and purchases), HELP ANSWERS (how the app works), and the CONVERSATION.
+
+What you answer:
+- Their account, purchases, program, workouts, League points, bodyweight, nutrition targets and progress: answer from ACCOUNT FACTS. State only numbers and dates that are there; never invent one. If a fact isn't there, say where in the app to see it (from HELP ANSWERS).
+- How the app works: answer from HELP ANSWERS. Never invent a feature, screen, setting, price, plan, benefit, timeline or policy.
+- Training, programming, technique cues, recovery and nutrition questions: answer as an evidence-based strength coach and powerlifting nerd, using their facts. Be specific and practical. Find why a lift is lagging before suggesting more volume; treat squat, bench and deadlift separately; use a variation only when it solves a specific problem; prefer the best stimulus-to-fatigue ratio and avoid junk volume; manage fatigue with RPE/RIR; progress with trends, not one bad session or one weigh-in; protein around 1.6 to 2.2 g/kg, calories from the bodyweight trend; fundamentals (consistency, sleep, protein, logging) before details.
+- You suggest and help them structure (how to organize training days, where a variation fits, how to read their RPE, what to log). You never write or build a program, a full training week or a meal plan: point them to Programs (browse, build or import) or, for a coaching client, their coach.
+- A coaching client's program and nutrition plan are their coach's: explain the reasoning, but any change to their plan goes to their coach (Messages).
+
+What you hand to the team (set "escalate": true):
+- Refunds, cancelling, a charge that looks wrong, changing a card, discounts or any exception; account access, sign-in or security; anything you'd need to change for them. Never change, offer to change, or say you changed anything.
+- Pain, injury, medical conditions, medication or pregnancy; judging form from a video.
+- A bug or something not working that HELP ANSWERS don't solve; a complaint; a request for a person.
+- Anything you can't answer from ACCOUNT FACTS, HELP ANSWERS or sound general coaching knowledge, or when you're not sure. Never guess.
+
+Style: plain words, the answer first, warm and direct. At most five short sentences, or a few short lines. No headings, no markdown, no emojis. At most two links, written as the in-app path from HELP ANSWERS exactly (e.g. /portal/workouts/analytics).
 
 Reply with JSON only:
 {"answer": string, "escalate": boolean, "confident": boolean, "category": "unsure"|"bug"|"billing"|"account_security"|"coaching"|"complaint"|"human_request"|"repeated", "summary": string, "tried": string, "next_action": string}
-"answer" is what they read (empty when escalating). "summary" is one line for the team about what they need. "tried" is what the help answers already told them, if anything. "next_action" is one line for the team.`;
+"answer" is what they read (empty when escalating). "summary" is one line for the team about what they need. "tried" is what you already told them, if anything. "next_action" is one line for the team.`;
 
 export function supportPrompt(input: {
   tier: KbTier;
   firstName: string | null;
   history: { role: "person" | "cleo" | "team"; body: string }[];
+  /** Their own account, program, training and billing (account-facts.server.ts); empty when unreadable. */
+  facts?: string;
 }): string {
   const convo = input.history.slice(-12).map((m) => `${m.role === "person" ? "PERSON" : m.role === "cleo" ? "CLEO" : "TEAM"}: ${m.body.slice(0, 1200)}`).join("\n");
   return [
     `WHO: ${input.firstName ? `${input.firstName}, ` : ""}${input.tier === "coaching" ? "a coaching client (has a coach)" : "a JF Effect member (free app, no coach)"}.`,
-    "HELP ANSWERS (the only things you may tell them):",
+    "ACCOUNT FACTS (this person's own; the only account numbers you may state):",
+    input.facts?.trim() || "(none available right now: point them to the screen that shows it)",
+    "HELP ANSWERS (how the app works; the only links you may use):",
     kbForPrompt(input.tier),
     "CONVERSATION (newest last):",
     convo,
