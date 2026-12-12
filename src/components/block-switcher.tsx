@@ -13,6 +13,8 @@ import { listClientBlocks, getBlockTree, listClientPreps } from "@/lib/pl-progra
 import { type CanonicalBlockStatus } from "@/lib/block-status";
 import { cn } from "@/lib/utils";
 import { NewBlockDialog } from "@/components/new-client-block-dialog";
+import { BlockActionsMenu, type BlockChange } from "@/components/program-editor/block-actions-menu";
+import { getCoachPovBoot } from "@/lib/pov/coach-pov-browser";
 import { colorClass, resolveBlockType, type ResolvedBlockType } from "@/lib/block-types";
 import {
   AlertDialog,
@@ -46,7 +48,13 @@ export function BlockSwitcher({
   resolvedTypes,
   variant = "pills",
   allowAdd = false,
+  manage = false,
+  onCurrentRenamed,
 }: {
+  /** The ⋯ menu on each block: rename, duplicate, move, delete (block-actions-menu.tsx). */
+  manage?: boolean;
+  /** The block open in the editor was renamed from its menu: the editor takes the new name. */
+  onCurrentRenamed?: (name: string) => void;
   /** "menu": one compact "Block 2 of 4 ▾" in the editor's navigator row (Nov 23 2026). */
   variant?: "pills" | "menu";
   allowAdd?: boolean;
@@ -72,23 +80,43 @@ export function BlockSwitcher({
   const [switching, setSwitching] = useState<string | null>(null);
   const [pendingBlockId, setPendingBlockId] = useState<string | null>(null);
 
-  const { data: blocks = [] } = useQuery({
+  const { data: allBlocks = [] } = useQuery({
     queryKey: ["pl-blocks", clientId],
     queryFn: () => listClientBlocks(clientId),
     staleTime: 30_000,
   });
+  // An archived block (deleted, history kept) isn't part of the program any more; it stays reachable from Workout archive.
+  const blocks = (allBlocks as any[]).filter((b) => b.id === currentBlockId || !(b.archived || b.status === "Archived"));
+  // Coach POV is read-only for programs: no menu there.
+  const canManage = manage && !getCoachPovBoot();
+
+  const onBlockChanged = async (c: BlockChange) => {
+    await qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] });
+    void qc.invalidateQueries({ queryKey: ["client-assigned-programs"] });
+    void qc.invalidateQueries({ queryKey: ["pl-template-assignments"] });
+    void qc.invalidateQueries({ queryKey: ["admin-finder-assignments"] });
+    if (c.kind === "renamed" && c.blockId === currentBlockId) onCurrentRenamed?.(c.name);
+    if (c.kind === "renamed" || c.kind === "restored") void qc.invalidateQueries({ queryKey: ["pl-block-tree", c.blockId] });
+    if (c.kind === "deleted" && c.blockId === currentBlockId) {
+      // nothing unsaved may be written back into a block that's gone
+      onDiscardUnsaved?.();
+      if (c.next) await navigate({ to: "/admin/blocks/$blockId", params: { blockId: c.next }, replace: true });
+      else await navigate({ to: "/admin/client-programs/$clientId", params: { clientId }, replace: true });
+    }
+  };
 
   const tabsRef = useRef<HTMLDivElement>(null);
   const [addOpen, setAddOpen] = useState(false);
   const { data: preps = [] } = useQuery({ queryKey: ["pl-preps", clientId], queryFn: () => listClientPreps(clientId), enabled: allowAdd && addOpen });
   useLayoutEffect(() => {
-    const el = tabsRef.current, tab = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    // the pill together with its ⋯ menu
+    const el = tabsRef.current, tab = el?.querySelector<HTMLElement>('[aria-selected="true"]')?.parentElement;
     if (!el || !tab) return;
     const a = el.getBoundingClientRect(), b = tab.getBoundingClientRect();
     if (b.left < a.left) el.scrollLeft += b.left - a.left;
     else if (b.right > a.right) el.scrollLeft += b.right - a.right;
   }, [currentBlockId, blocks.length, variant]);
-  if (!blocks.length || (!allowAdd && blocks.length < 2)) return null;
+  if (!blocks.length || (!allowAdd && !canManage && blocks.length < 2)) return null;
 
   const doNavigate = async (blockId: string) => {
     setSwitching(blockId);
@@ -190,8 +218,8 @@ export function BlockSwitcher({
           ? `${b.start_date}${b.end_date ? ` → ${b.end_date}` : ""}`
           : "No dates scheduled";
         return (
+          <span key={b.id} className={cn("inline-flex shrink-0 items-center rounded-lg", active && "bg-secondary")}>
           <button
-            key={b.id}
             type="button"
             disabled={!!switching}
             title={`${b.name} · ${status ?? "—"} · ${dateRange}`}
@@ -232,6 +260,18 @@ export function BlockSwitcher({
               </>
             )}
           </button>
+          {canManage && (
+            <BlockActionsMenu
+              block={{ id: b.id, name: b.name }}
+              index={i}
+              count={blocks.length}
+              clientId={clientId}
+              siblings={blocks}
+              onChanged={(c) => void onBlockChanged(c)}
+              className={active ? "-ml-1.5 mr-0.5" : "-ml-2 opacity-60 hover:opacity-100"}
+            />
+          )}
+          </span>
         );
       })}
     </div>

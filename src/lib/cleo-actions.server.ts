@@ -150,6 +150,16 @@ export async function targetClientOf(admin: any, kind: CleoActionKind, p: any): 
     case "edit_program_day":
       id = await clientOfDay(admin, p.day_id);
       break;
+    case "edit_program_days": {
+      // every day has to be the same client's: one card never reaches two people
+      const ids = new Set<string | null>();
+      for (const e of p.edits) ids.add(await clientOfDay(admin, e.day_id));
+      id = ids.size === 1 ? [...ids][0] : null;
+      if (ids.size > 1) throw new Error("Those workouts aren't all the same client's.");
+      break;
+    }
+    case "edit_block":
+    case "delete_block":
     case "publish_program": {
       const { data } = await admin.from("pl_blocks").select("client_id").eq("id", p.block_id).maybeSingle();
       id = data?.client_id ?? null;
@@ -158,6 +168,14 @@ export async function targetClientOf(admin: any, kind: CleoActionKind, p: any): 
     case "correct_logged_exercise": {
       const { data } = await admin.from("pl_exercise_rows").select("day_id").eq("id", p.row_id).maybeSingle();
       id = data?.day_id ? await clientOfDay(admin, data.day_id) : null;
+      break;
+    }
+    case "move_workout":
+    case "remove_workout": {
+      if (p.workout_id) {
+        const { data } = await admin.from("pl_scheduled_workouts").select("client_id").eq("id", p.workout_id).maybeSingle();
+        id = data?.client_id ?? null;
+      } else id = p.day_id ? await clientOfDay(admin, p.day_id) : null;
       break;
     }
     case "send_meeting_form":
@@ -186,6 +204,10 @@ export async function scopeClientOf(kind: CleoActionKind, p: any): Promise<strin
     switch (kind) {
       case "edit_program_day":
         return await clientOfDay(admin, p.day_id);
+      case "edit_program_days":
+        return p.edits?.[0]?.day_id ? await clientOfDay(admin, p.edits[0].day_id) : null;
+      case "edit_block":
+      case "delete_block":
       case "publish_program": {
         const { data } = await admin.from("pl_blocks").select("client_id").eq("id", p.block_id).maybeSingle();
         return data?.client_id ?? null;
@@ -495,6 +517,13 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
         return training(p.client_id);
       case "edit_program_day":
         return training(await clientOfDay(db, p.day_id));
+      case "edit_program_days":
+        return training(await clientOfDay(db, p.edits[0].day_id));
+      case "edit_block":
+      case "delete_block": {
+        const { data } = await db.from("pl_blocks").select("client_id").eq("id", p.block_id).maybeSingle();
+        return training(data?.client_id);
+      }
       case "remove_workout": {
         if (p.day_id) return training(await clientOfDay(db, p.day_id));
         const { data } = await db.from("pl_scheduled_workouts").select("client_id").eq("id", p.workout_id).maybeSingle();
@@ -563,7 +592,8 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
   const params = CLEO_ACTION_PARAMS[kind].parse(raw);
   const admin = await service();
   // A request the owner will approve runs as this person: their client, checked now and again when it runs.
-  if (route === "ask_owner") await assertRequesterReaches(admin, actor.userId, await targetClientOf(admin, kind, params));
+  // A coach doing it themselves (coachRuns) is checked the same way: only their own client.
+  if (route === "ask_owner" || (route === "run" && !caller.isAdmin && CLEO_ACTION_RULES[kind].coachRuns)) await assertRequesterReaches(admin, actor.userId, await targetClientOf(admin, kind, params));
   let intakeMeta: Record<string, unknown> = {};
   let summary: string;
   if (kind === "update_meet_from_attachment") {
@@ -655,6 +685,14 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown, run:
   const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
   // Defense in depth: request-bound kinds would act as whoever tapped Approve.
   if (actor.asRequester && !CLEO_ACTION_RULES[kind].approvable) throw new Error("Only the owner can do this one himself.");
+  // A coach running a program change on their own: still their client, checked now (they may have been reassigned since).
+  if (!actor.asRequester && CLEO_ACTION_RULES[kind].coachRuns) {
+    const who = await loadCaller(actor.supabase, actor.userId);
+    if (!who.isAdmin) {
+      const admin = await service();
+      await assertRequesterReaches(admin, actor.userId, await targetClientOf(admin, kind, p));
+    }
+  }
   if (kind === "update_meet_from_attachment") {
     const meta = raw as { _meet_before?: Record<string, unknown>; _meet_source?: { path: string; name: string } };
     if (!meta._meet_before || !meta._meet_source) throw new Error("The reviewed source is missing. Ask Cleo for a new card.");

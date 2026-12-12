@@ -12,15 +12,31 @@ const finance = { isAdmin: false, permissions: ["admin.view", "payments.record",
 const admin = { isAdmin: true, permissions: [] as string[] };
 
 describe("who may ask for what", () => {
-  it("a coach's client work waits for the owner; the owner's own kinds and money never reach a coach", () => {
-    for (const k of ["update_client_identity", "send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "build_program", "edit_program_day", "publish_program", "correct_logged_exercise", "set_nutrition_targets"] as const) {
+  it("a coach's non-program client work waits for the owner; the owner's own kinds and money never reach a coach", () => {
+    for (const k of ["update_client_identity", "send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "correct_logged_exercise", "set_nutrition_targets"] as const) {
       expect(routeFor(k, coach), k).toBe("ask_owner");
     }
-    for (const k of ["record_payment", "send_payment_link", "assign_program_template", "add_workout", "remove_workout", "move_workout", "book_appointment", "restore_program_version"] as const) {
+    for (const k of ["record_payment", "send_payment_link", "book_appointment", "restore_program_version"] as const) {
       expect(routeFor(k, coach), k).toBe("not_allowed");
     }
     expect(routeFor("create_task", coach)).toBe("run");
     expect(routeFor("complete_task", coach)).toBe("run");
+  });
+
+  it("a coach runs program changes on their own client themselves, like the editor's buttons (Dec 2026)", () => {
+    const program = ["build_program", "edit_program_day", "edit_program_days", "edit_block", "delete_block", "publish_program", "assign_program_template", "add_workout", "remove_workout", "move_workout"] as const;
+    for (const k of program) {
+      expect(CLEO_ACTION_RULES[k].coachRuns, k).toBe(true);
+      expect(routeFor(k, coach), k).toBe("run");
+      expect(routeFor(k, admin), k).toBe("run");
+      expect(routeFor(k, finance), k).toBe("not_allowed");
+    }
+    // only program kinds skip the owner: nothing else is coachRuns
+    for (const k of CLEO_ACTION_KINDS) if (CLEO_ACTION_RULES[k].coachRuns) expect(program as readonly string[], k).toContain(k);
+    // the assignment is checked when it's offered and again when it runs
+    const server = readFileSync("src/lib/cleo-actions.server.ts", "utf8");
+    expect(server).toContain('if (route === "ask_owner" || (route === "run" && !caller.isAdmin && CLEO_ACTION_RULES[kind].coachRuns)) await assertRequesterReaches(');
+    expect(server).toMatch(/if \(!actor\.asRequester && CLEO_ACTION_RULES\[kind\]\.coachRuns\) \{[\s\S]{0,300}assertRequesterReaches\(admin, actor\.userId, await targetClientOf\(admin, kind, p\)\)/);
   });
 
   it("money is never approvable, and only the admin or a money permission runs it", () => {

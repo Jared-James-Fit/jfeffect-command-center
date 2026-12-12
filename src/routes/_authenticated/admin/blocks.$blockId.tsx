@@ -1074,6 +1074,12 @@ function BlockEditor() {
           <BlockSwitcher
             variant="pills"
             allowAdd
+            manage
+            onCurrentRenamed={(n) => {
+              // renamed from its ⋯ menu: the editor's name follows, so a later save never writes the old one back
+              setName(n);
+              if (originalTreeRef.current) originalTreeRef.current = { ...originalTreeRef.current, block: { ...originalTreeRef.current.block, name: n } };
+            }}
             clientId={clientId}
             currentBlockId={blockId}
             statusMap={blockStatusMap}

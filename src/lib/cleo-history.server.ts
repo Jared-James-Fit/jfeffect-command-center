@@ -13,12 +13,13 @@
  *   itself be undone.
  */
 import type { CleoActionKind } from "@/lib/cleo-actions";
+import type { BlockSnapshot } from "@/lib/block-ops";
 
 type Db = any;
 
 /** Kinds that get a restore point. */
 export const VERSIONED_KINDS = [
-  "edit_program_day", "add_workout", "remove_workout", "move_workout", "correct_logged_exercise",
+  "edit_program_day", "edit_program_days", "edit_block", "delete_block", "add_workout", "remove_workout", "move_workout", "correct_logged_exercise",
   "publish_program", "build_program", "assign_program_template", "set_nutrition_targets",
 ] as const;
 export type VersionedKind = (typeof VERSIONED_KINDS)[number];
@@ -45,6 +46,10 @@ export type Snapshot = {
   nutrition?: { target: any | null };
   /** remove_workout: what was taken away (the card and its rows, or just calendar entries). */
   removed?: { day: any | null; rows: any[]; scheduled: any[] };
+  /** delete_block: everything the block had (an archived one gets its status back; a deleted one is put back whole). */
+  deletedBlock?: BlockSnapshot;
+  /** edit_block: the block as it was, the client's block order, and (remove_weeks) its whole tree. */
+  blockEdit?: { op: string; block: { id: string; name: string; start_date: string | null; end_date: string | null; status: string; weeks: number }; order: Array<{ id: string; sort_order: number }>; tree?: BlockSnapshot };
   /** What the change created (add_workout's day, a new block). */
   created?: { day_id?: string; block_id?: string };
 };
@@ -83,6 +88,26 @@ export async function captureBefore(sb: Db, kind: CleoActionKind, p: any): Promi
       const owner = await clientOfDay(sb, p.day_id);
       if (!owner.client_id) return null;
       return { clientId: owner.client_id, blockId: owner.block_id, snapshot: { v: 1, days: await dayRows(sb, t.days.map((d: any) => d.id)) }, startedAt };
+    }
+    case "edit_program_days": {
+      const ids: string[] = p.edits.map((e: any) => e.day_id);
+      const owner = await clientOfDay(sb, ids[0]);
+      if (!owner.client_id) return null;
+      return { clientId: owner.client_id, blockId: owner.block_id, snapshot: { v: 1, days: await dayRows(sb, ids) }, startedAt };
+    }
+    case "delete_block": {
+      const { snapshotBlock } = await import("@/lib/block-ops");
+      const snap = await snapshotBlock(sb, p.block_id);
+      return { clientId: snap.block.client_id, blockId: snap.block.id, snapshot: { v: 1, deletedBlock: snap }, startedAt };
+    }
+    case "edit_block": {
+      const ops = await import("@/lib/block-ops");
+      const { data: b } = await sb.from("pl_blocks").select("id, client_id, name, start_date, end_date, status, weeks").eq("id", p.block_id).maybeSingle();
+      if (!b) return null;
+      const order = (await ops.clientBlockList(sb, b.client_id)).map((x: any) => ({ id: x.id, sort_order: x.sort_order }));
+      const tree = p.op === "remove_weeks" ? await ops.snapshotBlock(sb, b.id) : undefined;
+      const { client_id, ...block } = b;
+      return { clientId: client_id, blockId: b.id, snapshot: { v: 1, blockEdit: { op: p.op, block, order, ...(tree ? { tree } : {}) } }, startedAt };
     }
     case "correct_logged_exercise": {
       const { data: row } = await sb.from("pl_exercise_rows").select("id, day_id, exercise_id, exercise_name_override, time_profile").eq("id", p.row_id).maybeSingle();
@@ -137,14 +162,14 @@ export async function saveVersion(sb: Db, cap: Capture, kind: CleoActionKind, p:
         .maybeSingle();
       if (data) snapshot.created = { day_id: data.id };
     }
-    if (kind === "build_program" || kind === "assign_program_template") {
+    if (kind === "build_program" || kind === "assign_program_template" || (kind === "edit_block" && p.op === "duplicate")) {
       const { data } = await sb.from("pl_blocks").select("id").eq("client_id", cap.clientId).gte("created_at", cap.startedAt).order("created_at", { ascending: false }).limit(1).maybeSingle();
       if (data) snapshot.created = { block_id: data.id };
     }
     const admin = await service();
     await admin.from("pl_program_versions").insert({
       client_id: cap.clientId,
-      block_id: snapshot.created?.block_id ?? cap.blockId,
+      block_id: kind === "edit_block" ? cap.blockId : snapshot.created?.block_id ?? cap.blockId,
       kind,
       summary: summary.slice(0, 2000),
       payload: snapshot,
@@ -192,6 +217,9 @@ export async function describeRestore(db: Db, versionId: string): Promise<string
   const what = String(v.summary).split("\n")[0].replace(/[.:]$/, "");
   const how: Record<string, string> = {
     edit_program_day: "Put the workout back the way it was before",
+    edit_program_days: "Put those workouts back the way they were before (any trained since stay as trained)",
+    delete_block: "Put the block back (an archived one gets its status back; a deleted one comes back with its weeks, workouts and calendar)",
+    edit_block: "Put the block back the way it was (its name, place, dates or weeks)",
     correct_logged_exercise: "Put the exercise back to what it was (logged sets stay as entered)",
     publish_program: "Put the block's visibility back",
     move_workout: "Move the workout back to its old date",
@@ -266,7 +294,78 @@ export async function restoreVersion(actor: { supabase: Db; userId: string; asRe
   try {
     let text: string;
     switch (v.kind) {
-      case "edit_program_day": {
+      case "delete_block": {
+        if (!snap.deletedBlock) throw new Error("Nothing to put back.");
+        const { restoreBlockOp } = await import("@/lib/block-ops");
+        const r = await restoreBlockOp(sb, snap.deletedBlock);
+        text = r === "unarchived" ? "The block is back on their program." : "The block is back, with its weeks, workouts and calendar.";
+        break;
+      }
+      case "edit_block": {
+        const e = snap.blockEdit;
+        if (!e) throw new Error("Nothing to put back.");
+        const ops = await import("@/lib/block-ops");
+        switch (e.op) {
+          case "rename":
+            await ops.renameBlockOp(sb, e.block.id, e.block.name);
+            text = `Named "${e.block.name}" again.`;
+            break;
+          case "move":
+            for (const o of e.order) await sb.from("pl_blocks").update({ sort_order: o.sort_order }).eq("id", o.id);
+            text = "Block order put back.";
+            break;
+          case "duplicate": {
+            const copy = snap.created?.block_id;
+            if (!copy) throw new Error("I couldn't find the copy that was made.");
+            const out = await ops.deleteBlockOp(sb, copy, { userId: actor.userId });
+            text = out.outcome === "deleted" ? "The copy is deleted." : "The copy has logged workouts now, so it was archived with its history kept.";
+            break;
+          }
+          case "set_dates": {
+            if (e.block.start_date) {
+              const { setBlockScheduleFn } = await import("@/lib/block-lifecycle.functions");
+              await setBlockScheduleFn({ data: { blockId: e.block.id, startDate: e.block.start_date, endDate: e.block.end_date } });
+            } else {
+              const { error } = await sb.from("pl_blocks").update({ start_date: null, end_date: null, status: e.block.status }).eq("id", e.block.id);
+              if (error) throw new Error(error.message);
+            }
+            text = e.block.start_date ? `Dates put back (${e.block.start_date} to ${e.block.end_date ?? "open"}).` : "Undated again.";
+            break;
+          }
+          case "add_weeks": {
+            const { data: now } = await sb.from("pl_weeks").select("id").eq("block_id", e.block.id).is("deleted_at", null);
+            const extra = ((now ?? []) as any[]).length - e.block.weeks;
+            if (extra > 0) await ops.removeLastWeeksOp(sb, e.block.id, extra);
+            text = `Back to ${e.block.weeks} weeks.`;
+            break;
+          }
+          case "remove_weeks": {
+            const t = e.tree;
+            if (!t) throw new Error("Nothing to put back.");
+            const strip = ({ updated_at: _u, ...row }: any) => row;
+            const { data: have } = await sb.from("pl_weeks").select("id").eq("block_id", e.block.id);
+            const haveIds = new Set(((have ?? []) as any[]).map((w) => w.id));
+            const weeks = t.weeks.filter((w) => !haveIds.has(w.id));
+            const weekIds = new Set(weeks.map((w) => w.id));
+            const days = t.days.filter((d) => weekIds.has(d.week_id));
+            const dayIds = new Set(days.map((d) => d.id));
+            if (weeks.length) { const { error } = await sb.from("pl_weeks").insert(weeks.map(strip)); if (error) throw new Error(error.message); }
+            if (days.length) { const { error } = await sb.from("pl_days").insert(days.map(strip)); if (error) throw new Error(error.message); }
+            const rows = t.rows.filter((r) => dayIds.has(r.day_id));
+            if (rows.length) { const { error } = await sb.from("pl_exercise_rows").insert(rows.map(strip)); if (error) throw new Error(error.message); }
+            const sched = t.scheduled.filter((x) => dayIds.has(x.source_day_id));
+            if (sched.length) { const { error } = await sb.from("pl_scheduled_workouts").insert(sched.map(strip)); if (error) throw new Error(error.message); }
+            await sb.from("pl_blocks").update({ weeks: e.block.weeks }).eq("id", e.block.id);
+            text = `Put back ${weeks.length} week${weeks.length === 1 ? "" : "s"}.`;
+            break;
+          }
+          default:
+            throw new Error("That change can't be undone here.");
+        }
+        break;
+      }
+      case "edit_program_day":
+      case "edit_program_days": {
         const days = snap.days ?? [];
         // Restore point of the current state, so the undo can be undone too.
         const current = await dayRows(sb, days.map((d) => d.id));

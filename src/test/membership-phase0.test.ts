@@ -51,7 +51,11 @@ describe("logged training is never deleted by editing a program", () => {
 
   it("a program with logged workouts is archived instead of deleted", () => {
     expect(programs).toMatch(/export async function deleteBlock\(blockId: string\): Promise<"deleted" \| "archived">/);
-    expect(programs).toMatch(/if \(\(await loggedIds\("block", \[blockId\]\)\)\.has\(blockId\)\) \{\s*await archiveBlock\(blockId\);/);
+    // one implementation for the editor, the block menu and Cleo (block-ops.ts)
+    expect(programs).toContain('return (await deleteBlockOp(sb, blockId)).outcome;');
+    const ops = readFileSync("src/lib/block-ops.ts", "utf8");
+    expect(ops).toMatch(/\.has\(blockId\)\) \{\s*await archiveForHistory\(db, blockId,/);
+    expect(ops).toMatch(/if \(error\.hint !== "pl_history_locked"[^\n]*\n\s*await archiveForHistory\(db, blockId,/);
   });
 
   it("copy week / copy day / clear future weeks leave trained days alone", () => {
