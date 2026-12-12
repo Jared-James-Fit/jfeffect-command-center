@@ -17,9 +17,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { completeWorkout } from "@/lib/workout-completion.functions";
 import { getSetVideoJobs, isActiveJob } from "@/lib/set-videos/jobs";
 import {
+  STUCK_AFTER,
   enqueueOfflineWrite,
+  getQueueSnapshot,
   registerQueueHandler,
 } from "@/lib/workout-offline-queue";
+import { WORKOUT_TABLE_HANDLER } from "@/lib/offline/workout-table-sync";
 import {
   clearOfflineCompletion,
   listOfflineCompletions,
@@ -45,6 +48,20 @@ export function queueFinishedWorkoutFilm(
   });
 }
 
+/** Longest a finished workout waits on its sets before it syncs regardless. */
+export const COMPLETION_WAIT_FOR_SETS_MS = 15 * 60_000;
+
+/** Sets or notes for this athlete still trying to go in (not stuck), within the wait. */
+export function completionShouldWait(clientId: string | null | undefined, queuedAt: number | null | undefined, now = Date.now()): boolean {
+  if (!clientId) return false;
+  if (queuedAt && now - queuedAt > COMPLETION_WAIT_FOR_SETS_MS) return false;
+  return getQueueSnapshot().some((item) =>
+    item.handlerKey === WORKOUT_TABLE_HANDLER &&
+    item.attempts < STUCK_AFTER &&
+    item.payload?.payload?.client_id === clientId,
+  );
+}
+
 let registered = false;
 
 export function registerWorkoutCompletionSync() {
@@ -60,6 +77,11 @@ export function registerWorkoutCompletionSync() {
       const { data } = await supabase.auth.getSession();
       if (data.session?.user.id !== queuedForUser) throw new Error("Sign in to the original account to sync this workout");
     }
+    // The server scores a finished workout on the sets it has: one finished
+    // offline waits while this athlete's queued sets and notes are still going
+    // in (they run first in each pass; a set that keeps failing or a long wait
+    // doesn't hold it back for good).
+    if (completionShouldWait(queuedForClient, queuedAt)) return "defer";
     const result = await completeWorkout({ data: {
       ...completion,
       preserveCompleted: true,

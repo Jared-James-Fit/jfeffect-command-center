@@ -118,7 +118,8 @@ import { EffortScaleHeader } from "@/components/workout-day/effort-scale-help";
 import { applyOptimisticSetResult } from "@/lib/optimistic-set-result";
 import { getClientBodyweightKgSeries, smoothedBodyweightKgAt, type BodyweightKgPoint } from "@/lib/bodyweight";
 import { finalWarmupRow, offersLastWarmup, warmupInUnit, warmupStyleOf, warmupsForModel } from "@/lib/final-warmup";
-import { enqueueOfflineWrite, registerQueueHandler, supersedeOfflineWrite } from "@/lib/workout-offline-queue";
+import { enqueueOfflineWrite, supersedeOfflineWrite } from "@/lib/workout-offline-queue";
+import { WORKOUT_TABLE_HANDLER, clearMountedWorkoutAdapter, queuedTableWrite, setMountedWorkoutAdapter } from "@/lib/offline/workout-table-sync";
 import { getSetVideoJobs, isActiveJob } from "@/lib/set-videos/jobs";
 import { queueFinishedWorkoutFilm } from "@/lib/offline/workout-completion-sync";
 import { FILM_REVIEW_WAIT_MS } from "@/lib/workout-film";
@@ -583,46 +584,12 @@ function WorkoutDay({
   const cleoAllowed = useCleoAccess();
   const authReady = !authLoading && !!authUser;
 
-  // Register a passthrough handler so any autosave that hits its
-  // permanent-failure threshold can hand the write to the durable queue.
-  // The queue retries on its own schedule and escalates to coaches after 3
-  // more attempts. Handler is idempotent: payload describes table + row.
+  // Queued writes replay app-wide (lib/offline/workout-table-sync.ts), each
+  // against the workout it was logged in. Only ones queued by the previous
+  // version need this screen's adapter to know their workout.
   useEffect(() => {
-    registerQueueHandler("portal_table_upsert", async (p: any) => {
-      if (!p?.table) return;
-      // Route through the active adapter when one is mounted so member
-      // contexts replay queued writes against member_* tables, not pl_*.
-      // Falls back to direct sb.from() for legacy portal-only deploys.
-      if (adapter) {
-        if (p.table === "pl_row_results") {
-          await adapter.upsertPlRowResultRaw(p.payload, p.id ?? null);
-          return;
-        }
-        if (p.table === "pl_exercise_notes") {
-          await adapter.upsertPlExerciseNoteRaw(p.payload, p.id ?? null);
-          return;
-        }
-        if (p.table === "pl_day_completions") {
-          await adapter.upsertPlDayCompletionRaw(p.payload, p.id ?? null);
-          return;
-        }
-      }
-      if (p.id) {
-        const { error } = await sb.from(p.table).update(p.payload).eq("id", p.id);
-        if (error) throw error;
-      } else if (p.table === "pl_row_results") {
-        const { error } = await sb.from(p.table)
-          .upsert(p.payload, { onConflict: "row_id,client_id,set_index" });
-        if (error) throw error;
-      } else if (p.table === "pl_day_completions") {
-        const { error } = await sb.from(p.table)
-          .upsert(p.payload, { onConflict: "day_id,client_id" });
-        if (error) throw error;
-      } else {
-        const { error } = await sb.from(p.table).insert(p.payload);
-        if (error) throw error;
-      }
-    });
+    setMountedWorkoutAdapter(adapter ?? null);
+    return () => clearMountedWorkoutAdapter(adapter);
   }, [adapter]);
 
   const { data: clientFromQuery } = useQuery({
@@ -1948,8 +1915,8 @@ function WorkoutDay({
         label: "Workout notes",
         // the app was only put away: this screen's own save gets the first go
         notBefore: hidden ? Date.now() + HIDDEN_QUEUE_GRACE_MS : undefined,
-        handlerKey: "portal_table_upsert",
-        payload: {
+        handlerKey: WORKOUT_TABLE_HANDLER,
+        payload: queuedTableWrite(adapter, {
           table: "pl_day_completions",
           id: completion?.id ?? null,
           payload: {
@@ -1959,7 +1926,7 @@ function WorkoutDay({
             client_notes: value.notes || null,
             actual_duration_min: value.actualMin ? parseInt(value.actualMin) : null,
           },
-        },
+        }),
       });
     },
     onSave: async ({ notes, actualMin }) => {
@@ -6904,8 +6871,8 @@ function SetRow({
         // the app was only put away (or is closing): the row's own save gets the
         // first go; if the app is gone, the next launch sends this copy
         notBefore: hidden ? Date.now() + HIDDEN_QUEUE_GRACE_MS : undefined,
-        handlerKey: "portal_table_upsert",
-        payload: {
+        handlerKey: WORKOUT_TABLE_HANDLER,
+        payload: queuedTableWrite(adapter, {
           table: "pl_row_results",
           id: existing?.id ?? null,
           payload: withMemberWorkoutIndexes({
@@ -6927,7 +6894,7 @@ function SetRow({
             ...(autoDuration ? { completed_duration_seconds: autoDuration, completion_method: "prescribed_quick_confirm" } : {}),
             completed_at: completedAt,
           }, adapter, workoutId),
-        },
+        }),
       });
     },
     onSave: async ({ load, reps, rpe, velocity, calories, distance, distanceUnit: distUnit, unit, bw, loadType }) => {
@@ -7646,8 +7613,8 @@ function SetRow({
       enqueueOfflineWrite({
         id: `portal_set_time:${rowId}:${clientId}:${setIndex}`,
         label: `Saved set ${setIndex}`,
-        handlerKey: "portal_table_upsert",
-        payload: { table: "pl_row_results", id: existing?.id ?? null, payload },
+        handlerKey: WORKOUT_TABLE_HANDLER,
+        payload: queuedTableWrite(adapter, { table: "pl_row_results", id: existing?.id ?? null, payload }),
       });
       toast.message(`Saved set ${setIndex} offline — will sync`);
     }

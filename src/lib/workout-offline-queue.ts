@@ -27,9 +27,13 @@ type QueueItem = {
 };
 
 const STORE_KEY = "lov:wo-queue:v1";
-const STUCK_AFTER = 3;
+export const STUCK_AFTER = 3;
+/** The finished-workout handler (offline/workout-completion-sync.ts): it runs last. */
+const COMPLETION_HANDLER = "workout_completion_finish";
 
-type Handler = (payload: any) => Promise<void>;
+/** "defer": not ready to run yet (it waits for something else); not a failed try. */
+export type QueueHandlerResult = void | "defer";
+type Handler = (payload: any) => Promise<QueueHandlerResult>;
 const handlers = new Map<string, Handler>();
 const backgroundInFlight = new Set<string>();
 let stuckListener: ((item: QueueItem) => void) | null = null;
@@ -139,7 +143,14 @@ async function runItem(item: QueueItem, handler: Handler) {
   persist();
   notify();
   try {
-    await handler(item.payload);
+    if ((await handler(item.payload)) === "defer") {
+      // waiting its turn: it stays, and the wait never counts toward "stuck"
+      item.attempts = Math.max(0, item.attempts - 1);
+      item.lastTriedAt = null;
+      persist();
+      notify();
+      return;
+    }
     items = items.filter((candidate) => candidate !== item);
     persist();
     notify();
@@ -161,7 +172,11 @@ export async function runQueue() {
     return;
   }
   const now = Date.now();
-  const due = items.filter((item) => (item.notBefore ?? 0) <= now && !backgroundInFlight.has(item.id));
+  // A finished workout goes after the day's sets and notes waiting with it, so
+  // it's scored on everything that was logged (stable order otherwise).
+  const due = items
+    .filter((item) => (item.notBefore ?? 0) <= now && !backgroundInFlight.has(item.id))
+    .sort((a, b) => Number(a.handlerKey === COMPLETION_HANDLER) - Number(b.handlerKey === COMPLETION_HANDLER));
   if (due.length === 0) {
     schedulePending();
     return;

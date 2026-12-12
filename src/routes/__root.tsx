@@ -48,6 +48,7 @@ import { OnlineOfflineBanner } from "@/components/pwa/online-offline-banner";
 // Side-effect import: registers durable-queue handlers for cross-feature
 // offline writes (bodyweight, water, …) so pending items can drain at boot.
 import "@/lib/offline/data-handlers";
+import "@/lib/offline/workout-table-sync";
 import "@/lib/offline/workout-completion-sync";
 import { DEFAULT_SHARE_DESCRIPTION, SITE_NAME, shareImageMeta, shareMeta } from "@/lib/share-meta";
 // The HTML5 drag-and-drop polyfill for touch screens is loaded only by the one
