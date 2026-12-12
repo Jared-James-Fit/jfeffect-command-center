@@ -314,6 +314,9 @@ describe("the program builder keeps one load in one unit", () => {
 
   it("copying a week or saving a block as a template carries the row's unit", () => {
     const programs = readFileSync("src/lib/pl-programs.ts", "utf8");
-    expect(programs.match(/load_unit: (opts\.prescriptions \? )?r\.load_unit \?\? null/g)?.length).toBe(3);
+    // copying a week (two paths) in pl-programs.ts
+    expect(programs.match(/load_unit: (opts\.prescriptions \? )?r\.load_unit \?\? null/g)?.length).toBe(2);
+    // saving a block as a template keeps every prescription column, the unit included (save-as-template.ts)
+    expect(readFileSync("src/lib/programs/save-as-template.ts", "utf8")).toMatch(/const ROW_FIELDS = \[[^\]]*"load_unit"/);
   });
 });
