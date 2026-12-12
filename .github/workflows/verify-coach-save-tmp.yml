@@ -1,0 +1,47 @@
+name: Temporary Lovable leftovers inventory (read-only)
+on:
+  pull_request:
+    paths: ['.github/workflows/verify-coach-save-tmp.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Worker secret names (no values)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          for w in jfeffect jfeffect-staging; do echo "== $w"; npx --yes wrangler@4 secret list --name "$w" 2>/dev/null | jq -r '.[].name' | sort | tr '\n' ' '; echo; done
+      - name: DNS records naming Lovable (names and types only)
+        env:
+          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          z=$(curl -s -H "Authorization: Bearer $T" "https://api.cloudflare.com/client/v4/zones?name=jfeffect.com" | jq -r '.result[0].id // empty')
+          echo "zone readable: ${z:+yes}"
+          [ -n "$z" ] || exit 0
+          r=$(curl -s -H "Authorization: Bearer $T" "https://api.cloudflare.com/client/v4/zones/$z/dns_records?per_page=200")
+          echo "dns read ok: $(echo "$r" | jq -r .success) records: $(echo "$r" | jq '.result|length')"
+          echo "$r" | jq -r '.result[] | select((.name+" "+.content)|test("lovable|185\\.158\\.133";"i")) | [.type,.name,(.content|.[0:60]),.proxied]|@tsv'
+          echo "-- dmarc"; echo "$r" | jq -r '.result[] | select(.name|startswith("_dmarc")) | .content'
+          echo "-- notify"; echo "$r" | jq -r '.result[] | select(.name|test("notify")) | [.type,.name,(.content|.[0:60])]|@tsv'
+          t=$(curl -s -H "Authorization: Bearer $T" "https://api.cloudflare.com/client/v4/user/tokens/verify" | jq -r '.result.status // .errors[0].message')
+          echo "token: $t"
+      - name: Install the PostgreSQL 18 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Google calendar connections (counts only)
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -A -F ' | ' -v ON_ERROR_STOP=0 <<'SQL'
+          begin read only;
+          select 'google connections', count(*), count(*) filter (where last_error is not null) from public.google_calendar_connections;
+          select column_name from information_schema.columns where table_schema='public' and table_name='google_calendar_connections' order by ordinal_position;
+          rollback;
+          SQL
