@@ -65,8 +65,8 @@ export function ExerciseQuickCreateForm({
   const qc = useQueryClient();
   const { user, role } = useAuth();
   const staff = role === "admin" || role === "coach";
-  // A coach's new exercise is theirs (My exercises); only an admin adds to the global library.
-  const ownLibrary = role === "coach";
+  // Everyone's new exercise is theirs (My exercises); only an admin adds to the global library.
+  const ownLibrary = role !== "admin";
   // Touch devices never auto-focus: Android Chrome pops the soft keyboard +
   // autofill strip while Radix is still moving focus, which leaves the field
   // unable to receive keystrokes. Desktop keeps the convenience.

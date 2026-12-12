@@ -43433,6 +43433,7 @@ export type Database = {
       }
       current_coach_id: { Args: Record<PropertyKey, never>; Returns: string }
       current_member_id: { Args: Record<PropertyKey, never>; Returns: string }
+      delete_own_exercise: { Args: { _exercise: string }; Returns: string }
       delete_email: {
         Args: { message_id: number; queue_name: string }
         Returns: boolean
