@@ -2600,8 +2600,18 @@ function WorkoutDay({
     const n = Math.max(0, Math.min(storyRowIds.length - 1, i));
     // a set being typed saves on blur, and the keyboard doesn't ride along
     (document.activeElement as HTMLElement | null)?.blur?.();
-    // a swipe up / down brings its own (vertical) entrance, so no sideways glide
-    el.scrollTo({ left: n * el.clientWidth, behavior: opts?.instant || storyReduced() ? "auto" : "smooth" });
+    const from = el.clientWidth ? Math.round(el.scrollLeft / el.clientWidth) : n;
+    // Always an instant jump: iOS doesn't run a smooth scrollTo on this snapping,
+    // overflow-hidden row (Next and ‹ did nothing on iPhone). The glide is the
+    // card's own entrance instead, the same as a swipe's.
+    el.scrollTo({ left: n * el.clientWidth, behavior: "auto" });
+    // a swipe brings its own (vertical) entrance, so no sideways glide
+    if (opts?.instant || storyReduced() || from === n) return;
+    const card = el.querySelectorAll<HTMLElement>("[data-story-slide]")[n]?.firstElementChild as HTMLElement | null;
+    card?.animate?.(
+      [{ transform: `translateX(${(n > from ? 1 : -1) * 48}px)`, opacity: 0 }, { transform: "none", opacity: 1 }],
+      { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+    );
   }, [storyRowIds.length]);
 
   // Closing: the list picks up at the exercise story view was on.
