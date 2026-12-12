@@ -1,0 +1,27 @@
+name: Temporary Google sign-in diagnosis (read-only)
+on:
+  pull_request:
+    paths: [".github/workflows/verify-coach-save-tmp.yml"]
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Requests to the Google callback (counts by status, no personal data)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          zone=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/zones?name=jfeffect.com" | jq -r '.result[0].id')
+          since=$(date -u -d '-6 hours' +%Y-%m-%dT%H:%M:%SZ)
+          q=$(jq -n --arg z "$zone" --arg s "$since" '{query:"query($z:String!,$s:Time!){viewer{zones(filter:{zoneTag:$z}){httpRequestsAdaptiveGroups(limit:50,filter:{datetime_gt:$s,clientRequestPath_like:\"%/google/oauth/callback%\"}){count dimensions{edgeResponseStatus clientRequestHTTPMethodName datetimeMinute}}}}}",variables:{z:$z,s:$s}}')
+          curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" https://api.cloudflare.com/client/v4/graphql -d "$q" | jq -c '.errors // .data.viewer.zones[0].httpRequestsAdaptiveGroups'
+      - name: Google connections (counts only)
+        env:
+          DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          psql "$DB" -X -A -F ' | ' -c "
+          select 'workspace_rows' k, count(*)::text v from google_calendar_connections
+          union all select 'workspace_last_error_set', count(*)::text from google_calendar_connections where last_error is not null
+          union all select 'client_cal_rows', count(*)::text from client_google_calendars
+          union all select 'client_cal_with_refresh', count(*)::text from client_google_calendars where refresh_token is not null
+          union all select 'client_cal_newest', coalesce(max(created_at)::text,'-') from client_google_calendars" || true
