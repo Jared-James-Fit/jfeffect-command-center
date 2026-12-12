@@ -1,0 +1,50 @@
+name: Temporary cleanup of two empty program blocks (guarded)
+on:
+  pull_request:
+    paths: ['.github/workflows/matt-empty-blocks-tmp.yml']
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install psql
+        run: sudo apt-get install -y -qq postgresql-client >/dev/null
+      - name: Delete exactly the two empty leftover blocks (kept in Program history)
+        env:
+          DB_URL: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -P pager=off <<'SQL'
+          begin;
+          select exists (select 1 from pg_trigger where tgname = 'pl_keep_deleted_block' and not tgisinternal) as trigger_ready \gset
+          \if :trigger_ready
+          \else
+            \echo 'ABORT: the archive trigger is not installed, nothing deleted'
+            rollback;
+            \quit
+          \endif
+          create temp table cand on commit drop as
+            select b.id, b.created_at
+              from public.pl_blocks b
+             where b.client_id = (select client_id from public.pl_blocks where id::text like '836752ad%')
+               and b.id::text not like '836752ad%'
+               and b.created_by is null
+               and date_trunc('minute', b.created_at) in ('2026-12-10 22:58:00+00'::timestamptz, '2026-12-11 21:03:00+00'::timestamptz)
+               and not exists (select 1 from public.pl_weeks w join public.pl_days d on d.week_id = w.id join public.pl_exercise_rows r on r.day_id = d.id where w.block_id = b.id)
+               and not exists (select 1 from public.pl_weeks w join public.pl_days d on d.week_id = w.id join public.pl_day_completions c on c.day_id = d.id where w.block_id = b.id);
+          select id, created_at from cand order by created_at;
+          select (count(*) = 2) as exactly_two from cand \gset
+          \if :exactly_two
+          \else
+            \echo 'ABORT: expected exactly 2 empty blocks, nothing deleted'
+            rollback;
+            \quit
+          \endif
+          delete from public.pl_blocks where id in (select id from cand);
+          select count(*) as kept_in_history from public.pl_program_versions v join cand c on c.id = v.block_id where v.kind = 'delete_block' and v.restored_at is null;
+          select (select count(*) from public.pl_blocks b where b.client_id = (select client_id from public.pl_blocks where id::text like '836752ad%')) as blocks_left,
+                 (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id::text like '836752ad%') as real_block_rows;
+          commit;
+          \echo 'DONE'
+          SQL
