@@ -72,7 +72,9 @@ describe("startLoggedWorkout", () => {
     expect(m).toContain("RAISE EXCEPTION 'set counts changed");
     expect(m).toContain("RAISE EXCEPTION 'posts");
     const journal = JSON.parse(read("drizzle/migrations/meta/_journal.json"));
-    expect(journal.entries.at(-1).tag).toBe("0056_one_logged_workout_a_day");
+    // recorded right after 0055 (later migrations may follow it)
+    const tags = journal.entries.map((e: { tag: string }) => e.tag);
+    expect(tags.indexOf("0056_one_logged_workout_a_day")).toBe(tags.indexOf("0055_manage_account") + 1);
   });
 
   it("is optional (never a missed workout), placed by hand, and reuses an empty one", () => {
