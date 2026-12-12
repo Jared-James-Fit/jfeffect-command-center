@@ -329,7 +329,6 @@ import { Route as ApiPublicHooksSmsRemindersRouteImport } from './routes/api/pub
 import { Route as ApiPublicHooksStorageMirrorRouteImport } from './routes/api/public/hooks/storage-mirror'
 import { Route as ApiPublicHooksStorageVerifyRouteImport } from './routes/api/public/hooks/storage-verify'
 import { Route as ApiPublicHooksDbBackupRouteImport } from './routes/api/public/hooks/db-backup'
-import { Route as ApiPublicHooksOldDeltaRouteImport } from './routes/api/public/hooks/old-delta'
 import { Route as ApiPublicHooksStripePortalConfigRouteImport } from './routes/api/public/hooks/stripe-portal-config'
 import { Route as ApiPublicHooksStripeSyncRouteImport } from './routes/api/public/hooks/stripe-sync'
 import { Route as ApiPublicHooksSummerVoiceCheckRouteImport } from './routes/api/public/hooks/summer-voice-check'
@@ -2252,12 +2251,6 @@ const ApiPublicHooksDbBackupRoute =
     path: '/api/public/hooks/db-backup',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiPublicHooksOldDeltaRoute =
-  ApiPublicHooksOldDeltaRouteImport.update({
-    id: '/api/public/hooks/old-delta',
-    path: '/api/public/hooks/old-delta',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiPublicHooksStripePortalConfigRoute =
   ApiPublicHooksStripePortalConfigRouteImport.update({
     id: '/api/public/hooks/stripe-portal-config',
@@ -2746,7 +2739,6 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
   '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
-  '/api/public/hooks/old-delta': typeof ApiPublicHooksOldDeltaRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3095,7 +3087,6 @@ export interface FileRoutesByTo {
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
   '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
-  '/api/public/hooks/old-delta': typeof ApiPublicHooksOldDeltaRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3450,7 +3441,6 @@ export interface FileRoutesById {
   '/api/public/hooks/storage-mirror': typeof ApiPublicHooksStorageMirrorRoute
   '/api/public/hooks/storage-verify': typeof ApiPublicHooksStorageVerifyRoute
   '/api/public/hooks/db-backup': typeof ApiPublicHooksDbBackupRoute
-  '/api/public/hooks/old-delta': typeof ApiPublicHooksOldDeltaRoute
   '/api/public/hooks/stripe-portal-config': typeof ApiPublicHooksStripePortalConfigRoute
   '/api/public/hooks/stripe-sync': typeof ApiPublicHooksStripeSyncRoute
   '/api/public/hooks/summer-voice-check': typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -3805,7 +3795,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
     | '/api/public/hooks/db-backup'
-    | '/api/public/hooks/old-delta'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4154,7 +4143,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
     | '/api/public/hooks/db-backup'
-    | '/api/public/hooks/old-delta'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4508,7 +4496,6 @@ export interface FileRouteTypes {
     | '/api/public/hooks/storage-mirror'
     | '/api/public/hooks/storage-verify'
     | '/api/public/hooks/db-backup'
-    | '/api/public/hooks/old-delta'
     | '/api/public/hooks/stripe-portal-config'
     | '/api/public/hooks/stripe-sync'
     | '/api/public/hooks/summer-voice-check'
@@ -4677,7 +4664,6 @@ export interface RootRouteChildren {
   ApiPublicHooksStorageMirrorRoute: typeof ApiPublicHooksStorageMirrorRoute
   ApiPublicHooksStorageVerifyRoute: typeof ApiPublicHooksStorageVerifyRoute
   ApiPublicHooksDbBackupRoute: typeof ApiPublicHooksDbBackupRoute
-  ApiPublicHooksOldDeltaRoute: typeof ApiPublicHooksOldDeltaRoute
   ApiPublicHooksStripePortalConfigRoute: typeof ApiPublicHooksStripePortalConfigRoute
   ApiPublicHooksStripeSyncRoute: typeof ApiPublicHooksStripeSyncRoute
   ApiPublicHooksSummerVoiceCheckRoute: typeof ApiPublicHooksSummerVoiceCheckRoute
@@ -6934,13 +6920,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksDbBackupRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/public/hooks/old-delta': {
-      id: '/api/public/hooks/old-delta'
-      path: '/api/public/hooks/old-delta'
-      fullPath: '/api/public/hooks/old-delta'
-      preLoaderRoute: typeof ApiPublicHooksOldDeltaRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/public/hooks/stripe-portal-config': {
       id: '/api/public/hooks/stripe-portal-config'
       path: '/api/public/hooks/stripe-portal-config'
@@ -8001,7 +7980,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksStorageMirrorRoute: ApiPublicHooksStorageMirrorRoute,
   ApiPublicHooksStorageVerifyRoute: ApiPublicHooksStorageVerifyRoute,
   ApiPublicHooksDbBackupRoute: ApiPublicHooksDbBackupRoute,
-  ApiPublicHooksOldDeltaRoute: ApiPublicHooksOldDeltaRoute,
   ApiPublicHooksStripePortalConfigRoute: ApiPublicHooksStripePortalConfigRoute,
   ApiPublicHooksStripeSyncRoute: ApiPublicHooksStripeSyncRoute,
   ApiPublicHooksSummerVoiceCheckRoute: ApiPublicHooksSummerVoiceCheckRoute,

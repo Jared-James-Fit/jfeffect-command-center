@@ -598,7 +598,7 @@ export async function runAiHealthTick(
       h.status === "credits"
         ? "Add credits at platform.openai.com → Settings → Billing (turning on auto-recharge stops this happening again)."
         : h.status === "auth"
-          ? "Check the OPENAI_API_KEY secret in Lovable's project settings."
+          ? "Check the OPENAI_API_KEY secret (Cloudflare → Workers & Pages → jfeffect → Settings → Variables and Secrets)."
           : "It usually comes back by itself; nothing to do yet.";
     const message = `AI is paused since ${localTime(h.since)}: ${wordsFor(h.status)}. ${what ? `Waiting: ${what}. ` : ""}${how} Everything waiting is redone automatically once it answers, and replies still wait for your OK.`;
     report.alerts.ai_unavailable = await alert(db, "ai_unavailable", true, message, {
