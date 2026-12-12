@@ -518,7 +518,9 @@ export function summarizeV2Payload(v2: TemplatePayloadV2): TemplateBlockSummary 
 
 /** Common phase labels for the Block settings dropdown. Selection is optional. */
 export const BLOCK_PHASE_OPTIONS = [
+  "Introduction",
   "Foundation",
+  "Volume",
   "Hypertrophy",
   "Accumulation",
   "Strength",
@@ -526,5 +528,30 @@ export const BLOCK_PHASE_OPTIONS = [
   "Peak",
   "Taper",
   "Deload",
+  "Maintenance",
   "Competition",
 ] as const;
+
+/**
+ * Where each block sits in the whole program, counted across blocks
+ * ("Weeks 5–8 of 12"), plus the total. Blocks in their given order; a block
+ * with no weeks takes no range.
+ */
+export function blockWeekRanges(blocks: ReadonlyArray<{ weeks?: readonly unknown[] | null }>): {
+  ranges: { start: number; end: number; weeks: number }[];
+  total: number;
+} {
+  let at = 0;
+  const ranges = blocks.map((b) => {
+    const weeks = Array.isArray(b.weeks) ? b.weeks.length : 0;
+    const r = { start: weeks ? at + 1 : at, end: at + weeks, weeks };
+    at += weeks;
+    return r;
+  });
+  return { ranges, total: at };
+}
+
+export function weekRangeLabel(r: { start: number; end: number; weeks: number }): string {
+  if (!r.weeks) return "No weeks";
+  return r.start === r.end ? `Week ${r.start}` : `Weeks ${r.start}–${r.end}`;
+}

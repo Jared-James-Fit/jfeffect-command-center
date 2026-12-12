@@ -147,28 +147,12 @@ export const coachBuildProgramFn = createServerFn({ method: "POST" })
       })),
     };
     const program = planToBuiltProgram(plan, "Training program");
-    const counts = plan.blocks.map((b) => b.weeks);
-    const { draftBlockDates } = await import("@/lib/program-intel/next-program");
-    const dates = draftBlockDates(data.startDate, counts);
-    const end = dates[dates.length - 1].end;
 
-    // never two programs on the same days by accident
-    if (!data.allowOverlap) {
-      const { data: running } = await sb
-        .from("pl_blocks")
-        .select("id, name, start_date, end_date, status")
-        .eq("client_id", data.clientId)
-        .eq("client_visible", true)
-        .eq("archived", false)
-        .gte("end_date", data.startDate)
-        .lte("start_date", end);
-      const clash = (running ?? []).filter((b: any) => !/^(draft|archived|completed)$/i.test(String(b.status ?? "")));
-      if (clash.length) {
-        const last = clash.map((b: any) => b.end_date as string).sort().slice(-1)[0];
-        return { ok: false as const, overlap: { name: clash[0].name as string, until: last as string } };
-      }
-    }
-
+    // Building and scheduling are two steps (Dec 12 2026): the program is saved as a
+    // hidden draft the client can't see, reviewed and edited in the builder, then put
+    // on the calendar with Schedule (assignIntelDraftFn: overlap check, dates, training
+    // days), exactly as a Generate Next Program draft. Nothing running is touched here.
+    void role;
     const { insertDraftProgram } = await import("@/lib/program-intel/pipeline.server");
     const blockIds = await insertDraftProgram(admin, {
       clientId: data.clientId,
@@ -177,48 +161,29 @@ export const coachBuildProgramFn = createServerFn({ method: "POST" })
       jobId: null,
       note: `Built with the program builder (${program.program_name}).`,
     });
-    try {
-      for (const [i, id] of blockIds.entries()) {
-        const { error } = await sb.from("pl_blocks").update({ start_date: dates[i].start, end_date: dates[i].end, client_visible: true, status: "Active" }).eq("id", id);
-        if (error) throw new Error(error.message);
-        const { data: weeks, error: we } = await sb.from("pl_weeks").select("id, week_index").eq("block_id", id).order("week_index");
-        if (we) throw new Error(we.message);
-        for (const [wi, w] of (weeks ?? []).entries()) {
-          const d = dates[i].weeks[wi];
-          if (!d) continue;
-          const { error: ue } = await sb.from("pl_weeks").update({ start_date: d.start, end_date: d.end }).eq("id", w.id);
-          if (ue) throw new Error(ue.message);
-        }
-      }
-    } catch (e) {
+    const { data: job, error: jobError } = await admin
+      .from("program_intel_jobs")
+      .insert({
+        client_id: data.clientId,
+        created_by: context.userId,
+        kind: "generate",
+        status: "ready",
+        brain: "powerlifting",
+        scope: { kind: "builder" },
+        options: { source: "program_builder", edited: ["startDate"] },
+        result: {
+          blockIds,
+          program: { program_name: program.program_name },
+          audit: { overall: "passed", source: "program_builder" },
+          setup: { startDate: data.startDate },
+        },
+        finished_at: new Date().toISOString(),
+      })
+      .select("id")
+      .single();
+    if (jobError || !job) {
       for (const id of blockIds) await admin.from("pl_blocks").delete().eq("id", id);
-      throw e;
+      throw new Error(jobError?.message ?? "Couldn't save the draft");
     }
-
-    const { nameAssignedProgram } = await import("@/lib/program-intel/intel.functions");
-    const prepId = await nameAssignedProgram(sb, {
-      clientId: data.clientId,
-      userId: context.userId,
-      name: data.plan.programName.trim() || null,
-      blocks: blockIds.map((id) => ({ id, prep_id: null })),
-      start: dates[0].start,
-      end,
-      weeks: counts.reduce((n, c) => n + c, 0),
-    });
-
-    // onto the client's committed training days, as when any program is assigned
-    let placed = false;
-    try {
-      const { realignClientToCommittedDays } = await import("@/lib/schedule-bulk.functions");
-      const r = await realignClientToCommittedDays({ clientId: data.clientId, userId: context.userId, role, includePinned: false });
-      placed = !r.noop;
-    } catch (e) {
-      console.warn("[coach-builder] realign after build failed", e);
-    }
-    try {
-      await admin.rpc("program_cardio_sync", { p_client: data.clientId });
-    } catch (e) {
-      console.warn("[coach-builder] cardio sync failed", e);
-    }
-    return { ok: true as const, blockIds, prepId, start: dates[0].start, end, placedOnTrainingDays: placed };
+    return { ok: true as const, draft: true as const, jobId: job.id as string, blockIds, start: data.startDate };
   });

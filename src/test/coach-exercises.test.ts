@@ -6,7 +6,7 @@ import { groupCoachExercises, usageLine } from "@/lib/coach-exercises";
 const ex = (id: string, owner: string | null, name = id) => ({ id, name, owner_user_id: owner });
 
 describe("global library vs My exercises", () => {
-  const pool = [ex("g1", null), ex("mine", "u-me"), ex("theirs", "u-other"), { id: "legacy", name: "Legacy" }];
+  const pool: { id: string; name: string; owner_user_id?: string | null }[] = [ex("g1", null), ex("mine", "u-me"), ex("theirs", "u-other"), { id: "legacy", name: "Legacy" }];
 
   it("names each exercise's scope", () => {
     expect(exerciseScope(pool[0], "u-me")).toBe("global");

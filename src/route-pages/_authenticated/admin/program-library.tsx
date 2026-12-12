@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ProgramStatusBadge } from "@/components/programs/program-status-badge";
 import { ManageSharingDialog } from "@/components/programs/manage-sharing-dialog";
+import { NewProgramDialog } from "@/components/programs/new-program-dialog";
 import { MembershipListingSheet, type MembershipTemplate } from "@/components/programs/membership-listing-sheet";
 import { unpublishLibraryListing, listCoachMembershipLibrary } from "@/lib/membership-library.functions";
 import { coachMembershipCopyInput, type CoachMembershipTemplate } from "@/lib/programs/coach-membership-library";
@@ -668,139 +669,6 @@ function RowMenu({
         </AlertDialogContent>
       </AlertDialog>
     </>
-  );
-}
-
-// ------- New program dialog -------
-const DAY_CHOICES = [1, 2, 3, 4, 5, 6, 7];
-const BLOCK_CHOICES = [1, 2, 3, 4];
-
-function NewProgramDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: () => void }) {
-  const navigate = useNavigate();
-  const blank = { name: "", training_style: "bodybuilding" as TrainingStyle, days: 4, blocks: 3, weeks: "4", description: "" };
-  const [form, setForm] = useState(blank);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (open) setForm(blank); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const weeks = Math.max(1, Math.min(52, Number.parseInt(form.weeks, 10) || 0));
-  const multi = form.blocks > 1;
-
-  const create = async () => {
-    const name = form.name.trim();
-    if (!name) { toast.error("Give the program a name"); return; }
-    if (!Number.parseInt(form.weeks, 10)) { toast.error("How many weeks?"); return; }
-    setBusy(true);
-    try {
-      const weekList = () => Array.from({ length: weeks }, (_, i) => ({
-        week_index: i + 1,
-        days: Array.from({ length: form.days }, (_, j) => ({ day_index: j + 1, title: `Day ${j + 1}`, rows: [] })),
-      }));
-      const payload = multi
-        ? {
-            prep: { event_name: null, event_date: null },
-            blocks_data: Array.from({ length: form.blocks }, (_, i) => ({
-              name: `Block ${i + 1}`, weeks, days_per_week: form.days, training_focus: null, weeks_data: weekList(),
-            })),
-          }
-        : { weeks_data: weekList() };
-      const tpl = await createTemplate({
-        name,
-        template_type: multi ? "full_prep" : "block",
-        training_style: form.training_style,
-        weeks,
-        days_per_week: form.days,
-        description: form.description.trim() || undefined,
-        payload,
-      });
-      onCreated();
-      onOpenChange(false);
-      navigate({ to: "/admin/program-library/$templateId", params: { templateId: tpl.id } });
-    } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't create it");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const pill = (on: boolean) => cn(
-    "h-10 min-w-10 rounded-lg px-3 text-sm font-medium transition",
-    on ? "bg-foreground text-background" : "bg-secondary text-foreground hover:bg-secondary/80",
-  );
-
-  return (
-    <Dialog open={open} onOpenChange={(v) => { if (!busy) onOpenChange(v); }}>
-      <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>New program</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="np-name">Name</Label>
-            <Input
-              id="np-name"
-              autoFocus
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g. Upper / Lower Hypertrophy"
-              className="h-11 text-base"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Style</Label>
-            <Select value={form.training_style} onValueChange={(v) => setForm({ ...form, training_style: v as TrainingStyle })}>
-              <SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
-              <SelectContent>{STYLES.map((s) => <SelectItem key={s.v} value={s.v}>{s.label}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Days a week</Label>
-            <div className="flex flex-wrap gap-1.5">
-              {DAY_CHOICES.map((d) => (
-                <button key={d} type="button" className={pill(form.days === d)} aria-pressed={form.days === d} onClick={() => setForm({ ...form, days: d })}>{d}</button>
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Blocks</Label>
-            <div className="flex flex-wrap gap-1.5">
-              {BLOCK_CHOICES.map((b) => (
-                <button key={b} type="button" className={pill(form.blocks === b)} aria-pressed={form.blocks === b} onClick={() => setForm({ ...form, blocks: b })}>{b}</button>
-              ))}
-            </div>
-            <p className="text-[13px] text-muted-foreground">Default: three four-week blocks. Customize either value.</p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="np-weeks">{multi ? "Weeks in each block" : "Weeks"}</Label>
-            <div className="flex items-center gap-3">
-              <Input
-                id="np-weeks"
-                inputMode="numeric"
-                value={form.weeks}
-                onChange={(e) => setForm({ ...form, weeks: e.target.value.replace(/[^0-9]/g, "").slice(0, 2) })}
-                className="h-11 w-24 text-base"
-              />
-              {multi && Number.parseInt(form.weeks, 10) > 0 && (
-                <span className="text-sm text-muted-foreground">{weeks * form.blocks} weeks total</span>
-              )}
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="np-desc">What it's for <span className="font-normal text-muted-foreground">(optional)</span></Label>
-            <Textarea
-              id="np-desc"
-              rows={3}
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Who it suits and what it builds."
-              className="text-base"
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button className="h-11 w-full sm:w-auto" onClick={create} disabled={busy} data-create-program>{busy ? "Creating…" : "Create and build it"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

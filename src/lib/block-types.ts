@@ -39,7 +39,7 @@ export type BlockTypeDef = {
 };
 
 export const BUILT_IN_BLOCK_TYPES: readonly BlockTypeDef[] = [
-  { key: "general_prep", name: "General Preparation", color: "slate", purpose: "Build work capacity, movement quality and a base for the blocks that follow.", emphasis: "Broad exercise selection, moderate loads, technique practice.", progression: "Add reps or sets week to week at RPE 6–8.", intensity: "moderate", volume: "moderate", builtIn: true, sortOrder: 0 },
+  { key: "general_prep", name: "Foundation", color: "slate", purpose: "Build work capacity, movement quality and a base for the blocks that follow.", emphasis: "Broad exercise selection, moderate loads, technique practice.", progression: "Add reps or sets week to week at RPE 6–8.", intensity: "moderate", volume: "moderate", builtIn: true, sortOrder: 0 },
   { key: "hypertrophy", name: "Hypertrophy", color: "sky", purpose: "Grow muscle where it supports the athlete's goals.", emphasis: "Hard sets per muscle in the 6–20 rep range, close to failure, stable exercises.", progression: "Double progression: reps to the top of the range, then load.", intensity: "moderate", volume: "high", builtIn: true, sortOrder: 1 },
   { key: "accumulation", name: "Accumulation", color: "blue", purpose: "Accumulate specific volume on the main lifts and their variations.", emphasis: "Higher volume at moderate intensity on the competition lifts.", progression: "Volume or load rises weekly; RPE 7–8.", intensity: "moderate", volume: "high", builtIn: true, sortOrder: 2 },
   { key: "strength", name: "Strength", color: "violet", purpose: "Turn built capacity into strength on the main lifts.", emphasis: "Heavier top sets (1–6 reps) with back-offs; fewer accessories.", progression: "Top sets rise by RPE or % while back-off volume holds.", intensity: "high", volume: "moderate", builtIn: true, sortOrder: 3 },
@@ -48,6 +48,10 @@ export const BUILT_IN_BLOCK_TYPES: readonly BlockTypeDef[] = [
   { key: "taper", name: "Taper", color: "pink", purpose: "Shed fatigue while keeping strength for the meet or test.", emphasis: "Few, sharp sets; openers; rest.", progression: "Volume falls 40–60%; intensity is kept, then eased in the last days.", intensity: "high", volume: "low", builtIn: true, sortOrder: 6 },
   { key: "deload", name: "Deload", color: "teal", purpose: "Recover and let adaptation show.", emphasis: "Same movements, less work.", progression: "Cut volume about half and/or intensity; RPE ≤ 6.", intensity: "low", volume: "low", builtIn: true, sortOrder: 7 },
   { key: "rehab", name: "Rehabilitation", color: "cyan", purpose: "Train around or back from an injury or pain.", emphasis: "Pain-free ranges, controlled tempo, tolerance-building loads.", progression: "Load or range rises only while symptoms stay settled.", intensity: "low", volume: "moderate", builtIn: true, sortOrder: 8 },
+  // Added Dec 12 2026 (the coach's block list). Each reads like the built-in it is based on.
+  { key: "introduction", name: "Introduction", color: "lime", purpose: "Ease a new athlete in: learn the movements, find working loads, build the habit.", emphasis: "Fewer exercises, plenty of technique practice, sets well short of failure.", progression: "Add reps, then load, as technique holds; RPE 5–7.", intensity: "low", volume: "low", builtIn: true, basedOn: "general_prep", sortOrder: 0.5 },
+  { key: "volume", name: "Volume", color: "blue", purpose: "Build work capacity and specific volume on the main lifts.", emphasis: "More sets at moderate loads (5–10 reps), main lifts and close variations.", progression: "Sets or load rise weekly; RPE 7–8.", intensity: "moderate", volume: "high", builtIn: true, basedOn: "accumulation", sortOrder: 1.5 },
+  { key: "maintenance", name: "Maintenance", color: "emerald", purpose: "Hold strength and muscle through a busy stretch, a cut or a break from pushing.", emphasis: "The main lifts at familiar loads, minimum effective volume.", progression: "Keep loads; volume stays low and steady.", intensity: "moderate", volume: "low", builtIn: true, basedOn: "general_prep", sortOrder: 8.5 },
   { key: "custom", name: "Custom", color: "stone", purpose: "The coach's own approach.", emphasis: "As written in this block.", progression: "As written in this block.", intensity: "moderate", volume: "moderate", builtIn: true, sortOrder: 9 },
 ];
 
@@ -120,7 +124,9 @@ export function findBlockType(key: string | null | undefined, library: BlockType
 /** How Program Check and the AI read a type: its own key when built in, else the built-in it was based on. */
 export function blockTypeFamily(t: BlockTypeDef | null): string | null {
   if (!t) return null;
-  return t.builtIn ? t.key : t.basedOn ?? null;
+  // a built-in added later (Introduction, Volume, Maintenance) reads like the one it's based on
+  if (t.basedOn) return t.basedOn;
+  return t.builtIn ? t.key : null;
 }
 
 /**
