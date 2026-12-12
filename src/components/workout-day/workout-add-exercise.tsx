@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { Plus, Search, Loader2 } from "lucide-react";
+import { ClipboardPaste, Plus, Search, Loader2 } from "lucide-react";
+import type { WorkoutImportRow } from "@/components/workout-day/paste-workout";
 import { supabase } from "@/integrations/supabase/client";
 import { useExerciseSearch, recentBoost, resultsNote } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
@@ -132,6 +134,9 @@ const SCOPE_TAG = { global: null, mine: "Mine", coach: "Coach" } as const;
 /** Search results shown: enough to choose from, few enough that the best aren't buried. */
 const SEARCH_SHOWN = 25;
 
+// read only when someone pastes a workout: the parser stays out of the logger's first load
+const PasteWorkoutSheet = lazyWithRetry(() => import("@/components/workout-day/paste-workout").then((m) => ({ default: m.PasteWorkoutSheet })));
+
 export function WorkoutAddExercise({
   onAdd,
   disabled = false,
@@ -139,8 +144,11 @@ export function WorkoutAddExercise({
   className,
   description = "Add it here without leaving the workout.",
   clientId = null,
+  onImport,
 }: {
   onAdd: (exercise: ExerciseLite) => Promise<void>;
+  /** Several at once from a pasted or uploaded workout (Paste in the sheet's header); absent, no Paste. */
+  onImport?: (rows: WorkoutImportRow[]) => Promise<void>;
   disabled?: boolean;
   subtle?: boolean;
   className?: string;
@@ -154,6 +162,7 @@ export function WorkoutAddExercise({
   const [addingId, setAddingId] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
+  const [pasting, setPasting] = useState(false);
   const { user, role } = useAuth();
   const me = user?.id ?? null;
   const staff = role === "admin" || role === "coach";
@@ -330,7 +339,22 @@ export function WorkoutAddExercise({
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30" />
           <SheetHeader className="shrink-0 border-b border-border px-4 pb-3 pt-2 text-left">
-            <SheetTitle>Add exercise</SheetTitle>
+            <div className="flex items-center justify-between gap-2">
+              <SheetTitle>Add exercise</SheetTitle>
+              {onImport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setPasting(true);
+                  }}
+                  className="-mr-2 inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  data-paste-workout-open
+                >
+                  <ClipboardPaste className="h-4 w-4" aria-hidden /> Paste a workout
+                </button>
+              )}
+            </div>
             <SheetDescription className="sr-only">{description}</SheetDescription>
             <div className="relative mt-2">
               <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
@@ -420,6 +444,11 @@ export function WorkoutAddExercise({
           </div>
         </SheetContent>
       </Sheet>
+      {onImport && pasting && (
+        <Suspense fallback={null}>
+          <PasteWorkoutSheet open={pasting} onOpenChange={setPasting} onAdd={onImport} />
+        </Suspense>
+      )}
       <QuickAddExerciseDialog
         open={creating != null}
         onOpenChange={(o) => { if (!o) setCreating(null); }}

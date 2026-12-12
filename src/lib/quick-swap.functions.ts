@@ -407,6 +407,62 @@ export const addExerciseToWorkout = createServerFn({ method: "POST" })
     return { rowId: row.id };
   });
 
+const ImportedExercise = z
+  .object({
+    exercise_id: z.string().uuid(),
+    sets: z.number().int().min(1).max(20),
+    reps: z.string().trim().min(1).max(30),
+  })
+  .passthrough();
+const AddImportedInput = z.object({
+  dayId: z.string().uuid(),
+  exercises: z.array(ImportedExercise).min(1).max(20),
+});
+
+/**
+ * A pasted or uploaded workout, added to this workout in one go (Smart
+ * Import, Dec 12 2026): each exercise with the sets, reps, RPE / RIR, load or
+ * %, rest, tempo and notes it was written with, after the day's own exercises.
+ * Cleaned by the same SQL as a member's program save and written by the same
+ * row function a started program uses, so the logger, analytics and history
+ * read it like any other row. Every exercise must be one the caller can read
+ * (the app library, their own, their coach's): checked with their own session.
+ */
+export const addImportedExercisesToWorkout = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => AddImportedInput.parse(data))
+  .handler(async ({ data, context }) => {
+    await assertVisibleDay(context.supabase, data.dayId);
+    const ids = [...new Set(data.exercises.map((e) => e.exercise_id))];
+    const { data: readable, error: readErr } = await (context.supabase as any).from("exercises").select("id, archived").in("id", ids);
+    if (readErr) throw readErr;
+    const ok = new Set(((readable ?? []) as any[]).filter((r) => !r.archived).map((r) => r.id as string));
+    if (ids.some((id) => !ok.has(id))) throw new Error("One of those exercises isn't available to you. Pick another.");
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const admin = supabaseAdmin as any;
+    const plan = { v: 1, blocks: [{ name: "Imported", weeks: [{ days: [{ title: "Imported", exercises: data.exercises }] }] }] };
+    const { data: cleaned, error: cleanErr } = await admin.rpc("athlete_program_clean_plan", { _plan: plan });
+    if (cleanErr) throw new Error(cleanErr.message);
+    const exercises = cleaned.blocks[0].weeks[0].days[0].exercises;
+
+    const { data: before, error: beforeErr } = await admin.from("pl_exercise_rows").select("id, sort_order").eq("day_id", data.dayId);
+    if (beforeErr) throw beforeErr;
+    const had = new Set(((before ?? []) as any[]).map((r) => r.id as string));
+    const offset = Math.max(-1, ...((before ?? []) as any[]).map((r) => Number(r.sort_order ?? 0))) + 1;
+    const { error: insErr } = await admin.rpc("athlete_program_insert_rows", { _day: data.dayId, _exercises: exercises });
+    if (insErr) throw new Error(insErr.message);
+    // the new rows go after the day's own (the row function numbers them from 0)
+    const { data: after, error: afterErr } = await admin.from("pl_exercise_rows").select("id, sort_order").eq("day_id", data.dayId).order("sort_order");
+    if (afterErr) throw afterErr;
+    const added = ((after ?? []) as any[]).filter((r) => !had.has(r.id));
+    for (const r of added) {
+      const { error } = await admin.from("pl_exercise_rows").update({ sort_order: Number(r.sort_order) + offset }).eq("id", r.id).eq("day_id", data.dayId);
+      if (error) throw error;
+    }
+    return { rowIds: added.map((r) => r.id as string) };
+  });
+
 export const reorderWorkoutExercises = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => ReorderExerciseInput.parse(data))
