@@ -112,7 +112,7 @@ export const deleteExercisePermanently = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => IdInput.parse(data))
   .handler(async ({ data, context }) => {
     // Your own exercise (My exercises): gone if nothing uses it, else archived so
-    // history, PRs and programs keep it (0061 delete_own_exercise).
+    // history, PRs and programs keep it (0062 delete_own_exercise).
     const { data: own } = await context.supabase
       .from("exercises").select("owner_user_id").eq("id", data.exerciseId).maybeSingle();
     if (own?.owner_user_id && own.owner_user_id === context.userId) {

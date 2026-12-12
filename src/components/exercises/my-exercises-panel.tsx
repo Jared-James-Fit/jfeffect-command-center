@@ -50,7 +50,7 @@ export const MY_EXERCISES_KEY = "my-exercises";
 const NONE = "__none__";
 
 /**
- * Your own exercises (My exercises, 0059 + 0061): create, edit, archive,
+ * Your own exercises (My exercises, 0059 + 0062): create, edit, archive,
  * restore and delete. The global library itself stays admin-only. Delete never
  * breaks history: an exercise anything uses is archived instead.
  */

@@ -70,6 +70,6 @@ select ok((select archived from exercises where id = '70000000-0000-0000-0000-00
 select ok(delete_own_exercise('70000000-0000-0000-0000-0000000000f2') = 'deleted', 'an unused one is deleted');
 reset role;
 select ok(not exists (select 1 from exercises where id = '70000000-0000-0000-0000-0000000000f2'), 'and is gone');
-select ok((select exercise_id from member_set_logs limit 1) = '70000000-0000-0000-0000-0000000000f1', 'history still points at the archived one');
+select ok(exists (select 1 from member_set_logs where exercise_id = '70000000-0000-0000-0000-0000000000f1'), 'history still points at the archived one');
 
 select 'member-exercises: all assertions passed';

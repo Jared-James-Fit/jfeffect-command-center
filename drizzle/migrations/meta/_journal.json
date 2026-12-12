@@ -432,8 +432,15 @@
     {
       "idx": 61,
       "version": "7",
-      "when": 1797048205101,
-      "tag": "0061_member_exercises",
+      "when": 1797048200000,
+      "tag": "0059_custom_exercises",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797048320000,
+      "tag": "0062_member_exercises",
       "breakpoints": true
     }
   ]
