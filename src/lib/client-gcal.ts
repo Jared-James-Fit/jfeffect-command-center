@@ -291,12 +291,12 @@ export function setupProblemMessage(check: Pick<GoogleSetupCheck, "problem" | "r
     case null:
       return "Google Calendar sign-in works.";
     case "missing":
-      return "GOOGLE_OAUTH_CLIENT_ID or GOOGLE_OAUTH_CLIENT_SECRET isn't in Lovable's secrets (Cloud → Secrets).";
+      return "GOOGLE_OAUTH_CLIENT_ID or GOOGLE_OAUTH_CLIENT_SECRET isn't in the app's secrets (Cloudflare → Workers & Pages → jfeffect → Settings → Variables and Secrets).";
     case "client_id_format":
       return "The GOOGLE_OAUTH_CLIENT_ID secret isn't a Google client ID. It should look like 1234567890-abc123.apps.googleusercontent.com (Google Cloud → Google Auth Platform → Clients).";
     case "invalid_client":
     case "deleted_client":
-      return "Google doesn't recognise the client ID in Lovable's GOOGLE_OAUTH_CLIENT_ID secret (deleted, from another project, or pasted wrong). In Google Cloud → Google Auth Platform → Clients, create a Web application client, then paste its Client ID and Client secret into Lovable's two secrets.";
+      return "Google doesn't recognise the client ID in the GOOGLE_OAUTH_CLIENT_ID secret (deleted, from another project, or pasted wrong). In Google Cloud → Google Auth Platform → Clients, create a Web application client, then paste its Client ID and Client secret into the two secrets (Cloudflare → Workers & Pages → jfeffect → Settings → Variables and Secrets).";
     case "disabled_client":
       return "The Google client in GOOGLE_OAUTH_CLIENT_ID is disabled in Google Cloud. Enable it or create a new Web application client and update both secrets.";
     case "bad_secret":

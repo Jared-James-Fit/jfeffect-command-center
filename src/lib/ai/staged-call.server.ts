@@ -296,7 +296,7 @@ export async function stagedCall(opts: {
       if (e instanceof WaitingForModel || aiFallbackReason(e) === "permission") throw e;
       if (e instanceof ModelHttpError && e.status === 402)
         throw new Error(
-          "Lovable AI credits are used up. Add credits in Lovable (workspace settings, usage), then tap Try again: finished steps aren't redone.",
+          "The AI account is out of credits. Add credits at platform.openai.com → Settings → Billing, then tap Try again: finished steps aren't redone.",
         );
       if (e instanceof AiUnavailableError) paused = paused ?? e;
       await failed(model, Date.now() - t0, String(e?.message ?? e), parseModelRef(model).via === "openai");

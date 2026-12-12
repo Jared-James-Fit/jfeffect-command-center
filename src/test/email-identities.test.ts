@@ -19,7 +19,7 @@ describe("sender identities", () => {
     for (const key of Object.keys(EMAIL_IDENTITIES) as (keyof typeof EMAIL_IDENTITIES)[]) {
       const env = emailEnvelope(key);
       expect(env.from).toMatch(/<noreply@jfeffect\.com>$/);
-      expect(env.sender_domain).toBe("notify.jfeffect.com");
+      expect(env.sender_domain).toBe("jfeffect.com");
       expect(env.reply_to).toMatch(/@jfeffect\.com$/);
     }
   });

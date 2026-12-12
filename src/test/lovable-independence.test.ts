@@ -45,4 +45,20 @@ describe("independence from Lovable: build and install", () => {
       .filter((f) => readFileSync(f, "utf8").includes("connector-gateway.lovable.dev"));
     expect(callers).toEqual(["src/lib/google-cal.server.ts"]);
   });
+
+  it("never reaches the old Lovable Cloud project or allows its preview hosts", () => {
+    const walk = (d: string): string[] =>
+      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : [],
+      );
+    // The browser session key keeps the old project ref in its name (renaming it would sign everyone out).
+    const callers = walk("src/lib")
+      .concat(walk("src/routes"))
+      .filter((f) => /ojrsinmwkqfuukfmtryx\.supabase\.co/.test(readFileSync(f, "utf8")));
+    expect(callers).toEqual([]);
+    expect(existsSync("src/routes/api/public/hooks/old-delta.ts")).toBe(false);
+    expect(read("src/lib/scanner-safe-auth-link.ts")).not.toMatch(/lovable/i);
+    expect(read(".github/workflows/deploy-cloudflare.yml")).not.toMatch(/SUPABASE_BACKEND/);
+    expect(read("src/lib/email-identity.ts")).not.toMatch(/notify\.jfeffect\.com/);
+  });
 });
