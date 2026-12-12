@@ -48,7 +48,7 @@ export async function serviceOrganizationPermission(context: StaffContext, clien
 type SaveInput = { clientId: string; revision: string | null; settings: OrganizationSettings };
 
 /** A single append can succeed for each previous revision, including the first save. */
-function nextRevision(input: SaveInput, signingKey: string): string {
+export function nextRevision(input: SaveInput, signingKey: string): string {
   const hex = createHmac("sha256", signingKey)
     .update(`${ACTION}:${input.clientId}:${input.revision ?? "initial"}`)
     .digest("hex");

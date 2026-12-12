@@ -386,6 +386,13 @@
       "when": 1797027356318,
       "tag": "0054_two_step_off",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797033547374,
+      "tag": "0055_manage_account",
+      "breakpoints": true
     }
   ]
 }

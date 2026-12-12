@@ -232,6 +232,8 @@ describe("member directory reuses the client row", () => {
     expect(fn).toContain('db.from("pl_blocks")');
     expect(fn).toContain('db.from("submission_reviews")');
     expect(read("src/components/clients/quick-actions.tsx")).not.toContain("No payment needed");
-    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain("No payment needed");
+    // complimentary access ("No payment needed") is set in Manage account, not a separate switch
+    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).not.toContain('id="payment-exempt"');
+    expect(read("src/lib/accounts/manage-account.server.ts")).toContain("No payment needed");
   });
 });

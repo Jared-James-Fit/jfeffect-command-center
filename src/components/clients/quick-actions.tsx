@@ -24,12 +24,14 @@ export function AccountMessageMenuItem({ clientId, userId }: { clientId?: string
 }
 
 export function ClientMoreMenu({
-  r, trigger, onAssignProgram, onManageServices, showMessage = true, showBilling = false, extraItems,
+  r, trigger, onAssignProgram, onManageServices, manageLabel, showMessage = true, showBilling = false, extraItems,
 }: {
   r: DirectoryRow;
   trigger: ReactNode;
   onAssignProgram: () => void;
   onManageServices?: () => void;
+  /** "Manage account" for an admin (one sheet for account, coach and services); coaches keep "Manage Services". */
+  manageLabel?: string;
   showMessage?: boolean;
   showBilling?: boolean;
   extraItems?: ReactNode;
@@ -55,7 +57,7 @@ export function ClientMoreMenu({
           <DropdownMenuLabel className="truncate text-xs">{r.full_name}</DropdownMenuLabel>
           {showMessage && <AccountMessageMenuItem clientId={r.id} />}
           {onManageServices && <DropdownMenuItem onSelect={onManageServices}>
-            <ListChecks className="h-4 w-4" /> Manage Services
+            <ListChecks className="h-4 w-4" /> {manageLabel ?? "Manage Services"}
           </DropdownMenuItem>}
           {showBilling && <DropdownMenuItem asChild data-menu-manage-plan>
             <ClientNameLink clientId={r.id} tab="billing"><CreditCard className="h-4 w-4" /> Manage plan &amp; billing</ClientNameLink>
