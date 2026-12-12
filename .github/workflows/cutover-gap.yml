@@ -26,7 +26,7 @@ on:
     inputs:
       step:
         type: choice
-        options: [report, apply, diagnose, files]
+        options: [report, apply, diagnose, files, preview]
         default: report
       since:
         description: 'report: rows created or updated at or after this UTC time'
@@ -36,6 +36,9 @@ on:
         default: ''
       payload_key:
         description: 'apply: passphrase for the payload (one-off, random)'
+        default: ''
+      migration:
+        description: 'preview: a drizzle/migrations file to run inside a transaction that is rolled back'
         default: ''
       files:
         description: 'files: JSON list of {bucket, path, url, md5, mime, owner}'
@@ -96,6 +99,42 @@ jobs:
             "${PSQL[@]}" -c "select 'ROW', '$t', id, $cc, $uc from public.\"$t\" where $cond order by 4 nulls last" || echo "SKIP $t"
           done < tables.tsv
           "${PSQL[@]}" -c "select 'ROW', 'auth.users', id, created_at, updated_at from auth.users where created_at >= '$SINCE' or updated_at >= '$SINCE'"
+
+      # preview: a league migration run inside one transaction that is always
+      # rolled back, with this month's standings before and after (client ids,
+      # ranks, points and workout counts only). Nothing is kept.
+      - name: Check out the migrations
+        if: inputs.step == 'preview'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: drizzle/migrations
+
+      - name: Preview a league migration (rolled back)
+        if: inputs.step == 'preview'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          MIGRATION: ${{ inputs.migration }}
+        run: |
+          set -euo pipefail
+          case "$MIGRATION" in drizzle/migrations/[0-9][0-9][0-9][0-9]_*.sql) ;; *) echo "::error::not a migration file"; exit 1 ;; esac
+          [ -f "$MIGRATION" ] || { echo "::error::$MIGRATION not found"; exit 1; }
+          M="date_trunc('month', now() at time zone public.league_tz())::date"
+          {
+            echo "begin;"
+            echo "set local lock_timeout = '5s'; set local statement_timeout = '120s';"
+            echo "create temp table _before on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
+            echo "create temp table _nov_before on commit drop as select client_id, total_points from public.league_month_scores((($M) - interval '1 month')::date, now());"
+            cat "$MIGRATION"
+            echo ";"
+            echo "create temp table _after on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
+            echo "select 'month', $M, (select count(*) from _before), (select count(*) from _after);"
+            echo "select 'changed', left(coalesce(a.client_id, b.client_id)::text, 8), b.rank, a.rank, b.total_points, a.total_points, b.workouts_completed, a.workouts_completed, b.fully_logged, a.fully_logged, b.qualified, a.qualified from _before b full join _after a using (client_id) where row(b.rank, b.total_points, b.workouts_completed, b.fully_logged, b.qualified) is distinct from row(a.rank, a.total_points, a.workouts_completed, a.fully_logged, a.qualified) order by a.rank nulls last;"
+            echo "select 'previous_month_changed', count(*) from _nov_before n full join public.league_month_scores((($M) - interval '1 month')::date, now()) x using (client_id) where n.total_points is distinct from x.total_points;"
+            echo "select 'top', a.rank, left(a.client_id::text, 8), a.total_points, a.workouts_completed, a.qualified from _after a order by a.rank limit 15;"
+            echo "rollback;"
+          } > "$RUNNER_TEMP/preview.sql"
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/preview.sql"
+          echo "rolled back: nothing kept"
 
       # diagnose: why an admin's browser reads (POV) come back empty on the new
       # database. Session ids, times and true/false only; every simulated read
