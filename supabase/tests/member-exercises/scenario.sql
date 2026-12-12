@@ -20,6 +20,14 @@ grant execute on function expect_error(text, text, text), ok(boolean, text) to a
 
 set role authenticated;
 
+-- reading the library: every non-admin login, with or without a coach
+select t_as('00000000-0000-0000-0000-00000000000f');
+select ok((select count(*) from exercises where owner_user_id is null and name in ('Back Squat', 'Bench Press')) = 2, 'a free member reads the global library');
+select t_as('00000000-0000-0000-0000-00000000000c');
+select ok((select count(*) from exercises where owner_user_id is null and name in ('Back Squat', 'Bench Press')) = 2, 'a coached client reads the global library');
+select t_as('00000000-0000-0000-0000-0000000000b1');
+select ok((select count(*) from exercises where owner_user_id is null and name in ('Back Squat', 'Bench Press')) = 2, 'a coach reads the global library');
+
 -- creating
 select t_as('00000000-0000-0000-0000-00000000000f');
 insert into exercises (id, name) values ('70000000-0000-0000-0000-0000000000f1', 'Fay Curl');
