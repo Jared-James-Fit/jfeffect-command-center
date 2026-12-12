@@ -93,7 +93,17 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
   if (isLoading || !data) {
     return <div className="flex items-center gap-2 text-sm text-muted-foreground p-8"><Loader2 className="h-4 w-4 animate-spin" /> Loading schedule…</div>;
   }
-  const { client, blocks, weeks, days, completions, scheduledInstances } = data as any;
+  const { client, blocks, weeks, days, completions, scheduledInstances, logged } = data as any;
+  // The Week / Month calendar also shows the workouts the athlete logged
+  // themselves (getClientSchedule's `logged`); the program list, weekly
+  // pattern and bulk moves stay the program's.
+  const cal = {
+    blocks: [...blocks, ...(logged?.blocks ?? [])],
+    weeks: [...weeks, ...(logged?.weeks ?? [])],
+    days: [...days, ...(logged?.days ?? [])],
+    completions: [...completions, ...(logged?.completions ?? [])],
+    scheduledInstances: [...(scheduledInstances ?? []), ...(logged?.scheduledInstances ?? [])],
+  };
 
   const handleMove = (
     target: { dayId: string; instanceId: string | null },
@@ -103,14 +113,14 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
     // optimistically through the same canonical hook as MoveWorkoutSheet.
     // Legacy program-day cards retain the existing sheet flow.
     if (target.instanceId) {
-      const instance = (scheduledInstances as any[])?.find((row) => row.id === target.instanceId);
-      const completion = (completions as any[])?.find(
+      const instance = cal.scheduledInstances.find((row: any) => row.id === target.instanceId);
+      const completion = cal.completions.find(
         (row) => row.scheduled_workout_id === target.instanceId,
       );
       const day = format(targetDate, "yyyy-MM-dd");
       // A day that already has a workout asks first (the sheet below), so a
       // drag never stacks two on a day by itself.
-      const taken = (scheduledInstances as any[])?.some(
+      const taken = cal.scheduledInstances.some(
         (row) => row.id !== target.instanceId && String(row.scheduled_date ?? "").slice(0, 10) === day,
       );
       if (instance && !completion?.completed_at && !taken) {
@@ -263,11 +273,11 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
 
           {showCalendar ? (
             <ScheduleCalendar
-              days={days}
-              weeks={weeks}
-              blocks={blocks}
-              completions={completions}
-              scheduledInstances={scheduledInstances ?? []}
+              days={cal.days}
+              weeks={cal.weeks}
+              blocks={cal.blocks}
+              completions={cal.completions}
+              scheduledInstances={cal.scheduledInstances}
               canEdit
               view={coach ? (coachView === "month" ? "month" : "week") : "month"}
               onMoveDay={handleMove}

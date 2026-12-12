@@ -54,6 +54,27 @@ describe("this month's planned workouts on the coach's card", () => {
     s.completions!.push({ day_id: "today", completed_at: `${TODAY}T18:00:00Z` });
     expect(monthWorkoutsDone(s, TODAY)).toEqual({ label: "November", planned: 4, done: 3 });
   });
+  it("counts each workout they logged off-program and finished this month", () => {
+    const logged: PeekSchedule = {
+      blocks: [{ id: "lw", name: "Logged workouts", client_visible: true, source_template_block_key: "at_home_backup_sessions_v1" }],
+      weeks: [{ id: "lww", week_index: 1, block_id: "lw" }],
+      days: [
+        { id: "l1", week_id: "lww", day_index: 1, title: "Workout", scheduled_date: "2026-11-08" },
+        { id: "l2", week_id: "lww", day_index: 2, title: "Workout", scheduled_date: "2026-11-09" },
+        { id: "lold", week_id: "lww", day_index: 3, title: "Workout", scheduled_date: "2026-10-20" },
+      ],
+      completions: [
+        { day_id: "l1", completed_at: "2026-11-08T18:00:00Z" },
+        { day_id: "lold", completed_at: "2026-10-20T18:00:00Z" },
+      ],
+      scheduledInstances: [],
+    };
+    // l1 counts; l2 was started but never finished, lold is last month
+    expect(monthWorkoutsDone({ ...schedule(), logged }, TODAY)).toEqual({ label: "November", planned: 4, done: 3 });
+    // a member with no program: their logged workouts alone fill the ring
+    expect(monthWorkoutsDone({ blocks: [], weeks: [], days: [], completions: [], scheduledInstances: [], logged }, TODAY))
+      .toEqual({ label: "November", planned: 1, done: 1 });
+  });
   it("says nothing until something is due, never 0 of 0", () => {
     expect(monthWorkoutsDone(schedule(), "2026-11-01")).toBeNull();
     expect(monthWorkoutsDone(null, TODAY)).toBeNull();
