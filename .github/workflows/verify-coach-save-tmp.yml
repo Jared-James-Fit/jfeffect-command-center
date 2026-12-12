@@ -1,0 +1,22 @@
+name: Temporary calendar sync check (read-only)
+on:
+  pull_request:
+    paths: [".github/workflows/verify-coach-save-tmp.yml"]
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Counts and times only, no personal data
+        env:
+          DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+        run: |
+          psql "$DB" -X -A -F ' | ' -c "
+          select 'now' k, now()::text v
+          union all select 'conn_token_expires', max(token_expires_at)::text from google_calendar_connections
+          union all select 'conn_last_error_set', count(*)::text from google_calendar_connections where last_error is not null
+          union all select 'conn_updated', max(updated_at)::text from google_calendar_connections
+          union all select 'cron_jobs_touching_gcal', string_agg(jobname||'='||active::text, ', ') from cron.job where command ilike '%gcal%' or command ilike '%calendar%'
+          union all select 'gcal_cron_last_run', max(d.start_time)::text from cron.job_run_details d join cron.job j on j.jobid=d.jobid where j.command ilike '%gcal%' or j.command ilike '%calendar%'
+          union all select 'gcal_cron_last_status', (select d.status||' '||left(coalesce(d.return_message,''),60) from cron.job_run_details d join cron.job j on j.jobid=d.jobid where j.command ilike '%gcal%' or j.command ilike '%calendar%' order by d.start_time desc limit 1)" || true
+          for t in schedule_requests pt_sessions appointments; do psql "$DB" -X -A -t -c "select '$t gcal_synced_at max', max(gcal_synced_at)::text from $t" 2>/dev/null | sed 's/|/ | /'; done
