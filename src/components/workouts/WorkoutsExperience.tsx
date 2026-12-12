@@ -84,7 +84,7 @@ import {
   deleteLoggedWorkout,
 } from "@/lib/at-home-backup.functions";
 import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isLoggedWorkout, isPrimaryProgramBlock, loggedWorkoutOwnName } from "@/lib/at-home-backup";
-import { LogWorkoutButton, LoggedWorkoutLimitRow } from "@/components/workouts/log-workout";
+import { LogWorkoutButton, LoggedWorkoutLimitRow, isPlannedDay } from "@/components/workouts/log-workout";
 import { activeCalendarBlockIds, filterCalendarItemsWithHistory, historicalAnchorDate } from "@/lib/active-calendar";
 import { canDragRescheduleItem, moveTargetFromItem, workoutsAlreadyOn, type MoveTarget } from "@/lib/workout-move";
 import { useMoveWithUndo } from "@/lib/use-move-workout";
@@ -1448,6 +1448,13 @@ function SelectedDayCard({
                   <span data-testid="workout-optional">Optional</span>
                 </>
               )}
+              {/* one they planned ahead: it's logged on the day, in the same slot */}
+              {isLogged && !isCompleted && isPlannedDay(date) && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span data-testid="workout-planned">Planned</span>
+                </>
+              )}
               {!isCompleted && (() => {
                 const est = ((item as any).estimated_minutes ?? resolveEstimatedWorkoutMinutes({ day: item.day as any, block: item.block as any }));
                 // how long only while it's still to do (in progress says its sets; review is the last step)
@@ -1863,7 +1870,10 @@ function primaryCtaFor(item: WorkoutItem, status: WorkoutStatus): WorkoutCta {
         icon: <Play className="h-4 w-4" />,
       };
     case "upcoming":
-      return { label: "View Workout" };
+      // one they planned themselves is theirs to build until the day
+      return isLoggedWorkout(item.block, item.day)
+        ? { label: "Edit Workout", icon: <Pencil className="h-4 w-4" /> }
+        : { label: "View Workout" };
     default:
       return { label: "Start Workout" };
   }
