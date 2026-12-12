@@ -118,7 +118,7 @@ export async function addWaterEntry(args: { userId: string; amountMl: number; so
   const entryAt = args.entryAt ?? new Date().toISOString();
   if (offline) {
     const { enqueueOfflineWrite } = await import("@/lib/workout-offline-queue");
-    enqueueOfflineWrite({ id: `water:${args.userId}:${entryAt}`, label: `Water +${amount} ml`, handlerKey: "water_insert", payload: { user_id: args.userId, amount_ml: amount, source: args.source ?? "quick_add", note: args.note ?? null, created_by: args.createdByUserId, entry_at: entryAt } });
+    enqueueOfflineWrite({ id: `water:${args.userId}:${entryAt}`, label: `Water +${amount} ml`, handlerKey: "water_insert", payload: { id: crypto.randomUUID(), user_id: args.userId, amount_ml: amount, source: args.source ?? "quick_add", note: args.note ?? null, created_by: args.createdByUserId, entry_at: entryAt } });
     return { id: `pending-water-${entryAt}`, user_id: args.userId, amount_ml: amount, source: args.source ?? "quick_add", note: args.note ?? null, created_by: args.createdByUserId, entry_at: entryAt, entry_date: todayLocalISO(new Date(entryAt)) } as unknown as WaterEntry;
   }
   const { data, error } = await supabase.from("progress_water_entries").insert({ user_id: args.userId, amount_ml: amount, source: args.source ?? "quick_add", note: args.note ?? null, created_by: args.createdByUserId, entry_at: entryAt } as never).select().single();

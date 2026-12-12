@@ -6,6 +6,8 @@ import { sentSinceAsked } from "@/lib/form-request-state";
 import { conditionsPass, remapQuestionRefs } from "@/lib/form-logic";
 import type { PickedVideo } from "@/lib/video-edit/pick";
 import { createVideoSend, videoErrorMessage } from "@/lib/video-edit/pipeline";
+import { compressImage } from "@/lib/image-compress";
+import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
 
 const db = supabase as any;
 
@@ -693,14 +695,15 @@ async function putFormFile(stem: string, file: File, video: PickedVideo | null |
       throw new Error(videoErrorMessage(e));
     }
   }
-  const ext = file.name.split(".").pop() || "bin";
+  // A phone photo is shrunk to the size progress photos use (a 4-12 MB camera
+  // original becomes a few hundred KB); anything else goes as it is. The shared
+  // uploader retries a dropped connection and marks the file cacheable for a year.
+  const shrunk = await compressImage(file, { maxDimension: 1800, quality: 0.82 });
+  const send = shrunk instanceof File ? shrunk : new File([shrunk], file.name, { type: shrunk.type || file.type });
+  const ext = send.name.split(".").pop() || "bin";
   const path = `${stem}.${ext}`;
-  const { error: upErr } = await supabase.storage.from("form-uploads").upload(path, file, {
-    upsert: false,
-    contentType: file.type || undefined,
-  });
-  if (upErr) throw upErr;
-  return { path, type: file.type, size: file.size };
+  const up = await uploadLiftFileToStorage({ file: send, userId, bucket: "form-uploads", path });
+  return { path: up.path, type: up.mimeType, size: up.sizeBytes };
 }
 
 export async function uploadFormFile(opts: {

@@ -13,6 +13,7 @@ import { createContext, useCallback, useContext, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { isTransientError, withRetry } from "@/lib/retry";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useAuth } from "@/lib/auth";
 import { POV_VIEW_ONLY_MESSAGE } from "@/lib/pov/pov-rules";
@@ -105,7 +106,10 @@ export function useLogFood() {
       }
       const refresh = () => qc.invalidateQueries({ queryKey: [FOOD_LOG_KEY] });
       try {
-        const row: any = await log({ data: meal });
+        // One id per meal logged: a dropped connection is retried, and a retry
+        // whose first try already landed comes back as that same entry.
+        const withId = { ...meal, id: crypto.randomUUID() };
+        const row: any = await withRetry(() => log({ data: withId }), { retries: 2, shouldRetry: (e) => isTransientError(e) });
         void refresh();
         toast.success(`Logged ${meal.name}`, {
           description: `${Math.round(meal.calories).toLocaleString("en-CA")} kcal · ${Math.round(meal.protein_g)} g protein${

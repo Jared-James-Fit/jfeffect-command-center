@@ -107,7 +107,7 @@ describe("choices are buttons a thumb can't miss", () => {
     const form = read("src/components/forms/client-form-renderer.tsx");
     expect(form).toContain("const next = (saveChains.current.get(q.id) ?? Promise.resolve())");
     expect(form).toContain("onChange={(v, typed) => saveAnswer(q, v, { defer: typed })}");
-    expect(form).toContain("await flushSaves();\n    await submitSubmission(submission.id);");
+    expect(form).toContain("await flushAllForSubmit();\n    await submitSubmission(submission.id);");
     // follow-up questions follow what's on screen
     expect(form).toContain("const shownQuestions = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");
     expect(form).toContain("const visible = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");

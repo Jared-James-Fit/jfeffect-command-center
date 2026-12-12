@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { isTransientError, withRetry } from "@/lib/retry";
 import { Loader2, Send, MessageCircle, Upload, ArrowLeft, ExternalLink, Check, X, RotateCcw, Camera, Video, Ellipsis, Plus } from "lucide-react";
 import { useFilmCamera } from "@/components/camera/use-film-camera";
 import { canFilmInApp } from "@/lib/camera/film-settings";
@@ -326,6 +327,8 @@ function NativeClientForm({ formId, competitionId, clientId, embedded = false, o
   const inFlight = useRef(0);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const saveChains = useRef(new Map<string, Promise<void>>());
+  /** Answers whose save failed (after retries): sent again at Submit, which waits for them. */
+  const failedAnswers = useRef(new Map<string, { q: NfQuestion; raw: any }>());
   function writeAnswer(q: NfQuestion, raw: any): Promise<void> {
     if (!submission || readOnly) return Promise.resolve();
     const payload: any = { submission_id: submission.id, question_id: q.id };
@@ -344,9 +347,13 @@ function NativeClientForm({ formId, competitionId, clientId, embedded = false, o
     setSaveState("saving");
     let failed = false;
     const next = (saveChains.current.get(q.id) ?? Promise.resolve())
-      .then(() => upsertAnswer(payload))
+      // gym wifi: a dropped connection gets two more tries before it counts as failed
+      .then(() => withRetry(() => upsertAnswer(payload), { retries: 2, shouldRetry: (e) => isTransientError(e) }))
+      .then(() => { failedAnswers.current.delete(q.id); })
       .catch((e: any) => {
         failed = true;
+        // kept so Submit can send it again, and never submits without it
+        failedAnswers.current.set(q.id, { q, raw });
         toast.error("Couldn't save: " + e.message);
       })
       .finally(() => {
@@ -386,6 +393,15 @@ function NativeClientForm({ formId, competitionId, clientId, embedded = false, o
     for (const [, w] of waiting) clearTimeout(w.timer);
     await Promise.all(waiting.map(([, w]) => w.run()));
     await Promise.all([...saveChains.current.values()]);
+  }
+  /** Submit: everything waiting goes, answers that failed earlier get one more try. */
+  async function flushAllForSubmit() {
+    await flushSaves();
+    const failedBefore = [...failedAnswers.current.values()];
+    if (failedBefore.length) await Promise.all(failedBefore.map(({ q, raw }) => writeAnswer(q, raw)));
+    if (failedAnswers.current.size > 0) {
+      throw new Error("Some answers didn't save, so this wasn't submitted. Check your connection and tap Submit again: your answers are still here.");
+    }
   }
   // leaving the form: nothing typed is lost
   useEffect(
@@ -600,8 +616,8 @@ function NativeClientForm({ formId, competitionId, clientId, embedded = false, o
         void saveAnswer(q, list);
       }
     }
-    // typed answers still waiting to save go first
-    await flushSaves();
+    // typed answers still waiting to save go first; never submit with one missing
+    await flushAllForSubmit();
     await submitSubmission(submission.id);
     // Unlock explicitly required forms only after the actual submission is saved.
     void qc.invalidateQueries({ queryKey: ["my-requirements"] });
@@ -1016,7 +1032,12 @@ function NativeClientForm({ formId, competitionId, clientId, embedded = false, o
             <Button
               className="h-12 w-full rounded-xl text-[16px] font-semibold"
               onClick={async () => {
-                await flushSaves();
+                try {
+                  await flushAllForSubmit();
+                } catch {
+                  toast.error("Some changes didn't save. Check your connection and tap Done again: they're still here.");
+                  return;
+                }
                 qc.invalidateQueries({ queryKey: ["chat-form-request-status", formId] });
                 closeOrBack();
               }}

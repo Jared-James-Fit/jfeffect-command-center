@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
+import { createSignedUrlCache, localSignedUrlStorage } from "@/lib/signed-url-cache";
 import type { PickedVideo } from "@/lib/video-edit/pick";
 import { createVideoSend, videoErrorMessage, type VideoPhase } from "@/lib/video-edit/pipeline";
 
@@ -180,13 +181,35 @@ export async function listPrimaryThumbsForSubmissions(submissionIds: string[]) {
   return out;
 }
 
-/** Batch sign a set of storage paths in parallel. Failed paths resolve to null. */
-export async function getSignedMediaUrlsBatch(paths: string[], expiresIn = 60 * 60 * 6) {
+/**
+ * Progress photo links, signed for a day and kept on the phone (like Crew's).
+ * A new signed link is a new address to the phone's HTTP cache: re-signing
+ * every hour or on every launch downloaded every progress photo again. Paths
+ * missing a link are signed together in one request. Cleared on sign-out.
+ */
+const PROGRESS_SIGN_SECONDS = 24 * 3600;
+export const PROGRESS_URLS_STORAGE_KEY = "jf-progress-signed-urls-v1";
+const progressUrlCache = createSignedUrlCache(
+  async (paths) => {
+    const { data, error } = await supabase.storage.from("progress-media").createSignedUrls(paths, PROGRESS_SIGN_SECONDS);
+    if (error) throw error;
+    const out: Record<string, string> = {};
+    for (const row of data ?? []) if (row?.path && row.signedUrl) out[row.path] = row.signedUrl;
+    return out;
+  },
+  { ttlMs: (PROGRESS_SIGN_SECONDS - 3600) * 1000, storage: localSignedUrlStorage(PROGRESS_URLS_STORAGE_KEY), maxStored: 400 },
+);
+
+/** Signed-in user changed (sign-out): forget every progress link, in memory and on disk. */
+export function clearProgressSignedUrls() {
+  progressUrlCache.clear();
+}
+
+/** Sign a set of storage paths (one request for whatever isn't cached). Failed paths resolve to null. */
+export async function getSignedMediaUrlsBatch(paths: string[]) {
   const unique = Array.from(new Set(paths.filter(Boolean)));
-  const entries = await Promise.all(
-    unique.map(async (p) => [p, await getSignedMediaUrl(p, expiresIn)] as const),
-  );
-  return new Map(entries);
+  await progressUrlCache.ensure(unique);
+  return new Map(unique.map((p) => [p, progressUrlCache.get(p) ?? null] as const));
 }
 
 export async function getSubmission(id: string) {
@@ -276,11 +299,9 @@ export async function deleteMedia(id: string) {
   if (error) throw error;
 }
 
-export async function getSignedMediaUrl(path: string, expiresIn = 60 * 60 * 6) {
+export async function getSignedMediaUrl(path: string) {
   if (!path) return null;
-  const { data, error } = await supabase.storage.from("progress-media").createSignedUrl(path, expiresIn);
-  if (error) return null;
-  return data?.signedUrl ?? null;
+  return (await getSignedMediaUrlsBatch([path])).get(path) ?? null;
 }
 
 // ---------- Upload ----------

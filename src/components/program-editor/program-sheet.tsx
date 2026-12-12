@@ -16,7 +16,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, Copy, Eraser, HelpCircle, MoreHorizontal, Plus, Repeat, Timer, Trash2, TrendingUp } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, Copy, Eraser, HelpCircle, MoreHorizontal, PencilLine, Plus, Repeat, Timer, Trash2, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -393,6 +393,7 @@ export function ProgramSheet({
   };
 
   const [progressOpen, setProgressOpen] = useState(false);
+  const [setOpen, setSetOpen] = useState(false);
 
   if (!week && mode === "week") {
     return <p className="p-4 text-sm text-muted-foreground">No week to show.</p>;
@@ -449,6 +450,23 @@ export function ProgramSheet({
               {(box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1)} cell{(box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1) === 1 ? "" : "s"}
             </span>
           )}
+          <Popover open={setOpen} onOpenChange={setSetOpen}>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="ghost" className="h-8 px-2" disabled={!multi} title="Give every selected cell the same value (Cmd/Ctrl+Enter)" data-sheet-set>
+                <PencilLine className="mr-1 h-3.5 w-3.5" /> Set
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64">
+              {box && (
+                <SetSelectionForm
+                  cells={(box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1)}
+                  onApply={(text) => {
+                    if (applyEdits(cellsOfBox().map(([r, c]) => ({ r, c, text })))) setSetOpen(false);
+                  }}
+                />
+              )}
+            </PopoverContent>
+          </Popover>
           <Button size="sm" variant="ghost" className="h-8 px-2" disabled={!multi} onClick={() => fillDown()} title="Fill down (Cmd/Ctrl+D)">
             <ArrowDownToLine className="mr-1 h-3.5 w-3.5" /> Fill down
           </Button>
@@ -917,6 +935,26 @@ function RowMenu({
         <DropdownMenuItem className="text-destructive" onSelect={onDelete}><Trash2 className="mr-2 h-4 w-4" /> Remove</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** The toolbar's Set: one value into every selected cell (Cmd/Ctrl+Enter's button). */
+function SetSelectionForm({ cells, onApply }: { cells: number; onApply: (text: string) => void }) {
+  const [value, setValue] = useState("");
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (value.trim()) onApply(value);
+      }}
+    >
+      <label className="block space-y-1 text-xs font-medium">
+        Set {cells} cells to
+        <Input autoFocus value={value} onChange={(e) => setValue(e.target.value)} className="h-9" data-sheet-set-value />
+      </label>
+      <Button type="submit" size="sm" className="h-9 w-full" disabled={!value.trim()}>Apply</Button>
+    </form>
   );
 }
 
