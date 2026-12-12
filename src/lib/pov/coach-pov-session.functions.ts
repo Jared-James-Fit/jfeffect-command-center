@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { requireCoachPovTarget } from "./coach-pov-target.server";
-import { COACH_POV_EDIT_OFF, COACH_POV_HEADER } from "./coach-pov-transport";
+import { COACH_POV_EDIT_OFF, COACH_POV_HEADER, COACH_POV_UPLOAD_MAX } from "./coach-pov-transport";
 
 const grant = z.object({
   id: z.string().uuid(),
@@ -139,6 +139,29 @@ export const writeCoachPovRestFn = createServerFn({method:"POST"})
     if (!g) throw new Error(COACH_POV_EDIT_OFF);
     console.info("[coach-pov] change",{actor:context.userId,coach:g.coachUserId,session:g.id,method:data.request.method,target:data.request.path.split("?")[0]});
     return forwardCoachPovWrite(authorization,data.request);
+  });
+
+/** Edit mode file storage: an upload, signed link, download or removal, sent as the admin while Edit is on. */
+export const storageCoachPovFn = createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>z.object({
+    sessionId:z.string().uuid(),
+    request:z.object({
+      path:z.string().max(4000),method:z.enum(["GET","HEAD","POST","PUT","DELETE"]),
+      headers:z.record(z.string(),z.string()).default({}),
+      bodyBase64:z.string().max(Math.ceil(COACH_POV_UPLOAD_MAX/3)*4+16).optional(),
+    }),
+  }).parse(value))
+  .handler(async ({data,context})=>{
+    const {getRequest}=await import("@tanstack/react-start/server");
+    const req=getRequest();
+    const authorization=req?.headers.get("authorization")??null;
+    if (req?.headers.get(COACH_POV_HEADER)!==data.sessionId || !authorization) throw unavailable();
+    const {coachPovEditGrant,forwardCoachPovStorage}=await import("./coach-pov-act.server");
+    const g=await coachPovEditGrant(authorization,data.sessionId);
+    if (!g) throw new Error(COACH_POV_EDIT_OFF);
+    if (data.request.method!=="GET" && data.request.method!=="HEAD") console.info("[coach-pov] file",{actor:context.userId,coach:g.coachUserId,session:g.id,method:data.request.method,target:data.request.path.split("?")[0]});
+    return forwardCoachPovStorage(authorization,data.request);
   });
 
 /** Dedicated reviewed mutations. The database grant is revalidated and the

@@ -1,7 +1,8 @@
 import {createClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import {getCoachPovBoot,isCoachPovGrant,coachPovUser} from "./coach-pov-browser";
-import {allowedCoachPovRequest,allowedCoachPovWrite,coachPovReadHeaders,coachPovWriteHeaders,COACH_POV_REFUSAL} from "./coach-pov-transport";
+import {allowedCoachPovRequest,allowedCoachPovStorage,allowedCoachPovWrite,coachPovReadHeaders,coachPovStorageHeaders,coachPovWriteHeaders,COACH_POV_REFUSAL,COACH_POV_UPLOAD_MAX} from "./coach-pov-transport";
+import {base64ToBytes,bytesToBase64} from "./base64";
 
 const refuse = () => new Response(JSON.stringify({code:"42501",message:COACH_POV_REFUSAL}),{status:403,headers:{"content-type":"application/json"}});
 const authError=()=>({data:null,error:new Error(COACH_POV_REFUSAL)});
@@ -18,6 +19,22 @@ export function createCoachPovClient(base:string,key:string) {
       const url=new URL(request.url);
       const path=url.pathname+url.search;
       const method=request.method;
+      // Edit mode files (uploads, signed links): as the admin themselves, checked server-side (storageCoachPovFn).
+      if(url.origin===new URL(base).origin && p.targetRole!=="finance" && allowedCoachPovStorage(path,method)){
+        const fail=(message:string,status=403)=>new Response(JSON.stringify({statusCode:String(status),error:"Coach POV",message}),{status,headers:{"content-type":"application/json"}});
+        try {
+          const bytes=method==="GET"||method==="HEAD"?null:new Uint8Array(await request.arrayBuffer());
+          if(bytes&&bytes.byteLength>COACH_POV_UPLOAD_MAX)return fail("That file is too big to upload from the coach view (25 MB max).",413);
+          const {storageCoachPovFn}=await import("./coach-pov-session.functions");
+          const result=await storageCoachPovFn({data:{sessionId:p.id,request:{
+            path,method:method as "GET"|"HEAD"|"POST"|"PUT"|"DELETE",headers:coachPovStorageHeaders(request.headers),
+            ...(bytes?{bodyBase64:bytesToBase64(bytes)}:{}),
+          }}});
+          return new Response(result.bodyBase64===null?null:(base64ToBytes(result.bodyBase64) as BodyInit),{status:result.status,headers:result.headers});
+        } catch(e) {
+          return fail(e instanceof Error&&e.message?e.message:COACH_POV_REFUSAL);
+        }
+      }
       // Edit mode: a change goes as the admin themselves, checked server-side (writeCoachPovRestFn).
       if(url.origin===new URL(base).origin && p.targetRole!=="finance" && !allowedCoachPovRequest(path,method) && allowedCoachPovWrite(path,method)){
         try {

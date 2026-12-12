@@ -41,7 +41,7 @@ export const COACH_POV_SERVER_FNS = new Set([
   "getCompetitionOverviewFn", "listPainWatchFn", "listUpcomingUnified",
   "getGoogleConnectionStatus", "listGoogleEventsRange",
   "setCoachPovModeFn", "editCoachPovProfileFn", "setCoachPovTaskStatusFn", "prepareCoachPovClientFn", "getBooksData", "getReceivables",
-  "writeCoachPovRestFn",
+  "writeCoachPovRestFn", "storageCoachPovFn",
 ]);
 
 // Reviewed read handlers that run as the selected coach. requireSupabaseAuth hands each
@@ -133,3 +133,27 @@ export function coachPovWriteHeaders(input: Headers): Record<string,string> {
 }
 
 export const COACH_POV_EDIT_OFF = "Turn on Edit in the coach view banner to make changes.";
+
+/**
+ * Edit mode file storage: uploads, signed links, downloads and removals of stored files
+ * (photos, documents) go the same way as other changes, as the admin themselves while Edit is on.
+ */
+export const COACH_POV_STORAGE_METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE"] as const;
+export const COACH_POV_UPLOAD_MAX = 25 * 1024 * 1024;
+
+export function allowedCoachPovStorage(path: string, method: string): boolean {
+  if (path.length > 4000 || !(COACH_POV_STORAGE_METHODS as readonly string[]).includes(method)) return false;
+  const route = path.split("?")[0];
+  if (!route.startsWith("/storage/v1/object/") || path.includes("#") || route.includes("\\")) return false;
+  // no dot segments, written out or percent-encoded
+  return !route.split("/").some((seg) => /^(\.|%2e){1,2}$/i.test(seg));
+}
+
+export function coachPovStorageHeaders(input: Headers): Record<string,string> {
+  const output: Record<string,string> = {};
+  for (const key of ["accept","content-type","x-upsert","cache-control","range","if-none-match"]) {
+    const value = input.get(key);
+    if (value) output[key] = value.slice(0, 500);
+  }
+  return output;
+}
