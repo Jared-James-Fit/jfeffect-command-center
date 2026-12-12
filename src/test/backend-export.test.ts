@@ -132,6 +132,32 @@ describe("backend-move export import", () => {
     });
   });
 
+  it("reads a file still on the old Lovable Storage through its signed link, nothing else", async () => {
+    const src2 = "database_export_12_12_26/jfeffect-command-center_261212.backup";
+    const link = `https://ojrsinmwkqfuukfmtryx.supabase.co/storage/v1/object/sign/${src2}?token=t`;
+    const { calls, deps } = mk({});
+    expect(await importExport(src2, 4, { ...deps, from: link })).toEqual({
+      key: `exports/${src2}`,
+      size: 4,
+      r2Md5: "md5hex",
+      sourceEtag: "051e-9",
+    });
+    expect(calls[0]).toBe(`get:${link}:undefined`);
+    for (const bad of [
+      link.replace("https:", "http:"),
+      link.replace("ojrsinmwkqfuukfmtryx", "evil"),
+      link.replace("?token=t", ""),
+      link.replace("/sign/", "/public/"),
+      link.replace("261212", "261210"),
+      `https://ojrsinmwkqfuukfmtryx.supabase.co/storage/v1/object/sign/avatars/a.png?token=t`,
+      "not a url",
+    ]) {
+      const m = mk({});
+      expect(await importExport(src2, 4, { ...m.deps, from: bad })).toEqual({ error: "bad_source" });
+      expect(m.calls).toEqual([]);
+    }
+  });
+
   it("keeps database exports out of the nightly mirror", () => {
     expect(isDatabaseExportBucket("database_export_10_12_26")).toBe(true);
     expect(isDatabaseExportBucket("avatars")).toBe(false);

@@ -54,7 +54,35 @@ export type ExportImport = {
  * Copies one Lovable Cloud database export from Supabase Storage straight into
  * R2 under exports/<bucket>/<path> (server to server: the file never passes
  * through GitHub or a laptop), then reads back what R2 stored.
+ *
+ * Since the backend cutover the Worker's Supabase key is the new project's, so a
+ * file still in the old Lovable Cloud Storage comes in through `from`: a
+ * short-lived signed link made inside the old database. Only a link to that
+ * exact file on the old project's Storage host is accepted.
  */
+export const OLD_STORAGE_HOST = "ojrsinmwkqfuukfmtryx.supabase.co";
+
+export function isOldExportLink(from: string, bucket: string, path: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(from);
+  } catch {
+    return false;
+  }
+  const want = `/storage/v1/object/sign/${encodeURIComponent(bucket)}/${path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+  return (
+    u.protocol === "https:" &&
+    u.host === OLD_STORAGE_HOST &&
+    !u.username &&
+    !u.password &&
+    u.pathname === want &&
+    !!u.searchParams.get("token")
+  );
+}
+
 export async function importExport(
   source: string,
   expectSize: number | undefined,
@@ -71,6 +99,8 @@ export async function importExport(
     ) => Promise<void>;
     list: (cfg: R2Config, prefix: string) => Promise<R2Object[]>;
     fetchImpl?: typeof fetch;
+    /** Signed link to the file on the old Lovable Cloud Storage (see isOldExportLink). */
+    from?: string;
   },
 ): Promise<ExportImport | { error: "bad_source" | "read_failed" | "size_mismatch" }> {
   const slash = source.indexOf("/");
@@ -84,8 +114,9 @@ export async function importExport(
     !deps.isExportBucket(bucket)
   )
     return { error: "bad_source" };
+  if (deps.from !== undefined && !isOldExportLink(deps.from, bucket, path)) return { error: "bad_source" };
   const f = deps.fetchImpl ?? fetch;
-  const src = await f(
+  const src = deps.from !== undefined ? await f(deps.from, { headers: {} }) : await f(
     `${deps.supabaseUrl.replace(/\/$/, "")}/storage/v1/object/authenticated/${encodeURIComponent(bucket)}/${path
       .split("/")
       .map(encodeURIComponent)
