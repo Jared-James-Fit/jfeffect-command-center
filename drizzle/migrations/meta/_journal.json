@@ -428,6 +428,13 @@
       "when": 1797048085101,
       "tag": "0060_system_health",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797048205101,
+      "tag": "0061_member_exercises",
+      "breakpoints": true
     }
   ]
 }

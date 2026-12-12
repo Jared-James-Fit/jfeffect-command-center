@@ -111,6 +111,15 @@ export const deleteExercisePermanently = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => IdInput.parse(data))
   .handler(async ({ data, context }) => {
+    // Your own exercise (My exercises): gone if nothing uses it, else archived so
+    // history, PRs and programs keep it (0061 delete_own_exercise).
+    const { data: own } = await context.supabase
+      .from("exercises").select("owner_user_id").eq("id", data.exerciseId).maybeSingle();
+    if (own?.owner_user_id && own.owner_user_id === context.userId) {
+      const { data: outcome, error } = await (context.supabase as any).rpc("delete_own_exercise", { _exercise: data.exerciseId });
+      if (error) throw new Error(error.message);
+      return { id: data.exerciseId, outcome: outcome as "deleted" | "archived" };
+    }
     await assertAdmin(context as any);
     const counts = await countReferences(data.exerciseId);
     const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -125,7 +134,7 @@ export const deleteExercisePermanently = createServerFn({ method: "POST" })
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!row) throw new Error("Exercise not found or you do not have permission to delete it.");
-    return { id: data.exerciseId };
+    return { id: data.exerciseId, outcome: "deleted" as const };
   });
 
 /**
