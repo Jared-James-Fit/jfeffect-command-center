@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildWeekSplit, splitLine, splitStatus } from "@/lib/workouts/week-split";
+import { buildWeekSplit, inWeekSplit, splitLine, splitStatus } from "@/lib/workouts/week-split";
+import { AT_HOME_BACKUP_SESSIONS_KEY } from "@/lib/at-home-backup";
 import type { WorkoutItem } from "@/lib/workout-today";
 
 const NOW = new Date(2026, 10, 25, 11, 0); // Wed Nov 25, 11 AM
@@ -64,3 +65,33 @@ describe("week split", () => {
     expect(splitLine({ status: "in_progress", progress: { done: 8, total: 18 } })).toBe("In progress · 8 of 18 sets");
   });
 });
+
+describe("week split: logged workouts", () => {
+  const sessions = { id: "b-log", source_template_block_key: AT_HOME_BACKUP_SESSIONS_KEY };
+  it("lists a workout the athlete logged themselves, not an at-home backup session", () => {
+    const logged = item("2026-11-23", {
+      block: sessions,
+      day: { id: "d-log", title: "Workout", day_index: 1, at_home_backup_session_key: null },
+      display_title: "Push",
+      completion: { completed_at: "2026-11-23T19:00:00Z", logging_percentage: 100 },
+    } as any);
+    const backup = item("2026-11-24", {
+      block: sessions,
+      day: { id: "d-bk", title: "Home A", day_index: 1, at_home_backup_session_key: "home_a" },
+    } as any);
+    expect(inWeekSplit(logged)).toBe(true);
+    expect(inWeekSplit(backup)).toBe(false);
+    expect(inWeekSplit(item("2026-11-25"))).toBe(true);
+    const week = buildWeekSplit({
+      weekStart: MON,
+      byDate: new Map([["2026-11-23", [logged]], ["2026-11-24", [backup]]]),
+      today: TODAY,
+      now: NOW,
+      include: inWeekSplit,
+    });
+    expect(week.rows[0].entries[0]).toMatchObject({ title: "Push", status: "completed", done: true });
+    expect(week.rows[1].entries).toHaveLength(0);
+    expect(week.done).toBe(1);
+  });
+});
+

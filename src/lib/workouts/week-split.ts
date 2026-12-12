@@ -20,6 +20,7 @@ import { getWorkoutStatus } from "@/lib/workout-status";
 import { itemDisplayTitle } from "@/lib/workouts/workout-title";
 import { formatHm, type DurationKind, type DurationPrediction } from "@/lib/workouts/session-duration";
 import { clockLabel } from "@/lib/workouts/workout-time-suggest";
+import { isAtHomeBackupSessionBlock, isLoggedWorkout } from "@/lib/at-home-backup";
 
 export type SplitStatus =
   | "completed"
@@ -134,6 +135,15 @@ export function splitLine(input: {
     }
   }
   return parts.join(" · ");
+}
+
+/**
+ * What the Split view lists: the program's workouts and the ones the athlete
+ * logged themselves (the strip and the month already show both). At-home
+ * backup sessions stay out: each one stands in for a program day.
+ */
+export function inWeekSplit(item: WorkoutItem): boolean {
+  return !isAtHomeBackupSessionBlock(item.block) || isLoggedWorkout(item.block, item.day);
 }
 
 export function buildWeekSplit(input: {
