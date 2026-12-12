@@ -138,6 +138,8 @@ export async function clearAllAppCaches() {
   void import("@/lib/community-media").then((m) => m.clearCrewSignedUrls()).catch(() => {});
   void import("@/components/user-avatar").then((m) => m.clearAvatarSignedUrls()).catch(() => {});
   void import("@/lib/progress").then((m) => m.clearProgressSignedUrls()).catch(() => {});
+  // Words of unsent chat messages are theirs too.
+  void import("@/lib/chat-unsent").then((m) => m.clearUnsent()).catch(() => {});
   // Chat videos kept on the phone belong to them too.
   void import("@/lib/chat-video-store").then((m) => m.clearChatVideos()).catch(() => {});
   // Setup changes waiting to be sent are theirs too.

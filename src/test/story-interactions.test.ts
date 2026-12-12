@@ -140,7 +140,8 @@ describe("Share to feed", () => {
 
   it("posts through community_create_post as a feed post (no story flag), never an automatic one", () => {
     const q = read("src/lib/story-feed.queries.ts");
-    expect(q).toContain('db.rpc("community_create_post"');
+    // the same one call every post makes (its id made once, so it never posts twice)
+    expect(q).toContain("await createPostOnce({");
     expect(q).not.toContain("_story");
     expect(q).toContain(".copy(from, to)");
     expect(read("src/components/community/story-menu.tsx")).toContain("Your story stays up for its 24 hours.");

@@ -54,8 +54,34 @@ import { cachedCommunityUrls, communityAvatarFiles, pickMedia, releasePicked, re
 import { onRealtimeRejoin, useResyncOnResume } from "@/hooks/use-resync-on-resume";
 import { feedAnchor } from "@/lib/feed-anchor";
 import { feedback } from "@/lib/feedback";
+import { isTransientError, withRetry } from "@/lib/retry";
 
 const db = supabase as any;
+
+/**
+ * community_create_post with the post's id made here, once: a dropped
+ * connection is retried with the same id, and a try whose post already landed
+ * comes back as that post (0064_crew_post_once), so a post never goes up twice.
+ * Until that database change is in, the call goes without the id, as before.
+ */
+export async function createPostOnce(args: Record<string, unknown>): Promise<{ data: { id: string; existing?: boolean } | null; error: any }> {
+  const id = crypto.randomUUID();
+  let withId = true;
+  try {
+    return await withRetry(async () => {
+      let res = await db.rpc("community_create_post", withId ? { ...args, _client_id: id } : args);
+      if (withId && res.error?.code === "PGRST202") {
+        withId = false;
+        res = await db.rpc("community_create_post", args);
+      }
+      // only a lost connection is tried again (and only safely with the id)
+      if (res.error && withId && isTransientError(res.error)) throw res.error;
+      return res;
+    }, { retries: 2, shouldRetry: (e) => withId && isTransientError(e) });
+  } catch (error) {
+    return { data: null, error };
+  }
+}
 
 export const communityKeys = {
   feed: (authorUserId: string | null) => ["community-feed", authorUserId] as const,
@@ -1054,7 +1080,7 @@ export async function createCommunityPost(
   }
   media.push(...(i.extras ?? []));
   // (_story is only sent for a story, so a post never depends on it)
-  const { data, error } = await db.rpc("community_create_post", {
+  const { data, error } = await createPostOnce({
     _caption: i.caption,
     _media: media,
     _visibility: i.visibility,
@@ -1084,7 +1110,7 @@ export function useCreateCommunityPost() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (a: { caption: string; media?: PostSlide[]; visibility?: CommunityVisibility }) => {
-      const { data, error } = await db.rpc("community_create_post", { _caption: a.caption, _media: a.media ?? [], _visibility: a.visibility ?? "community" });
+      const { data, error } = await createPostOnce({ _caption: a.caption, _media: a.media ?? [], _visibility: a.visibility ?? "community" });
       if (error) throw error;
       return (data as { id: string }).id;
     },

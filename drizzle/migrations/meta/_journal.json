@@ -449,6 +449,13 @@
       "when": 1797048620000,
       "tag": "0062_member_exercises",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797049500000,
+      "tag": "0064_crew_post_once",
+      "breakpoints": true
     }
   ]
 }

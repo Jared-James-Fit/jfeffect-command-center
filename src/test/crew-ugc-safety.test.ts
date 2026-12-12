@@ -130,7 +130,7 @@ describe("the app side", () => {
     const q = read("src/lib/community.queries.ts");
     expect(q).not.toContain("withCrewRules");
     expect(q).toContain('db.rpc("community_add_comment", {');
-    expect(q).toContain('db.rpc("community_create_post", {');
+    expect(q).toContain('db.rpc("community_create_post", withId ? { ...args, _client_id: id } : args)');
     expect(q).toContain('db.rpc("community_save_post", {');
     expect(read("src/lib/story-feed.queries.ts")).not.toContain("withCrewRules");
     expect(read("src/components/app-shell.tsx")).not.toContain("CrewRulesHost");

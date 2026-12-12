@@ -1,4 +1,5 @@
 import { useChatOutbox } from "@/hooks/use-chat-outbox";
+import { forgetUnsent, rememberUnsent, takeUnsent, unsentScope } from "@/lib/chat-unsent";
 import { chatDeliveryError } from "@/lib/chat-delivery";
 import { FailedMessageActions } from "@/components/messages/failed-message-actions";
 import { flushSync } from "react-dom";
@@ -841,6 +842,9 @@ export function MessageThread({
   // Picked photos/videos/files upload in the background; Send never waits on them.
   const uploads = useDraftUploads<MessageAttachment>();
   const outbox = useChatOutbox<Message>([user?.id, ...threadKey]);
+  // Words of a send that never landed (the app closed while it was sending, or
+  // after it failed) come back into the composer when the thread opens again.
+  const unsentKey = unsentScope([user?.id, ...threadKey]);
   // a video longer than 10 minutes opens the trimmer before it becomes a chip
   const trimmer = useVideoTrimmer();
   // the + menu's Video: filmed in the app's own camera, then sent like a picked video (Library inside it)
@@ -954,6 +958,24 @@ export function MessageThread({
     refetchInterval: linkedWork ? 15_000 : false,
   });
   const messages = useMemo(() => linkedWork && messagesQ.isError ? [] : messagesQ.data ?? [], [linkedWork, messagesQ.isError, messagesQ.data]);
+  const restoredUnsentFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!user?.id || povClient || !messagesQ.isSuccess || restoredUnsentFor.current === unsentKey) return;
+    restoredUnsentFor.current = unsentKey;
+    const loaded = messagesQ.data ?? [];
+    const ids = new Set(loaded.map((m) => m.id));
+    const times = loaded.map((m) => Date.parse(m.created_at)).filter(Number.isFinite);
+    const back = takeUnsent(unsentKey, {
+      inThread: (id) => ids.has(id),
+      inOutbox: (id) => outbox.entries.some((e) => e.id === id),
+      // only what the loaded history reaches back to can be told apart from a landed message
+      oldestLoaded: times.length ? Math.min(...times) : null,
+    });
+    if (!back.length) return;
+    setBody((b) => [b.trim(), ...back.map((m) => m.text)].filter(Boolean).join("\n"));
+    toast(back.length === 1 ? "Your message didn't send. It's back in the box." : "Your messages didn't send. They're back in the box.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, povClient, messagesQ.isSuccess, unsentKey]);
   // The history's state: a failed or offline first read is said as such, never "No messages yet"
   const messagesState = queryView(messagesQ as any).kind;
   const messagesPending = messagesState === "loading";
@@ -2117,6 +2139,7 @@ export function MessageThread({
     if (mediaOnly && replyTarget) setReply(null);
     broadcastTyping(true);
     let delivered: Message | null = null;
+    if (!standalone && text) rememberUnsent(unsentKey, id, text);
     await outbox.enqueue({
       id,
       message: optimistic,
@@ -2141,6 +2164,7 @@ export function MessageThread({
           throw error;
         }
         delivered = sent;
+        forgetUnsent(id);
         // sent: the quick "sent" tick and a light tap, once
         feedback("send");
         if (role === "admin" && !asNote && sent.id && replyTarget) {
@@ -2760,7 +2784,7 @@ export function MessageThread({
                 {/* Read receipt, the same on both sides: under my latest message,
                     plus the latest one the other side has read. */}
                 {pending?.status === "failed" && !selectionMode && (
-                  <FailedMessageActions error={pending.error} onRetry={() => outbox.retry(pending.id)} onDiscard={() => outbox.discard(pending.id)} />
+                  <FailedMessageActions error={pending.error} onRetry={() => outbox.retry(pending.id)} onDiscard={() => { forgetUnsent(pending.id); outbox.discard(pending.id); }} />
                 )}
                 {mine && pending?.status !== "failed" && (m.id === lastOwnMessageId || m.id === lastReadOwnMessageId) && !selectionMode && (() => {
                   const readAt = role === "admin" ? m.read_by_client_at : m.read_by_admin_at;
