@@ -151,8 +151,19 @@ export const getMySupportThread = createServerFn({ method: "GET" })
       .eq("thread_id", thread.id)
       .order("created_at", { ascending: true });
     if (error) throw new Error("Could not load Support messages");
-    return { thread, messages: await signSupportMedia(p.admin, messages ?? []), tier: p.tier };
+    return { thread: memberThreadView(thread), messages: await signSupportMedia(p.admin, messages ?? []), tier: p.tier };
   });
+
+/** What the member's own chat reads of its thread: never the team's notes (Cleo's summary, next step, owner). */
+function memberThreadView(t: any) {
+  return {
+    id: t.id as string,
+    handler: t.handler as string,
+    status: t.status as string,
+    unread_for_member: (t.unread_for_member ?? 0) as number,
+    escalation: t.escalation?.category ? { category: t.escalation.category as string } : null,
+  };
+}
 
 /** Member or client: send a message (makes the chat on the first one) and push the team. */
 export const sendSupportMessage = createServerFn({ method: "POST" })
@@ -252,6 +263,21 @@ export const askForPerson = createServerFn({ method: "POST" })
       at: new Date().toISOString(),
     }), { firstName: (c as any)?.preferred_name || (c as any)?.first_name || null, actorUserId: context.userId });
     return { ok: true, already: false };
+  });
+
+/**
+ * Member or client: they just allowed AI processing in the Support chat. A chat handed to the
+ * team only because it wasn't allowed yet goes back to Cleo, who answers what's waiting.
+ */
+export const resumeCleoSupport = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const p = await myPerson(context.userId);
+    if (!p.memberId && !p.clientId) throw new Error("Support is for JF Effect members and clients.");
+    const thread = await ensureMyThread(p);
+    const { resumeCleoAfterConsent } = await import("@/lib/support-cleo/cleo-support.server");
+    const r = await resumeCleoAfterConsent(p.admin, thread.id, context.userId);
+    return { ok: true, cleo: r.outcome };
   });
 
 /** Member or client: they've read the team's replies (their read receipt for the team). */

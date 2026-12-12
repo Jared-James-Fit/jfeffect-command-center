@@ -71,16 +71,23 @@ export async function escalateSupportThread(admin: Db, thread: any, esc: Escalat
 }
 
 /** Cleo's answer to the newest message, or its hand-off. Never throws: a failure hands off. */
+/** The words of the "AI answers are off" hand-off (rules.ts handoffMessage), whatever name it greets. */
+const NO_AI_CONSENT_NOTE = "AI answers are switched off for your account";
+
 export async function runCleoSupportTurn(admin: Db, threadId: string, actorUserId: string | null): Promise<{ outcome: "answered" | "escalated" | "skipped" }> {
   const { data: thread } = await admin.from("member_support_threads").select("*").eq("id", threadId).maybeSingle();
   if (!thread || thread.handler !== "cleo" || thread.status === "closed") return { outcome: "skipped" };
   const { data: rows } = await admin
     .from("member_support_messages")
-    .select("sender_role, body, created_at")
+    .select("sender_role, body, created_at, category")
     .eq("thread_id", threadId)
     .order("created_at", { ascending: true })
     .limit(200);
-  const messages = (rows ?? []) as Msg[];
+  // The fixed "AI answers are off" note is never Cleo's words: once they allow it (resumeCleoAfterConsent),
+  // Cleo reads the chat without it, so their question is the last thing again.
+  const messages = ((rows ?? []) as (Msg & { category?: string | null })[]).filter(
+    (m) => !(m.sender_role === "cleo" && m.category === "handoff" && m.body.includes(NO_AI_CONSENT_NOTE)),
+  ) as Msg[];
   const last = messages[messages.length - 1];
   if (!last || last.sender_role !== "member") return { outcome: "skipped" };
   const person = await personFor(admin, thread);
@@ -143,4 +150,34 @@ export async function runCleoSupportTurn(admin: Db, threadId: string, actorUserI
     body: answer,
   });
   return { outcome: "answered" };
+}
+
+/**
+ * They just allowed AI processing in the Support chat: a chat that went to the team only because
+ * it wasn't allowed yet (and no person has answered since) goes back to Cleo, who answers the
+ * question that's waiting. Anything else is left as it is.
+ */
+export async function resumeCleoAfterConsent(admin: Db, threadId: string, userId: string): Promise<{ outcome: "answered" | "escalated" | "skipped" }> {
+  const { data: thread } = await admin.from("member_support_threads").select("*").eq("id", threadId).maybeSingle();
+  if (!thread || thread.handler !== "human" || thread.status === "closed") return { outcome: "skipped" };
+  if ((thread.escalation as Escalation | null)?.category !== "no_ai_consent") return { outcome: "skipped" };
+  const { userAllowsAi } = await import("@/lib/ai-consent/consent.server");
+  if (!(await userAllowsAi(userId))) return { outcome: "skipped" };
+  const { data: team } = await admin
+    .from("member_support_messages")
+    .select("id")
+    .eq("thread_id", threadId)
+    .not("sender_role", "in", "(member,cleo)")
+    .gte("created_at", thread.escalated_at ?? thread.updated_at)
+    .limit(1);
+  if (team?.length) return { outcome: "skipped" };
+  const { data: back } = await admin
+    .from("member_support_threads")
+    .update({ handler: "cleo", escalation: null, escalated_at: null, updated_at: new Date().toISOString() })
+    .eq("id", threadId)
+    .eq("handler", "human")
+    .select("id")
+    .maybeSingle();
+  if (!back) return { outcome: "skipped" };
+  return runCleoSupportTurn(admin, threadId, userId);
 }

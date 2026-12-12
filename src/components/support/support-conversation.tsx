@@ -7,7 +7,8 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUp, ChevronLeft, LifeBuoy, Loader2, MessageCircle, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { askForPerson, getMySupportThread, markMyThreadRead, sendSupportMessage } from "@/lib/member-support.functions";
+import { askForPerson, getMySupportThread, markMyThreadRead, resumeCleoSupport, sendSupportMessage } from "@/lib/member-support.functions";
+import { AiConsentInline, useMyAiConsent } from "@/components/ai-consent/ai-consent";
 import { CLEO_SUPPORT_LABEL, supportSegments } from "@/lib/support-cleo/rules";
 import { usePovTarget } from "@/lib/pov/pov-target";
 import { PREVIEW_ONLY_MESSAGE } from "@/lib/community";
@@ -34,7 +35,7 @@ export function useSupportConversation() {
     queryFn: () => fetchMine({ data: { pov: target.pov } }),
   });
   const messages = (q.data?.messages ?? []) as SupportMsg[];
-  const thread = q.data?.thread as { id: string; unread_for_member?: number; handler?: string; status?: string } | null | undefined;
+  const thread = q.data?.thread as { id: string; unread_for_member?: number; handler?: string; status?: string; escalation?: { category?: string } | null } | null | undefined;
   return { ...q, key, previewing, thread, messages };
 }
 
@@ -66,6 +67,9 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
   const send = useServerFn(sendSupportMessage);
   const askPerson = useServerFn(askForPerson);
   const markRead = useServerFn(markMyThreadRead);
+  const resumeCleo = useServerFn(resumeCleoSupport);
+  const consent = useMyAiConsent();
+  const [consentHidden, setConsentHidden] = useState(false);
   const { key, previewing, thread, messages: saved, isLoading, isError, refetch } = useSupportConversation();
   const { user } = useAuth();
   const delivery = useSupportDelivery(user?.id, undefined, !previewing, async (content) => {
@@ -82,6 +86,19 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
   const cleoFirst = !thread || thread.handler === "cleo" || thread.status === "closed";
   const teamHasIt = !!thread && thread.handler === "human" && thread.status !== "closed";
   const endRef = useRef<HTMLDivElement>(null);
+  // Cleo needs their yes to read a message (App Store 5.1.2(i), src/lib/ai-consent): asked here, once, in
+  // place, while Cleo would answer or the chat went to the team only for want of it. Allow hands it back.
+  const waitingOnConsent = teamHasIt && thread?.escalation?.category === "no_ai_consent";
+  const askConsent = !previewing && !consentHidden && consent.needsYes && (cleoFirst || waitingOnConsent);
+  const consentAllowed = async () => {
+    setConsentHidden(true);
+    if (!waitingOnConsent) return;
+    try {
+      await resumeCleo();
+    } finally {
+      await qc.invalidateQueries({ queryKey: key });
+    }
+  };
 
   // Reading it clears the Messages badge (never while a coach previews).
   useEffect(() => {
@@ -235,6 +252,14 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
             <LifeBuoy className="h-3.5 w-3.5" /> Help & Tutorials
           </Link>
         </div>
+        {askConsent && (
+          <AiConsentInline
+            use="chat gets you an answer from Cleo right away"
+            className="mb-2"
+            onAllowed={() => void consentAllowed()}
+            onNo={() => setConsentHidden(true)}
+          />
+        )}
         {delivery.tray}
         <div className="flex items-end gap-2">
           {delivery.controls}
