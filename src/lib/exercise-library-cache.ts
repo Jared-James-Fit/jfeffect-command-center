@@ -17,6 +17,9 @@ export const EXERCISE_LIBRARY_QUERY_PREFIXES = [
   "exercise-search-pool-lite",  // inline workout editor search pool
   "quick-swap-suggestions",     // ranked swap suggestions (server-filtered)
   "pl-maxes-exercise-library",  // block maxes picker
+  "workout-add-exercise-library", // workout logger + program picker (light)
+  "exercise-create-lookup",     // quick-create duplicate check
+  "my-exercises",               // My exercises management list
 ] as const;
 
 export function isExerciseLibraryQueryKey(queryKey: readonly unknown[]): boolean {
@@ -32,6 +35,7 @@ const RAW_EXERCISE_LIST_PREFIXES = new Set([
   "exercises-min",
   "exercise-search-pool",
   "exercise-search-pool-lite",
+  "workout-add-exercise-library",
 ]);
 
 export type CachedExercise = { id: string; name?: string | null; archived?: boolean | null } & Record<string, unknown>;

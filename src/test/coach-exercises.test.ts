@@ -79,9 +79,9 @@ describe("0059 coach exercises (database)", () => {
 });
 
 describe("app wiring", () => {
-  it("a coach's new exercise goes to My exercises; an admin's to the global library", () => {
+  it("everyone's new exercise goes to My exercises (0062); an admin's to the global library", () => {
     const form = readFileSync("src/components/exercises/exercise-quick-create-form.tsx", "utf8");
-    expect(form).toContain('const ownLibrary = role === "coach";');
+    expect(form).toContain('const ownLibrary = role !== "admin";');
     expect(form).toContain("if (ownLibrary && user?.id) payload.owner_user_id = user.id;");
     expect(form).toContain("pickableExercises((existingRows ?? [])");
   });
@@ -101,5 +101,20 @@ describe("app wiring", () => {
     const fns = readFileSync("src/lib/exercise-admin.functions.ts", "utf8");
     expect(fns).toMatch(/export const promoteExerciseToGlobal[\s\S]*await assertAdmin\(context as any\)/);
     expect(fns).toMatch(/export const setExerciseArchived[\s\S]*assertAdminOrOwner/);
+  });
+});
+
+describe("0062 My exercises for everyone (database)", () => {
+  const sql = readFileSync("drizzle/migrations/0062_member_exercises.sql", "utf8");
+  it("anyone adds and edits their own, coach or not", () => {
+    expect(sql).toContain('DROP POLICY IF EXISTS "Coach add own exercises"');
+    expect(sql).toMatch(/CREATE POLICY "Add own exercises"[\s\S]*WITH CHECK \(owner_user_id = \(SELECT auth\.uid\(\)\)\);/);
+    expect(sql).toMatch(/CREATE POLICY "Edit own exercises"[\s\S]*USING \(owner_user_id = \(SELECT auth\.uid\(\)\)\)/);
+    expect(sql).not.toMatch(/"(Add|Edit) own exercises"[^;]*is_active_coach/);
+  });
+  it("deleting your own never breaks history", () => {
+    expect(sql).toContain("IF public.exercise_in_use(_exercise) THEN");
+    expect(sql).toContain("RETURN 'archived';");
+    expect(sql).toMatch(/e\.owner_user_id IS NULL OR e\.owner_user_id IS DISTINCT FROM auth\.uid\(\)/);
   });
 });

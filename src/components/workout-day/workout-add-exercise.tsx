@@ -11,6 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useIsCoarsePointer, useVisualViewportBox } from "@/hooks/use-touch-viewport";
+import { useAuth } from "@/lib/auth";
+import { exerciseScope, pickableExercises } from "@/lib/exercise-ownership";
+import { normalizeText } from "@/lib/exercise-search";
+import { QuickAddExerciseDialog } from "@/components/quick-add-exercise-dialog";
 import {
   Sheet,
   SheetContent,
@@ -120,6 +124,11 @@ export function recentExerciseIds(rows: readonly { pl_exercise_rows?: { exercise
 }
 
 const RECENT = "Recent";
+/** Source chips: your own exercises, and (for a client) the ones your coach made. */
+const MINE = "My exercises";
+const COACH = "Coach exercises";
+/** The tag a row shows; the global library needs none. */
+const SCOPE_TAG = { global: null, mine: "Mine", coach: "Coach" } as const;
 /** Search results shown: enough to choose from, few enough that the best aren't buried. */
 const SEARCH_SHOWN = 25;
 
@@ -144,6 +153,10 @@ export function WorkoutAddExercise({
   const [search, setSearch] = useState("");
   const [addingId, setAddingId] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
+  const [creating, setCreating] = useState<string | null>(null);
+  const { user, role } = useAuth();
+  const me = user?.id ?? null;
+  const staff = role === "admin" || role === "coach";
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const qc = useQueryClient();
@@ -175,7 +188,10 @@ export function WorkoutAddExercise({
   useExerciseAliasIndex();
   const typing = search.trim().length >= 2;
 
-  const { data: library = [], isLoading } = useExerciseLibraryLite(open);
+  const { data: everything = [], isLoading } = useExerciseLibraryLite(open);
+  // The global library, your own and (for a client) your coach's: what a staff login
+  // reads of other people's exercises is for resolving ids, not for picking.
+  const library = useMemo(() => pickableExercises(everything, me, staff) as ExerciseLite[], [everything, me, staff]);
   const { data: recentIds = [] } = useRecentExerciseIds(clientId, open);
 
   const recent = useMemo<ExerciseLite[]>(() => {
@@ -183,11 +199,20 @@ export function WorkoutAddExercise({
     return recentIds.map((id) => byId.get(id)).filter(Boolean) as ExerciseLite[];
   }, [library, recentIds]);
   const groups = useMemo(() => topMuscleGroups(library, 8), [library]);
+  const sources = useMemo(() => {
+    const has = new Set(library.map((e) => exerciseScope(e, me)));
+    return [has.has("mine") && MINE, has.has("coach") && COACH].filter(Boolean) as string[];
+  }, [library, me]);
   // Opens on what they've done lately; a muscle chip or a search takes over.
   const chip = group ?? (recent.length ? RECENT : null);
   const pool = useMemo(
-    () => (chip && chip !== RECENT ? library.filter((e) => sameMuscleGroup(e.muscle_group, chip)) : library),
-    [library, chip],
+    () =>
+      chip === MINE || chip === COACH
+        ? library.filter((e) => exerciseScope(e, me) === (chip === MINE ? "mine" : "coach"))
+        : chip && chip !== RECENT
+          ? library.filter((e) => sameMuscleGroup(e.muscle_group, chip))
+          : library,
+    [library, chip, me],
   );
   // what they've logged lately ranks first among equally good matches
   const boost = useMemo(() => recentBoost(recentIds), [recentIds]);
@@ -219,7 +244,7 @@ export function WorkoutAddExercise({
       <span className="min-w-0">
         <HighlightedExerciseName text={ex.name} terms={terms} className="block truncate text-sm font-semibold" />
         <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-          {[hint, ex.muscle_group, ex.equipment].filter(Boolean).join(" · ") || "Exercise"}
+          {[SCOPE_TAG[exerciseScope(ex, me)], hint, ex.muscle_group, ex.equipment].filter(Boolean).join(" · ") || "Exercise"}
         </span>
       </span>
       {addingId === ex.id ? (
@@ -246,7 +271,10 @@ export function WorkoutAddExercise({
     }
   };
 
-  const chips = [...(recent.length ? [RECENT] : []), ...groups];
+  const chips = [...(recent.length ? [RECENT] : []), ...sources, ...groups];
+  // Nothing goes by this exact name: offer to make it, without leaving the workout.
+  const query = search.trim();
+  const canCreate = typing && !isLoading && !library.some((e) => normalizeText(e.name) === normalizeText(query));
   // Enter adds whatever is first on screen.
   const topRow = typing ? (described[0]?.exercise ?? results[0]) : undefined;
 
@@ -362,17 +390,45 @@ export function WorkoutAddExercise({
                   className="pb-1"
                 />
                 {note && results.length > 0 && <p className="py-2 text-[12px] text-muted-foreground">{note}</p>}
-                {results.length === 0 && described.length === 0 && describeState !== "loading" && (
+                {results.length === 0 && described.length === 0 && describeState !== "loading" && !canCreate && (
                   <p className="py-6 text-center text-sm text-muted-foreground">No exercises match.</p>
                 )}
                 {results.map((ex) => (
                   <div key={ex.id}>{row(ex)}</div>
                 ))}
+                {canCreate && (
+                  <button
+                    type="button"
+                    disabled={addingId != null}
+                    onClick={() => setCreating(query)}
+                    data-create-exercise
+                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-2.5 text-left transition-colors active:bg-muted/60"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold">Create “{query}”</span>
+                      <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                        {role === "admin" ? "Adds it to the library" : "Saved to My exercises"}
+                      </span>
+                    </span>
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-dashed border-border text-foreground" aria-hidden>
+                      <Plus className="h-4 w-4" />
+                    </span>
+                  </button>
+                )}
               </div>
             )}
           </div>
         </SheetContent>
       </Sheet>
+      <QuickAddExerciseDialog
+        open={creating != null}
+        onOpenChange={(o) => { if (!o) setCreating(null); }}
+        defaultName={creating ?? undefined}
+        onCreated={(id, name) => {
+          setCreating(null);
+          void add(everything.find((e) => e.id === id) ?? { id, name, muscle_group: null, equipment: null, category: null, owner_user_id: me });
+        }}
+      />
     </>
   );
 }
