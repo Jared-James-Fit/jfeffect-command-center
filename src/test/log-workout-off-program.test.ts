@@ -190,3 +190,18 @@ describe("deleting it", () => {
     expect(w).toContain("This can't be undone.");
   });
 });
+
+describe("one planned ahead, before its day (Dec 2026)", () => {
+  it("its card says Planned and its button is Edit Workout, never a second row", () => {
+    const w = read("src/components/workouts/WorkoutsExperience.tsx");
+    expect(w).toContain("isLogged && !isCompleted && isPlannedDay(date)");
+    expect(w).toContain('data-testid="workout-planned"');
+    expect(w).toMatch(/case "upcoming":[\s\S]{0,200}isLoggedWorkout\(item\.block, item\.day\)[\s\S]{0,80}"Edit Workout"/);
+    expect(w).toContain("hasLogged ? <LoggedWorkoutLimitRow />");
+  });
+
+  it("the logger calls it a planned workout until the day, then logged", () => {
+    const v = read("src/components/workout-day/WorkoutDayView.tsx");
+    expect(v).toContain('scheduledDate.getTime() > today.getTime() && !completion?.completed_at ? "Planned" : "Logged"} workout · not on your program');
+  });
+});
