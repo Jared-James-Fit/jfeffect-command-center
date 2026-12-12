@@ -29,6 +29,10 @@ const STATUS_BREAKDOWN_LABELS: Record<string, string> = {
 };
 
 export function titleFor(alert: any): string {
+  // System Health's own alerts (system_<check>): its message starts with the check's title
+  if (typeof alert.error_type === "string" && alert.error_type.startsWith("system_") && typeof alert.error_message === "string") {
+    return `System Health · ${alert.error_message.split(":")[0]}`;
+  }
   return ERROR_TYPE_LABELS[alert.error_type] ?? String(alert.error_type ?? "Alert").replace(/_/g, " ");
 }
 

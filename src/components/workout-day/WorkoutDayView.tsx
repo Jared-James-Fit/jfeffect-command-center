@@ -2986,7 +2986,9 @@ function WorkoutDay({
           // Where it sits (never the date: that's on the outside card), and,
           // opened on another day, one quiet line saying when it was planned.
           <>
-            <span className="block">{loggedWorkout ? "Logged workout · not on your program" : loggerMeta(day, block, week)}</span>
+            <span className="block">{loggedWorkout
+              ? `${scheduledDate && scheduledDate.getTime() > today.getTime() && !completion?.completed_at ? "Planned" : "Logged"} workout · not on your program`
+              : loggerMeta(day, block, week)}</span>
             {!readonly && isOutsideScheduledDay && !completion?.completed_at && scheduledDate && (
               <ScheduledDayLine scheduled={scheduledDate} today={today} />
             )}

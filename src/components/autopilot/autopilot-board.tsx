@@ -39,7 +39,8 @@ import { cn } from "@/lib/utils";
 import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
 import { queueComposerInsert } from "@/lib/composer-insert";
 
-export const AUTOPILOT_LAYER = "autopilot" as const;
+import { AUTOPILOT_LAYER } from "@/lib/layers/page-layers";
+export { AUTOPILOT_LAYER };
 const BOARD_KEY = ["autopilot", "board"] as const;
 
 export function useAutopilotBoard() {

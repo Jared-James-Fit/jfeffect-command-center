@@ -29,7 +29,9 @@ describe("Workouts: the week, today, Recovery & Performance, the program", () =>
   const wo = read("src/components/workouts/WorkoutsExperience.tsx");
   const route = read("src/routes/_authenticated/portal/workouts.index.tsx");
   it("the month, the Training plan and recovery are full-screen pages kept in the address", () => {
-    expect(wo).toContain('export const WORKOUTS_LAYERS = ["month", "plan", "recovery", "preview"] as const;');
+    // the layers live outside the page so the route's validateSearch doesn't pull the page into the first download
+    expect(read("src/lib/layers/page-layers.ts")).toContain('export const WORKOUTS_LAYERS = ["month", "plan", "recovery", "preview"] as const;');
+    expect(route).toContain('from "@/lib/layers/page-layers"');
     expect(wo).toContain('<FullScreenPage open={layer === "month"}');
     expect(wo).toContain('open={layer === "plan"}');
     expect(wo).toContain('<FullScreenPage open={layer === "recovery"}');

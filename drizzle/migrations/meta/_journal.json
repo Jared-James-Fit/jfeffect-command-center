@@ -421,6 +421,13 @@
       "when": 1797045686860,
       "tag": "0059_coach_exercises",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797048085101,
+      "tag": "0060_system_health",
+      "breakpoints": true
     }
   ]
 }

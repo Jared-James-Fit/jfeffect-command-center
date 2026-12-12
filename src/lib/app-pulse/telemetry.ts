@@ -61,6 +61,35 @@ export function recordRequestFailure(area: unknown, kind: FailureKind): void {
   push({ name: "request_failed", label: cleanArea(area), rating: kind });
 }
 
+// Timings are sampled so a busy screen (a set logged every few seconds) never floods a beat:
+// one per area or screen per window, and a cap per page load.
+const MAX_TIMINGS_PER_LOAD = 40;
+let timingsThisLoad = 0;
+const lastTiming = new Map<string, number>();
+function sampled(key: string, windowMs: number): boolean {
+  const now = Date.now();
+  if (timingsThisLoad >= MAX_TIMINGS_PER_LOAD || now - (lastTiming.get(key) ?? 0) < windowMs) return false;
+  lastTiming.set(key, now);
+  timingsThisLoad++;
+  return true;
+}
+
+/** How long a save took (a mutation, by its key's first part) and whether it went through. */
+export function recordSaveTiming(area: unknown, ms: number, ok: boolean): void {
+  if (!Number.isFinite(ms) || ms < 0) return;
+  // a failure is always worth one sample; a success once per area every 30 s
+  if (!sampled(`save|${cleanArea(area)}|${ok}`, ok ? 30_000 : 60_000)) return;
+  push({ name: "save_timing", label: cleanArea(area), value: ms, rating: ok ? "ok" : "failed" });
+}
+
+/** How long a move between screens took, from the tap to the new screen's data being ready. */
+export function recordNavTiming(ms: number): void {
+  if (!Number.isFinite(ms) || ms < 0) return;
+  const { feature } = here();
+  if (!sampled(`nav|${feature}`, 60_000)) return;
+  push({ name: "nav_timing", label: feature, value: ms });
+}
+
 export function recordWorkoutRecap(action: RecapEvent, slide?: number): void {
   push({ name: "workout_recap", label: action, value: slide });
 }

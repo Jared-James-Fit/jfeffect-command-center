@@ -40,7 +40,7 @@ describe("Calendar = appointments and the way in to today's workout; Workouts = 
   it("Workouts reads as the training schedule: the week, the month behind the calendar icon, dates on the strip, Monday said once", () => {
     const exp = read("src/components/workouts/WorkoutsExperience.tsx");
     // the header's calendar icon is gone (AGENTS.md, Dec 9 2026): the week's dates open the month, "Training calendar"
-    expect(exp).toContain('onOpenMonth={showCalendar ? () => openLayer("month") : undefined}');
+    expect(exp).toContain('onOpenMonth={() => openLayer("month")}');
     expect(exp).toContain('title="Training calendar"');
     // the workout's one title (workout-title.ts), never a weekday or RPE
     expect(exp).toContain("const title = dayDisplayTitle(item);");
