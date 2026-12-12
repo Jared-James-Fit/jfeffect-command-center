@@ -71,7 +71,7 @@ describe("event catalog", () => {
     expect(cleanEvent({ id, name: "evil", label: "x" })).toBeNull();
     expect(cleanEvent({ id: "nope", name: "js_error", label: "x" })).toBeNull();
     expect(cleanEvent(null)).toBeNull();
-    expect(BI_EVENT_NAMES).toEqual(["web_vital", "js_error", "request_failed", "page_not_found", "workout_recap", "weekly_checkin"]);
+    expect(BI_EVENT_NAMES).toEqual(["web_vital", "js_error", "request_failed", "page_not_found", "workout_recap", "weekly_checkin", "save_timing", "nav_timing"]);
     expect(cleanEvent({ id, name: "workout_recap", label: "slide_exit", value: 3 })).toMatchObject({ label: "slide_exit", value: 3 });
     expect(cleanEvent({ id, name: "workout_recap", label: "private data" })).toBeNull();
     // the database's own list says the same
