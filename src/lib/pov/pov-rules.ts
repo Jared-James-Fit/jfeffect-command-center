@@ -13,6 +13,8 @@
 
 export const POV_SESSION_HEADER = "x-jf-pov-session";
 export const POV_MODE_HEADER = "x-jf-pov-mode";
+/** The start of the error a fixed-target read gives when the view has ended or isn't this login's. */
+export const POV_UNAVAILABLE = "This account view is unavailable.";
 export const POV_VIEW_ONLY_MESSAGE = "View only. Switch on edits in the bar at the top to change anything in this account.";
 
 /** How long a view stays open without activity, and at most (the server's numbers). */
