@@ -4,7 +4,8 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const env = Object.fromEntries(fs.readFileSync(require('path').join(process.cwd(), '.env'),'utf8').split('\n').filter(l=>l.includes('=')).map(l=>{const i=l.indexOf('=');return [l.slice(0,i), l.slice(i+1).replace(/^"|"$/g,'')]}));
 const SB = env.VITE_SUPABASE_URL.replace(/\/$/,'');
-const REF = new URL(SB).hostname.split('.')[0];
+// the app's fixed session key (src/integrations/supabase/client.ts), which outlived the backend move
+const AUTH_KEY = (fs.readFileSync(require('path').join(process.cwd(), 'src/integrations/supabase/client.ts'), 'utf8').match(/AUTH_STORAGE_KEY\s*=\s*['"]([^'"]+)['"]/) || [])[1] || `sb-${new URL(SB).hostname.split('.')[0]}-auth-token`;
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173';
 const USER_ID = '11111111-2222-4333-8444-555555555555';
 // the session's email (a coach's screens set their own, so the sidebar never shows the athlete's)
@@ -23,8 +24,25 @@ module.exports.run = async function run({ initScript, serverFnMocks = {}, files 
     : { viewport: { width, height }, deviceScaleFactor: scale, isMobile: true, hasTouch: true, timezoneId: 'America/Winnipeg', colorScheme: theme, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
   await ctx.addInitScript(([key, s, extra]) => {
     try { localStorage.setItem(key, JSON.stringify(s)); for (const [k,v] of Object.entries(extra||{})) localStorage.setItem(k, v); } catch {}
-  }, [`sb-${REF}-auth-token`, session, before || {}]);
+  }, [AUTH_KEY, session, before || {}]);
   if (initScript) await ctx.addInitScript(initScript);
+  // answers every screen needs whatever the shot: the account isn't deleted or deactivated
+  rpc = { account_lifecycle_status: { deletion: null, deactivation: null }, ...rpc };
+  // and the sign-in gates are already cleared: nothing to sign, no form due
+  serverFnMocks = {
+    getMyAgreementState: { applicable: false, reason: 'self_serve', clientId: null, firstName: null, state: null, currentVersion: 'demo', contentHash: 'demo', legacy: { signed: true, version: null, date: null } },
+    getMyMembershipAgreement: { applicable: false, needsSigning: false },
+    listMyLegalStatus: [],
+    getMyRequirements: [],
+    // a free member's own row and access (a coached athlete's portal never asks)
+    getCurrentMember: { member: { id: 'd3333333-2222-4333-8444-555555555555', user_id: USER_ID, account_type: 'jf_member', status: 'active', subscription_status: 'active', full_name: 'Alex Demo', email: EMAIL, avatar_url: null, manual_access_override: false, manual_access_disabled: false, access_end_date: null, committed_training_days: ['Monday','Tuesday','Thursday','Friday'], created_at: '2026-01-01T00:00:00Z' }, access: [{ access_level_key: 'app_membership', active: true, expires_at: null }] },
+    // what account setup asks of them: nothing left (src/lib/account-setup-scope.ts)
+    getGoalsServiceScopeFn: (() => {
+      const coaching = ([].concat(fixtures.clients ?? [])[0]?.service_tier ?? 'coaching') !== 'self_serve';
+      return { nutritionOnly: false, requirements: { memberSetup: !coaching, basicInfo: coaching, headshot: coaching, coachingGoals: coaching, generalGoals: coaching, trainingSchedule: coaching, nutritionOnly: false }, handlingMeets: [], membership: { applicable: !coaching, complete: true, missing: [], free: !coaching } };
+    })(),
+    ...serverFnMocks,
+  };
   const seen = new Map();
   await ctx.route(u => u.href.startsWith(SB), async (route) => {
     const req = route.request();
@@ -46,7 +64,13 @@ module.exports.run = async function run({ initScript, serverFnMocks = {}, files 
     if (p.startsWith('/rest/v1/')) {
       const table = p.slice('/rest/v1/'.length);
       const key = req.method() + ' ' + table; seen.set(key, (seen.get(key)||0)+1);
-      if (req.method() !== 'GET' && req.method() !== 'HEAD') return json([], 201);
+      if (req.method() !== 'GET' && req.method() !== 'HEAD') {
+        // a write that reads back one row (upsert(...).select().single()): the fixture's row, else what was sent
+        if (!accept.includes('vnd.pgrst.object')) return json([], 201);
+        let have = fixtures[table]; if (typeof have === 'function') have = have(url);
+        let sent = null; try { sent = req.postDataJSON(); } catch {}
+        return json((have ?? [])[0] ?? (Array.isArray(sent) ? sent[0] : sent) ?? {}, 201);
+      }
       let rows = fixtures[table];
       if (typeof rows === 'function') rows = rows(url);
       rows = [...(rows ?? [])];
