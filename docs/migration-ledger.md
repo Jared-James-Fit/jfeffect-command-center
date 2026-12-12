@@ -363,3 +363,11 @@ Open: founder smoke test (sign-in, workout, Messages), Stripe deliveries since D
 - One runtime link to Lovable is left: Google Calendar goes through Lovable's connector until the owner signs in with Google (Admin → Calendar → Booking). The check on 2026-12-12 found no admin Google connection with a refresh token.
 - Not yet run: retiring TWILIO_API_KEY and GOOGLE_DRIVE_API_KEY (no code reads either). LOVABLE_API_KEY and GOOGLE_CALENDAR_API_KEY go after the calendar fallback is removed. LINK_SIGNING_KEY stays as it is (stored ids depend on it).
 - Founder steps (DNS, notify disconnect, key rotation, GitHub app, cancel): docs/migration/founder-checklist.md.
+
+## App fully off Lovable at runtime (2026-12-12)
+
+- Owner signed in with Google from the app at 12:09 UTC. The database shows 1 owner connection with a refresh token, the full calendar scope and Fitness Coaching selected.
+- #1715 merged as b59b3cb and deployed (run 48974479990, success; live `jf-release-revision` b59b3cb). The calendar uses only the owner's Google sign-in. The Lovable connector code is gone, and a test fails if any app code reads LOVABLE_API_KEY, GOOGLE_CALENDAR_API_KEY or connector-gateway.lovable.dev.
+- Also fixed in #1715: `/admin/google-calendar?connected=1` crashed right after sign-in (the router reads `1` as a number). Regression test added.
+- Retired: LOVABLE_API_KEY (run 48975065801) and GOOGLE_CALENDAR_API_KEY (run 48975154758), deleted from production. On staging they're removed from its newest version and drop off at its next deploy. TWILIO_API_KEY and GOOGLE_DRIVE_API_KEY were retired earlier today.
+- The app now makes no calls to Lovable and holds no Lovable key. What's left is account housekeeping (docs/migration/founder-checklist.md): DNS cleanup, rotate keys Lovable could see, uninstall the Lovable GitHub app, cancel, delete the project. Before deleting the project, point the apex and www A records at 192.0.2.1 (proxied). The Worker routes `jfeffect.com/*` and `www.jfeffect.com/*` already serve every path, so nothing reaches 185.158.133.1 today.
