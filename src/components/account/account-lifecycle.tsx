@@ -6,7 +6,7 @@
  * same review (lifecycle.functions.ts).
  */
 import { isNative } from "@/platform";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useRouterState, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -18,6 +18,8 @@ import { useResumePovSession } from "@/lib/pov/use-resume-pov-session";
 import { usePovAccess } from "@/lib/pov/use-pov-access";
 import { AgreementAccessScreen, AgreementExitButton } from "@/components/legal/agreement-access-screen";
 import { useClientImpersonation } from "@/lib/client-impersonation";
+import { endPovFn } from "@/lib/pov/pov-session.functions";
+import { POV_UNAVAILABLE } from "@/lib/pov/pov-rules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -451,7 +453,7 @@ export function useLifecycleStatus() {
     },
   });
   return pov.isPov
-    ? { data: pov.data?.lifecycle as LifecycleStatus | undefined, isError: pov.isError, refetch: pov.refetch }
+    ? { data: pov.data?.lifecycle as LifecycleStatus | undefined, isError: pov.isError, error: pov.error, refetch: pov.refetch }
     : self;
 }
 
@@ -469,15 +471,31 @@ export function AccountLifecycleGate({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { signOut } = useAuth();
   const qc = useQueryClient();
-  const { client, isImpersonating } = useClientImpersonation();
+  const { client, isImpersonating, stop, returnTo } = useClientImpersonation();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [busy, setBusy] = useState(false);
   const query = useLifecycleStatus();
   const data = query.data;
   const reactivate = useServerFn(reactivateAccount);
   const withdraw = useServerFn(withdrawAccountDeletion);
+  // The view ended on the server (30 minutes idle, 4 hours at most, a new sign-in, access taken
+  // away): leave it for the client's profile instead of a dead end. The banner that would notice
+  // never mounts while this gate is up, e.g. a tab reopened hours later.
+  const povEnded = isImpersonating && query.isError && (query as { error?: unknown }).error instanceof Error
+    && ((query as { error: Error }).error.message ?? "").includes(POV_UNAVAILABLE);
+  const leaving = useRef(false);
+  useEffect(() => {
+    if (!povEnded || leaving.current) return;
+    leaving.current = true;
+    const sessionId = client?.pov?.id;
+    if (sessionId) void endPovFn({ data: { sessionId, why: "expired" } }).catch(() => {});
+    toast.message("This account view ended.", { description: "Open it again from the client's profile." });
+    stop();
+    void navigate({ to: returnTo ?? (client ? `/admin/clients/${client.id}` : "/admin/clients") });
+  }, [povEnded, client, returnTo, stop, navigate]);
   // An unlinked profile has no login lifecycle. The portal shows its unlinked state.
   if (isImpersonating && !client?.user_id) return <>{children}</>;
+  if (povEnded) return <AgreementAccessScreen checking />;
   if (query.isError) return <AgreementAccessScreen title="Couldn't verify account status" retry={() => void query.refetch()} />;
   if (!data) return <AgreementAccessScreen checking retry={isImpersonating && !client?.pov?.id ? undefined : () => void query.refetch()} />;
   const deletion = data.deletion;
