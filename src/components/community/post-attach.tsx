@@ -184,16 +184,25 @@ export function PostAttachRow({ a, className }: { a: PostAttach; className?: str
   );
 }
 
+/** A post's GIF beside its own photo or clip: a small sticker under the words, so the picture keeps the screen. */
+export const POST_GIF_MAX = 240;
+export const POST_GIF_STICKER_MAX = 96;
+
 /**
  * On a post: its GIF (playing, as it is) and voice memo (tap to play).
- * Nothing when it has neither.
+ * Nothing when it has neither. `beside`: the post has its own photo or clip,
+ * so the GIF is a small sticker (POST_GIF_STICKER_MAX) instead of a second
+ * picture competing with it.
  */
-export function PostExtras({ post, className }: { post: Pick<CommunityPost, "id" | "gif_url" | "audio">; className?: string }) {
+export function PostExtras({ post, className, beside = false }: { post: Pick<CommunityPost, "id" | "gif_url" | "audio">; className?: string; beside?: boolean }) {
   const src = useFullMediaUrl(post.audio?.path, !!post.audio).data ?? null;
   if (!post.gif_url && !post.audio) return null;
   return (
     <div data-post-extras className={cn("flex flex-col items-start gap-2", className)} onClick={(e) => e.stopPropagation()}>
-      {post.gif_url && <MediaView kind="gif" bare src={post.gif_url} max={240} className="rounded-2xl" />}
+      {post.gif_url && (
+        <MediaView kind="gif" bare src={post.gif_url} max={beside ? POST_GIF_STICKER_MAX : POST_GIF_MAX}
+          className={beside ? "rounded-xl" : "rounded-2xl"} />
+      )}
       {post.audio && <VoiceMemoPlayer src={src} duration={post.audio.duration} seed={hashSeed(post.id)} />}
     </div>
   );

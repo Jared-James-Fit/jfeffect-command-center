@@ -4,12 +4,12 @@
 // default way the week reads (the horizontal calendar), with `WeekNav` above it
 // holding the arrows, the week's done count and the calendar / list toggle.
 import { addDays, format, isSameDay, isSameMonth, startOfWeek } from "date-fns";
-import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, List } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { feedback } from "@/lib/feedback";
 import { localStartOfToday, toLocalISO } from "@/lib/today";
-import { stepWeek, type WeekLayout } from "@/lib/workouts/week-layout";
+import { stepWeek } from "@/lib/workouts/week-layout";
 import type { WorkoutItem } from "@/lib/workout-today";
 import { getWorkoutStatus, type WorkoutStatus } from "@/lib/workout-status";
 import { CalendarDayCell, type CalendarDnd } from "@/components/workouts/calendar-day-dnd";
@@ -30,16 +30,13 @@ const NAV_ARROW =
   "grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground active:scale-[0.96]";
 
 /**
- * The week's navigation on Workouts, shared by both layouts so it never moves
- * when they switch: ‹ the dates and "2 of 4 done" › on the left, Today (once
- * you've moved off it) and the calendar / list toggle on the right.
+ * The week's navigation on Workouts: ‹ the dates and "2 of 4 done" › on the
+ * left, Today (once you've moved off it) on the right.
  */
 export function WeekNav({
   selectedDate,
   onSelectDate,
   progress,
-  layout,
-  onLayout,
   onOpenMonth,
 }: {
   selectedDate: Date;
@@ -48,8 +45,6 @@ export function WeekNav({
   onOpenMonth?: () => void;
   /** this week's program workouts and how many are done (optional ones never count) */
   progress?: { done: number; planned: number } | null;
-  layout?: WeekLayout;
-  onLayout?: (l: WeekLayout) => void;
 }) {
   const weekStart = startOfWeek(selectedDate, { weekStartsOn: 1 });
   const today = localStartOfToday();
@@ -102,45 +97,7 @@ export function WeekNav({
             Today
           </button>
         )}
-        {layout && onLayout && <WeekLayoutToggle value={layout} onChange={onLayout} />}
       </div>
-    </div>
-  );
-}
-
-const LAYOUTS: { value: WeekLayout; label: string; Icon: typeof List }[] = [
-  { value: "calendar", label: "Calendar view", Icon: CalendarRange },
-  { value: "list", label: "List view", Icon: List },
-];
-
-/** Calendar or list: a compact two-way switch, the one in use filled in neutral (never the brand red). */
-export function WeekLayoutToggle({ value, onChange }: { value: WeekLayout; onChange: (l: WeekLayout) => void }) {
-  return (
-    <div role="group" aria-label="Week layout" className="inline-flex h-9 items-center gap-0.5 rounded-lg border border-border p-0.5" data-week-layout-toggle>
-      {LAYOUTS.map(({ value: v, label, Icon }) => {
-        const on = v === value;
-        return (
-          <button
-            key={v}
-            type="button"
-            aria-label={label}
-            aria-pressed={on}
-            title={label}
-            onClick={() => {
-              if (on) return;
-              feedback("tap");
-              onChange(v);
-            }}
-            className={cn(
-              "grid h-[30px] w-8 place-items-center rounded-md transition-colors",
-              on ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-            data-week-layout={v}
-          >
-            <Icon className="h-4 w-4" aria-hidden />
-          </button>
-        );
-      })}
     </div>
   );
 }

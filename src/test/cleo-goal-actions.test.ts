@@ -10,10 +10,10 @@ describe("Cleo goal actions", () => {
       expect(CLEO_ACTION_PARAMS.approve_goal_target.safeParse({ ...params, [key]: undefined }).success).toBe(false);
     }
   });
-  it("uses the existing staff approval and denies non-staff", () => {
+  it("a coach runs it on their own client, and non-staff are denied", () => {
     for (const kind of ["approve_goal_target", "recover_meeting_goals"] as const) {
       expect(routeFor(kind, { isAdmin: false, permissions: [] })).toBe("not_allowed");
-      expect(routeFor(kind, { isAdmin: false, isCoach: true, permissions: [] })).toBe("ask_owner");
+      expect(routeFor(kind, { isAdmin: false, isCoach: true, permissions: [] })).toBe("run");
     }
   });
   it("uses the goal ledger with version and client checks", () => {

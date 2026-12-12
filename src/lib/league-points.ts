@@ -4,8 +4,8 @@
  */
 
 export const LEAGUE_RULES = [
-  { key: "workout", label: "Completed workout", points: 10 },
-  { key: "logging", label: "Fully logged workout", points: 5 },
+  { key: "workout", label: "Completed workout", points: 10, note: "1 a day" },
+  { key: "logging", label: "Fully logged workout", points: 5, note: "1 a day" },
   { key: "bodyweight", label: "Bodyweight log", points: 10, note: "1 per day" },
   { key: "water", label: "Water log", points: 5, note: "1 per day" },
   { key: "checkin", label: "Weekly check-in", points: 15, note: "1 per eligible week" },
@@ -15,10 +15,20 @@ export const LEAGUE_RULES = [
   { key: "community", label: "Post a workout to the Community", points: 15, note: "1 a day, 2 a week" },
 ] as const;
 
+/**
+ * From this month a client's workout points count once a day (DB:
+ * league_award_steps, migration 0057): a workout's day is the earlier of the
+ * day it was started and the day it was scheduled for. Earlier months counted
+ * each workout once.
+ */
+export const LEAGUE_WORKOUT_DAY_CAP_START = "2026-12-01";
+
 export function leagueRulesFor(month: string | null | undefined, starts: string | null | undefined) {
-  return starts && month && month >= starts ? LEAGUE_RULES : LEAGUE_RULES
+  const rules = starts && month && month >= starts ? LEAGUE_RULES : LEAGUE_RULES
     .filter(({ key }) => key !== "water" && key !== "checkin")
     .map((rule) => rule.key === "bodyweight" ? { ...rule, points: 5 } : rule);
+  if (!month || month >= LEAGUE_WORKOUT_DAY_CAP_START) return rules;
+  return rules.map((rule) => rule.key === "workout" || rule.key === "logging" ? { ...rule, note: undefined } : rule);
 }
 
 /** Community posting points (DB: league_month_scores community CTE + community_post_xp_sync). */

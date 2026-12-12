@@ -2,7 +2,7 @@
  * Log a workout that isn't on a program: one tap makes a dated, empty workout
  * (startLoggedWorkout, in the sessions block every program surface leaves out)
  * and opens it in the logger, where Add exercise is the first thing on screen.
- * An empty one already on that day is opened again, never a second one.
+ * One a day: a workout already logged that day is opened again, never a second one.
  */
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";

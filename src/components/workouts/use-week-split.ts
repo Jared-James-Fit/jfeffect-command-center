@@ -19,7 +19,7 @@ import { feedback } from "@/lib/feedback";
 import { localStartOfToday, parseLocalDate, toLocalISO } from "@/lib/today";
 import type { WorkoutItem } from "@/lib/workout-today";
 import { isAtHomeBackupSessionBlock } from "@/lib/at-home-backup";
-import { buildWeekSplit, type SplitEntry, type SplitTime } from "@/lib/workouts/week-split";
+import { buildWeekSplit, inWeekSplit, type SplitEntry, type SplitTime } from "@/lib/workouts/week-split";
 import {
   durationKindOf,
   durationOfCompletion,
@@ -144,7 +144,7 @@ export function useWeekSplit({
       byDate,
       today,
       now,
-      include: (it) => !isAtHomeBackupSessionBlock(it.block),
+      include: inWeekSplit,
       durationOf: (it) => {
         const read = durationOfCompletion(it.completion, { estimatedMin: it.completion?.estimated_duration_min ?? it.estimated_minutes ?? null });
         return read ? { minutes: read.minutes, kind: durationKindOf(read) } : null;

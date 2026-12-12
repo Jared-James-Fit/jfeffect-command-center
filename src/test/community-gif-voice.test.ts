@@ -45,3 +45,14 @@ describe("GIFs and voice memos in comments and on posts", () => {
     expect(sql).toContain("'gif_url', n.gif_url,");
   });
 });
+
+describe("a GIF beside a post's own photo is a small sticker", () => {
+  it("PostExtras shrinks the GIF when the post has its own picture, everywhere it shows", () => {
+    const attach = read("src/components/community/post-attach.tsx");
+    expect(attach).toContain("max={beside ? POST_GIF_STICKER_MAX : POST_GIF_MAX}");
+    const card = read("src/components/community/post-card.tsx");
+    expect(card).toContain("<PostExtras post={post} beside={!!post.media_type} />");
+    expect(card).toContain('<PostExtras post={post} beside={!!post.media_type} className="px-3.5 pt-2.5" />');
+    expect(read("src/components/community/post-detail.tsx")).toContain("beside={!!post.media_type}");
+  });
+});

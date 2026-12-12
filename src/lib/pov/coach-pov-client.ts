@@ -1,7 +1,7 @@
 import {createClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import {getCoachPovBoot,isCoachPovGrant,coachPovUser} from "./coach-pov-browser";
-import {allowedCoachPovRequest,coachPovReadHeaders,COACH_POV_REFUSAL} from "./coach-pov-transport";
+import {allowedCoachPovRequest,allowedCoachPovWrite,coachPovReadHeaders,coachPovWriteHeaders,COACH_POV_REFUSAL} from "./coach-pov-transport";
 
 const refuse = () => new Response(JSON.stringify({code:"42501",message:COACH_POV_REFUSAL}),{status:403,headers:{"content-type":"application/json"}});
 const authError=()=>({data:null,error:new Error(COACH_POV_REFUSAL)});
@@ -18,6 +18,20 @@ export function createCoachPovClient(base:string,key:string) {
       const url=new URL(request.url);
       const path=url.pathname+url.search;
       const method=request.method;
+      // Edit mode: a change goes as the admin themselves, checked server-side (writeCoachPovRestFn).
+      if(url.origin===new URL(base).origin && p.targetRole!=="finance" && !allowedCoachPovRequest(path,method) && allowedCoachPovWrite(path,method)){
+        try {
+          const {writeCoachPovRestFn}=await import("./coach-pov-session.functions");
+          const result=await writeCoachPovRestFn({data:{sessionId:p.id,request:{
+            path,method,headers:coachPovWriteHeaders(request.headers),
+            ...(method!=="DELETE"||request.body?{body:await request.text()}:{}),
+          }}});
+          return new Response(result.body,{status:result.status,headers:result.headers});
+        } catch(e) {
+          const message=e instanceof Error&&e.message?e.message:COACH_POV_REFUSAL;
+          return new Response(JSON.stringify({code:"42501",message}),{status:403,headers:{"content-type":"application/json"}});
+        }
+      }
       if(url.origin!==new URL(base).origin || !allowedCoachPovRequest(path,method) ||
          (method!=="GET" && method!=="HEAD" && method!=="POST")) return refuse();
       try {

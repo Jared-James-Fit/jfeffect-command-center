@@ -54,6 +54,27 @@ describe("startLoggedWorkout", () => {
     expect(src).toContain('.eq("source_template_block_key", AT_HOME_BACKUP_SESSIONS_KEY)');
   });
 
+  it("one a day: a workout already logged that date is opened again, never a second (Dec 12 2026)", () => {
+    expect(fn).toContain("existing.find((id) => !finished.has(id)) ?? existing[0]");
+    expect(fn).toContain('.is("deleted_at", null)');
+    // the day's card hides the row once the day has one
+    const w = read("src/components/workouts/WorkoutsExperience.tsx");
+    expect(w).toContain("const hasLogged = backupItems.length > realBackups.length;");
+    expect(w).toContain('mode === "self" && !readonly && !hasLogged && canLogWorkoutOn(date)');
+  });
+
+  it("the days already split up are merged back into one, every set kept (0056)", () => {
+    const m = read("drizzle/migrations/0056_one_logged_workout_a_day.sql");
+    expect(m).toContain("at_home_backup_sessions_v1");
+    expect(m).toContain("d.at_home_backup_session_key IS NULL");
+    expect(m).toContain("UPDATE public.pl_days SET archived = true, archived_at = now() WHERE id = o.id;");
+    expect(m).not.toMatch(/DELETE FROM public\.(pl_days|pl_exercise_rows|pl_row_results)\b/);
+    expect(m).toContain("RAISE EXCEPTION 'set counts changed");
+    expect(m).toContain("RAISE EXCEPTION 'posts");
+    const journal = JSON.parse(read("drizzle/migrations/meta/_journal.json"));
+    expect(journal.entries.at(-1).tag).toBe("0056_one_logged_workout_a_day");
+  });
+
   it("is optional (never a missed workout), placed by hand, and reuses an empty one", () => {
     expect(fn).toContain("is_optional: true");
     expect(fn).toContain("schedule_locked: true");

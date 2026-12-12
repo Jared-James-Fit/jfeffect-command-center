@@ -21,7 +21,7 @@ describe("real coach workspace wiring",()=>{
  it("only renders the coach identity after verification and never persists its query cache",()=>{
   const s=read("src/lib/auth.tsx");
   expect(s).toContain("checkCoachPovFn");
-  expect(s).toContain('role:finance?"admin":"coach",accountRole:finance?"finance":"coach",viewOnly:true');
+  expect(s).toContain('role:finance?"admin":"coach",accountRole:finance?"finance":"coach",viewOnly:finance||!canEditCoachPov(verified)');
   expect(s).toContain("user:coachPovUser(verified),session:null");
   expect(read("src/lib/query-persister.ts")).toContain('typeof window === "undefined" || getCoachPovBoot()');
   expect(read("src/start.ts")).toContain("COACH_POV_SERVER_FNS.has");
@@ -52,7 +52,7 @@ describe("real coach workspace wiring",()=>{
   expect(shared).toContain("data-pov-exit");
   expect(coach).not.toContain("amber");
   expect(coach).toContain("data-coach-pov-edit-toggle");
-  expect(coach).toContain("Editing profile, tasks & clients");
+  expect(coach).toContain('Coach POV · Editing as you');
  });
  it("does not replace a coach's Crew with the finance-only feed",()=>{
   const s=read("src/components/community/admin-community-hub.tsx");

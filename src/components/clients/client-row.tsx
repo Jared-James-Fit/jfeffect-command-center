@@ -15,6 +15,7 @@ import { adminRemindAgreement } from "@/lib/coaching-agreement.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { format, parseISO, differenceInDays } from "date-fns";
 import { ManageServicesDialog } from "./manage-services-dialog";
+import { ManageAccountDialog } from "@/components/accounts/manage-account-dialog";
 import { ClientMoreMenu } from "./quick-actions";
 import { ClientQuickSheet, type QuickPanelKind } from "./client-quick-sheet";
 import { AssignProgramDialog } from "./assign-program-dialog";
@@ -195,6 +196,8 @@ export function ClientRow({
   const canView = pov.canPov && (memberAccount?.canView ?? true);
   const readOnly = !!memberAccount?.readOnly;
   const canOpenServices = !readOnly && (isAdmin || role === "coach");
+  // the admin's one place for account type, coach, package, access and services
+  const manageAccount = !readOnly && isAdmin && !viewOnly;
   const [servicesOpen, setServicesOpen] = useState(false);
   const enterPov = () => pov.enter(r.id, { fallbackName: r.full_name });
   // The workout quick view (a drawer over the list), or without one client view straight onto
@@ -229,7 +232,7 @@ export function ClientRow({
           </div>
           {meta && (canOpenServices ? (
             <button type="button" className="block max-w-full truncate rounded-sm text-left text-xs text-muted-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={`Manage Services for ${who}. ${meta}`} aria-haspopup="dialog" onClick={() => setServicesOpen(true)}
+              aria-label={`${manageAccount ? "Manage account" : "Manage Services"} for ${who}. ${meta}`} aria-haspopup="dialog" onClick={() => setServicesOpen(true)}
               data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</button>
           ) : <div className="truncate text-xs text-muted-foreground" data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</div>)}
           {showHandlingSetup && <span className="block text-[11px] text-muted-foreground">Handling setup required</span>}
@@ -311,6 +314,7 @@ export function ClientRow({
           r={r}
           onAssignProgram={openAssign}
           onManageServices={canOpenServices ? () => setServicesOpen(true) : undefined}
+          manageLabel={manageAccount ? "Manage account" : undefined}
           showMessage={!viewOnly && (memberAccount?.canMessage ?? !["Archived", "Deactivated", "Deleted"].includes(r.client_status ?? ""))}
           showBilling={isAdmin && !viewOnly}
           extraItems={memberAccount?.menuItems}
@@ -322,7 +326,9 @@ export function ClientRow({
         />}
       </div>
 
-      {servicesOpen && <ManageServicesDialog clientId={r.id} name={r.full_name} onClose={() => setServicesOpen(false)} />}
+      {servicesOpen && (manageAccount
+        ? <ManageAccountDialog clientId={r.id} name={r.full_name} onClose={() => setServicesOpen(false)} />
+        : <ManageServicesDialog clientId={r.id} name={r.full_name} onClose={() => setServicesOpen(false)} />)}
       {!readOnly && <><ClientQuickSheet kind={sheet} clientId={r.id} clientName={r.full_name} onClose={() => setSheet(null)} />
       <AssignProgramDialog open={assignOpen} onOpenChange={setAssignOpen} clientId={r.id} clientName={r.full_name} />
       </>}

@@ -14,13 +14,19 @@ name: Cutover gap (rows the Dec 10 export missed)
 #   transaction. The file only INSERTs ... ON CONFLICT DO NOTHING (and UPDATEs
 #   guarded on the row being unchanged since the export), so a row written on
 #   the new database since the cutover is never overwritten. dry_run rolls back.
+# files: copies Storage files uploaded to the old project after the export.
+#   `files` is a JSON list of {bucket, path, url, md5, mime, owner}: url is a
+#   short-lived signed link from the old project (made inside its database, so
+#   its key never leaves it). Each download must match md5 (the old object's
+#   eTag); it is uploaded to the new project with the same path, owner put back,
+#   and read back. Logs bucket names, sizes and hashes only.
 
 on:
   workflow_dispatch:
     inputs:
       step:
         type: choice
-        options: [report, apply, diagnose]
+        options: [report, apply, diagnose, files, preview]
         default: report
       since:
         description: 'report: rows created or updated at or after this UTC time'
@@ -30,6 +36,12 @@ on:
         default: ''
       payload_key:
         description: 'apply: passphrase for the payload (one-off, random)'
+        default: ''
+      migration:
+        description: 'preview: drizzle/migrations files (space-separated, in order) to run inside a transaction that is rolled back'
+        default: ''
+      files:
+        description: 'files: JSON list of {bucket, path, url, md5, mime, owner}'
         default: ''
       dry_run:
         description: 'apply: roll back at the end (nothing written)'
@@ -88,6 +100,45 @@ jobs:
           done < tables.tsv
           "${PSQL[@]}" -c "select 'ROW', 'auth.users', id, created_at, updated_at from auth.users where created_at >= '$SINCE' or updated_at >= '$SINCE'"
 
+      # preview: a league migration run inside one transaction that is always
+      # rolled back, with this month's standings before and after (client ids,
+      # ranks, points and workout counts only). Nothing is kept.
+      - name: Check out the migrations
+        if: inputs.step == 'preview'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: drizzle/migrations
+
+      - name: Preview a league migration (rolled back)
+        if: inputs.step == 'preview'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          MIGRATION: ${{ inputs.migration }}
+        run: |
+          set -euo pipefail
+          for f in $MIGRATION; do
+            case "$f" in drizzle/migrations/[0-9][0-9][0-9][0-9]_*.sql) ;; *) echo "::error::not a migration file: $f"; exit 1 ;; esac
+            [ -f "$f" ] || { echo "::error::$f not found"; exit 1; }
+          done
+          M="date_trunc('month', now() at time zone public.league_tz())::date"
+          {
+            echo "begin;"
+            echo "set local lock_timeout = '5s'; set local statement_timeout = '120s';"
+            echo "create temp table _before on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
+            echo "create temp table _nov_before on commit drop as select client_id, total_points from public.league_month_scores((($M) - interval '1 month')::date, now());"
+            for f in $MIGRATION; do cat "$f"; echo ";"; done
+            echo "create temp table _after on commit drop as select client_id, rank, total_points, workouts_completed, fully_logged, qualified from public.league_month_scores($M, now());"
+            echo "select 'month', $M, (select count(*) from _before), (select count(*) from _after);"
+            echo "select 'changed', left(coalesce(a.client_id, b.client_id)::text, 8), b.rank, a.rank, b.total_points, a.total_points, b.workouts_completed, a.workouts_completed, b.fully_logged, a.fully_logged, b.qualified, a.qualified from _before b full join _after a using (client_id) where row(b.rank, b.total_points, b.workouts_completed, b.fully_logged, b.qualified) is distinct from row(a.rank, a.total_points, a.workouts_completed, a.fully_logged, a.qualified) order by a.rank nulls last;"
+            echo "select 'lost', left(c.client_id::text, 8), (c.completed_at at time zone public.league_tz())::date finished, (c.started_at at time zone public.league_tz())::date started, d.scheduled_date day_date, sw.scheduled_date instance_date, (pb.source_template_block_key = 'at_home_backup_sessions_v1' and d.at_home_backup_session_key is null) logged, (select count(*) from public.pl_row_results x join public.pl_exercise_rows r on r.id = x.row_id where r.day_id = d.id and x.client_id = c.client_id) sets, round(extract(epoch from (c.completed_at - c.started_at)) / 60) minutes from public.pl_day_completions c join public.pl_days d on d.id = c.day_id join public.pl_weeks pw on pw.id = d.week_id join public.pl_blocks pb on pb.id = pw.block_id left join public.pl_scheduled_workouts sw on sw.id = c.scheduled_workout_id where c.completed_at >= (($M)::timestamp at time zone public.league_tz()) and c.client_id in (select b.client_id from _before b join _after a using (client_id) where a.workouts_completed < b.workouts_completed) order by 2, c.completed_at;"
+            echo "select 'event', left(e.client_id::text, 8), e.event_type, (e.occurred_at at time zone public.league_tz())::date occurred, e.source_table, c.id is not null has_completion, c.completed_at is not null finished, (c.started_at at time zone public.league_tz())::date started, d.scheduled_date day_date, d.archived, d.deleted_at is not null deleted, left(coalesce(c.day_id, e.source_id)::text, 8) unit from public.athlete_xp_events e left join public.pl_day_completions c on c.id = e.source_id left join public.pl_days d on d.id = c.day_id where e.event_type = 'workout_completed' and e.occurred_at >= (($M)::timestamp at time zone public.league_tz()) and e.client_id in (select b.client_id from _before b join _after a using (client_id) where a.workouts_completed < b.workouts_completed and b.client_id <> '386b54c6-1bc4-4d1b-9ef6-18ab20ff50aa') order by 2, e.occurred_at;"
+            echo "select 'previous_month_changed', count(*) from _nov_before n full join public.league_month_scores((($M) - interval '1 month')::date, now()) x using (client_id) where n.total_points is distinct from x.total_points;"
+            echo "select 'top', a.rank, left(a.client_id::text, 8), a.total_points, a.workouts_completed, a.qualified from _after a order by a.rank limit 15;"
+            echo "rollback;"
+          } > "$RUNNER_TEMP/preview.sql"
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/preview.sql"
+          echo "rolled back: nothing kept"
+
       # diagnose: why an admin's browser reads (POV) come back empty on the new
       # database. Session ids, times and true/false only; every simulated read
       # runs inside a transaction that is rolled back.
@@ -126,6 +177,47 @@ jobs:
           # League for the current month, computed live from workouts (read-only).
           "${PSQL[@]}" -c "select 'league', rank, total_points, workouts_completed, qualified, client_id from public.league_month_scores(date_trunc('month', now())::date, now()) order by rank limit 15"
           "${PSQL[@]}" -c "select 'league_john', rank, total_points, workouts_completed, qualified from public.league_month_scores(date_trunc('month', now())::date, now()) where client_id='$J'"
+          # Every table the Workouts calendar reads, as the admin's newest session and as the member.
+          JU=$("${PSQL[@]}" -c "select user_id from public.clients where id='$J'")
+          ASID=$("${PSQL[@]}" -c "select id from auth.sessions where user_id='$A' order by created_at desc limit 1")
+          for who in "admin:$A:$ASID" "member:$JU:"; do
+            IFS=: read -r label uid sid <<<"$who"
+            claims="{\"sub\":\"$uid\",\"role\":\"authenticated\",\"aal\":\"aal1\"$([ -z "$sid" ] || echo ",\"session_id\":\"$sid\"")}"
+            "${PSQL[@]}" -c "begin; set local role authenticated; select set_config('request.jwt.claims', '$claims', true);
+              select 'chain', '$label', (select count(*) from public.pl_blocks b where b.client_id='$J' and b.client_visible and b.status <> 'Archived'),
+                (select count(*) from public.pl_weeks w join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'),
+                (select count(*) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'),
+                (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id=r.day_id join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'),
+                (select count(*) from public.pl_row_results rr where rr.client_id='$J'),
+                (select count(*) from public.pl_day_completions where client_id='$J'),
+                (select count(*) from public.pl_workout_feedback f join public.pl_day_completions c on c.id=f.completion_id where c.client_id='$J'),
+                (select count(*) from public.pl_scheduled_workouts where client_id='$J');
+              rollback;" | grep chain || true
+          done
+          "${PSQL[@]}" -c "select 'chain_superuser', (select count(*) from public.pl_weeks w join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id=r.day_id join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_row_results where client_id='$J')"
+          "${PSQL[@]}" -c "select 'days', d.id, d.scheduled_date, d.archived, d.deleted_at is not null, w.archived, w.deleted_at is not null, s.scheduled_date, (select count(*) from public.pl_day_completions c where c.day_id=d.id) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id left join public.pl_scheduled_workouts s on s.source_day_id=d.id where b.client_id='$J' order by d.scheduled_date"
+          # Each set they logged: what was entered (no values printed beyond reps/load/duration presence).
+          "${PSQL[@]}" -c "select 'sets', d.scheduled_date, coalesce(r.exercise_name_override, e.name), r.measurement_type, x.set_index, x.actual_reps is not null, x.actual_load is not null, x.completed_duration_seconds, x.completed_at, (select c.completed_at from public.pl_day_completions c where c.day_id=d.id limit 1) from public.pl_exercise_rows r join public.pl_days d on d.id=r.day_id join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id left join public.exercises e on e.id=r.exercise_id left join public.pl_row_results x on x.row_id=r.id where b.client_id='$J' order by d.scheduled_date, r.sort_order, x.set_index"
+          "${PSQL[@]}" -c "select 'xp', e.event_type, count(*), sum(e.xp) from public.athlete_xp_events e where e.client_id='$J' and e.occurred_at >= date_trunc('month', now()) group by 1,2 order by 2"
+          # The calendar's own API requests (service key: checks the schema and embeds, not RLS).
+          SVC=$(curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/bxenedkkfefgfbenioei/api-keys?reveal=true" | jq -r '.[] | select(.name == "service_role") | .api_key')
+          echo "::add-mask::$SVC"
+          RST="https://bxenedkkfefgfbenioei.supabase.co/rest/v1"
+          ROWS='id,day_id,sets,rest_seconds,time_profile,estimated_seconds_override,cardio_target_id,duration_seconds,measurement_type,sort_order,is_optional,purpose_label,exercise_name_override,movement_family,exercises(name,movement_family,competition_lift_type,is_competition_lift,equipment,primary_muscle_group)'
+          SETS='row_id,actual_load,actual_load_unit,actual_reps,completed_duration_seconds,completed_at'
+          api() { curl -sS -o "$RUNNER_TEMP/api.json" -w '%{http_code}' -H "Authorization: Bearer $SVC" -H "apikey: $SVC" "$RST/$1"; }
+          c=$(api "pl_blocks?select=*,pl_weeks(*,pl_days(*,pl_exercise_rows($ROWS,pl_row_results($SETS,client_id))))&client_id=eq.$J&client_visible=eq.true&status=neq.Archived&pl_weeks.pl_days.pl_exercise_rows.pl_row_results.client_id=eq.$J&order=sort_order.asc.nullslast,created_at.asc")
+          echo "api nested $c $(jq -c 'if type=="array" then [length, ([.[].pl_weeks[]?.pl_days[]?]|length)] else . end' "$RUNNER_TEMP/api.json" | head -c 600)"
+          c=$(api "pl_day_completions?select=*,pl_workout_feedback(completion_id)&client_id=eq.$J&order=id&offset=0&limit=1000")
+          echo "api completions $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 600)"
+          c=$(api "pl_scheduled_workouts?select=id,client_id,source_day_id,scheduled_date,scheduled_time,order_index,schedule_source,note,created_at&client_id=eq.$J&order=id&offset=0&limit=1000")
+          echo "api scheduled $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 600)"
+          c=$(api "clients?select=*&id=eq.$J")
+          echo "api client $c $(jq -c 'if type=="array" then length else . end' "$RUNNER_TEMP/api.json" | head -c 300)"
+          # The analytics read (getClientResults), with each set's workout date.
+          c=$(api "pl_row_results?select=completed_at,pl_exercise_rows(day_id,pl_days(scheduled_date,at_home_backup_session_key,pl_weeks(pl_blocks(source_template_block_key))),exercises(name))&client_id=eq.$J&actual_reps=not.is.null&completed_at=not.is.null&order=completed_at.asc,id.asc")
+          echo "api results $c $(jq -c 'if type=="array" then [.[] | [.completed_at, .pl_exercise_rows.pl_days.scheduled_date, .pl_exercise_rows.pl_days.at_home_backup_session_key, .pl_exercise_rows.pl_days.pl_weeks.pl_blocks.source_template_block_key]] else . end' "$RUNNER_TEMP/api.json" | head -c 2500)"
+          rm -f "$RUNNER_TEMP/api.json"
           "${PSQL[@]}" -c "select 'john', (select count(*) from public.pl_blocks where client_id='$J'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'), (select count(*) from public.pl_day_completions where client_id='$J'), (select string_agg(id::text||' '||name||' visible='||client_visible||' '||status||' key='||coalesce(source_template_block_key,'-'), '; ') from public.pl_blocks where client_id='$J')"
 
       - name: Fetch the payload
@@ -152,3 +244,42 @@ jobs:
           /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -At -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f "$RUNNER_TEMP/run.sql" | grep -E "^(INSERT|UPDATE|RESULT)"
           shred -u "$RUNNER_TEMP/p.sql" "$RUNNER_TEMP/run.sql"
           echo "Done ($end)"
+
+      - name: Copy files from the old project
+        if: inputs.step == 'files'
+        env:
+          NEW_DB: ${{ secrets.NEW_SUPABASE_DB_URL }}
+          SB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          FILES: ${{ inputs.files }}
+          REF: bxenedkkfefgfbenioei
+        run: |
+          set -euo pipefail
+          SVC=$(curl -fsS -H "Authorization: Bearer $SB_TOKEN" "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" \
+            | jq -r '.[] | select(.name == "service_role") | .api_key')
+          [ -n "$SVC" ] || { echo "::error::no service key"; exit 1; }
+          echo "::add-mask::$SVC"
+          ST="https://$REF.supabase.co/storage/v1"
+          T="$RUNNER_TEMP/f"; fail=0
+          n=$(jq length <<<"$FILES")
+          for i in $(seq 0 $((n - 1))); do
+            f=$(jq -c ".[$i]" <<<"$FILES")
+            b=$(jq -r .bucket <<<"$f"); p=$(jq -r .path <<<"$f"); u=$(jq -r .url <<<"$f")
+            want=$(jq -r .md5 <<<"$f"); mime=$(jq -r .mime <<<"$f"); owner=$(jq -r '.owner // empty' <<<"$f")
+            echo "::add-mask::$u"
+            curl -fsS -o "$T" "$u"
+            got=$(md5sum "$T" | cut -d' ' -f1)
+            if [ "$got" != "$want" ]; then echo "file $i ($b): md5 mismatch"; fail=1; continue; fi
+            enc=$(jq -rn --arg p "$p" '$p | split("/") | map(@uri) | join("/")')
+            curl -fsS -o /dev/null -X POST "$ST/object/$b/$enc" -H "Authorization: Bearer $SVC" -H "apikey: $SVC" \
+              -H "x-upsert: true" -H "Content-Type: $mime" -H "Cache-Control: max-age=3600" --data-binary @"$T"
+            back=$(curl -fsS -H "Authorization: Bearer $SVC" -H "apikey: $SVC" "$ST/object/authenticated/$b/$enc" | md5sum | cut -d' ' -f1)
+            [ "$back" = "$want" ] || { echo "file $i ($b): read-back mismatch"; fail=1; }
+            if [ -n "$owner" ]; then
+              echo "update storage.objects set owner = :'o'::uuid, owner_id = :'o' where bucket_id = :'b' and name = :'p';" \
+                | /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -q -At -v ON_ERROR_STOP=1 -v b="$b" -v p="$p" -v o="$owner" >/dev/null
+            fi
+            echo "file $i ($b): $(stat -c %s "$T") bytes, md5 $got, read back ok"
+            shred -u "$T"
+          done
+          /usr/lib/postgresql/18/bin/psql "$NEW_DB" -X -At -F ' ' -c "select 'objects', bucket_id, count(*) from storage.objects where created_at > now() - interval '1 hour' group by 1, 2"
+          exit $fail

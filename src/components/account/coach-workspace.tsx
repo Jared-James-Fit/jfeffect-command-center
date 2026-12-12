@@ -95,15 +95,16 @@ export function CoachWorkspace({ coachId, onClose }: { coachId: string; onClose?
     enabled: canManage,
     queryFn: async () => {
       const { data } = await supabase.from("clients")
-        .select("id, full_name, email, status, assigned_coach_id, profile_picture_url")
+        .select("id, full_name, email, status, service_tier, assigned_coach_id, profile_picture_url")
         .eq("archived", false)
         .order("full_name");
       return data ?? [];
     },
   });
 
-  const assigned = allClients.filter((c) => c.assigned_coach_id === coachId);
-  const others = allClients.filter((c) => c.assigned_coach_id !== coachId);
+  // a coach's roster is their coaching clients (a member never has a coach)
+  const assigned = allClients.filter((c) => c.assigned_coach_id === coachId && c.service_tier === "coaching");
+  const others = allClients.filter((c) => !assigned.includes(c));
   const filteredOther = useMemo(() => {
     if (!search.trim()) return others.slice(0, 20);
     const q = search.toLowerCase();
@@ -113,13 +114,14 @@ export function CoachWorkspace({ coachId, onClose }: { coachId: string; onClose?
   const refreshClients = () => {
     qc.invalidateQueries({ queryKey: ["clients-assignable"] });
     qc.invalidateQueries({ queryKey: ["clients"] });
+    qc.invalidateQueries({ queryKey: ["clients-directory"] });
     qc.invalidateQueries({ queryKey: ["clients-for-coach-workload"] });
     qc.invalidateQueries({ queryKey: ["coach-access-record"] });
   };
   const assign = async (clientId: string, to: string | null) => {
     try {
       await assignFn({ data: { clientId, coachId: to } });
-      toast.success(to ? "Client assigned" : "Client unassigned");
+      toast.success(to ? "Now their coaching client" : "Client unassigned");
       refreshClients();
     } catch (e: any) { toast.error(e?.message ?? "Failed"); }
   };
@@ -279,7 +281,7 @@ export function CoachWorkspace({ coachId, onClose }: { coachId: string; onClose?
               <ul className="max-h-96 divide-y divide-border overflow-auto">
                 {filteredOther.map((c) => clientRow(c,
                   <Button size="sm" onClick={() => void assign(c.id, coach.id)}><UserPlus className="mr-1 h-3.5 w-3.5" />Assign</Button>,
-                  c.assigned_coach_id ? "With another coach" : "No coach"))}
+                  c.service_tier === "self_serve" ? "Member · assigning makes them a coaching client" : c.assigned_coach_id ? "With another coach" : "No coach"))}
               </ul>
             </Card>
           </div>

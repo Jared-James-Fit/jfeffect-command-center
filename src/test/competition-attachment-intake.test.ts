@@ -30,9 +30,9 @@ describe("meet attachment intake", () => {
     const raw = { client_id: "00000000-0000-4000-8000-000000000001", competition_id: "00000000-0000-4000-8000-000000000002", fields: { flight: "C" }, attachment_number: 1, confidence: "high", evidence: "Flight C", _meet_before: { flight: "B" } };
     expect(meetIntakeParams.parse(raw)).not.toHaveProperty("_meet_before");
   });
-  it("keeps the existing coach approval and role gates", () => {
+  it("a coach runs it themselves; roles with no coaching never do", () => {
     expect(routeFor("update_meet_from_attachment", { isAdmin: true, permissions: [] })).toBe("run");
-    expect(routeFor("update_meet_from_attachment", { isAdmin: false, isCoach: true, permissions: [] })).toBe("ask_owner");
+    expect(routeFor("update_meet_from_attachment", { isAdmin: false, isCoach: true, permissions: [] })).toBe("run");
     expect(routeFor("update_meet_from_attachment", { isAdmin: false, permissions: [] })).toBe("not_allowed");
   });
 });

@@ -180,10 +180,12 @@ const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "Ju
  * read the way the athlete's own Workouts page reads them (its Performance
  * card's ring): from the 1st through today, today's only once it's done,
  * never an optional session, an at-home backup or a block hidden from them.
+ * A workout they logged off-program (the Schedule feed's `logged`) is training
+ * done too: each one finished this month counts as one due and one done.
  * Null when nothing is due yet, so the ring never says "0 of 0".
  */
 export function monthWorkoutsDone(
-  schedule: PeekSchedule | null | undefined,
+  schedule: (PeekSchedule & { logged?: PeekSchedule | null }) | null | undefined,
   todayIso: string,
 ): { label: string; planned: number; done: number } | null {
   if (!schedule) return null;
@@ -197,6 +199,11 @@ export function monthWorkoutsDone(
     if (e.date === todayIso && e.status !== "done") continue; // today's still to do, not missed
     planned++;
     if (e.status === "done") done++;
+  }
+  for (const e of peekEntries(schedule.logged, todayIso)) {
+    if (e.date < from || e.date > todayIso || e.status !== "done") continue;
+    planned++;
+    done++;
   }
   if (!planned) return null;
   return { label: MONTH_NAMES[Number(todayIso.slice(5, 7)) - 1], planned, done };

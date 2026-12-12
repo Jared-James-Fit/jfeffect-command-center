@@ -38,10 +38,10 @@ const admin = { isAdmin: true, permissions: [] as string[] };
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 describe("who may ask for a meeting card", () => {
-  it("is client work: a coach asks the owner, the admin runs it, a role with no coaching never sees it", () => {
+  it("is client work: a coach runs it on their own client, the admin runs it, a role with no coaching never sees it", () => {
     for (const k of MEETING_ACTION_KINDS) {
       expect(CLEO_ACTION_RULES[k], k).toEqual({ need: "client", approvable: true });
-      expect(routeFor(k, coach), k).toBe("ask_owner");
+      expect(routeFor(k, coach), k).toBe("run");
       expect(routeFor(k, admin), k).toBe("run");
       expect(routeFor(k, finance), k).toBe("not_allowed");
       expect(CLEO_ACTION_INFO[k].title, k).toMatch(/^[A-Z][a-z]/);

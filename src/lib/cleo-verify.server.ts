@@ -96,6 +96,18 @@ export async function readBefore(kind: CleoActionKind, raw: unknown, db?: Db): P
         const t = await program.targetDays(db, p.day_id, p.scope ?? "this");
         return { days: await readDays(db, t.days.map((d: any) => d.id)) };
       }
+      case "edit_program_days":
+        return { days: await readDays(db, p.edits.map((e: any) => e.day_id)) };
+      case "edit_block": {
+        const { data: b } = await db.from("pl_blocks").select("id, client_id, name, start_date, end_date, weeks").eq("id", p.block_id).maybeSingle();
+        if (!b) return null;
+        const { count } = await db.from("pl_weeks").select("id", { count: "exact", head: true }).eq("block_id", b.id).is("deleted_at", null);
+        return { name: b.name, start_date: b.start_date, end_date: b.end_date, weeks: count ?? b.weeks };
+      }
+      case "delete_block": {
+        const { data: b } = await db.from("pl_blocks").select("id, name, client_id").eq("id", p.block_id).maybeSingle();
+        return b ? { name: b.name, clientId: b.client_id } : null;
+      }
       case "correct_logged_exercise": {
         const [{ data: row }, { count }] = await Promise.all([
           db.from("pl_exercise_rows").select("id, exercise_id, exercise_name_override").eq("id", p.row_id).maybeSingle(),
@@ -179,6 +191,78 @@ export async function verifyAction(kind: CleoActionKind, raw: unknown, before: R
       const checks = checkDayEdit(pu.changes, origin(beforeDays), origin(afterDays), names);
       const changes = beforeDays.length ? diffDays(beforeDays, afterDays, names) : [];
       return done(checks, changes);
+    }
+    case "edit_program_days": {
+      const program = await import("@/lib/cleo-program.server");
+      const pu = await program.withUnits(db, "edit_program_days", p);
+      const beforeDays: DayRows[] = before?.days ?? [];
+      const afterDays = await readDays(db, pu.edits.map((e: any) => e.day_id));
+      const locked = await program.lockedDays(db, pu.edits.map((e: any) => e.day_id));
+      const names = await exerciseNames(db, [
+        ...beforeDays.flatMap((d) => d.rows.map((r: any) => r.exercise_id)),
+        ...afterDays.flatMap((d) => d.rows.map((r) => r.exercise_id)),
+        ...pu.edits.flatMap((e: any) => e.changes.map((c: any) => c.exercise_id)),
+      ]);
+      const checks: TaskCheck[] = [];
+      for (const e of pu.edits) {
+        const b = beforeDays.find((d) => d.id === e.day_id) ?? null;
+        const a = afterDays.find((d) => d.id === e.day_id) ?? null;
+        // a day trained between the card and the run is left as trained, on purpose
+        if (b && a && JSON.stringify(b.rows) === JSON.stringify(a.rows) && locked.has(e.day_id)) {
+          checks.push({ label: "A workout trained since was left as trained", ok: true });
+          continue;
+        }
+        checks.push(...checkDayEdit(e.changes, b, a, names));
+      }
+      return done(checks, beforeDays.length ? diffDays(beforeDays, afterDays, names) : []);
+    }
+    case "edit_block": {
+      const { data: b } = await db.from("pl_blocks").select("id, client_id, name, start_date, end_date, weeks, sort_order").eq("id", p.block_id).maybeSingle();
+      if (!b) return done([{ label: "Block still there", ok: false }]);
+      const weeksNow = async (id: string) => (await db.from("pl_weeks").select("id", { count: "exact", head: true }).eq("block_id", id).is("deleted_at", null)).count ?? 0;
+      switch (p.op) {
+        case "rename": {
+          const want = String(p.name).trim().replace(/\s+/g, " ");
+          return done([{ label: `Named "${want}"`, ok: b.name === want, detail: b.name === want ? null : `Still "${b.name}"` }], before ? [{ kind: "changed", label: "Block name", before: before.name, after: b.name }] : []);
+        }
+        case "duplicate": {
+          const { data: copy } = await db.from("pl_blocks").select("id, name, client_visible").eq("client_id", b.client_id).gte("created_at", t0).neq("id", b.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+          if (!copy) return done([{ label: "Copy on their account", ok: false, detail: "No new block found." }]);
+          const [src, dup] = await Promise.all([weeksNow(b.id), weeksNow(copy.id)]);
+          return done(
+            [{ label: `"${copy.name}" on their account`, ok: true }, { label: `${src} week${src === 1 ? "" : "s"} copied`, ok: dup === src, detail: `${dup} saved` }, { label: "Hidden until scheduled", ok: !copy.client_visible }],
+            [{ kind: "added", label: "Block", after: copy.name }],
+          );
+        }
+        case "move": {
+          const { clientBlockList } = await import("@/lib/block-ops");
+          const list = await clientBlockList(db, b.client_id);
+          const at = list.findIndex((x) => x.id === b.id) + 1;
+          const want = Math.min(p.position, list.length);
+          return done([{ label: `Block ${want} of ${list.length}`, ok: at === want, detail: at === want ? null : `Now block ${at}` }]);
+        }
+        case "set_dates": {
+          const ok = b.start_date === p.start_date && (!p.end_date || b.end_date === p.end_date);
+          return done([{ label: `Starts ${p.start_date}${p.end_date ? `, ends ${p.end_date}` : ""}`, ok, detail: ok ? null : `Now ${b.start_date ?? "no start"} to ${b.end_date ?? "open"}` }], before ? [{ kind: "changed", label: "Block dates", before: `${before.start_date ?? "none"} to ${before.end_date ?? "open"}`, after: `${b.start_date ?? "none"} to ${b.end_date ?? "open"}` }] : []);
+        }
+        case "add_weeks":
+        case "remove_weeks": {
+          const n = await weeksNow(b.id);
+          const want = before ? before.weeks + (p.op === "add_weeks" ? 1 : -1) * (p.weeks ?? 1) : null;
+          return done([{ label: want != null ? `${want} weeks` : "Weeks changed", ok: want == null ? true : n === want, detail: `${n} saved` }], before ? [{ kind: "changed", label: "Weeks", before: String(before.weeks), after: String(n) }] : []);
+        }
+      }
+      return done([{ label: "Block change", ok: false, detail: "Unknown change." }]);
+    }
+    case "delete_block": {
+      const { data: b } = await db.from("pl_blocks").select("id, name, archived, status").eq("id", p.block_id).maybeSingle();
+      const name = before?.name ?? b?.name ?? "Block";
+      const checks: TaskCheck[] = [{ label: b ? `"${name}" archived, history kept` : `"${name}" deleted`, ok: !b || (!!b.archived && b.status === "Archived") }];
+      if (p.replacement_block_id) {
+        const { data: r } = await db.from("pl_blocks").select("name, status, client_visible").eq("id", p.replacement_block_id).maybeSingle();
+        checks.push({ label: `"${r?.name ?? "Replacement"}" is their active block`, ok: !!r && r.status === "Active" && !!r.client_visible });
+      }
+      return done(checks, [{ kind: "removed", label: "Block", before: name }]);
     }
     case "correct_logged_exercise": {
       const [{ data: row }, { count }] = await Promise.all([

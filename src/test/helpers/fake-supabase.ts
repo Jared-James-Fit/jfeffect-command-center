@@ -200,7 +200,8 @@ class Query {
   contains(c: string, v: any) {
     this.filters.push((r) => {
       if (Array.isArray(v)) return Array.isArray(r[c]) && v.every((x) => r[c].includes(x));
-      return Object.entries(v ?? {}).every(([k, x]) => r[c]?.[k] === x);
+      // jsonb @>: an array inside it matches when every wanted item is in it
+      return Object.entries(v ?? {}).every(([k, x]) => (Array.isArray(x) ? Array.isArray(r[c]?.[k]) && x.every((y) => r[c][k].includes(y)) : r[c]?.[k] === x));
     });
     return this;
   }
@@ -303,18 +304,23 @@ class Query {
         const kept = table.filter((r) => !hits.has(r));
         table.length = 0;
         table.push(...kept);
-        const gone = new Set([...hits].map((r) => String(r.id)));
-        for (const c of this.db.cascades) {
-          if (c.parent !== this.t || !gone.size) continue;
-          const rows = this.db.rows(c.child);
-          if (c.mode === "null") {
-            for (const r of rows) if (r[c.col] != null && gone.has(String(r[c.col]))) r[c.col] = null;
-          } else {
-            const left = rows.filter((r) => !(r[c.col] != null && gone.has(String(r[c.col]))));
-            rows.length = 0;
-            rows.push(...left);
+        // cascades follow on down (a block's weeks, then their days, ...)
+        const cascade = (parent: string, gone: Set<string>) => {
+          for (const c of this.db.cascades) {
+            if (c.parent !== parent || !gone.size) continue;
+            const rows = this.db.rows(c.child);
+            if (c.mode === "null") {
+              for (const r of rows) if (r[c.col] != null && gone.has(String(r[c.col]))) r[c.col] = null;
+            } else {
+              const removed = rows.filter((r) => r[c.col] != null && gone.has(String(r[c.col])));
+              const left = rows.filter((r) => !removed.includes(r));
+              rows.length = 0;
+              rows.push(...left);
+              cascade(c.child, new Set(removed.map((r) => String(r.id))));
+            }
           }
-        }
+        };
+        cascade(this.t, new Set([...hits].map((r) => String(r.id))));
         return this.returning ? this.shape([...hits]) : { data: null, error: null };
       }
     }

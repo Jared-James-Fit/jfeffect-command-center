@@ -868,7 +868,7 @@ function PostCardInner({ post, thumbUrl, unit, viewerIsStaff, onOpen, onOpenComm
             ) : (
               post.caption && (!isNote || visual) && <FeedCaption name={post.author.name} caption={post.caption} mentions={post.mentions} onOpenPerson={onOpenAuthor} className="px-0 pt-0" />
             )}
-            {(!isNote || visual) && !auto && <PostExtras post={post} />}
+            {(!isNote || visual) && !auto && <PostExtras post={post} beside={!!post.media_type} />}
             {slideSet && (
               // the set on screen (a workout film's clip): the exercise, then which set and what was lifted, under their
               // own words; each swipe its own, never the first clip's on every slide (a photo or a clip with no set says
@@ -1036,7 +1036,7 @@ function PostCardInner({ post, thumbUrl, unit, viewerIsStaff, onOpen, onOpenComm
 
       {auto && <AutoPostCaption post={post} clamp onOpenPerson={onOpenAuthor} />}
       {post.caption && (!isNote || photo) && <FeedCaption name={post.author.name} caption={post.caption} mentions={post.mentions} onOpenPerson={onOpenAuthor} />}
-      {(!isNote || photo) && <PostExtras post={post} className="px-3.5 pt-2.5" />}
+      {(!isNote || photo) && <PostExtras post={post} beside={!!post.media_type} className="px-3.5 pt-2.5" />}
 
       {(post.coach_reactions.length > 0 || post.coach_commented) && (
         <div className="px-3.5 pt-2.5">

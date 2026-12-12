@@ -150,6 +150,16 @@ export async function targetClientOf(admin: any, kind: CleoActionKind, p: any): 
     case "edit_program_day":
       id = await clientOfDay(admin, p.day_id);
       break;
+    case "edit_program_days": {
+      // every day has to be the same client's: one card never reaches two people
+      const ids = new Set<string | null>();
+      for (const e of p.edits) ids.add(await clientOfDay(admin, e.day_id));
+      id = ids.size === 1 ? [...ids][0] : null;
+      if (ids.size > 1) throw new Error("Those workouts aren't all the same client's.");
+      break;
+    }
+    case "edit_block":
+    case "delete_block":
     case "publish_program": {
       const { data } = await admin.from("pl_blocks").select("client_id").eq("id", p.block_id).maybeSingle();
       id = data?.client_id ?? null;
@@ -158,6 +168,19 @@ export async function targetClientOf(admin: any, kind: CleoActionKind, p: any): 
     case "correct_logged_exercise": {
       const { data } = await admin.from("pl_exercise_rows").select("day_id").eq("id", p.row_id).maybeSingle();
       id = data?.day_id ? await clientOfDay(admin, data.day_id) : null;
+      break;
+    }
+    case "move_workout":
+    case "remove_workout": {
+      if (p.workout_id) {
+        const { data } = await admin.from("pl_scheduled_workouts").select("client_id").eq("id", p.workout_id).maybeSingle();
+        id = data?.client_id ?? null;
+      } else id = p.day_id ? await clientOfDay(admin, p.day_id) : null;
+      break;
+    }
+    case "restore_program_version": {
+      const { data } = await admin.from("pl_program_versions").select("client_id").eq("id", p.version_id).maybeSingle();
+      id = data?.client_id ?? null;
       break;
     }
     case "send_meeting_form":
@@ -186,6 +209,10 @@ export async function scopeClientOf(kind: CleoActionKind, p: any): Promise<strin
     switch (kind) {
       case "edit_program_day":
         return await clientOfDay(admin, p.day_id);
+      case "edit_program_days":
+        return p.edits?.[0]?.day_id ? await clientOfDay(admin, p.edits[0].day_id) : null;
+      case "edit_block":
+      case "delete_block":
       case "publish_program": {
         const { data } = await admin.from("pl_blocks").select("client_id").eq("id", p.block_id).maybeSingle();
         return data?.client_id ?? null;
@@ -235,6 +262,16 @@ export async function assertRequesterReaches(admin: any, requester: string, clie
   if (missingFunction(error)) throw new Error("Cleo can't run coach requests until the database is updated.");
   if (error) throw new Error(error.message);
   if (data !== true) throw new Error("They're not this client's coach any more, so it wasn't done.");
+}
+
+/**
+ * A coach acting on their own (no approval): the client the card is about must
+ * be theirs, now. An appointment with no client is on their own calendar, which
+ * createAppointment books as them.
+ */
+async function assertCoachReaches(admin: any, userId: string, kind: CleoActionKind, p: any): Promise<void> {
+  if (kind === "book_appointment" && !p?.client_id) return;
+  await assertRequesterReaches(admin, userId, await targetClientOf(admin, kind, p));
 }
 
 function clientLabel(c: any): string {
@@ -495,6 +532,13 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
         return training(p.client_id);
       case "edit_program_day":
         return training(await clientOfDay(db, p.day_id));
+      case "edit_program_days":
+        return training(await clientOfDay(db, p.edits[0].day_id));
+      case "edit_block":
+      case "delete_block": {
+        const { data } = await db.from("pl_blocks").select("client_id").eq("id", p.block_id).maybeSingle();
+        return training(data?.client_id);
+      }
       case "remove_workout": {
         if (p.day_id) return training(await clientOfDay(db, p.day_id));
         const { data } = await db.from("pl_scheduled_workouts").select("client_id").eq("id", p.workout_id).maybeSingle();
@@ -562,8 +606,9 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
   if (off) throw new Error(off);
   const params = CLEO_ACTION_PARAMS[kind].parse(raw);
   const admin = await service();
-  // A request the owner will approve runs as this person: their client, checked now and again when it runs.
+  // A coach's card (they run it themselves, no approval) is only ever about their own client: checked now and again when it runs.
   if (route === "ask_owner") await assertRequesterReaches(admin, actor.userId, await targetClientOf(admin, kind, params));
+  else if (!caller.isAdmin && CLEO_ACTION_RULES[kind].need === "client") await assertCoachReaches(admin, actor.userId, kind, params);
   let intakeMeta: Record<string, unknown> = {};
   let summary: string;
   if (kind === "update_meet_from_attachment") {
@@ -655,6 +700,9 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown, run:
   const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
   // Defense in depth: request-bound kinds would act as whoever tapped Approve.
   if (actor.asRequester && !CLEO_ACTION_RULES[kind].approvable) throw new Error("Only the owner can do this one himself.");
+  // A coach running a change on their own: still their client, checked now (they may have been reassigned since).
+  const who = actor.asRequester ? null : await loadCaller(actor.supabase, actor.userId);
+  if (who && !who.isAdmin && CLEO_ACTION_RULES[kind].need === "client") await assertCoachReaches(await service(), actor.userId, kind, p);
   if (kind === "update_meet_from_attachment") {
     const meta = raw as { _meet_before?: Record<string, unknown>; _meet_source?: { path: string; name: string } };
     if (!meta._meet_before || !meta._meet_source) throw new Error("The reviewed source is missing. Ask Cleo for a new card.");
@@ -664,7 +712,7 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown, run:
     if (error) throw new Error(error.message);
     return "Competition logistics updated and source recorded in the meet history.";
   }
-  const senderRole: "admin" | "coach" = actor.asRequester?.role ?? "admin";
+  const senderRole: "admin" | "coach" = actor.asRequester?.role ?? (who && !who.isAdmin ? "coach" : "admin");
   if (kind === "restore_program_version") {
     const { restoreVersion } = await import("@/lib/cleo-history.server");
     return restoreVersion(actor, p.version_id);
@@ -912,6 +960,10 @@ async function runClaimed(actor: ActorCtx, claimedRow: any): Promise<RunOutcome>
   try {
     if (!isCleoActionKind(kind)) throw new Error("Unknown action.");
     if (actor.userId !== row.requested_by) throw new Error("A card only ever runs as the person who asked for it.");
+    // A coach's card that's written for them (approvable): the same run an owner's approval used to start,
+    // as the coach, with their role and the client's assignment checked again now.
+    const rule = CLEO_ACTION_RULES[kind];
+    if (!actor.asRequester && rule.approvable && !rule.coachRuns && !(await loadCaller(actor.supabase, actor.userId)).isAdmin) actor = await requesterActor(row);
     const params = CLEO_ACTION_PARAMS[kind].parse(row.params);
     await step(1);
     // Program history: the state right before, so it can be undone.
@@ -1304,10 +1356,16 @@ export async function discardProposals(userId: string, ids: string[]) {
 }
 
 
-/** The Undo on a done card: puts that change back right away (admins only). */
+/** The Undo on a done card: puts that change back right away (an admin, or that client's own coach). */
 export async function undoChange(actor: ActorCtx, versionId: string) {
   const caller = await loadCaller(actor.supabase, actor.userId);
-  if (!caller.isAdmin) throw new Error("Only an admin can undo program changes.");
+  if (!caller.isAdmin) {
+    if (!caller.isCoach) throw new Error("Only an admin or the client's coach can undo program changes.");
+    const admin = await service();
+    const { data } = await admin.from("pl_program_versions").select("client_id").eq("id", versionId).maybeSingle();
+    if (!data?.client_id) throw new Error("I couldn't find that change in the program history.");
+    await assertRequesterReaches(admin, actor.userId, data.client_id);
+  }
   const { restoreVersion } = await import("@/lib/cleo-history.server");
   const result = await restoreVersion(actor, versionId);
   // The card it came from says so too (its own record, for the activity history).

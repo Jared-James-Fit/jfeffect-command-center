@@ -19,7 +19,6 @@ import { getPovCalendarPreferences } from "@/lib/pov/pov-calendar-prefs.function
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import type { WeekLayout } from "@/lib/workouts/week-layout";
 
 export type BoardView = "month" | "week" | "day" | "upcoming";
 export type HomeView = "day" | "week" | "month" | "list";
@@ -33,7 +32,8 @@ export type CalendarPrefs = {
   listScope?: ListScope;
   includeGoogle?: boolean;
   /** Workouts: the week as the horizontal calendar (the default) or the list. */
-  workoutsWeek?: WeekLayout;
+  /** retired Dec 12 2026 (the week is always the calendar); kept so saved prefs still parse */
+  workoutsWeek?: "calendar" | "list";
   /** When these were last changed (ISO), to pick the newer of device and account. */
   updatedAt?: string;
 };

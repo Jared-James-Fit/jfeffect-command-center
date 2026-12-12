@@ -181,7 +181,7 @@ const OFFER: Array<{ title: string; body: string; src: string; alt: string }> = 
     title: "Nutrition",
     body: "Calories and macros for training and rest days, and a meal plan built around the food you eat. No crash diets.",
     src: shotNutrition,
-    alt: "The Nutrition screen: a training-day meal plan with each meal's foods and macros",
+    alt: "The Nutrition screen on a training day: calorie and macro targets set by the coach, and a five-meal plan",
   },
   {
     title: "Meet prep",
@@ -330,7 +330,7 @@ function CoachingPage() {
         note="Free to apply. Seven questions, then pick a time for a call."
         image={{
           src: shotOverview,
-          alt: "Training analytics in the JF Effect app: squat, bench and deadlift estimated maxes up 44, 25 and 49 lb, 27 of 27 planned workouts done, 55 sets a week",
+          alt: "Training analytics in the JF Effect app: a projected total of 1,141 lb from squat, bench and deadlift estimated maxes over 12 weeks, at 182.3 lb bodyweight",
         }}
       />
 

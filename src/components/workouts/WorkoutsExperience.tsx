@@ -17,7 +17,7 @@ import {
   Calendar as CalendarIcon, CalendarCheck, ChevronLeft, ChevronRight, ClipboardList, Clock,
   History, Loader2, Move, MoreVertical, Play, Pencil, Activity, Download,
   RotateCcw, MessageSquare, Trophy, CircleDot, Check, Archive, ListChecks,
-  CalendarRange, LayoutGrid, List, Eye, Trash2,
+  LayoutGrid, Eye, Trash2,
 } from "lucide-react";
 import { FullScreenPage, useFullScreenLayer } from "@/components/full-screen-page";
 import { DeferRender } from "@/components/defer-render";
@@ -96,9 +96,6 @@ import {
 } from "@/components/workouts/calendar-day-dnd";
 import { formatCompactWorkoutLabel } from "@/lib/workout-day-label";
 import { SessionDot, WeekNav, WeekStrip } from "@/components/workouts/week-strip";
-import { WeekSplitView } from "@/components/workouts/week-split-view";
-import { needsReveal, weekLayoutOf, type WeekLayout } from "@/lib/workouts/week-layout";
-import { useCalendarPrefs } from "@/lib/calendar-prefs";
 import { usePovArgs } from "@/lib/client-pov-args";
 import { useWeekSplit } from "@/components/workouts/use-week-split";
 import { KIND_META, placeLabel, useClientSessionItems, type CalendarItem } from "@/lib/calendar-sources";
@@ -371,10 +368,6 @@ export function WorkoutsExperience({
   const [reportOpen, setReportOpen] = useState(false);
   const navigate = useNavigate();
 
-  // The week as the horizontal Monday–Sunday calendar (the default) or the list: the toggle
-  // beside the week's arrows, remembered on their account (calendar-prefs `workoutsWeek`, so it
-  // follows them to every device); a coach, or a coach viewing as the client, keeps it to the visit.
-  // Either way the picked day's card is right under the week.
   const pov = usePovArgs();
   const { user } = useAuth();
   const ownLogs = mode === "self" && !pov.viewAsClientId && !!user && user.id === client?.user_id;
@@ -402,29 +395,8 @@ export function WorkoutsExperience({
       <div className="h-[320px] rounded-xl bg-muted/30 jf-skeleton" aria-hidden />
     </div>
   );
-  const { prefs: calendarPrefs, setPrefs: setCalendarPrefs } = useCalendarPrefs({
-    local: mode === "coach" || !!pov.viewAsClientId,
-  });
-  const weekLayout: WeekLayout = weekLayoutOf(calendarPrefs.workoutsWeek);
-  // Only a switch eases the new layout in; the first paint is the page's own arrival.
-  const [layoutSwitched, setLayoutSwitched] = useState(false);
-  const changeWeekLayout = (l: WeekLayout) => {
-    setLayoutSwitched(true);
-    setCalendarPrefs({ workoutsWeek: l });
-  };
-  // The list is taller than a phone: a row tapped brings its day's card into view when it's
-  // below the fold (never otherwise, so nothing moves under the finger).
+  // The week is always the horizontal Monday–Sunday calendar, for every account (Dec 12 2026).
   const dayCardRef = useRef<HTMLDivElement>(null);
-  const [revealTick, setRevealTick] = useState(0);
-  const pickFromList = (d: Date) => {
-    setSelectedDate(d);
-    setRevealTick((n) => n + 1);
-  };
-  useEffect(() => {
-    if (!revealTick) return;
-    const id = requestAnimationFrame(() => revealDayCard(dayCardRef.current));
-    return () => cancelAnimationFrame(id);
-  }, [revealTick]);
   const split = useWeekSplit({
     clientId,
     self: mode === "self",
@@ -433,14 +405,6 @@ export function WorkoutsExperience({
     selectedDate,
     sessionsByDate,
   });
-  const startItem = (item: WorkoutItem) => {
-    const cta = primaryCtaFor(item, getWorkoutStatus(item).status);
-    navigate({
-      to: "/portal/workouts/$dayId",
-      params: { dayId: item.day.id },
-      search: { ...(cta.search as any), ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any,
-    });
-  };
 
   // Arriving with ?open=<date> (a coach tapping "Open … workout" on a session):
   // once the dates are resolved, show that day and, when it holds exactly one
@@ -494,13 +458,6 @@ export function WorkoutsExperience({
               {showAnalyticsEntry && (
                 <CardMenuItem onSelect={() => navigate({ to: "/portal/workouts/analytics" as any })}>
                   <Activity className="mr-2 h-4 w-4" /> Training analytics
-                </CardMenuItem>
-              )}
-              {/* The week as a calendar strip (default) or a list: a setting, so it lives here, not on the page. */}
-              {!noProgram && (
-                <CardMenuItem onSelect={() => changeWeekLayout(weekLayout === "list" ? "calendar" : "list")} data-week-layout-switch>
-                  {weekLayout === "list" ? <CalendarRange className="mr-2 h-4 w-4" /> : <List className="mr-2 h-4 w-4" />}
-                  {weekLayout === "list" ? "Show week as calendar" : "Show week as list"}
                 </CardMenuItem>
               )}
               {/* Programs (explore, build, import, crew, my programs): a secondary place, also at the Training plan's end. */}
@@ -601,23 +558,14 @@ export function WorkoutsExperience({
                 {/* One navigation for both layouts (it never moves when they switch): ‹ dates and
                     "2 of 4 done" ›, Today, and the calendar / list toggle. Both read the same
                     workouts (byDate) and the same picked day. */}
-                <div data-workouts-week={weekLayout}>
+                <div data-workouts-week="calendar">
                   <WeekNav
                     selectedDate={selectedDate}
                     onSelectDate={setSelectedDate}
                     progress={split.week}
                     onOpenMonth={showCalendar ? () => openLayer("month") : undefined}
                   />
-                  <div key={weekLayout} className={cn(layoutSwitched && "jf-arrive", weekLayout === "list" && "mt-1.5")}>
-                    {weekLayout === "list" ? (
-                      <WeekSplitView
-                        week={split.week}
-                        selectedDate={selectedDate}
-                        onSelectDate={pickFromList}
-                        onStart={mode === "self" ? startItem : undefined}
-                        timeActions={canReschedule ? split.timeActions : undefined}
-                      />
-                    ) : (
+
                       <CalendarDndProvider dnd={dnd}>
                         <WeekStrip
                           selectedDate={selectedDate}
@@ -629,8 +577,6 @@ export function WorkoutsExperience({
                           flat
                         />
                       </CalendarDndProvider>
-                    )}
-                  </div>
                 </div>
                 {dropAsk && (
                   <MoveWorkoutSheet
@@ -1026,22 +972,6 @@ function nextWorkoutAfter(byDate: Map<string, WorkoutItem[]>, date: Date): NextW
   return { date: new Date(y, m - 1, d), title };
 }
 
-/**
- * Bring the list's picked day card into view, only when less than
- * REVEAL_MIN_VISIBLE_PX of it shows above the tab bar (`needsReveal`), and
- * no further than needed (`block: "nearest"`, its scroll margins clearing the
- * top bar and the tab bar). A smooth glide, instant under reduced motion.
- */
-function revealDayCard(el: HTMLElement | null) {
-  if (!el || typeof window === "undefined") return;
-  const bar = document.querySelector<HTMLElement>("[data-mobile-bottom-nav]")?.getBoundingClientRect();
-  const viewBottom = window.visualViewport?.height ?? window.innerHeight;
-  const visibleBottom = bar && bar.height > 0 ? Math.min(viewBottom, bar.top) : viewBottom;
-  if (!needsReveal(el.getBoundingClientRect().top, visibleBottom)) return;
-  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  el.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
-}
-
 function SelectedDayList({
   items, sessions = [], date, readonly, clientId, mode, backupEnabled, pageBlockId = null, next = null, onSelectDate,
 }: {
@@ -1094,7 +1024,9 @@ function SelectedDayList({
   ) : null;
   // A workout that isn't on the program (today or a day that's passed): the last row of the
   // day's own card, under its workout, cardio or rest day, never a floating button of its own.
-  const logRow = mode === "self" && !readonly && canLogWorkoutOn(date)
+  // One logged workout a day: once the day has one, its card is the way back in (Add exercise there).
+  const hasLogged = backupItems.length > realBackups.length;
+  const logRow = mode === "self" && !readonly && !hasLogged && canLogWorkoutOn(date)
     ? <LogWorkoutButton clientId={clientId} date={date} variant="row" />
     : null;
   const card = (item: WorkoutItem, index: number) => (

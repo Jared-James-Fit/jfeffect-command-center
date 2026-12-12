@@ -12,15 +12,34 @@ const finance = { isAdmin: false, permissions: ["admin.view", "payments.record",
 const admin = { isAdmin: true, permissions: [] as string[] };
 
 describe("who may ask for what", () => {
-  it("a coach's client work waits for the owner; the owner's own kinds and money never reach a coach", () => {
-    for (const k of ["update_client_identity", "send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "build_program", "edit_program_day", "publish_program", "correct_logged_exercise", "set_nutrition_targets"] as const) {
-      expect(routeFor(k, coach), k).toBe("ask_owner");
+  it("a coach runs all their own clients' work themselves (Dec 2026); money and Cleo's own settings never reach a coach", () => {
+    for (const k of CLEO_ACTION_KINDS) {
+      if (CLEO_ACTION_RULES[k].need === "client") {
+        expect(routeFor(k, coach), k).toBe("run");
+        expect(routeFor(k, admin), k).toBe("run");
+        expect(routeFor(k, finance), k).toBe("not_allowed");
+      }
     }
-    for (const k of ["record_payment", "send_payment_link", "assign_program_template", "add_workout", "remove_workout", "move_workout", "book_appointment", "restore_program_version"] as const) {
+    for (const k of ["update_client_identity", "send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "correct_logged_exercise", "set_nutrition_targets", "book_appointment", "restore_program_version", "link_openipf", "build_program", "delete_block"] as const) {
+      expect(routeFor(k, coach), k).toBe("run");
+    }
+    for (const k of ["record_payment", "send_payment_link", "update_cleo_settings", "remember", "forget_memory"] as const) {
       expect(routeFor(k, coach), k).toBe("not_allowed");
     }
     expect(routeFor("create_task", coach)).toBe("run");
     expect(routeFor("complete_task", coach)).toBe("run");
+    // nothing a coach asks for waits on the owner any more
+    for (const k of CLEO_ACTION_KINDS) expect(routeFor(k, coach), k).not.toBe("ask_owner");
+  });
+
+  it("a coach's card is checked to be their own client when it's offered and again when it runs", () => {
+    const server = readFileSync("src/lib/cleo-actions.server.ts", "utf8");
+    expect(server).toContain('else if (!caller.isAdmin && CLEO_ACTION_RULES[kind].need === "client") await assertCoachReaches(admin, actor.userId, kind, params);');
+    expect(server).toContain('if (who && !who.isAdmin && CLEO_ACTION_RULES[kind].need === "client") await assertCoachReaches(await service(), actor.userId, kind, p);');
+    // written-for-them kinds run as the coach through the requester path (role and assignment checked again)
+    expect(server).toMatch(/rule\.approvable && !rule\.coachRuns && !\(await loadCaller\(actor\.supabase, actor\.userId\)\)\.isAdmin\) actor = await requesterActor\(row\);/);
+    // the coach's own undo: only their own client's history
+    expect(server).toMatch(/if \(!caller\.isCoach\) throw[\s\S]{0,600}assertRequesterReaches\(admin, actor\.userId, data\.client_id\)/);
   });
 
   it("money is never approvable, and only the admin or a money permission runs it", () => {
@@ -47,7 +66,8 @@ describe("who may ask for what", () => {
     const offered = availableKinds(coach);
     expect(offered).not.toContain("record_payment");
     expect(offered).not.toContain("send_payment_link");
-    expect(offered).not.toContain("restore_program_version");
+    expect(offered).not.toContain("remember");
+    expect(offered).toContain("restore_program_version");
     expect(offered).toContain("send_message");
     expect(availableKinds(admin)).toEqual(CLEO_ACTION_KINDS);
     expect(availableKinds(finance).sort()).toEqual(["complete_task", "create_task", "record_payment", "send_payment_link", "update_task"]);
@@ -280,7 +300,7 @@ describe("approving a coach's card", () => {
   });
 
   it("does not offer identity edits to unrelated roles", () => {
-    expect(routeFor("update_client_identity", coach)).toBe("ask_owner");
+    expect(routeFor("update_client_identity", coach)).toBe("run");
     expect(routeFor("update_client_identity", admin)).toBe("run");
     expect(routeFor("update_client_identity", finance)).toBe("not_allowed");
     expect(routeFor("update_client_identity", { isAdmin: false, permissions: [] })).toBe("not_allowed");

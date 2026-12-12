@@ -366,21 +366,12 @@ export async function deletePrep(prepId: string) {
 /**
  * Remove a program. One with logged workouts is archived instead: it leaves
  * the client's active programs and its history stays (deleting it would wipe
- * every set logged in it).
+ * every set logged in it). Same implementation as the block menu and Cleo
+ * (block-ops.ts).
  */
 export async function deleteBlock(blockId: string): Promise<"deleted" | "archived"> {
-  if ((await loggedIds("block", [blockId])).has(blockId)) {
-    await archiveBlock(blockId);
-    return "archived";
-  }
-  // pl_weeks/pl_days/pl_exercise_rows cascade via FK; if not, this still removes the block row.
-  const { error } = await sb.from("pl_blocks").delete().eq("id", blockId);
-  if (error) {
-    if (!isHistoryLocked(error)) throw error;
-    await archiveBlock(blockId);
-    return "archived";
-  }
-  return "deleted";
+  const { deleteBlockOp } = await import("@/lib/block-ops");
+  return (await deleteBlockOp(sb, blockId)).outcome;
 }
 
 /**
@@ -389,21 +380,8 @@ export async function deleteBlock(blockId: string): Promise<"deleted" | "archive
  * gone is closed like its own Discard, so the generator never offers to assign a deleted draft.
  */
 export async function deleteProgram(blockId: string): Promise<"deleted" | "archived"> {
-  const { data: runs } = await sb
-    .from("program_intel_jobs")
-    .select("id, result")
-    .eq("kind", "generate")
-    .eq("status", "ready")
-    .contains("result", { blockIds: [blockId] });
-  const outcome = await deleteBlock(blockId);
-  if (outcome === "deleted") {
-    for (const run of (runs ?? []) as Array<{ id: string; result: { blockIds?: string[] } | null }>) {
-      const others = (run.result?.blockIds ?? []).filter((id) => id && id !== blockId);
-      const { data: left } = others.length ? await sb.from("pl_blocks").select("id").in("id", others) : { data: [] as unknown[] };
-      if (!(left ?? []).length) await sb.from("program_intel_jobs").update({ status: "discarded" }).eq("id", run.id);
-    }
-  }
-  return outcome;
+  const { deleteProgramOp } = await import("@/lib/block-ops");
+  return (await deleteProgramOp(sb, blockId)).outcome;
 }
 
 /** What the delete sheet needs to say: how many workouts it holds and whether any is logged. */
@@ -975,7 +953,7 @@ export async function getClientResults(
   // long-term client's OLDEST 1,000 sets, so this month, PRs and charts stalled.
   const data = await fetchAllPages((from, to) => {
     const query = sb.from("pl_row_results")
-    .select("id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, velocity_excluded, velocity_quality, velocity_uncertainty, is_bodyweight, load_type, notes, completed_at, completed_duration_seconds, row_id, pl_exercise_rows(exercise_id, exercise_name_override, day_id, sort_order, purpose_label, movement_family, percentage_basis, tempo, notes, measurement_type, exercises(name, muscle_group, primary_muscle_group, muscle_groups, secondary_muscle_groups, counts_toward_volume, category, competition_lift_type, is_competition_lift, movement_family, primary_movement_pattern))")
+    .select("id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, velocity_excluded, velocity_quality, velocity_uncertainty, is_bodyweight, load_type, notes, completed_at, completed_duration_seconds, row_id, pl_exercise_rows(exercise_id, exercise_name_override, day_id, sort_order, purpose_label, movement_family, percentage_basis, tempo, notes, measurement_type, pl_days(scheduled_date, at_home_backup_session_key, pl_weeks(pl_blocks(source_template_block_key))), exercises(name, muscle_group, primary_muscle_group, muscle_groups, secondary_muscle_groups, counts_toward_volume, category, competition_lift_type, is_competition_lift, movement_family, primary_movement_pattern))")
     .eq("client_id", clientId);
     return (opts.durationOnly ? query.is("actual_reps", null).gt("completed_duration_seconds", 0) : query.not("actual_reps", "is", null))
     .not("completed_at", "is", null)
@@ -983,6 +961,7 @@ export async function getClientResults(
     .order("id", { ascending: true })
     .range(from, to);
   });
+  let movedDates = false;
   const mapped = (data ?? [])
     .filter((r: any) => {
       if (!allowedDayIds) return true;
@@ -1007,6 +986,8 @@ export async function getClientResults(
       // They count as real sets/reps/volume-by-muscle, but must never inflate
       // "Weight Lifted" tonnage or produce external-load PRs.
       const hasLoad = loadLb > 0 && !isAssisted;
+      const date = resultTrainingDate(r);
+      if (date !== r.completed_at) movedDates = true;
       return {
         id: r.id,
         set_index: r.set_index,
@@ -1038,7 +1019,7 @@ export async function getClientResults(
         tempo: r.pl_exercise_rows?.tempo ?? null,
         row_notes: r.pl_exercise_rows?.notes ?? null,
         name_override: r.pl_exercise_rows?.exercise_name_override ?? null,
-        date: r.completed_at,
+        date,
         est_1rm: hasLoad ? epley1RM(loadLb, Number(r.actual_reps) || 0) : 0,
         exercise_id: r.pl_exercise_rows?.exercise_id ?? null,
         exercise_name: r.pl_exercise_rows?.exercises?.name ?? r.pl_exercise_rows?.exercise_name_override ?? "Unknown",
@@ -1058,10 +1039,38 @@ export async function getClientResults(
       };
     });
 
+  // A back-logged workout's sets now sit on its own date: back in date order.
+  if (movedDates) {
+    mapped.sort((a: any, b: any) => Date.parse(a.date) - Date.parse(b.date));
+  }
   // Preserve the completed set itself, but prevent clearly impossible imported
   // load spikes from driving e1RM, PR and tonnage analytics. The helper is
   // deliberately conservative and never mutates the stored workout history.
   return neutralizeObviousLoadOutliers(mapped);
+}
+
+/**
+ * When a set was trained. A workout the athlete logged themselves carries the
+ * date they logged it for (Dec 12 2026: a member back-filled Dec 7 and 8 on
+ * Dec 10, and every set read as Dec 10, so the coach's "Days trained" showed
+ * 2 days for 3), so its sets sit on that day, at the time of day they were
+ * entered. Everything else (program workouts, at-home backups standing in
+ * for a program day) keeps the time the set was completed.
+ */
+export function resultTrainingDate(r: any): string {
+  const at: string = r.completed_at;
+  const day = r.pl_exercise_rows?.pl_days;
+  const block = day?.pl_weeks?.pl_blocks;
+  const date = typeof day?.scheduled_date === "string" ? day.scheduled_date.slice(0, 10) : null;
+  if (!at || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return at;
+  if (!isLoggedWorkout(block, day)) return at;
+  const when = new Date(at);
+  if (Number.isNaN(when.getTime())) return at;
+  const local = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
+  if (local === date) return at;
+  const [y, m, d] = date.split("-").map(Number);
+  const moved = new Date(y, m - 1, d, when.getHours(), when.getMinutes(), when.getSeconds(), when.getMilliseconds());
+  return moved.toISOString();
 }
 
 /**

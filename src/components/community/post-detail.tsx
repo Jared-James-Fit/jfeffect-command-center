@@ -226,7 +226,7 @@ function Detail({
           className="px-4 pt-3 text-[15px] leading-[1.5]"
         />
       )}
-      {(post.kind !== "note" || photo) && <PostExtras post={post} className="px-4 pt-3" />}
+      {(post.kind !== "note" || photo) && <PostExtras post={post} beside={!!post.media_type} className="px-4 pt-3" />}
 
       {s && !auto && !(post.kind === "note" && !photo) && (
         <WorkoutSummary

@@ -144,7 +144,7 @@ const CHAPTERS: AppChapter[] = [
     title: "Your program, on your days.",
     body: "Follow one of mine. The workouts land on your training days.",
     src: shotWeek,
-    alt: "The Workouts screen: this week's calendar, today's lower body workout in progress, the program at week 7 of 13 and this month's progress",
+    alt: "The Workouts screen: today's lower body workout in progress at 5 of 15 sets, a readiness score of 64, and the body map with the chest, shoulders and quads still recovering",
   },
   {
     eyebrow: "Logging",
@@ -158,7 +158,7 @@ const CHAPTERS: AppChapter[] = [
     title: "See what's working.",
     body: "Estimated maxes, PRs, volume and consistency from every set.",
     src: shotInsights,
-    alt: "Training analytics over 12 weeks: estimated maxes up on the squat, bench and deadlift, every planned workout done, and sets a week",
+    alt: "Training analytics over 12 weeks: a projected total of 1,141 lb from estimated maxes on the squat, bench and deadlift, at 182.3 lb bodyweight",
   },
   {
     eyebrow: "Nutrition",
@@ -772,7 +772,7 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
                       <PhoneShot
                         src={shotPlan}
                         sizes="(min-width: 1024px) 180px, 130px"
-                        alt="A coach-written meal plan: training and rest days, five meals with each meal's foods and macros"
+                        alt="A coach-written nutrition plan on a training day: 2,550 kcal with protein, carbs and fat targets, and a five-meal plan"
                         className="ring-white/15"
                       />
                     </div>

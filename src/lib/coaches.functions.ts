@@ -176,10 +176,12 @@ export const assignClientToCoach = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { error } = await supabaseAdmin.from("clients")
-      .update({ assigned_coach_id: data.coachId })
-      .eq("id", data.clientId);
-    if (error) throw new Error(error.message);
+    // Same path as Manage account: a member assigned to a coach becomes their coaching
+    // client (tier, roster and access together, one transaction, audited), never a
+    // coach label on a member's row.
+    const { assignCoachThroughManage } = await import("@/lib/accounts/manage-account.server");
+    const { linkSigningKey } = await import("@/lib/link-signing-key.server");
+    await assignCoachThroughManage({ supabase, userId }, supabaseAdmin, data.clientId, data.coachId, linkSigningKey() ?? "");
 
     await supabaseAdmin.from("client_activity_log").insert({
       client_id: data.clientId,

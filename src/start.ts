@@ -9,7 +9,7 @@ import { POV_MODE_HEADER, POV_OWN_FNS, POV_SESSION_HEADER, POV_VIEW_ONLY_MESSAGE
 import { povHeaders } from "@/lib/pov/pov-store";
 import { isNative } from "@/platform";
 import { coachPovHeaders } from "@/lib/pov/coach-pov-browser";
-import { COACH_POV_HEADER, COACH_POV_SERVER_FNS, COACH_POV_SCOPED_FNS, COACH_POV_REFUSAL } from "@/lib/pov/coach-pov-transport";
+import { COACH_POV_HEADER, COACH_POV_SERVER_FNS, COACH_POV_SCOPED_FNS, COACH_POV_EDIT_OFF } from "@/lib/pov/coach-pov-transport";
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -85,14 +85,22 @@ const staffMfaGuard = createMiddleware({ type: "function" }).server(async ({ nex
  * digital features to the web for self-serve members. The mark only takes
  * rights away.
  */
-// Every unreviewed server function is denied while in a coach view. The
-// actor token is not permission to let an unscoped handler return admin data.
+// In a coach view, reviewed reads run as the coach (scoped). Anything else runs only with Edit
+// on (the database confirms this admin's own grant on each call), and then as the admin
+// themselves, with their own rights (coach-pov-act.server.ts). With Edit off it's refused.
 const coachPovGuard = createMiddleware({type:"function"})
   .client(async({next})=>next({headers:coachPovHeaders()}))
   .server(async({next,serverFnMeta})=>{
     const {getRequest}=await import("@tanstack/react-start/server");
     const fnName=serverFnMeta?.name??"";
-    if(getRequest()?.headers.get(COACH_POV_HEADER) && !COACH_POV_SERVER_FNS.has(fnName) && !COACH_POV_SCOPED_FNS.has(fnName))throw new Error(COACH_POV_REFUSAL);
+    const req=getRequest();
+    const grantId=req?.headers.get(COACH_POV_HEADER);
+    if(grantId && !COACH_POV_SERVER_FNS.has(fnName) && !COACH_POV_SCOPED_FNS.has(fnName)){
+      const {coachPovEditGrant}=await import("@/lib/pov/coach-pov-act.server");
+      const g=await coachPovEditGrant(req?.headers.get("authorization"),grantId);
+      if(!g)throw new Error(COACH_POV_EDIT_OFF);
+      console.info("[coach-pov] call",{coach:g.coachUserId,session:g.id,fn:fnName});
+    }
     return next();
   });
 

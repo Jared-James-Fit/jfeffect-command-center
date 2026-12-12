@@ -13,6 +13,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  ListChecks,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ import { ClientNameLink } from "@/components/clients/client-name-link";
 import { AccountMessageMenuItem } from "@/components/clients/quick-actions";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { ManageAccountDialog } from "@/components/accounts/manage-account-dialog";
 import { useClientStars } from "@/lib/client-stars";
 import { DIRECTORY_CACHE_MS, DIRECTORY_STALE_MS, directoryListView, directoryRetry } from "@/lib/directory-query";
 import { RefreshFailedNote } from "@/components/loading/load-states";
@@ -282,6 +284,8 @@ function MemberRow({
   const openMember = useOpenMemberProfile();
   const pov = useEnterClientPov();
   const [details, setDetails] = useState(false);
+  const [manage, setManage] = useState(false);
+  const { viewOnly } = useAuth();
   const chip = statusChip(r);
   const lastSeen = r.last_seen_at ? `Last seen ${formatDistanceToNow(new Date(r.last_seen_at), { addSuffix: true })}` : r.last_sign_in_at ? `Signed in ${formatDistanceToNow(new Date(r.last_sign_in_at), { addSuffix: true })}` : "Never signed in";
   const meta = [planWords(r), lastSeen, r.username ? `@${r.username}` : null, r.created_at ? `Joined ${ago(r.created_at)}` : null]
@@ -410,15 +414,16 @@ function MemberRow({
             View as
           </Button>
         )}
-        {isAdmin && <MemberMenu r={r} onDetails={() => setDetails(true)} />}
+        {isAdmin && <MemberMenu r={r} onDetails={() => setDetails(true)} onManage={r.client_id && !viewOnly ? () => setManage(true) : undefined} />}
       </div>
 
       {details && <AccountDetails r={r} isAdmin={isAdmin} onClose={() => setDetails(false)} />}
+      {manage && r.client_id && <ManageAccountDialog clientId={r.client_id} name={r.name} onClose={() => setManage(false)} />}
     </li>
   );
 }
 
-function MemberMenu({ r, onDetails }: { r: AccountRow; onDetails: () => void }) {
+function MemberMenu({ r, onDetails, onManage }: { r: AccountRow; onDetails: () => void; onManage?: () => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -428,6 +433,11 @@ function MemberMenu({ r, onDetails }: { r: AccountRow; onDetails: () => void }) 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
         {canMessageAccount(r) && <AccountMessageMenuItem clientId={r.client_id ?? undefined} userId={r.user_id ?? undefined} />}
+        {onManage && (
+          <DropdownMenuItem onSelect={onManage}>
+            <ListChecks className="mr-2 h-4 w-4" /> Manage account
+          </DropdownMenuItem>
+        )}
         <MemberMenuItems r={r} onDetails={onDetails} />
         {!r.client_id && !r.member_id && !r.user_id && <DropdownMenuItem disabled>No account actions</DropdownMenuItem>}
       </DropdownMenuContent>

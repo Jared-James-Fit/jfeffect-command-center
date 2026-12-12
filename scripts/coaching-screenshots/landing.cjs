@@ -8,10 +8,10 @@
 //
 // app-home     Home: today, the week, progress (the hero)
 // app-focus    today's back squat in Focus mode, one exercise a screen (the hero)
-// app-week     Workouts: the week's calendar and today's workout
+// app-week     Workouts: today's workout and the body map
 // app-log      the logger: a set logged, the next two waiting with their reps and
 //              RPE already filled in, last time on the card
-// app-insights Training analytics, Overview: estimated maxes, PRs, volume, consistency
+// app-insights Training analytics, Progress: estimated maxes and PRs
 // app-food     Nutrition: their own meal plan and macros
 // app-build    the program builder on a phone: the Strength block's Lower A, a top set and its back-offs
 // app-build-desktop  the same program in the builder on a computer
@@ -276,13 +276,8 @@ const dashboard = {
   weekMeals: MEALS,
 };
 
-/* ---------- weigh-ins (Home's bodyweight card, and no "add your bodyweight" prompt) ---------- */
-const WEIGH_INS = Array.from({ length: 28 }, (_, i) => {
-  const d = new Date(Date.UTC(2026, 9, 10 + i));
-  const day = d.toISOString().slice(0, 10);
-  const w = 184.6 - i * 0.1 + 0.35 * Math.sin(i * 1.7) + 0.2 * Math.sin(i * 0.9 + 1);
-  return { id: `b${String(i).padStart(7, "0")}-2222-4333-8444-555555555555`, user_id: F.USER_ID, logged_date: day, weight_value: Math.round(w * 10) / 10, weight_unit: "lb", note: null, created_at: `${day}T13:00:00Z`, updated_at: `${day}T13:00:00Z` };
-});
+/* ---------- weigh-ins (Home's bodyweight card, and no "add your bodyweight" prompt): fixtures.cjs ---------- */
+const WEIGH_INS = F.WEIGH_INS;
 
 /* ---------- moving around ---------- */
 const blur = async (p) => {
@@ -323,7 +318,18 @@ const SHOTS = [
     },
     afterLoad: async (p) => { await closeToasts(p); await blur(p); },
   },
-  { name: "app-week", path: "/portal/workouts", afterLoad: blur },
+  {
+    // today's workout and the body map in full: scrolled past the week so the map is on
+    // screen (it loads once it's in view, and only draws what was on screen then)
+    name: "app-week",
+    path: "/portal/workouts",
+    afterLoad: async (p) => {
+      await p.waitForTimeout(5000);
+      await p.mouse.wheel(0, 262);
+      await p.waitForTimeout(4000);
+      await blur(p);
+    },
+  },
   {
     // what the Logging section says: reps and RPE come filled in, type the weight
     // and it's logged, last time on the same card. The squat's done; the Romanian
@@ -333,10 +339,11 @@ const SHOTS = [
     afterLoad: scrollToText("Romanian Deadlift", 40),
   },
   {
-    // Training analytics, Overview: what the Progress section lists (estimated
-    // maxes, PRs, volume and consistency) over the last 12 weeks
+    // Training analytics, Progress: the projected total from estimated maxes over
+    // the last 12 weeks, with their bodyweight beside it
     name: "app-insights",
-    path: "/portal/workouts/analytics?view=overview&filter=last_12w",
+    path: "/portal/workouts/analytics?view=strength&filter=last_12w",
+    fixtures: { progress_bodyweight: WEIGH_INS },
     afterLoad: async (p) => {
       await p.waitForTimeout(2500);
       await blur(p);

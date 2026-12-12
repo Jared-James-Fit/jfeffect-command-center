@@ -98,7 +98,7 @@ for (const ph of PHASES) {
 // nest for the tree query
 const nested = blocks.map(b => ({ ...b, pl_weeks: weeks.filter(w => w.block_id === b.id).map(w => ({ ...w, pl_days: days.filter(d => d.week_id === w.id).map(d => ({ ...d, pl_exercise_rows: rows.filter(r => r.day_id === d.id).map(r => ({ ...r, pl_row_results: results.filter(x => x.row_id === r.id) })) })) })) }));
 
-const client = { id: CLIENT_ID, user_id: USER_ID, first_name: 'Alex', last_name: 'Demo', full_name: 'Alex Demo', preferred_name: 'Alex', email: 'demo.athlete@example.com', status: 'Active', service_tier: 'coaching', archived: false, assigned_coach_id: COACH_ID, coaching_type: 'Online', preferred_weight_unit: 'lb', weight_unit_confirmed_at: '2026-01-01T00:00:00Z', committed_training_days: ['Monday','Tuesday','Thursday','Friday'], committed_training_frequency: 4, training_schedule_completed: true, available_training_days: ['Mon','Tue','Thu','Fri','Sat'], timezone: 'America/Winnipeg', time_zone: 'America/Winnipeg', agreement_signed: true, agreement_status: 'Signed', payment_status: 'Active', portal_access_disabled: false, home_screen_setup_status: 'completed', home_screen_setup_completed_at: '2026-01-01T00:00:00Z', basic_info_completed_at: '2026-01-01T00:00:00Z', created_at: '2026-01-01T00:00:00Z', profile_picture_url: null, goals: 'Get stronger', account_status: 'active', sex: 'male' };
+const client = { id: CLIENT_ID, user_id: USER_ID, first_name: 'Alex', last_name: 'Demo', full_name: 'Alex Demo', preferred_name: 'Alex', email: 'demo.athlete@example.com', status: 'Active', service_tier: 'coaching', archived: false, assigned_coach_id: COACH_ID, coaching_type: 'Online', preferred_weight_unit: 'lb', weight_unit_confirmed_at: '2026-01-01T00:00:00Z', committed_training_days: ['Monday','Tuesday','Thursday','Friday'], committed_training_frequency: 4, training_schedule_completed: true, available_training_days: ['Mon','Tue','Thu','Fri','Sat'], timezone: 'America/Winnipeg', time_zone: 'America/Winnipeg', agreement_signed: true, agreement_status: 'Signed', payment_status: 'Active', portal_access_disabled: false, home_screen_setup_status: 'completed', home_screen_setup_completed_at: '2026-01-01T00:00:00Z', home_screen_verified_at: '2026-01-01T00:00:00Z', basic_info_completed_at: '2026-01-01T00:00:00Z', created_at: '2026-01-01T00:00:00Z', profile_picture_url: null, goals: 'Get stronger', account_status: 'active', sex: 'male' };
 
 function byFilter(table, url) {
   // narrow by the common equality filters so per-id reads get the right row
@@ -114,6 +114,8 @@ function byFilter(table, url) {
   return out;
 }
 const fixtures = {
+  // their water target: 3.5 L a day
+  progress_water_targets: [{ user_id: USER_ID, active_ml: 3500, suggested_ml: 3500, target_source: 'auto', mode: 'auto', calc_bodyweight_kg: 82.7, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z' }],
   clients: [client],
   user_roles: [{ id: uid('u0'), user_id: USER_ID, role: 'client' }],
   profiles: [{ id: USER_ID, user_id: USER_ID, first_name: 'Alex', last_name: 'Demo', full_name: 'Alex Demo', email: client.email, avatar_url: null, theme: 'dark' }],
@@ -127,4 +129,12 @@ const fixtures = {
   pl_day_completions: (u) => byFilter('pl_day_completions', u),
   feature_announcement_views: [{ id: 'f1', user_id: USER_ID, feature_key: 'theme', announcement_key: 'theme', seen_at: now, created_at: now }],
 };
-module.exports = { fixtures, todayDayId, USER_ID, CLIENT_ID, COACH_USER, client, uid };
+// four weeks of weigh-ins, drifting down from about 184.6 lb (bodyweight cards and analytics)
+const WEIGH_INS = Array.from({ length: 28 }, (_, i) => {
+  const d = new Date(Date.UTC(2026, 9, 10 + i));
+  const day = d.toISOString().slice(0, 10);
+  const w = 184.6 - i * 0.1 + 0.35 * Math.sin(i * 1.7) + 0.2 * Math.sin(i * 0.9 + 1);
+  return { id: `b${String(i).padStart(7, "0")}-2222-4333-8444-555555555555`, user_id: USER_ID, logged_date: day, weight_value: Math.round(w * 10) / 10, weight_unit: "lb", note: null, created_at: `${day}T13:00:00Z`, updated_at: `${day}T13:00:00Z` };
+});
+
+module.exports = { fixtures, todayDayId, USER_ID, CLIENT_ID, COACH_USER, client, uid, WEIGH_INS };

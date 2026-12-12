@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { WEEK_DAYS, type WeekDay } from "@/lib/training-schedule";
-import { filterPrimaryProgramBlocks } from "@/lib/at-home-backup";
+import { filterPrimaryProgramBlocks, isAtHomeBackupSessionBlock } from "@/lib/at-home-backup";
 import { parseISO } from "date-fns";
 import {
   normalizeCommittedDays,
@@ -83,49 +83,61 @@ export const getClientSchedule = createServerFn({ method: "GET" })
       .neq("status", "Archived")
       .order("created_at", { ascending: true });
     // Schedule Manager is a primary-program surface: reserved At-Home Backup
-    // blocks (definitions + sessions) are excluded entirely.
+    // blocks (definitions + sessions) are excluded from the program.
     const blocks = filterPrimaryProgramBlocks(allBlocks ?? []);
-    const blockIds = blocks.map((b: any) => b.id);
-    if (!blockIds.length) {
-      return { client, blocks: [], weeks: [], days: [], completions: [] };
-    }
-    const { data: weeks } = await supabase
-      .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date, archived, deleted_at")
-      .in("block_id", blockIds).order("week_index");
-    const weekIds = (weeks ?? []).map((w: any) => w.id);
-    const { data: days } = weekIds.length
-      ? await supabase
-          .from("pl_days")
-          .select("id, day_index, title, subtitle, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived, is_optional, deleted_at")
-          .in("week_id", weekIds)
-          .eq("archived", false)
-          .order("day_index")
-      : { data: [] };
-    const dayIds = (days ?? []).map((d: any) => d.id);
-    const [completionsRes, scheduledInstancesRes] = dayIds.length
-      ? await Promise.all([
-          supabase
-            .from("pl_day_completions")
-            .select("id, day_id, completed_at, in_progress_at, started_at, scheduled_workout_id")
-            .in("day_id", dayIds),
-          // Phase 2a: canonical instance list scoped to the target client.
-          (supabase.from("pl_scheduled_workouts") as any)
-            .select("id, client_id, source_day_id, scheduled_date, scheduled_time, order_index, schedule_source, note, created_at")
-            .eq("client_id", data.clientId)
-            .in("source_day_id", dayIds),
-        ])
-      : [{ data: [] }, { data: [] }];
-    const { data: completions } = completionsRes;
-    const { data: scheduledInstances } = scheduledInstancesRes;
-    return {
-      client,
-      blocks: blocks ?? [],
-      weeks: weeks ?? [],
-      days: days ?? [],
-      completions: completions ?? [],
-      scheduledInstances: scheduledInstances ?? [],
-    };
+    // Workouts the athlete logged themselves live in the sessions block. The
+    // coach's Week / Month calendar shows them (`logged`), as the athlete's
+    // own calendar does; the program list, weekly pattern and bulk moves
+    // never touch them. At-home backup sessions (a day with a session key)
+    // stay out: each one stands in for a program day.
+    const sessionBlocks = (allBlocks ?? []).filter((b: any) => isAtHomeBackupSessionBlock(b));
+    const [program, logged] = await Promise.all([
+      loadScheduleDays(supabase, data.clientId, blocks, false),
+      loadScheduleDays(supabase, data.clientId, sessionBlocks, true),
+    ]);
+    return { client, ...program, logged };
   });
+
+export async function loadScheduleDays(supabase: any, clientId: string, blocks: any[], loggedOnly: boolean) {
+  const empty = { blocks: [] as any[], weeks: [] as any[], days: [] as any[], completions: [] as any[], scheduledInstances: [] as any[] };
+  const blockIds = blocks.map((b: any) => b.id);
+  if (!blockIds.length) return empty;
+  const { data: weeks } = await supabase
+    .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date, archived, deleted_at")
+    .in("block_id", blockIds).order("week_index");
+  const weekIds = (weeks ?? []).map((w: any) => w.id);
+  const { data: allDays } = weekIds.length
+    ? await supabase
+        .from("pl_days")
+        .select("id, day_index, title, subtitle, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived, is_optional, deleted_at, at_home_backup_session_key")
+        .in("week_id", weekIds)
+        .eq("archived", false)
+        .order("day_index")
+    : { data: [] };
+  const days = loggedOnly
+    ? (allDays ?? []).filter((d: any) => !d.at_home_backup_session_key && !d.deleted_at)
+    : (allDays ?? []);
+  const dayIds = days.map((d: any) => d.id);
+  if (!dayIds.length) return { ...empty, blocks, weeks: weeks ?? [] };
+  const [completionsRes, scheduledInstancesRes] = await Promise.all([
+    supabase
+      .from("pl_day_completions")
+      .select("id, day_id, completed_at, in_progress_at, started_at, scheduled_workout_id")
+      .in("day_id", dayIds),
+    // Phase 2a: canonical instance list scoped to the target client.
+    (supabase.from("pl_scheduled_workouts") as any)
+      .select("id, client_id, source_day_id, scheduled_date, scheduled_time, order_index, schedule_source, note, created_at")
+      .eq("client_id", clientId)
+      .in("source_day_id", dayIds),
+  ]);
+  return {
+    blocks,
+    weeks: weeks ?? [],
+    days,
+    completions: completionsRes.data ?? [],
+    scheduledInstances: scheduledInstancesRes.data ?? [],
+  };
+}
 
 // ───────────────────────────────────────────────────────────────────────────
 // applyBulkScheduleChange — explicit list of {dayId, newDate}.

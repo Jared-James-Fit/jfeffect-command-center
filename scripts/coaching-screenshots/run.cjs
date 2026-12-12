@@ -40,7 +40,12 @@ F.fixtures.workout_view_prefs = [
 
 const common = {
   initScript: FIXED_CLOCK,
-  rpc: { ensure_my_member_client: F.CLIENT_ID, community_activity: { enabled: true, unseen: 0, seen_at: "2026-11-06T16:00:00Z" } },
+  rpc: {
+    ensure_my_member_client: F.CLIENT_ID,
+    community_activity: { enabled: true, unseen: 0, seen_at: "2026-11-06T16:00:00Z" },
+    // the athlete's own coach as the database looks them up (the chat's name and photo)
+    my_coach: [{ id: COACH_ID, user_id: F.COACH_USER, full_name: "Jared McIntyre", photo: "https://demo.local/jared.jpg", phone: null }],
+  },
   // Dark app; the coach's plan already opened (no "new" dot on Nutrition).
   before: { "jf-theme": "dark", "jf-theme-updated-at": "2026-11-01T00:00:00Z", [`jf-nav-seen:${F.USER_ID}:/portal/nutrition-targets`]: String(Date.parse("2026-11-06T00:00:00Z")) },
   scale: 2,
@@ -126,8 +131,8 @@ const SHOTS = [
   // A coaching client's workout: the coach's program, with the coach's note on the card.
   { name: "app-program", path: `/portal/workouts/${F.todayDayId}`, afterLoad: blur },
   // Training analytics, Overview: what they've done and how it's going, over 12 weeks.
-  { name: "app-overview", path: "/portal/workouts/analytics?view=overview&filter=last_12w", afterLoad: async (p) => { await p.waitForTimeout(2500); await blur(p); } },
-  { name: "app-coach-chat", path: "/portal/messages", fixtures: { messages: MESSAGES }, serverFnMocks: { getMessengerCheckin: { id: SUB_ID, status: "completed", answers: {}, ai_analysis: null, reviewed_at: "2026-11-02T14:12:00Z" }, ensureDueMessengerCheckins: { ok: true } }, afterLoad: blur },
+  { name: "app-overview", path: "/portal/workouts/analytics?view=strength&filter=last_12w", fixtures: { progress_bodyweight: F.WEIGH_INS }, afterLoad: async (p) => { await p.waitForTimeout(2500); await blur(p); } },
+  { name: "app-coach-chat", path: "/portal/messages", fixtures: { messages: MESSAGES }, serverFnMocks: { getMessengerCheckin: { id: SUB_ID, status: "completed", answers: {}, ai_analysis: null, reviewed_at: "2026-11-02T14:12:00Z" }, ensureDueMessengerCheckins: { ok: true } }, afterLoad: async (p) => { await p.getByText("Coach Jared", { exact: true }).first().click(); await p.waitForTimeout(3000); await blur(p); } },
   { name: "app-nutrition", path: "/portal/nutrition-targets", serverFnMocks: { getCoachAssignedMealPlan: PLAN, getMyRecentAdherenceFn: null } },
 ];
 
