@@ -16,12 +16,27 @@ jobs:
           DB_URL: ${{ secrets.NEW_SUPABASE_DB_URL }}
         run: |
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -P pager=off <<'SQL'
-          select b.id, b.created_at, b.created_by is null as no_creator, b.archived, b.status, b.client_visible,
-                 (select count(*) from public.pl_weeks w where w.block_id = b.id) as weeks,
-                 (select count(*) from public.pl_days d join public.pl_weeks w on w.id = d.week_id where w.block_id = b.id) as days,
-                 (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = b.id) as rows,
-                 (select count(*) from public.pl_day_completions c join public.pl_days d on d.id = c.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = b.id) as completions
-            from public.pl_blocks b
-           where b.client_id = (select client_id from public.pl_blocks where id::text like '836752ad%')
-           order by b.created_at;
+          begin;
+          select exists (select 1 from pg_trigger where tgname = 'pl_keep_deleted_block' and not tgisinternal)
+             and exists (select 1 from public.pl_blocks where id = '114de974-1103-4e76-a037-cea46b12dd81')
+             and not exists (select 1 from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = '114de974-1103-4e76-a037-cea46b12dd81')
+             and not exists (select 1 from public.pl_day_completions c join public.pl_days d on d.id = c.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = '114de974-1103-4e76-a037-cea46b12dd81')
+             as safe \gset
+          \if :safe
+          \else
+            \echo 'ABORT: not safe, nothing deleted'
+            rollback;
+            \quit
+          \endif
+          delete from public.pl_blocks where id = '114de974-1103-4e76-a037-cea46b12dd81';
+          select kind, source, summary, restored_at is null as restorable,
+                 jsonb_array_length(payload->'deletedBlock'->'weeks') as weeks_kept,
+                 jsonb_array_length(payload->'deletedBlock'->'days') as days_kept,
+                 jsonb_array_length(payload->'deletedBlock'->'scheduled') as calendar_kept
+            from public.pl_program_versions where block_id = '114de974-1103-4e76-a037-cea46b12dd81' and kind = 'delete_block';
+          select count(*) as blocks_left,
+                 (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id = r.day_id join public.pl_weeks w on w.id = d.week_id where w.block_id = '836752ad-9ff0-4aee-bc9c-5822c9ba7cbe') as real_block_rows
+            from public.pl_blocks where client_id = (select client_id from public.pl_blocks where id = '836752ad-9ff0-4aee-bc9c-5822c9ba7cbe');
+          commit;
+          \echo 'DONE'
           SQL
