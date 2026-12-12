@@ -30,6 +30,7 @@ export const Route = createFileRoute("/api/public/hooks/backend-export")({
           key?: string;
           import?: string;
           size?: number;
+          from?: string;
           files?: unknown;
         };
         if (body.files !== undefined) {
@@ -56,6 +57,7 @@ export const Route = createFileRoute("/api/public/hooks/backend-export")({
             isExportBucket: isDatabaseExportBucket,
             put: (c, k, b, o) => r2Put(c, k, b, o),
             list: (c, p) => r2List(c, p),
+            ...(typeof body.from === "string" ? { from: body.from } : {}),
           });
           return Response.json(result, { status: "error" in result && result.error ? 400 : 200 });
         }

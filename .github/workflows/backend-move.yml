@@ -13,6 +13,9 @@ name: Backend move (Lovable Cloud to own Supabase)
 # bucket), the app first copies that file server to server into
 # exports/<bucket>/<path>, and this job checks the copy byte for byte: its MD5
 # against R2's ETag, and its multipart ETag against the source's.
+# Since the cutover the app's Supabase key is the new project's: for a file
+# still on the old Lovable Storage, also give import_url, a 15-minute signed
+# link to that file made inside the old database (it expires on its own).
 
 on:
   workflow_dispatch:
@@ -32,6 +35,10 @@ on:
         default: ''
       import_size:
         description: 'Expected size in bytes of import_source'
+        required: false
+        default: ''
+      import_url:
+        description: 'Only for a file on the old Lovable Storage: 15-minute signed link to import_source'
         required: false
         default: ''
       signups:
@@ -235,6 +242,7 @@ jobs:
       EXPORT_KEY: ${{ inputs.export_key }}
       IMPORT_SOURCE: ${{ inputs.import_source }}
       IMPORT_SIZE: ${{ inputs.import_size }}
+      IMPORT_URL: ${{ inputs.import_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -249,8 +257,9 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfeffect-backend-move" | jq -r .value)
           echo "::add-mask::$token"
           if [ -n "$IMPORT_SOURCE" ]; then
-            ibody=$(jq -n --arg s "$IMPORT_SOURCE" --arg z "$IMPORT_SIZE" \
-              '{import: $s} + (if $z == "" then {} else {size: ($z | tonumber)} end)')
+            [ -z "$IMPORT_URL" ] || echo "::add-mask::$IMPORT_URL"
+            ibody=$(jq -n --arg s "$IMPORT_SOURCE" --arg z "$IMPORT_SIZE" --arg u "$IMPORT_URL" \
+              '{import: $s} + (if $z == "" then {} else {size: ($z | tonumber)} end) + (if $u == "" then {} else {from: $u} end)')
             start=$(date +%s)
             code=$(curl -sS -o imp.json -w '%{http_code}' --max-time 900 -X POST "$APP/api/public/hooks/backend-export" \
               -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$ibody")
