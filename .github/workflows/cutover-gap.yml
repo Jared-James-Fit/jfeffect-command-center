@@ -135,6 +135,25 @@ jobs:
           # League for the current month, computed live from workouts (read-only).
           "${PSQL[@]}" -c "select 'league', rank, total_points, workouts_completed, qualified, client_id from public.league_month_scores(date_trunc('month', now())::date, now()) order by rank limit 15"
           "${PSQL[@]}" -c "select 'league_john', rank, total_points, workouts_completed, qualified from public.league_month_scores(date_trunc('month', now())::date, now()) where client_id='$J'"
+          # Every table the Workouts calendar reads, as the admin's newest session and as the member.
+          JU=$("${PSQL[@]}" -c "select user_id from public.clients where id='$J'")
+          ASID=$("${PSQL[@]}" -c "select id from auth.sessions where user_id='$A' order by created_at desc limit 1")
+          for who in "admin:$A:$ASID" "member:$JU:"; do
+            IFS=: read -r label uid sid <<<"$who"
+            claims="{\"sub\":\"$uid\",\"role\":\"authenticated\",\"aal\":\"aal1\"$([ -z "$sid" ] || echo ",\"session_id\":\"$sid\"")}"
+            "${PSQL[@]}" -c "begin; set local role authenticated; select set_config('request.jwt.claims', '$claims', true);
+              select 'chain', '$label', (select count(*) from public.pl_blocks b where b.client_id='$J' and b.client_visible and b.status <> 'Archived'),
+                (select count(*) from public.pl_weeks w join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'),
+                (select count(*) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'),
+                (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id=r.day_id join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'),
+                (select count(*) from public.pl_row_results rr where rr.client_id='$J'),
+                (select count(*) from public.pl_day_completions where client_id='$J'),
+                (select count(*) from public.pl_workout_feedback f join public.pl_day_completions c on c.id=f.completion_id where c.client_id='$J'),
+                (select count(*) from public.pl_scheduled_workouts where client_id='$J');
+              rollback;" | grep chain || true
+          done
+          "${PSQL[@]}" -c "select 'chain_superuser', (select count(*) from public.pl_weeks w join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_exercise_rows r join public.pl_days d on d.id=r.day_id join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id where b.client_id='$J'), (select count(*) from public.pl_row_results where client_id='$J')"
+          "${PSQL[@]}" -c "select 'days', d.id, d.scheduled_date, d.archived, d.deleted_at is not null, w.archived, w.deleted_at is not null, s.scheduled_date, (select count(*) from public.pl_day_completions c where c.day_id=d.id) from public.pl_days d join public.pl_weeks w on w.id=d.week_id join public.pl_blocks b on b.id=w.block_id left join public.pl_scheduled_workouts s on s.source_day_id=d.id where b.client_id='$J' order by d.scheduled_date"
           "${PSQL[@]}" -c "select 'john', (select count(*) from public.pl_blocks where client_id='$J'), (select count(*) from public.pl_scheduled_workouts where client_id='$J'), (select count(*) from public.pl_day_completions where client_id='$J'), (select string_agg(id::text||' '||name||' visible='||client_visible||' '||status||' key='||coalesce(source_template_block_key,'-'), '; ') from public.pl_blocks where client_id='$J')"
 
       - name: Fetch the payload
