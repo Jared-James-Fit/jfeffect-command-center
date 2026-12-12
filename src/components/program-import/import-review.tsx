@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, ChevronDown, FileText, Info, Loader2, Lightbulb, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, FileText, Info, Loader2, Lightbulb, Plus, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -23,6 +23,7 @@ import {
 import { AiCreditsSheet, useSetCreditState } from "@/components/ai-credits/ai-credits";
 import { useExerciseLibraryLite, type ExerciseLite } from "@/components/workout-day/workout-add-exercise";
 import { BuilderSheet } from "@/components/program-editor/builder-sheet";
+import { QuickAddExerciseDialog } from "@/components/quick-add-exercise-dialog";
 import { ImportSteps } from "./import-steps";
 import type { ExerciseAlias } from "@/lib/exercise-library";
 import { FEATURE_COSTS } from "@/lib/ai-credits/packs";
@@ -473,6 +474,8 @@ function ReviewPanel({
   const matched = groups.optional.filter((i) => i.kind === "matched_as");
   const optional = groups.optional.filter((i) => i.kind !== "matched_as");
   const [allNeeds, setAllNeeds] = useState(false);
+  // an unmatched name the person makes their own exercise (My exercises; the library for admins)
+  const [creating, setCreating] = useState<string | null>(null);
   const [source, setSource] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const discard = useDiscard(row.id);
@@ -521,6 +524,7 @@ function ReviewPanel({
                   toast(`"${name}" is now ${ex.name} everywhere`, { action: { label: "Undo", onClick: () => api.undo() } });
                 }}
                 onSearch={(name) => api.resolve(name)}
+                onCreate={setCreating}
                 onGo={(at) => api.goTo(at)}
                 onDismiss={(id) => setDismissed((d) => new Set(d).add(id))}
               />
@@ -624,6 +628,18 @@ function ReviewPanel({
       </div>
       <SourceSheet open={source} onOpenChange={setSource} row={row} />
       <DiscardDialog open={confirm} onOpenChange={setConfirm} onConfirm={discard.run} />
+      <QuickAddExerciseDialog
+        open={creating != null}
+        onOpenChange={(o) => !o && setCreating(null)}
+        defaultName={creating ?? undefined}
+        onCreated={(id, name) => {
+          const from = creating;
+          setCreating(null);
+          if (!from) return;
+          api.edit((p) => resolveName(p, from, { id, name, muscle_group: null, equipment: null }));
+          toast(`"${from}" is now ${name} everywhere`, { action: { label: "Undo", onClick: () => api.undo() } });
+        }}
+      />
       {reread.sheet}
     </section>
   );
@@ -678,6 +694,7 @@ function NeedRow({
   matches,
   onPick,
   onSearch,
+  onCreate,
   onGo,
   onDismiss,
 }: {
@@ -685,6 +702,7 @@ function NeedRow({
   matches: Matches;
   onPick: (name: string, ex: ExerciseLite) => void;
   onSearch: (name: string) => void;
+  onCreate: (name: string) => void;
   onGo: (at: { b: number; w: number; d: number; e?: number }) => void;
   onDismiss: (id: string) => void;
 }) {
@@ -714,6 +732,14 @@ function NeedRow({
             className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[13px] font-semibold hover:bg-secondary"
           >
             <Search className="h-3.5 w-3.5" aria-hidden /> {options.length ? "Other" : "Find it"}
+          </button>
+          <button
+            type="button"
+            onClick={() => onCreate(item.name)}
+            className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[13px] font-semibold text-muted-foreground hover:bg-secondary"
+            data-import-create
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden /> New
           </button>
         </div>
       </div>
