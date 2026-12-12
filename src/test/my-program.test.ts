@@ -331,20 +331,26 @@ describe("the screens: one Programs page, every program says where it's from, an
     expect(card).toContain("{nextProgramTo && allDone ? (");
     expect(card).toContain("<span>Choose your next program</span>");
     expect(workouts).toContain(
-      'nextProgramTo={mode === "self" && isSelfServe ? "/portal/programs" : undefined}',
+      'nextProgramTo="/portal/programs"',
     );
     expect(card).toContain("<span>Full plan</span>");
     expect(card).not.toContain("<span>Plan details</span>");
     expect(card).toContain("function ProgramPlanSheet(");
   });
 
-  it("a rest day says what's next, and a member with no program sees only the way to one", () => {
+  it("a rest day says what's next, and a member with no program keeps the calendar with the way to one in the program card's place", () => {
     expect(workouts).toContain("next={nextWorkoutAfter(byDate, selectedDate)}");
     expect(workouts).toContain('{next ? "Rest day" : "No workout"}');
+    // no program is about programs, never workout history (a logged workout doesn't take the way to one away)
     expect(workouts).toContain(
-      'const noProgram = mode === "self" && isSelfServe && noScheduledDays && visibleBlocks !== undefined',
+      'const noProgram = mode === "self" && isSelfServe && primaryBlocks !== undefined',
     );
-    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !compactMember && !noProgram');
+    expect(workouts).not.toContain("noScheduledDays");
+    expect(workouts).toContain("const showStartCard = noProgram && !paused && !primaryBlocks?.length;");
+    expect(workouts).toContain("<ProgramStartCard />");
+    // the calendar is never swapped for an empty state
+    expect(workouts).not.toContain("dayItems.length === 0 ? (");
+    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !isLoading;');
     // a coaching client's past blocks are the Training plan's Training history (apart from
     // today's program); a member's past programs are Program history (in the ⋯), never listed twice
     const page = readFileSync("src/routes/_authenticated/portal/workouts.index.tsx", "utf8");
@@ -474,12 +480,13 @@ describe("Workouts reads today first, and every page under it has a way back", (
     expect(workouts).not.toContain("ScheduleViewSwitch");
     expect(workouts).not.toContain('aria-label="Schedule view"');
     // one way in: the week's dates (a chevron says they open), never a second calendar icon
-    expect(workouts).toContain('onOpenMonth={showCalendar ? () => openLayer("month") : undefined}');
+    expect(workouts).toContain('onOpenMonth={() => openLayer("month")}');
     expect(workouts).toContain('<FullScreenPage open={layer === "month"}');
   });
 
-  it("keeps activity and symptom logging available before a program has workouts", () => {
-    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !compactMember && !noProgram && !isLoading && dayItems.length > 0;');
+  it("keeps body analytics and activity and symptom logging for every account, program or not (Dec 12 2026)", () => {
+    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !isLoading;');
+    expect(workouts).not.toContain("compactMember");
     expect(workouts).toMatch(/showBodyAnalytics && \(\s*<DeferRender/);
     expect(workouts).toContain("{showLogActions && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}");
     expect(workouts).toContain('ownLogs || (mode === "self" && pov.viewAsClientId === clientId)');

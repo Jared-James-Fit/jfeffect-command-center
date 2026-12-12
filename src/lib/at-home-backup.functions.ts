@@ -460,15 +460,16 @@ const LoggedWorkoutInput = z.object({ clientId: z.string().uuid(), date: isoDate
  * Log a workout off-program: a dated day in the client's sessions block,
  * opened in the logger with no exercises (they add what they did). One a day:
  * a workout already logged on that date is opened instead, so the day never
- * holds two. Never a future date (a day of slack for time zones).
+ * holds two. Any date: today or a past day it is logged, a day ahead it is planned.
  */
 export const startLoggedWorkout = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => LoggedWorkoutInput.parse(d))
   .handler(async ({ data, context }) => {
     await authorize(context as any, data.clientId, { backup: false });
-    const latest = new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10);
-    if (data.date > latest) throw new Error("You can log a workout for today or a past day.");
+    // Any date: logged on today or a day that's passed, planned on a day ahead (Dec 12 2026), up to a year out.
+    const latest = new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10);
+    if (data.date > latest) throw new Error("You can plan a workout up to a year ahead.");
     const db = await admin();
     const { weekId } = await ensureSessionsWeek(db, data.clientId, LOGGED_WORKOUTS_BLOCK_NAME);
 

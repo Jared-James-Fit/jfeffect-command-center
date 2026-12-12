@@ -17,7 +17,7 @@ import {
   normalizeLoggedWorkoutName,
 } from "@/lib/at-home-backup";
 import { itemDisplayTitle, workoutDisplayTitle } from "@/lib/workouts/workout-title";
-import { canLogWorkoutOn } from "@/components/workouts/log-workout";
+import { LOGGED_WORKOUT_LIMIT, isPlannedDay, logWorkoutLabel } from "@/components/workouts/log-workout";
 
 const read = (p: string) => readFileSync(p, "utf8");
 const sess = { source_template_block_key: AT_HOME_BACKUP_SESSIONS_KEY };
@@ -32,11 +32,14 @@ describe("a logged workout", () => {
     expect(filterPrimaryProgramBlocks([sess])).toEqual([]);
   });
 
-  it("is only ever today or a day that's passed", () => {
+  it("is logged on today or a day that's passed, planned on a day ahead (Dec 12 2026)", () => {
     const today = new Date(2026, 11, 9, 18);
-    expect(canLogWorkoutOn(new Date(2026, 11, 9, 6), today)).toBe(true);
-    expect(canLogWorkoutOn(new Date(2026, 11, 1), today)).toBe(true);
-    expect(canLogWorkoutOn(new Date(2026, 11, 10), today)).toBe(false);
+    expect(isPlannedDay(new Date(2026, 11, 9, 6), today)).toBe(false);
+    expect(isPlannedDay(new Date(2026, 11, 1), today)).toBe(false);
+    expect(isPlannedDay(new Date(2026, 11, 10), today)).toBe(true);
+    expect(logWorkoutLabel(new Date(2026, 11, 9, 6), today)).toBe("Log a workout");
+    expect(logWorkoutLabel(new Date(2026, 11, 1), today)).toBe("Log a workout");
+    expect(logWorkoutLabel(new Date(2026, 11, 10), today)).toBe("Plan a workout");
   });
 });
 
@@ -60,7 +63,12 @@ describe("startLoggedWorkout", () => {
     // the day's card hides the row once the day has one
     const w = read("src/components/workouts/WorkoutsExperience.tsx");
     expect(w).toContain("const hasLogged = backupItems.length > realBackups.length;");
-    expect(w).toContain('mode === "self" && !readonly && !hasLogged && canLogWorkoutOn(date)');
+    // ...and says why, instead of the row just vanishing; a second tap opens that day's one
+    expect(w).toContain('hasLogged ? <LoggedWorkoutLimitRow /> : <LogWorkoutButton clientId={clientId} date={date} variant="row" />');
+    const lw = read("src/components/workouts/log-workout.tsx");
+    expect(LOGGED_WORKOUT_LIMIT).toMatch(/One workout of your own a day/);
+    expect(lw).toContain("{LOGGED_WORKOUT_LIMIT}");
+    expect(lw).toContain("if (res.reused)");
   });
 
   it("the days already split up are merged back into one, every set kept (0056)", () => {
@@ -81,6 +89,9 @@ describe("startLoggedWorkout", () => {
     expect(fn).toContain('.is("at_home_backup_session_key", null)');
     expect(fn).toContain("reused: true");
     expect(fn).toMatch(/data\.date > latest/);
+    // planned ahead up to a year; no "today or past only" cut-off left
+    expect(fn).toContain("366 * 86_400_000");
+    expect(fn).not.toMatch(/36 \* 3_?600/);
   });
 });
 
@@ -90,11 +101,14 @@ describe("where it shows", () => {
     expect(read("src/lib/calendar-sources.ts")).toContain("select: primaryWorkouts");
   });
 
-  it("Workouts offers it on a day and in both empty states, without backup words", () => {
+  it("Workouts offers it on every day's card for every client, program or not, without backup words", () => {
     const w = read("src/components/workouts/WorkoutsExperience.tsx");
-    expect(w).toContain("canLogWorkoutOn(date)");
-    expect(w).toContain("<SelfEmptyState clientId={clientId} />");
-    expect(w).toMatch(/CoachedEmptyState\(\{ clientId \}/);
+    expect(w).toContain('const logRow = mode === "self" && !readonly');
+    // never only inside an empty state that disappears after the first workout
+    expect(w).not.toContain("SelfEmptyState");
+    expect(w).not.toContain("canLogWorkoutOn");
+    const start = w.slice(w.indexOf("function ProgramStartCard"), w.indexOf("function ProgramStartCard") + 800);
+    expect(start).not.toContain("LogWorkoutButton");
     expect(w).toContain("isAtHomeBackupSessionBlock(item.block) && !isLogged");
     expect(w).toContain("realBackups.length === 0");
   });

@@ -49,7 +49,6 @@ import { InlineWorkoutPreview } from "@/components/workout/shared/inline-workout
 import { InlineWorkoutEditor } from "@/components/workout/shared/inline-workout-editor";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useServiceTier } from "@/lib/service-tier";
-import { useCompactMemberView } from "@/lib/member-access";
 import { useWorkoutProgress } from "@/lib/workout-progress";
 import { TrainingDaysSheet, TrainingScheduleChip, trainingDaysState } from "@/components/training-schedule-card";
 import { toast } from "sonner";
@@ -85,7 +84,7 @@ import {
   deleteLoggedWorkout,
 } from "@/lib/at-home-backup.functions";
 import { AT_HOME_BACKUP_BADGE, isAtHomeBackupClient, isAtHomeBackupSessionBlock, isLoggedWorkout, isPrimaryProgramBlock, loggedWorkoutOwnName } from "@/lib/at-home-backup";
-import { LogWorkoutButton, canLogWorkoutOn } from "@/components/workouts/log-workout";
+import { LogWorkoutButton, LoggedWorkoutLimitRow } from "@/components/workouts/log-workout";
 import { activeCalendarBlockIds, filterCalendarItemsWithHistory, historicalAnchorDate } from "@/lib/active-calendar";
 import { canDragRescheduleItem, moveTargetFromItem, workoutsAlreadyOn, type MoveTarget } from "@/lib/workout-move";
 import { useMoveWithUndo } from "@/lib/use-move-workout";
@@ -199,9 +198,6 @@ export function WorkoutsExperience({
   const sessionDays = useMemo(() => new Set(sessionsByDate.keys()), [sessionsByDate]);
   // Coaching clients book sessions: say where appointments live even on a week with none.
   const { isCoaching, isSelfServe, loading: tierLoading } = useServiceTier();
-  // Free members can open the detailed body and recovery data from Training analytics.
-  const compactTools = useCompactMemberView();
-  const compactMember = mode === "self" && !isCoaching && (tierLoading || compactTools);
   const showAppointmentsLink = mode === "self" && isCoaching;
 
 
@@ -279,19 +275,18 @@ export function WorkoutsExperience({
   const origin = useProgramOrigin(roadmap, visibleBlocks, mode === "self" ? (client as any)?.user_id ?? null : null);
   const canManageProgram = mode === "self" && isSelfServe && origin.owned && !!origin.blockId;
   const [manageOpen, setManageOpen] = useState(false);
-  // A JF member with no program yet: the empty state is the page (no Week /
-  // Month / Block switch, training-days chip or empty readiness and month cards
-  // around a calendar with nothing on it).
-  const noScheduledDays = rawItems !== undefined && dayItems.length === 0;
-  const noProgram = mode === "self" && isSelfServe && noScheduledDays && visibleBlocks !== undefined
-    && activeCalendarBlockIds(visibleBlocks.filter(isPrimaryProgramBlock)).size === 0;
+  // A JF member with no program running (never started one, or only logs their own
+  // workouts): the calendar stays the page, and the program card's place is the way
+  // to one (browse, build, import). It never depends on their workout history (Dec 12 2026).
+  const primaryBlocks = visibleBlocks?.filter(isPrimaryProgramBlock);
+  const noProgram = mode === "self" && isSelfServe && primaryBlocks !== undefined
+    && activeCalendarBlockIds(primaryBlocks).size === 0;
   // A member's past programs: a paused one is offered back in place of the
   // empty state (Resume), and the ⋯ opens them all (Program history).
   const history = useProgramHistory(mode === "self" && isSelfServe);
   const paused = noProgram ? pausedProgram(history.data, false) : null;
-  const showCalendar = compactMember ? dayItems.length > 0 || sessionDays.size > 0 : !noProgram;
-  const hasPastTraining = history.data?.some((entry) => entry.done > 0 || !!entry.last_trained);
-  const showAnalyticsEntry = mode === "self" && (!compactMember || dayItems.length > 0 || hasPastTraining);
+  // a finished program keeps its card ("Choose your next program"); none at all gets the start card
+  const showStartCard = noProgram && !paused && !primaryBlocks?.length;
   const showScheduleTools = mode === "coach" || isCoaching || dayItems.length > 0;
 
   // The page is the week; the month, the Training plan and recovery are
@@ -380,7 +375,8 @@ export function WorkoutsExperience({
     setMountedLogs((current) => ({ ...current, [kind]: true }));
     setLogOpen(kind);
   };
-  const showBodyAnalytics = mode === "self" && !compactMember && !noProgram && !isLoading && dayItems.length > 0;
+  // Body analytics is every account's, program or not, history or not (Dec 12 2026).
+  const showBodyAnalytics = mode === "self" && !isLoading;
   const logActions = {
     onLogActivity: showLogActions ? () => openLog("activity") : undefined,
     onReportSymptom: showLogActions ? () => openLog("symptom") : undefined,
@@ -455,7 +451,7 @@ export function WorkoutsExperience({
               align="end"
               buttonClassName="h-9 w-9 p-0"
             >
-              {showAnalyticsEntry && (
+              {mode === "self" && (
                 <CardMenuItem onSelect={() => navigate({ to: "/portal/workouts/analytics" as any })}>
                   <Activity className="mr-2 h-4 w-4" /> Training analytics
                 </CardMenuItem>
@@ -536,23 +532,6 @@ export function WorkoutsExperience({
                 <div className="mt-1 text-sm text-muted-foreground">Check your connection and try again.</div>
                 <Button variant="outline" className="mt-4" onClick={() => void refetchWorkouts()}>Try again</Button>
               </Card>
-            ) : dayItems.length === 0 ? (
-              mode === "self" && isSelfServe ? (
-                <QueryState query={visibleBlocksQ} what="your program">
-                  {() => paused ? (
-                    <PausedProgramCard entry={paused} />
-                  ) : noProgram ? (
-                    <>
-                      <SelfEmptyState clientId={clientId} />
-                      {ownLogs && <OpenImports className="mt-4" />}
-                    </>
-                  ) : (
-                    <Card className="p-4 text-sm text-muted-foreground">Your program has no scheduled workouts yet.</Card>
-                  )}
-                </QueryState>
-              ) : (
-                <CoachedEmptyState clientId={mode === "self" ? clientId : null} />
-              )
             ) : (
               <div className={cn("space-y-4", arrived)}>
                 {/* One navigation for both layouts (it never moves when they switch): ‹ dates and
@@ -563,7 +542,7 @@ export function WorkoutsExperience({
                     selectedDate={selectedDate}
                     onSelectDate={setSelectedDate}
                     progress={split.week}
-                    onOpenMonth={showCalendar ? () => openLayer("month") : undefined}
+                    onOpenMonth={() => openLayer("month")}
                   />
 
                       <CalendarDndProvider dnd={dnd}>
@@ -629,18 +608,41 @@ export function WorkoutsExperience({
           </DeferRender>
         )}
 
-        {/* Where you are in the program: the summary; the whole plan is the full-screen Training plan. */}
+        {/* Where you are in the program: the summary; the whole plan is the full-screen Training plan.
+            No program: its place is the way to one (a paused one to resume, else browse / build / import),
+            under a calendar that's always there (Dec 12 2026). */}
         {isLoading ? (
           <ProgramCardSkeleton />
         ) : (
           <div className={arrived}>
-          <ProgramRoadmapCard
-            roadmap={roadmap}
-            coach={mode === "coach"}
-            onOpenPlan={() => openLayer("plan")}
-            onManage={canManageProgram ? () => setManageOpen(true) : undefined}
-            nextProgramTo={mode === "self" && isSelfServe ? "/portal/programs" : undefined}
-          />
+          {mode === "self" && isSelfServe ? (
+            <QueryState query={visibleBlocksQ} what="your program">
+              {() => paused ? (
+                <PausedProgramCard entry={paused} />
+              ) : showStartCard ? (
+                <>
+                  <ProgramStartCard />
+                  {ownLogs && <OpenImports className="mt-4" />}
+                </>
+              ) : (
+                <ProgramRoadmapCard
+                  roadmap={roadmap}
+                  coach={false}
+                  onOpenPlan={() => openLayer("plan")}
+                  onManage={canManageProgram ? () => setManageOpen(true) : undefined}
+                  nextProgramTo="/portal/programs"
+                />
+              )}
+            </QueryState>
+          ) : primaryDayItems.length === 0 && !roadmap?.blocks.length ? (
+            <CoachedEmptyState coach={mode === "coach"} />
+          ) : (
+            <ProgramRoadmapCard
+              roadmap={roadmap}
+              coach={mode === "coach"}
+              onOpenPlan={() => openLayer("plan")}
+            />
+          )}
           </div>
         )}
       </div>
@@ -1022,12 +1024,13 @@ function SelectedDayList({
   ) : unnamedCardio ? (
     <WorkoutCardioLink item={unnamedCardio} date={date} readonly={readonly} />
   ) : null;
-  // A workout that isn't on the program (today or a day that's passed): the last row of the
-  // day's own card, under its workout, cardio or rest day, never a floating button of its own.
-  // One logged workout a day: once the day has one, its card is the way back in (Add exercise there).
+  // A workout of their own on any date (Dec 12 2026): logged on today or a day that's passed,
+  // planned on a day ahead. The last row of the day's own card, under its workout, cardio or
+  // rest day, never a floating button of its own. One logged workout a day: once the day has
+  // one, the row says so and its card is the way back in (Add exercise there).
   const hasLogged = backupItems.length > realBackups.length;
-  const logRow = mode === "self" && !readonly && !hasLogged && canLogWorkoutOn(date)
-    ? <LogWorkoutButton clientId={clientId} date={date} variant="row" />
+  const logRow = mode === "self" && !readonly
+    ? hasLogged ? <LoggedWorkoutLimitRow /> : <LogWorkoutButton clientId={clientId} date={date} variant="row" />
     : null;
   const card = (item: WorkoutItem, index: number) => (
     <SelectedDayCard
@@ -2010,31 +2013,31 @@ function BlockViewTab({
 /* Empty state                                                            */
 /* ---------------------------------------------------------------------- */
 
-function CoachedEmptyState({ clientId }: { clientId: string | null }) {
+/** A coaching client (or their coach) before the first block: the program card's place says so. */
+function CoachedEmptyState({ coach }: { coach: boolean }) {
   return (
-    <Card className="p-10 text-center">
-      <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-muted">
-        <ClipboardList className="h-6 w-6 text-muted-foreground" />
-      </div>
-      <p className="mt-3 text-sm text-muted-foreground">
-        No workouts assigned yet. Your coach will publish your block soon.
+    <Card className="flex items-center gap-3 p-4" data-section data-coached-empty>
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted" aria-hidden>
+        <ClipboardList className="h-4 w-4 text-muted-foreground" />
+      </span>
+      <p className="text-sm text-muted-foreground">
+        {coach ? "No program assigned yet." : "No program yet. Your coach will publish your first block soon."}
       </p>
-      {clientId && <LogWorkoutButton clientId={clientId} className="mx-auto mt-4 max-w-xs" />}
     </Card>
   );
 }
 
-/** A free member can browse both program libraries or start directly in a creation tool. */
-function SelfEmptyState({ clientId }: { clientId: string }) {
+/**
+ * A member with no program running: the program card's place is the way to one
+ * (browse JF Effect and Crew programs, build, import). Logging and planning their
+ * own workouts is the day's card above, so it's never only here.
+ */
+function ProgramStartCard() {
   return (
-    <Card className="p-4 sm:p-5" data-self-empty>
-      <h2 className="text-lg font-semibold">Choose a program</h2>
-      <p className="mt-1 text-sm text-muted-foreground">Train with a JF Effect or Crew program, or bring your own.</p>
-      <ProgramStartOptions className="mt-4" />
-      <div className="mt-3 border-t pt-3">
-        <p className="mb-2 text-xs text-muted-foreground">Training without a program today?</p>
-        <LogWorkoutButton clientId={clientId} />
-      </div>
+    <Card className="p-4 sm:p-5" data-section data-self-empty>
+      <h2 className="text-[15px] font-semibold">Choose a program</h2>
+      <p className="mt-0.5 text-[13px] text-muted-foreground">Train with a JF Effect or Crew program, or bring your own.</p>
+      <ProgramStartOptions className="mt-3" />
     </Card>
   );
 }
