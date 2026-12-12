@@ -15,6 +15,7 @@ import { startProgramImport, type StartResult } from "@/lib/program-import/impor
 import { IMPORT_PRIVACY_TEXT, IMPORT_RIGHTS_EXPLAINER, IMPORT_RIGHTS_TEXT } from "@/lib/program-import/rights";
 import { importKeys } from "@/lib/program-import/queries";
 import { OpenImports } from "./open-imports";
+import { useImportPaths } from "./import-target";
 import { ImportSteps } from "./import-steps";
 import type { SourceDoc } from "@/lib/program-import/types";
 import { isAiConsentDismissed, useAiConsentInline } from "@/components/ai-consent/ai-consent";
@@ -75,6 +76,7 @@ const safeName = (n: string) => n.replace(/[^\w.\- ]+/g, "_").slice(-80) || "fil
  */
 export function ImportStart({ startWithPaste = false }: { startWithPaste?: boolean }) {
   const navigate = useNavigate();
+  const paths = useImportPaths();
   const qc = useQueryClient();
   const { user } = useAuth();
   const [start, consentAsk] = useAiConsentInline(useServerFn(startProgramImport), "reads your program");
@@ -231,7 +233,7 @@ export function ImportStart({ startWithPaste = false }: { startWithPaste?: boole
         uploaded = [];
         void qc.invalidateQueries({ queryKey: importKeys.recent });
         if (r.status === "pending") void credits.refetch();
-        navigate({ to: "/portal/programs/import", search: { id: r.id } });
+        navigate({ ...(paths.importTo as any), search: { id: r.id } });
         return;
       }
       if (r.reason === "out_of_credits") {
