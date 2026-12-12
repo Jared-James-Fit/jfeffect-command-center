@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { importLabel, useOpenImports } from "@/lib/program-import/queries";
 import { useMyDrafts } from "@/lib/program-history-queries";
 import { timeAgo } from "@/lib/calendar-sync";
+import { useImportPaths } from "./import-target";
 
 /**
  * Drafts (Nov 24 2026): everything not saved yet, in one place. Programs
@@ -26,6 +27,7 @@ export function OpenImports({
   importsOnly?: boolean;
 }) {
   const q = useOpenImports(enabled);
+  const paths = useImportPaths();
   const drafts = useMyDrafts(enabled && !importsOnly);
   const rows = enabled ? q.data ?? [] : [];
   const kept = enabled && !importsOnly ? drafts.data ?? [] : [];
@@ -62,7 +64,7 @@ export function OpenImports({
           return (
             <Link
               key={r.id}
-              to="/portal/programs/import"
+              {...(paths.importTo as any)}
               search={{ id: r.id }}
               className="flex min-h-14 items-center gap-3 border-b border-border px-4 py-2.5 last:border-b-0 hover:bg-secondary/40"
             >

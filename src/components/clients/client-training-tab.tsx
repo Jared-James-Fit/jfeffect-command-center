@@ -31,7 +31,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import {
   AlertTriangle, Archive, Trash2, BookOpen, CalendarDays, CalendarPlus, ChevronDown, ChevronRight,
-  Download, Dumbbell, Flame, FlagOff, HeartPulse, FilePlus2, Layers, LineChart, Loader2, Medal, MoreHorizontal, Pencil, PenLine, Plus, SlidersHorizontal, Trophy,
+  Download, Dumbbell, Flame, FlagOff, HeartPulse, FilePlus2, Layers, LineChart, Loader2, Medal, MoreHorizontal, Pencil, PenLine, Plus, SlidersHorizontal, Trophy, Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
@@ -481,13 +481,18 @@ function ProgramCard({ clientId, clientName, hasLogin, trainingDays, onFocus }: 
               <Button variant="outline" className="min-h-[48px]" onClick={() => setNewOpen(true)}>
                 <PenLine className="mr-2 h-4 w-4" /> Build a program
               </Button>
-              <Button asChild variant="outline" className={isAdmin ? "min-h-[48px]" : "min-h-[48px] @md:col-span-2"} data-testid="training-generator">
+              <Button asChild variant="outline" className="min-h-[48px]" data-testid="training-import">
+                <Link to="/admin/client-programs/$clientId/import" params={{ clientId }}>
+                  <Upload className="mr-2 h-4 w-4" /> Import a program
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="min-h-[48px]" data-testid="training-generator">
                 <Link to="/admin/client-programs/$clientId/generator" params={{ clientId }}>
                   <FilePlus2 className="mr-2 h-4 w-4" /> Generate a program
                 </Link>
               </Button>
               {isAdmin && (
-                <Button asChild variant="outline" className="min-h-[48px]" data-testid="training-write-with-ai">
+                <Button asChild variant="outline" className="min-h-[48px] @md:col-span-2" data-testid="training-write-with-ai">
                   <Link to="/admin/client-programs/$clientId/next-program" params={{ clientId }}>
                     <LineChart className="mr-2 h-4 w-4" /> Program Intelligence
                   </Link>
@@ -784,6 +789,7 @@ function AddTrainingSheet({
             <ChoiceRow icon={<LineChart className="h-5 w-5" />} title="Program Intelligence" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />
           )}
           <ChoiceRow icon={<PenLine className="h-5 w-5" />} title="Build a program" text="Start blank and go straight into the program builder." onClick={onNew} />
+          <ChoiceRow icon={<Upload className="h-5 w-5" />} title="Import a program" text="A spreadsheet, PDF, doc, screenshot or pasted text. Every week comes in as written, as a draft you check before scheduling." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/import", params: { clientId } }); }} />
           {hasDrafts && (
             <ChoiceRow icon={<CalendarPlus className="h-5 w-5" />} title="Schedule a built block" text="Put a block you've already built onto the calendar." onClick={onSchedule} />
           )}

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, ChevronDown, FileText, Info, Loader2, Lightbulb, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, FileText, Info, Loader2, Lightbulb, Plus, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -23,6 +23,9 @@ import {
 import { AiCreditsSheet, useSetCreditState } from "@/components/ai-credits/ai-credits";
 import { useExerciseLibraryLite, type ExerciseLite } from "@/components/workout-day/workout-add-exercise";
 import { BuilderSheet } from "@/components/program-editor/builder-sheet";
+import { QuickAddExerciseDialog } from "@/components/quick-add-exercise-dialog";
+import { useImportPaths, useImportTarget } from "./import-target";
+import { importProgramForClient } from "@/lib/program-import/client-import.functions";
 import { ImportSteps } from "./import-steps";
 import type { ExerciseAlias } from "@/lib/exercise-library";
 import { FEATURE_COSTS } from "@/lib/ai-credits/packs";
@@ -64,6 +67,8 @@ function useAliases() {
 /** One import, whatever stage it's at: being read, couldn't be read, ready to review, saved. */
 export function ImportFlow({ id }: { id: string }) {
   const q = useProgramImport(id);
+  const paths = useImportPaths();
+  const target = useImportTarget();
   const row = q.data;
   if (q.isLoading)
     return (
@@ -80,7 +85,7 @@ export function ImportFlow({ id }: { id: string }) {
         <Notice
           title="This import isn't here anymore"
           body="Imports that weren't saved are cleared after 30 days."
-          action={<Link to="/portal/programs/import" className="font-medium underline">Start a new import</Link>}
+          action={<Link {...(paths.importTo as any)} className="font-medium underline">Start a new import</Link>}
         />
       </Shell>
     );
@@ -92,7 +97,17 @@ export function ImportFlow({ id }: { id: string }) {
         <Notice
           title="This import was discarded"
           body="Its file was deleted."
-          action={<Link to="/portal/programs/import" className="font-medium underline">Start a new import</Link>}
+          action={<Link {...(paths.importTo as any)} className="font-medium underline">Start a new import</Link>}
+        />
+      </Shell>
+    );
+  if (row.status === "saved" && target)
+    return (
+      <Shell>
+        <Notice
+          title="Saved as a draft"
+          body={`${importLabel(row)} is a draft on ${target.clientName?.split(" ")[0] ?? "their"}${target.clientName ? "'s" : ""} Training tab. Schedule it from there.`}
+          action={<HomeLink className="font-medium underline" />}
         />
       </Shell>
     );
@@ -119,11 +134,25 @@ export function ImportFlow({ id }: { id: string }) {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
+  const paths = useImportPaths();
+  const target = useImportTarget();
+  const first = target?.clientName?.trim().split(/\s+/)[0];
   return (
     <div className="mx-auto w-full max-w-2xl pb-28">
-      <PageHeader title="Import a program" backTo="/portal/programs" />
+      <PageHeader title={first ? `Import a program for ${first}` : "Import a program"} backTo={paths.home} />
       {children}
     </div>
+  );
+}
+
+/** Back where the import started: My programs, or the client's Training tab. */
+function HomeLink({ className }: { className?: string }) {
+  const navigate = useNavigate();
+  const paths = useImportPaths();
+  return (
+    <button type="button" className={className} onClick={() => navigate({ href: paths.home })}>
+      {paths.homeLabel}
+    </button>
   );
 }
 
@@ -139,6 +168,7 @@ function Notice({ title, body, action }: { title: string; body: string; action?:
 
 function useDiscard(id: string) {
   const navigate = useNavigate();
+  const paths = useImportPaths();
   const qc = useQueryClient();
   const discard = useServerFn(discardProgramImport);
   const [busy, setBusy] = useState(false);
@@ -149,7 +179,7 @@ function useDiscard(id: string) {
       try {
         await discard({ data: { id } });
         void qc.invalidateQueries({ queryKey: importKeys.recent });
-        navigate({ to: "/portal/programs", replace: true });
+        navigate({ href: paths.home, replace: true });
         toast("Import discarded. Its file was deleted.");
       } catch {
         toast.error("Couldn't discard it. Try again.");
@@ -177,7 +207,7 @@ function Reading({ row }: { row: ImportRow }) {
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <Button variant="outline" asChild>
-            <Link to="/portal/programs">Go to programs</Link>
+            <HomeLink />
           </Button>
           <Button variant="ghost" onClick={() => setConfirm(true)} disabled={discard.busy}>
             Cancel import
@@ -192,6 +222,7 @@ function Reading({ row }: { row: ImportRow }) {
 function Failed({ row }: { row: ImportRow }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const paths = useImportPaths();
   const [retry, consentAsk] = useAiConsentInline(useServerFn(retryProgramImport), "reads your program");
   const setCredits = useSetCreditState();
   const discard = useDiscard(row.id);
@@ -231,7 +262,7 @@ function Failed({ row }: { row: ImportRow }) {
               Try again ({COST} credits)
             </Button>
           )}
-          <Button variant="outline" onClick={() => navigate({ to: "/portal/programs/import", search: { paste: 1 } })}>
+          <Button variant="outline" onClick={() => navigate({ ...(paths.importTo as any), search: { paste: 1 } })}>
             Paste it as text instead
           </Button>
           {consentAsk}
@@ -320,6 +351,7 @@ function Review({ row }: { row: ImportRow }) {
 
 function NothingFound({ row }: { row: ImportRow }) {
   const navigate = useNavigate();
+  const paths = useImportPaths();
   const discard = useDiscard(row.id);
   const reread = useReread(row);
   return (
@@ -339,7 +371,7 @@ function NothingFound({ row }: { row: ImportRow }) {
             </Button>
           )}
           {reread.ask}
-          <Button variant="outline" onClick={() => navigate({ to: "/portal/programs/import", search: { paste: 1 } })}>
+          <Button variant="outline" onClick={() => navigate({ ...(paths.importTo as any), search: { paste: 1 } })}>
             Paste it as text
           </Button>
           <Button variant="ghost" onClick={discard.run} disabled={discard.busy}>
@@ -385,7 +417,12 @@ function useReread(row: ImportRow) {
 
 function ReviewEditor({ row, draft, matches }: { row: ImportRow; draft: ImportDraft; matches: Matches }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const markSaved = useServerFn(markProgramImportSaved);
+  const saveForClient = useServerFn(importProgramForClient);
+  const target = useImportTarget();
+  const paths = useImportPaths();
+  const first = target?.clientName?.trim().split(/\s+/)[0] ?? null;
   const [start] = useState<ProgramDraft>(() => ({
     id: null,
     title: draft.title,
@@ -398,6 +435,16 @@ function ReviewEditor({ row, draft, matches }: { row: ImportRow; draft: ImportDr
     backupKey: (uid) => `jf.program-import.v1:${uid}:${row.id}`,
     startDirty: true,
     savedMessage: "Imported to My programs. Start it from here.",
+    // a coach's import: a hidden draft on the client's Training tab, scheduled from there
+    saveElsewhere: target
+      ? async (d) => {
+          await saveForClient({ data: { importId: row.id, clientId: target.clientId, title: d.title, plan: d.plan as any } });
+          void qc.invalidateQueries({ queryKey: importKeys.recent });
+          void qc.invalidateQueries({ queryKey: ["intel-ready-drafts", target.clientId] });
+          navigate({ href: paths.home, replace: true });
+          toast.success(`Saved as a draft for ${first ?? "your client"}. Schedule it from their Training tab.`);
+        }
+      : undefined,
     onSaved: async (programId) => {
       void tagLatestVersion(programId, "import");
       await markSaved({ data: { id: row.id, programId } });
@@ -429,6 +476,7 @@ function ReviewEditor({ row, draft, matches }: { row: ImportRow; draft: ImportDr
         }
       />
       <ConfirmSave
+        forName={target ? first ?? "your client" : null}
         open={confirm}
         onOpenChange={(o) => !o && settle(false)}
         title={editor.d.title}
@@ -473,6 +521,8 @@ function ReviewPanel({
   const matched = groups.optional.filter((i) => i.kind === "matched_as");
   const optional = groups.optional.filter((i) => i.kind !== "matched_as");
   const [allNeeds, setAllNeeds] = useState(false);
+  // an unmatched name the person makes their own exercise (My exercises; the library for admins)
+  const [creating, setCreating] = useState<string | null>(null);
   const [source, setSource] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const discard = useDiscard(row.id);
@@ -521,6 +571,7 @@ function ReviewPanel({
                   toast(`"${name}" is now ${ex.name} everywhere`, { action: { label: "Undo", onClick: () => api.undo() } });
                 }}
                 onSearch={(name) => api.resolve(name)}
+                onCreate={setCreating}
                 onGo={(at) => api.goTo(at)}
                 onDismiss={(id) => setDismissed((d) => new Set(d).add(id))}
               />
@@ -624,6 +675,18 @@ function ReviewPanel({
       </div>
       <SourceSheet open={source} onOpenChange={setSource} row={row} />
       <DiscardDialog open={confirm} onOpenChange={setConfirm} onConfirm={discard.run} />
+      <QuickAddExerciseDialog
+        open={creating != null}
+        onOpenChange={(o) => !o && setCreating(null)}
+        defaultName={creating ?? undefined}
+        onCreated={(id, name) => {
+          const from = creating;
+          setCreating(null);
+          if (!from) return;
+          api.edit((p) => resolveName(p, from, { id, name, muscle_group: null, equipment: null }));
+          toast(`"${from}" is now ${name} everywhere`, { action: { label: "Undo", onClick: () => api.undo() } });
+        }}
+      />
       {reread.sheet}
     </section>
   );
@@ -678,6 +741,7 @@ function NeedRow({
   matches,
   onPick,
   onSearch,
+  onCreate,
   onGo,
   onDismiss,
 }: {
@@ -685,6 +749,7 @@ function NeedRow({
   matches: Matches;
   onPick: (name: string, ex: ExerciseLite) => void;
   onSearch: (name: string) => void;
+  onCreate: (name: string) => void;
   onGo: (at: { b: number; w: number; d: number; e?: number }) => void;
   onDismiss: (id: string) => void;
 }) {
@@ -714,6 +779,14 @@ function NeedRow({
             className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[13px] font-semibold hover:bg-secondary"
           >
             <Search className="h-3.5 w-3.5" aria-hidden /> {options.length ? "Other" : "Find it"}
+          </button>
+          <button
+            type="button"
+            onClick={() => onCreate(item.name)}
+            className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[13px] font-semibold text-muted-foreground hover:bg-secondary"
+            data-import-create
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden /> New
           </button>
         </div>
       </div>
@@ -773,12 +846,15 @@ function FlagRow({ flag, onGo }: { flag: ImportFlag; onGo?: () => void }) {
  * saved (private to them; started or shared from its page after).
  */
 function ConfirmSave({
+  forName,
   open,
   onOpenChange,
   title,
   groups,
   onSave,
 }: {
+  /** A coach's import: whose Training tab it goes to (null: My programs). */
+  forName: string | null;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   title: string;
@@ -787,7 +863,7 @@ function ConfirmSave({
 }) {
   const s = groups.summary;
   return (
-    <BuilderSheet open={open} onOpenChange={onOpenChange} title="Save to My programs" description={<ImportSteps at={3} className="mt-1.5" />}>
+    <BuilderSheet open={open} onOpenChange={onOpenChange} title={forName ? `Save as a draft for ${forName}` : "Save to My programs"} description={<ImportSteps at={3} className="mt-1.5" />}>
       <div className="space-y-4" data-import-confirm>
         <div className="rounded-2xl border border-border p-4">
           <div className="text-[17px] font-semibold leading-snug">{title || "Imported program"}</div>
@@ -804,15 +880,16 @@ function ConfirmSave({
           </ul>
         </div>
         <p className="text-[13px] leading-snug text-muted-foreground">
-          It's private to you. Start it or share it from its page, and edit anything any time. Nothing about your
-          program was changed on the way in.
+          {forName
+            ? `${forName} doesn't see it yet. It's a draft on their Training tab: check it, then Schedule it onto their calendar. Nothing they're running changes.`
+            : "It's private to you. Start it or share it from its page, and edit anything any time. Nothing about your program was changed on the way in."}
         </p>
         <div className="flex gap-2">
           <Button variant="secondary" className="h-12 flex-1" onClick={() => onOpenChange(false)}>
             Keep reviewing
           </Button>
           <Button className="h-12 flex-1 text-[15px]" onClick={onSave} data-import-confirm-save>
-            Save program
+            {forName ? "Save draft" : "Save program"}
           </Button>
         </div>
       </div>

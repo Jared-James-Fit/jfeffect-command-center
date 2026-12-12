@@ -117,6 +117,12 @@ export type ProgramEditorOptions = {
   savedMessage?: string;
   /** Where Back goes for a new program. */
   backTo?: string;
+  /**
+   * Saves it somewhere other than My programs (a coach's import, into a
+   * client's account). It says what happened and goes where it should; a throw
+   * keeps the draft here with the error shown.
+   */
+  saveElsewhere?: (draft: ProgramDraft) => Promise<void>;
 };
 
 export function useProgramEditor(initial: ProgramDraft, base: string | null, opts: ProgramEditorOptions = {}): ProgramEditor {
@@ -335,6 +341,18 @@ export function useProgramEditor(initial: ProgramDraft, base: string | null, opt
     if (issue) {
       toast.error(issue.message);
       return { ok: false, at: issue.at };
+    }
+    if (opts.saveElsewhere) {
+      try {
+        await opts.saveElsewhere(draft);
+        dirtyRef.current = false;
+        setDirty(false);
+        forget();
+        return { ok: true };
+      } catch (e) {
+        toast.error(programError(e, "Couldn't save it. Your changes are still here. Try again."));
+        return { ok: false, at: null };
+      }
     }
     if (!force && (await changedElsewhere())) return { ok: false, at: null, conflict: true };
     try {
