@@ -28,6 +28,8 @@ import {
   shouldAskAi,
   type DescribedMatch,
 } from "@/lib/exercise-identify";
+import { useAuth } from "@/lib/auth";
+import { pickableExercises } from "@/lib/exercise-ownership";
 import { identifyExerciseFn } from "@/lib/exercise-identify.functions";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -144,11 +146,15 @@ export type ExerciseSearchOptions = {
 };
 
 export function useExerciseSearch<T extends SearchableExercise>(
-  pool: readonly T[],
+  fullPool: readonly T[],
   query: string,
   opts: ExerciseSearchOptions = {},
-): { local: SearchResult<T> | null } & DescribedResult<T> {
+): { local: SearchResult<T> | null; pickable: readonly T[] } & DescribedResult<T> {
   const { limit = 60, boost = null, excludeId = null, minChars = 2, describe = true } = opts;
+  // coaches and admins are offered the global library plus their own exercises only
+  const { user, role } = useAuth();
+  const staff = role === "admin" || role === "coach";
+  const pool = useMemo(() => pickableExercises(fullPool, user?.id, staff), [fullPool, user?.id, staff]);
   useWarmExerciseIndex(pool);
   // one shared read for every picker, only once a picker has a library to search
   const shared = useExercisePopularity(opts.popularity === undefined && pool.length > 0);
@@ -169,7 +175,8 @@ export function useExerciseSearch<T extends SearchableExercise>(
     [pool, excludeId],
   );
   const ai = useDescribedExercises(eligible, query, local, { enabled: describe });
-  return { local, ...ai };
+  // what the picker may offer (for its list before anything is typed)
+  return { local, pickable: pool, ...ai };
 }
 
 /** Recent exercise ids as a boost map: the newest counts most. */

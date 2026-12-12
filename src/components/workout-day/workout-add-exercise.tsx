@@ -29,6 +29,7 @@ export type ExerciseLite = {
   primary_movement_pattern?: string | null;
   muscle_groups?: string[] | null;
   exercise_family?: string | null;
+  owner_user_id?: string | null;
 };
 
 const LIBRARY_PAGE = 1000;
@@ -46,7 +47,7 @@ async function readExerciseLibraryLite(): Promise<ExerciseLite[]> {
   for (let from = 0; from < 20 * LIBRARY_PAGE; from += LIBRARY_PAGE) {
     const { data, error } = await supabase
       .from("exercises")
-      .select("id,name,muscle_group,equipment,category,primary_movement_pattern,muscle_groups,exercise_family")
+      .select("id,name,muscle_group,equipment,category,primary_movement_pattern,muscle_groups,exercise_family,owner_user_id")
       .eq("archived", false)
       .order("name")
       .order("id")

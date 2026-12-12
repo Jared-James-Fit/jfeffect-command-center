@@ -414,6 +414,13 @@
       "when": 1797045626860,
       "tag": "0058_coach_community_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797045686860,
+      "tag": "0059_coach_exercises",
+      "breakpoints": true
     }
   ]
 }

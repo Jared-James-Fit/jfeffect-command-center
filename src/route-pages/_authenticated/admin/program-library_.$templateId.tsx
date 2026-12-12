@@ -3653,7 +3653,7 @@ function PhoneExercisePickerSheet({
     [exercises, excludeId],
   );
   const search = useExerciseSearch(pool, q, { limit: 200, minChars: 1, describe: open });
-  const searched = search.local ?? searchExercises(pool, "", { limit: 100 });
+  const searched = search.local ?? searchExercises(search.pickable, "", { limit: 100 });
   const describedIds = new Set(search.described.map((d) => d.exercise.id));
   const filtered = searched.results.filter((r) => !describedIds.has(r.exercise.id));
   const typedTerms = typedExerciseTerms(search.local?.parsed);
@@ -3767,7 +3767,7 @@ function InlineAddExercisePopover({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const search = useExerciseSearch(exercises as SearchableExercise[], q, { limit: 200, minChars: 1, describe: open });
-  const searched = search.local ?? searchExercises(exercises as SearchableExercise[], "", { limit: 100 });
+  const searched = search.local ?? searchExercises(search.pickable, "", { limit: 100 });
   const describedIds = new Set(search.described.map((d) => d.exercise.id));
   const filtered = searched.results.map((r) => r.exercise).filter((e) => !describedIds.has(e.id)) as any[];
   const terms = searched.highlightTerms;

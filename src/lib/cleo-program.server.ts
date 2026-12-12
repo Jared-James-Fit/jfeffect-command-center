@@ -67,7 +67,7 @@ export function cleoProgramTools({ db, today }: { db: Db; today: string }) {
           rpcRead(db, "resolve_exercise_id", { _name: query }),
         ]);
         // the app's own exercise search: any word order, shorthand ("RDL", "DB"), plurals, typos, aliases
-        const lib = await searchableLibrary(db);
+        const lib = await searchableLibrary(db, { mine: true });
         const found = searchExercises(lib, query, { limit: 12 });
         const exactId: string | null = typeof exact?.data === "string" ? exact.data : null;
         const list = found.results.map((r) => ({ e: r.exercise, alternative: !!r.alternative }));

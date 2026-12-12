@@ -36,9 +36,12 @@ import {
   setExerciseArchived,
   deleteExercisePermanently,
   getExerciseReferenceCounts,
+  promoteExerciseToGlobal,
 } from "@/lib/exercise-admin.functions";
+import { CoachExercisesPanel } from "@/components/exercises/library/coach-exercises-panel";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { EXERCISE_CATEGORIES, PRIMARY_MUSCLE_GROUPS as SHARED_PRIMARY_MUSCLE_GROUPS } from "@/lib/exercise-taxonomy";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
@@ -84,8 +87,11 @@ async function fetchExerciseLibrary() {
 
 export function ExercisesAdmin({ embedded = false }: { embedded?: boolean } = {}) {
   const qc = useQueryClient();
-  const { role } = useAuth();
+  const { role, user } = useAuth();
+  const isAdmin = role === "admin";
   const [open, setOpen] = useState(false);
+  // Global library vs coaches' own exercises (My exercises for a coach)
+  const [section, setSection] = useState<"global" | "coach">("global");
   const [editing, setEditing] = useState<any | null>(null);
 
   const { data: exercises = [] } = useQuery({
@@ -105,6 +111,25 @@ export function ExercisesAdmin({ embedded = false }: { embedded?: boolean } = {}
   });
 
   const archiveFn = useServerFn(setExerciseArchived);
+  const promoteFn = useServerFn(promoteExerciseToGlobal);
+  const globalExercises = useMemo(() => (exercises as any[]).filter((e) => !e.owner_user_id), [exercises]);
+  const coachCount = useMemo(
+    () => (exercises as any[]).filter((e) => e.owner_user_id && !e.archived && (isAdmin || e.owner_user_id === user?.id)).length,
+    [exercises, isAdmin, user?.id],
+  );
+  const promote = async (row: any) => {
+    if (!confirm(`Move "${row.name}" into the global library? Every coach and client will see it.`)) return;
+    setBusyId(row.id);
+    try {
+      await promoteFn({ data: { exerciseId: row.id } });
+      void invalidateExerciseLibrary(qc);
+      toast.success(`${row.name} is in the global library`);
+    } catch (err: any) {
+      toast.error(err?.message ?? "Could not move this exercise");
+    } finally {
+      setBusyId(null);
+    }
+  };
   const deleteFn = useServerFn(deleteExercisePermanently);
   const referencesFn = useServerFn(getExerciseReferenceCounts);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -177,9 +202,43 @@ export function ExercisesAdmin({ embedded = false }: { embedded?: boolean } = {}
         <NewExerciseDialog onClose={() => setOpen(false)} onCreated={() => { void invalidateExerciseLibrary(qc); qc.invalidateQueries({ queryKey: ["exercise-aliases"] }); }} />
       </Dialog>
 
+      <div className="flex gap-1.5 px-3 pb-2 pt-1 sm:px-6 md:px-8" role="tablist" aria-label="Library" data-exercise-sections>
+        {(isAdmin
+          ? [["global", "Global library", null], ["coach", "Coach exercises", coachCount]]
+          : [["global", "Global library", null], ["coach", "My exercises", coachCount]]
+        ).map(([key, label, count]) => (
+          <button
+            key={key as string}
+            type="button"
+            role="tab"
+            aria-selected={section === key}
+            onClick={() => setSection(key as "global" | "coach")}
+            data-exercise-section={key}
+            className={cn(
+              "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition",
+              section === key ? "bg-foreground text-background" : "bg-secondary text-foreground hover:bg-secondary/80",
+            )}
+          >
+            {label as string}
+            {count != null && <span className={cn("tabular-nums", section === key ? "text-background/70" : "text-muted-foreground")}>{count as number}</span>}
+          </button>
+        ))}
+      </div>
+
+      {section === "coach" ? (
+        <CoachExercisesPanel
+          exercises={exercises as any[]}
+          mode={isAdmin ? "admin" : "coach"}
+          userId={user?.id ?? null}
+          busyId={busyId}
+          onAdd={() => setOpen(true)}
+          onArchive={(e, archived) => void toggleArchived(e, archived)}
+          onPromote={(e) => void promote(e)}
+        />
+      ) : (
       <ExerciseLibraryControlCenter
-        exercises={exercises as any[]}
-        isAdmin={role === "admin"}
+        exercises={globalExercises}
+        isAdmin={isAdmin}
         actions={{
           onAdd: () => setOpen(true),
           onEditVideo: (e) => setEditing(e),
@@ -190,6 +249,7 @@ export function ExercisesAdmin({ embedded = false }: { embedded?: boolean } = {}
           busyId,
         }}
       />
+      )}
 
       <details className="mx-3 mb-6 rounded-xl border border-border bg-card p-3 text-sm sm:mx-6 md:mx-8">
         <summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-muted-foreground">Library settings</summary>
