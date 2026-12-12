@@ -17,6 +17,7 @@
  * Used by the client's Log Food sheet and inline on a member's Nutrition page.
  */
 
+import { PasteFoodTab } from "./paste-food";
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -562,7 +563,7 @@ function LogFoodSheet({
   const setCreditState = useSetCreditState();
   const [creditsSheet, setCreditsSheet] = useState<null | "info" | "out">(null);
 
-  const tabs = [...(planMeals.length ? ["plan"] : []), "saved", "quick", ...(showEstimate ? ["ai"] : [])];
+  const tabs = [...(planMeals.length ? ["plan"] : []), "saved", "quick", "paste", ...(showEstimate ? ["ai"] : [])];
   const defaultTab = planMeals.length ? "plan" : presets.length ? "saved" : "quick";
   const [tab, setTab] = useState<string>(defaultTab);
   // a fresh open starts on the most useful tab
@@ -616,7 +617,7 @@ function LogFoodSheet({
   const quickKcal = quickAddCalories(quick.calories, quick.protein, quick.carbs, quick.fat);
   const quickEmpty = !quick.calories && !quick.protein && !quick.carbs && !quick.fat;
 
-  const tabLabel: Record<string, string> = { plan: "Your plan", saved: "Saved", quick: "Quick add", ai: "Describe" };
+  const tabLabel: Record<string, string> = { plan: "Your plan", saved: "Saved", quick: "Quick add", paste: "Paste", ai: "Describe" };
 
   return (
     <Sheet open={open} onOpenChange={onOpen}>
@@ -754,6 +755,10 @@ function LogFoodSheet({
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Log {quickEmpty ? "" : `${kcal(quickKcal)} kcal`}
             </Button>
+          </TabsContent>
+
+          <TabsContent value="paste" className="mt-4">
+            <PasteFoodTab loggedAt={when} onDone={() => onOpenChange(false)} />
           </TabsContent>
 
           <TabsContent value="ai" className="mt-4 space-y-4">
