@@ -240,22 +240,6 @@ export async function toggleGroupReaction(messageId: string, userId: string, emo
 
 export const GROUP_REACTION_EMOJIS = ["❤️", "🔥", "💪", "👍", "😂", "👀", "✅"];
 
-export async function uploadGroupAttachment(groupId: string, file: File): Promise<GroupAttachment> {
-  const ext = file.name.includes(".") ? file.name.split(".").pop() : "";
-  const path = `group/${groupId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext ? "." + ext : ""}`;
-  const { error } = await supabase.storage.from("message-attachments").upload(path, file, {
-    cacheControl: "3600", upsert: false, contentType: file.type || undefined,
-  });
-  if (error) throw error;
-  const m = file.type.toLowerCase();
-  const type: GroupAttachment["type"] =
-    m.startsWith("image/") ? "image" :
-    m.startsWith("video/") ? "video" :
-    m.startsWith("audio/") ? "audio" :
-    m === "application/pdf" ? "pdf" : "file";
-  return { type, url: "", storage_path: path, name: file.name, size: file.size, mime: file.type };
-}
-
 export async function signedAttachmentUrl(path: string) {
   const { data, error } = await supabase.storage.from("message-attachments").createSignedUrl(path, 60 * 60);
   if (error) throw error;

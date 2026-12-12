@@ -356,9 +356,9 @@ export async function uploadCommunityAvatar(file: File, userId: string): Promise
   const bucket = supabase.storage.from("avatars");
   const bigger = full && full.size > small!.size;
   const [{ error }] = await Promise.all([
-    bucket.upload(path, small!, { contentType: "image/jpeg", upsert: false }),
+    bucket.upload(path, small!, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" }),
     bigger
-      ? bucket.upload(fullAvatarPath(path)!, full!, { contentType: "image/jpeg", upsert: false }).catch(() => null)
+      ? bucket.upload(fullAvatarPath(path)!, full!, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" }).catch(() => null)
       : Promise.resolve(null),
   ]);
   if (error) {

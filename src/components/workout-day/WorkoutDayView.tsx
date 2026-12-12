@@ -279,6 +279,8 @@ type RangeTarget = { exact?: number; min?: number; max?: number };
 
 /** The rows before they load: one array, so memos keyed on it hold. */
 const NO_ROWS: any[] = [];
+/** A change queued because the app went to the background waits this long, so the screen's own save (sent at once) lands first and supersedes it. */
+const HIDDEN_QUEUE_GRACE_MS = 20_000;
 
 function repChips(t: RangeTarget): number[] {
   if (t.exact != null) {
@@ -1939,11 +1941,13 @@ function WorkoutDay({
         notes !== (completion?.client_notes ?? "") ||
         actualMin !== (completion?.actual_duration_min != null ? String(completion.actual_duration_min) : "")
       ),
-    onPermanentFailure: ({ value }) => {
+    onPermanentFailure: ({ value, hidden }) => {
       if (!client?.id) return;
       enqueueOfflineWrite({
         id: `portal_meta:${dayId}:${client.id}`,
         label: "Workout notes",
+        // the app was only put away: this screen's own save gets the first go
+        notBefore: hidden ? Date.now() + HIDDEN_QUEUE_GRACE_MS : undefined,
         handlerKey: "portal_table_upsert",
         payload: {
           table: "pl_day_completions",
@@ -6873,7 +6877,7 @@ function SetRow({
     // to the durable queue at once, so leaving the workout or the app closing
     // can't lose it; the row's own later save supersedes it.
     permanentFailureAfter: 1,
-    onPermanentFailure: ({ value, error }) => {
+    onPermanentFailure: ({ value, error, hidden }) => {
       if (!clientId || (error as { invalid?: boolean } | null)?.invalid) return;
       const repsNum = value.reps ? parseInt(value.reps, 10) : null;
       const rpeNum = value.rpe ? Number(value.rpe) : null;
@@ -6897,6 +6901,9 @@ function SetRow({
       enqueueOfflineWrite({
         id: `portal_set:${rowId}:${clientId}:${setIndex}`,
         label: `Saved set ${setIndex}`,
+        // the app was only put away (or is closing): the row's own save gets the
+        // first go; if the app is gone, the next launch sends this copy
+        notBefore: hidden ? Date.now() + HIDDEN_QUEUE_GRACE_MS : undefined,
         handlerKey: "portal_table_upsert",
         payload: {
           table: "pl_row_results",

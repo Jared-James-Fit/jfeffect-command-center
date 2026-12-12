@@ -19,7 +19,7 @@ type Options<T> = {
    * (default 3; fired again on each later failure, with the latest value) or
    * the device is offline. Hand it to a durable queue so it survives leaving
    * the screen; a later successful save should supersede what was queued. */
-  onPermanentFailure?: (info: { value: T; attempt: number; error: unknown }) => void;
+  onPermanentFailure?: (info: { value: T; attempt: number; error: unknown; hidden?: boolean }) => void;
   /** Threshold for onPermanentFailure (default 3). */
   permanentFailureAfter?: number;
   /** Hard timeout per save attempt (ms). Defaults to 8000. After this elapses
@@ -61,6 +61,7 @@ export function useAutosave<T>({
   const enabledRef = useRef(enabled);
   const delayRef = useRef(delay);
   const doSaveRef = useRef<(() => Promise<void>) | null>(null);
+  const pagehideRef = useRef(false);
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   enabledRef.current = enabled;
@@ -259,6 +260,35 @@ export function useAutosave<T>({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [online]);
+
+  // The app going to the background (switching apps, locking the phone, closing
+  // it) with a change not yet confirmed: that value lived only in memory, inside
+  // the debounce or a hanging request, so closing the app lost it. Hand it to
+  // the caller's durable queue now (hidden: true, so it can hold the replay
+  // back while this screen's own save still has a chance), and send the save
+  // without waiting out the debounce. Only for an enabled, hydrated record: the
+  // same value the debounce was about to save, never a mount snapshot.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onHide = () => {
+      if (document.visibilityState !== "hidden" && !pagehideRef.current) return;
+      pagehideRef.current = false;
+      if (!enabledRef.current || !lastSavedSet.current) return;
+      const v = pendingValue.current;
+      if (equals(lastSaved.current, v)) return;
+      writeDraft(v);
+      try { onPermFailRef.current?.({ value: v, attempt: retryAttempt.current, error: new Error("page hidden"), hidden: true }); } catch {}
+      if (timer.current) scheduleSave(0);
+    };
+    const onPagehide = () => { pagehideRef.current = true; onHide(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPagehide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPagehide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, writeDraft, scheduleSave]);
 
   // Never flush on unmount; unmount/page-load saves caused workout corruption.
   // A pending save is dropped only on unmount or when the key (the record)
